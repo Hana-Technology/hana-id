@@ -239,7 +239,7 @@ export interface ApprovalSummary {
   /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
   /**
-   * The request is exactly one of Journear's reviewed program calls, signed by both reviewers (a
+   * The request is exactly one of Journear's reviewed program calls, signed by the Tech Lead (a
    * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
    */
   readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
@@ -261,7 +261,7 @@ export interface SummaryContext {
    * Only with the build's switch on (`HanaEnv.reviewedPrograms`): read a request against Journear's
    * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them (piece B's
    * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
-   * both reviewers, or that waits on an open question, is absent (reviewed-programs.ts).
+   * the Tech Lead, or that waits on an open question, is absent (reviewed-programs.ts).
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[]; readonly notes?: Readonly<Record<string, string>> };
 }

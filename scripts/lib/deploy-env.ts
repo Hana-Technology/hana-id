@@ -39,7 +39,7 @@ import { constants as osConstants } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from '@hana-id/core/evm-preview/permit2-pins';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
@@ -586,7 +586,7 @@ export function preflight(o: {
   if (out.manifest) {
     // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
     const devEnv = evmPreviewDevEnvProblem(out.manifest);
-    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON)]));
+    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)]));
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);

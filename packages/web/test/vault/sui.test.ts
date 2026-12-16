@@ -1,4 +1,4 @@
-// Sui in the vault (phase 1): the address in the addresses (only with the build's `sui` switch and an SDK of
+// Sui in the vault (phase 1): the address and its public key in the addresses (only with the build's `sui` switch and an SDK of
 // SUI_SDK_MIN or later), derived again at unlock (never stored), sui_signTransaction behind the approval popup for a
 // plain SUI send only, the testnet gas-coin check on every provider (fail closed), sui_signPersonalMessage (phase 2a,
 // D1112: readable text only, refused before any popup otherwise, no provider asked), the export's context and the
@@ -47,7 +47,7 @@ const GAS = coin(0x11);
 
 interface SuiSession {
   t: Tab;
-  addresses: { stellar: string; evm: string; near: string; sui: string };
+  addresses: { stellar: string; evm: string; near: string; sui: string; suiPublicKey: string };
 }
 
 /** Each provider knows `coins` as the address's own (GAS by default). */
@@ -87,13 +87,26 @@ describe('addresses', () => {
     expect(changed.addresses).toEqual(s.addresses);
   });
 
+  it('sui comes with suiPublicKey: the derivation’s Sui key (base64), whose address it is, in status and accountsChanged too; not Solana’s key', async () => {
+    const s = await session();
+    const key = base64Decode(s.addresses.suiPublicKey);
+    expect(key).toHaveLength(32);
+    expect(base64Encode(key)).toBe(s.addresses.suiPublicKey);
+    expect(suiAddress(key)).toBe(s.addresses.sui);
+    // The key that signs (a signature's last 32 bytes) is this one.
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(base64Decode((reply.result as { signature: string }).signature).subarray(65)).toEqual(key);
+    const status = (await s.t.request('hana_status')).result as { addresses: Record<string, string> };
+    expect(status.addresses.suiPublicKey).toBe(s.addresses.suiPublicKey);
+  });
+
   it('beside Solana in a build with both switches on, each its own address', async () => {
     const env = { ...SUI_ENV, solana: { network: 'devnet' as const, rpc: 'https://solana-rpc.test' } };
     const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env });
     tabs.push(t);
     const { reply } = await login(t, g);
     const a = (reply.result as { addresses: Record<string, string> }).addresses;
-    expect(Object.keys(a).sort()).toEqual(['evm', 'near', 'solana', 'stellar', 'sui']);
+    expect(Object.keys(a).sort()).toEqual(['evm', 'near', 'solana', 'stellar', 'sui', 'suiPublicKey']);
   });
 
   it.each(['0.8.0', '0.4.0'])('an SDK of %s gets no sui, can’t export it nor sign for it', async (sdk) => {
@@ -101,6 +114,7 @@ describe('addresses', () => {
     tabs.push(t);
     const { reply } = await login(t, g);
     expect(Object.keys((reply.result as { addresses: object }).addresses).sort()).toEqual(['evm', 'near', 'stellar']);
+    expect((await t.request('hana_status')).result).not.toHaveProperty('addresses.suiPublicKey');
     expect((await t.request('hana_export', { chain: 'sui' })).error).toMatchObject({ code: 4200 });
     const anyTx = base64Encode(suiSend(`0x${'05'.repeat(32)}`));
     expect((await t.request('sui_signTransaction', { network: 'testnet', transaction: anyTx })).error).toMatchObject({ code: 4200, message: 'This session has no Sui address' });
@@ -113,6 +127,7 @@ describe('addresses', () => {
     tabs.push(t);
     const { reply } = await login(t, g);
     expect((reply.result as { addresses: { sui?: string } }).addresses.sui).toBeUndefined();
+    expect(reply.result).not.toHaveProperty('addresses.suiPublicKey');
     const anyTx = base64Encode(suiSend(`0x${'05'.repeat(32)}`));
     expect((await t.request('sui_signTransaction', { network: 'testnet', transaction: anyTx })).error).toMatchObject({ code: 4200, message: 'This session has no Sui address' });
     expect((await t.request('hana_export', { chain: 'sui' })).error).toMatchObject({ code: 4200 });
@@ -120,7 +135,7 @@ describe('addresses', () => {
     expect(t.launcher.label).toBeNull();
   });
 
-  it('the record keeps exactly {stellar, evm}; a reload derives the same Sui address again at unlock', async () => {
+  it('the record keeps exactly {stellar, evm}; a reload derives the same Sui address and key again at unlock', async () => {
     const browser = new Browser();
     const s = await session({}, browser);
     const record = (await (await openRecordStore(browser.idb)).get(recordKey(ENV.signer, APP_ID, SCOPE, 0))) as { addresses: object };

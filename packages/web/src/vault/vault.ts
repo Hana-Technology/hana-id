@@ -116,6 +116,7 @@ import {
   NEAR_DELEGATE_MAX_BLOCKS,
   NEAR_NONCE_PER_BLOCK,
   nearDelegateNonceFloor,
+  base64Encode,
   base64UrlEncode,
   apiTakesNear,
   apiTakesSolana,
@@ -128,7 +129,7 @@ import {
   walletRecordEvmDigest,
   type FrameSite,
 } from '@hana-id/core';
-import { chainAddress, deriveAddresses } from '@hana-id/core/derivation';
+import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import { type AutoApproveResult, matchAutoApprovePolicy, recordAutoApproveUse } from '@hana-id/core/policy';
 import type { HanaEnv } from '../hana-env.ts';
@@ -387,6 +388,11 @@ interface SessionAddresses {
    * manifest's `sui` switch on (absent otherwise).
    */
   sui?: string;
+  /**
+   * The Sui account's public key (base64), with `sui` and never without it: derived from PRK beside the address,
+   * never stored. Not an address: never a signing address (signingAddresses leaves it out).
+   */
+  suiPublicKey?: string;
 }
 
 interface Session {
@@ -1386,7 +1392,7 @@ export class Vault {
     return {
       ...base,
       ...(this.sdkTakesSolana && this.sdkTakesNear && a.solana !== undefined ? { solana: a.solana } : {}),
-      ...(this.sdkTakesSui && this.sdkTakesNear && a.sui !== undefined ? { sui: a.sui } : {}),
+      ...(this.sdkTakesSui && this.sdkTakesNear && a.sui !== undefined ? { sui: a.sui, ...(a.suiPublicKey !== undefined ? { suiPublicKey: a.suiPublicKey } : {}) } : {}),
     };
   }
 
@@ -1396,16 +1402,19 @@ export class Vault {
    * the address).
    */
   private signingAddresses(a: SessionAddresses): SessionAddresses {
-    const { solana, sui, ...rest } = a;
+    const { solana, sui, suiPublicKey: _key, ...rest } = a;
     return { ...rest, ...(solana !== undefined && this.sdkTakesSolana ? { solana } : {}), ...(sui !== undefined && this.sdkTakesSui ? { sui } : {}) };
   }
 
   /**
-   * `{solana, sui}` for a session's addresses: each derived from PRK only in a build with that chain's switch on; else
-   * nothing.
+   * `{solana, sui, suiPublicKey}` for a session's addresses: each derived from PRK only in a build with that chain's
+   * switch on; else nothing. The Sui address comes from the derivation's own path (chainAddress), the key beside it.
    */
-  private solanaOf(prk: Uint8Array): { solana?: string; sui?: string } {
-    return { ...(this.env.solana ? { solana: chainAddress(prk, 'solana') } : {}), ...(this.env.sui ? { sui: chainAddress(prk, 'sui') } : {}) };
+  private solanaOf(prk: Uint8Array): { solana?: string; sui?: string; suiPublicKey?: string } {
+    return {
+      ...(this.env.solana ? { solana: chainAddress(prk, 'solana') } : {}),
+      ...(this.env.sui ? { sui: chainAddress(prk, 'sui'), suiPublicKey: base64Encode(suiPublicKey(prk)) } : {}),
+    };
   }
 
   /** The addresses of the session, live or dormant, or null. */
@@ -3712,7 +3721,7 @@ export class Vault {
     let consentOk = true;
     // NEAR's account is derived here, never read from the record (D725): a record from before NEAR has the same PRK.
     let near = '';
-    let solana: { solana?: string; sui?: string } = {};
+    let solana: { solana?: string; sui?: string; suiPublicKey?: string } = {};
     try {
       const addresses = deriveAddresses(prk);
       if (addresses.stellar !== record.addresses.stellar || addresses.evm !== record.addresses.evm) consentOk = false;

@@ -2,8 +2,10 @@
 // Journear's approval window (never signed automatically).
 //
 // - address: the user's Sui address ("0x" and 64 lowercase hex characters), or null while logged out, or when
-//   Journear hasn't switched Sui on for this environment. A Sui address is a hash of the key, so there is no public
-//   key to read from it here.
+//   Journear hasn't switched Sui on for this environment.
+// - publicKey: the account's Ed25519 public key (32 bytes, a copy), or null with the address. A Sui address is a hash
+//   of the key, so the vault reports the key beside it (core checks it hashes to the address); null from a vault that
+//   predates it. Wallet Standard accounts carry it.
 // - signTransaction({ network: 'testnet', transaction }): the transaction's bytes (bytes or base64, as @mysten/sui
 //   `await tx.build({ client })` makes them) whose sender and gas owner is `address`. For now Journear signs exactly
 //   one shape: one split of the gas coin and one transfer of that new coin to another address, the fee paid from the
@@ -50,6 +52,8 @@ import { HanaError, RpcCode, hanaError } from './errors.ts';
 export interface SuiHost {
   /** The vault's Sui address (the session's), or null. */
   suiAddress(): string | null;
+  /** The Sui account's Ed25519 public key (base64) the vault reported with the address, or null. */
+  suiPublicKey?(): string | null;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** Quiet sign-in (as for NEAR): null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
@@ -185,6 +189,16 @@ export class HanaSui {
   /** The user's Sui address ("0x" and 64 lowercase hex characters), or null. */
   get address(): string | null {
     return this.#host.suiAddress();
+  }
+
+  /**
+   * The Sui account's Ed25519 public key (32 bytes, a copy), or null: null too while the address is, and from a
+   * Journear Passport vault that predates it. Its Sui address (BLAKE2b-256 of 0x00 and the key) is `address`.
+   */
+  get publicKey(): Uint8Array | null {
+    if (this.address === null) return null;
+    const key = this.#host.suiPublicKey?.() ?? null;
+    return key === null ? null : base64Decode(key);
   }
 
   /** Signs a plain SUI send, or a token send (tokenSend builds it), on Sui testnet after the user approves it in Journear's window. */

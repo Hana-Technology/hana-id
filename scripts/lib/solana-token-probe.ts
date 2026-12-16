@@ -15,9 +15,8 @@
 //
 // --token-from must hold some devnet USDC (Circle's faucet) and a little devnet SOL (the fee payer must exist).
 import { randomBytes } from 'node:crypto';
-import { base58 } from '@scure/base';
-import { decodeSolanaMessage, solanaTokenAccount, solanaTokenSend, type SolanaTokenSend } from '@hana-id/core';
-import { type PreviewTransport, type SolanaTokenCheck, solanaTestRunSource } from '@hana-id/core/solana-preview';
+import { KNOWN_TOKENS, decodeSolanaMessage, parseSolanaAddress, solanaAddress, solanaTokenAccount, solanaTokenSend, type SolanaTokenSend } from '@hana-id/core';
+import { type PreviewTransport, type SolanaTokenCheck, parseAccounts, parseMint, solanaTestRunSource } from '@hana-id/core/solana-preview';
 import { CliError } from './cli.ts';
 
 /** Devnet USDC (Circle's USDC addresses page, row "Solana Devnet"), 6 decimals: core's list has it (a test pins that). */
@@ -34,9 +33,7 @@ const ATA = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 
 const key = (a: string): Uint8Array => {
   try {
-    const b = base58.decode(a);
-    if (b.length !== 32) throw new Error('not 32 bytes');
-    return b;
+    return parseSolanaAddress(a);
   } catch {
     throw new CliError(`${a} is not a Solana address`);
   }
@@ -93,7 +90,7 @@ const describeCheck = (c: SolanaTokenCheck): string => (c.kind === 'exact' ? `ex
 /** The token run; reports through `log` and `fail`. */
 export async function solanaTokenProbe(o: TokenProbeContext): Promise<void> {
   const mint = DEVNET_USDC_MINT;
-  const fresh = o.fresh ?? base58.encode(randomBytes(32));
+  const fresh = o.fresh ?? solanaAddress(randomBytes(32));
   const source = solanaTestRunSource({ endpoints: o.transports as [PreviewTransport, PreviewTransport], spacingMs: o.spacing, now: o.now, sleep: (ms) => o.sleep(ms) });
   const sendOf = (bytes: Uint8Array): SolanaTokenSend => {
     const r = solanaTokenSend(decodeSolanaMessage(bytes), o.from);
@@ -113,6 +110,25 @@ export async function solanaTokenProbe(o: TokenProbeContext): Promise<void> {
   };
 
   o.log(`the token run: ${PROBE_TOKEN_UNITS} unit of devnet USDC (${mint}) from ${o.from}`);
+  // Journear's devnet list against the chain (a cross-check only; the issuer's page is the source, D860): each mint a
+  // classic Token program mint, initialized, with the list's decimals, on both providers.
+  const listed = Object.entries(KNOWN_TOKENS.solana.devnet);
+  if (!listed.some(([id]) => id === mint)) o.fail(`devnet USDC ${mint} is not on Journear's devnet list`);
+  for (const t of o.transports) {
+    try {
+      const ids = listed.map(([id]) => id);
+      const { accounts } = parseAccounts(await o.ask(t, 'getMultipleAccounts', [ids, { commitment: 'confirmed', encoding: 'base64' }]), ids.length);
+      listed.forEach(([id, entry], i) => {
+        const a = accounts[i];
+        if (a === null || a === undefined || a.owner !== TOKEN || a.executable) return o.fail(`${t.name}: listed ${entry.symbol} ${id} is not a classic Token program account`);
+        const m = parseMint(Uint8Array.from(Buffer.from(a.data, 'base64')));
+        if (!m.initialized || m.decimals !== entry.decimals) return o.fail(`${t.name}: listed ${entry.symbol} ${id} has ${m.decimals} decimals on chain, the list says ${entry.decimals}`);
+        o.log(`${t.name}: listed ${entry.symbol} ${id}: a classic Token mint with ${m.decimals} decimals, as the list says`);
+      });
+    } catch (e) {
+      o.fail(`${t.name}: reading the listed mints failed (${(e as Error).message})`);
+    }
+  }
   // Each provider's own rent minimum for a token account: the setup fee the check computes must equal it.
   const rents: (bigint | null)[] = [];
   for (const t of o.transports) {

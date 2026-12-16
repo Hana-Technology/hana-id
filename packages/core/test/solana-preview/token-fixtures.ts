@@ -184,7 +184,7 @@ export function tokenAnswers(o: Partial<{ slot: number; existing: boolean; befor
   const slot = o.slot ?? 1000;
   const before = o.before ?? beforeAccounts({ existing: o.existing ?? false });
   const after = o.after ?? afterAccounts(before);
-  const preToken = o.preToken ?? preTokenOf(before).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, programId: TOKEN, uiTokenAmount: { amount: String(b.amount), decimals: DECIMALS, uiAmount: null, uiAmountString: '' } }));
+  const preToken = o.preToken !== undefined ? o.preToken : preTokenOf(before).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, programId: TOKEN, uiTokenAmount: { amount: String(b.amount), decimals: DECIMALS, uiAmount: null, uiAmountString: '' } }));
   const pre = o.pre === undefined ? preOf(before) : o.pre;
   return {
     getGenesisHash: [{ result: GENESIS }],

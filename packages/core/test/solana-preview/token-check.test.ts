@@ -235,6 +235,27 @@ describe('the recipient’s kind', () => {
     expect(recipientKind(acct(5n, 'BPFLoaderUpgradeab1e11111111111111111111111', ''))).toBe('other');
     expect(recipientKind(acct(5n, SYSTEM, '', true))).toBe('other');
   });
+  it('an address off the curve (no private key: a token account, a program’s address) is never a normal wallet', () => {
+    // SOURCE and DEST are program-derived (off the curve) by construction; TO is a key pair's (on it).
+    expect(recipientKind(null, DEST)).toBe('other');
+    expect(recipientKind(acct(5n), SOURCE)).toBe('other');
+    expect(recipientKind(null, TO)).toBe('wallet');
+    // Off the curve and a token account: lost, red.
+    expect(recipientKind(acct(5n, TOKEN, tokenData()), DEST)).toBe('lost');
+  });
+  it('PR 470’s review: a recipient that is a token account not in the request (it passes the bytes rule) is lost, red, Approve off', () => {
+    const offCurve = SOURCE.replace(/.$/u, '2');
+    const before = beforeAccounts({ recipient: acct(TOKEN_RENT, TOKEN, tokenData({ owner: offCurve })) });
+    const r = tokenRead({ before });
+    const check = agreeTokenReads(SEND, keys, r, r, false);
+    expect(check).toEqual({ kind: 'lost' });
+    expect(solanaTokenCheckHolds(check as SolanaTokenCheck)).toBe(true);
+  });
+  it('an unused off-curve recipient through the agreement: exact, but amber (other)', () => {
+    const send = { ...SEND, to: DEST };
+    const r = tokenRead();
+    expect(agreeTokenReads(send, keys, r, r, false)).toMatchObject({ recipient: 'other' });
+  });
 });
 
 describe('two providers', () => {

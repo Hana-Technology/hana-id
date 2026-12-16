@@ -32,6 +32,8 @@
 // same setup fee and the same "new account", both not exact, or both would fail), and read the user's own two accounts
 // byte for byte the same, before and after; anything else (or "unsettled") is asked once more at the later slot, then
 // "disagree". One answer alone is never used.
+import { ed25519 } from '@noble/curves/ed25519';
+import { base58 } from '@scure/base';
 import { bytesEqual } from '../bytes.ts';
 import { SOLANA_SYSTEM_PROGRAM } from '../solana/codec.ts';
 import { SOLANA_MAX_SLOT_GAP, sameAccount } from './agree.ts';
@@ -63,6 +65,16 @@ export function tokenKeyIndex(send: SolanaTokenSend, keys: readonly string[]): T
 
 const isPlainSystem = (a: SolanaAccountRead): boolean => a === null || (a.owner === SOLANA_SYSTEM_PROGRAM && a.data === '' && !a.executable);
 
+/** Whether a base58 address is a point on the Ed25519 curve (as @solana/web3.js and 3a's rule decide it). */
+function onCurve(address: string): boolean {
+  try {
+    ed25519.Point.fromHex(base58.decode(address));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A Token program multisig's size (both programs; Token-2022 pads an account that would have it, so it is never one). */
 const MULTISIG_SIZE = 355;
 
@@ -73,8 +85,11 @@ const MULTISIG_SIZE = 355;
  * Token-2022 accounts with extensions are longer than 165 bytes and name their type at byte 165 (1 a mint, 2 a token
  * account).
  */
-export function recipientKind(a: SolanaAccountRead): SolanaRecipientKind {
-  if (isPlainSystem(a)) return 'wallet';
+export function recipientKind(a: SolanaAccountRead, address?: string): SolanaRecipientKind {
+  // An address off the Ed25519 curve has no private key: nobody can sign for it, only a program that derived it can
+  // (PR 470's review: such a recipient passes the bytes rule). Unused or a plain System account there: amber, never
+  // "a normal wallet".
+  if (isPlainSystem(a)) return address !== undefined && !onCurve(address) ? 'other' : 'wallet';
   const acc = a as NonNullable<SolanaAccountRead>;
   if (acc.owner !== SOLANA_TOKEN_PROGRAM && acc.owner !== SOLANA_TOKEN_2022_PROGRAM) return 'other';
   let d: Uint8Array;
@@ -221,8 +236,8 @@ export function agreeTokenReads(send: SolanaTokenSend, keys: readonly string[], 
   const vb = tokenVerdict(send, keys, b);
   if (va.kind === 'cannot') return { kind: 'unavailable', why: va.why };
   if (vb.kind === 'cannot') return { kind: 'unavailable', why: vb.why };
-  const ra = recipientKind(a.before[W.recipient] ?? null);
-  const rb = recipientKind(b.before[W.recipient] ?? null);
+  const ra = recipientKind(a.before[W.recipient] ?? null, send.to);
+  const rb = recipientKind(b.before[W.recipient] ?? null, send.to);
   const again = (): SolanaTokenAgreement => (retried ? { kind: 'disagree' } : { kind: 'retry', minContextSlot: Math.max(a.slot, b.slot, a.beforeSlot, b.beforeSlot) });
   if (ra !== rb) return again();
   // Tokens sent to a mint's or a token account's own token account are lost: red, whatever the run says.

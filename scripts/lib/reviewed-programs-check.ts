@@ -656,11 +656,13 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
         }
       }
     }
-    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set.
+    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set. A spoke
+    // whose message layer has its own address (BNB Chain's) names it in its network record.
     const layer = wordAddress(wordOf(settings, 'connection')!.value);
     for (const [key, net] of Object.entries(record.networks)) {
       if (net.kind !== 'evm' || !good.has(key)) continue;
-      if (!proxyOn(key, layer) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === layer)) problems.push(`${TAG} ${net.name}: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`);
+      const own = key === HUB.key ? layer : (net.messageLayer?.toLowerCase() ?? layer);
+      if (!proxyOn(key, own) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === own)) problems.push(`${TAG} ${net.name}: the message layer ${own} isn't recorded on it (its proxy and its validator set)`);
     }
     const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
     if (hubValidators) {

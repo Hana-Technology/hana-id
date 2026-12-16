@@ -1,0 +1,442 @@
+// sui-provider-probe.ts's body: checks, once and by hand, that two public Sui testnet gRPC-web endpoints answer what
+// the approval window's test run needs (Sui phase 2, D1112 point 6: Mysten and Triton One, "after a person's probe";
+// Suiscan is the spare). A person runs it before a provider goes into a manifest's `sui.preview`; nothing schedules it.
+//
+// Read-only: no key, no account, nothing signed, nothing sent to the network (a simulation executes nothing). What it
+// calls, per endpoint, through the window's own transport (core sui-preview: no credentials, referrer or cache):
+//   - GetServiceInfo: the chain identifier must be testnet's (core's SUI_TESTNET_CHAIN_IDENTIFIER);
+//   - the browser's CORS preflight (`content-type, x-grpc-web`) and a POST with `Origin: --origin` (the window calls
+//     from there);
+//   - SimulateTransaction of an unsigned plain send of 1 MIST, built here, alone on each endpoint and then through the
+//     window's engine on both together (the run, then Approve's re-check): it must succeed and be exactly the send;
+//   - the same send with its gas coin's digest changed (a coin reference that no longer holds: what a coin spent
+//     elsewhere looks like): both must say it fails;
+//   - the same send of the whole coin (more than is left once the fee is set aside): both must say it fails, for want
+//     of funds.
+// The send's sender is --from, or else the first active testnet validator's address holding a SUI coin of at least
+// PROBE_MIN_COIN (LedgerService/GetEpoch and StateService/ListOwnedObjects on the first endpoint: public data). Its
+// recipient is --to, or else PROBE_RECIPIENT (an address nobody uses; nothing is sent to it). Its gas price is the
+// epoch's reference gas price, its budget PROBE_BUDGET. `--record <dir>` writes every request and raw answer there,
+// and `recordings.json` with them all (only public addresses and chain data), for the tests' fixtures.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, isSuiAddress, suiPlainSend, type SuiPlainSend } from '@hana-id/core';
+import {
+  GrpcStatusError,
+  SUI_SERVICE_INFO_METHOD,
+  SUI_SIMULATE_METHOD,
+  type SuiGrpcTransport,
+  type SuiSimulation,
+  agreeSuiRuns,
+  canonicalSuiAddress,
+  grpcWebTransport,
+  lenField,
+  notAsShown,
+  one,
+  parseServiceInfo,
+  parseSimulation,
+  readMessage,
+  serviceInfoRequest,
+  simulateRequest,
+  suiFailWhy,
+  suiRunFee,
+  suiTestRunSource,
+  varintField,
+} from '@hana-id/core/sui-preview';
+import { CliError, parseCli } from './cli.ts';
+
+export const SUI_PROVIDER_PROBE_USAGE = `Usage: sui-provider-probe.ts --grpc <url> --grpc <url> --origin <authOrigin> [--from <address>] [--to <address>] [--record <dir>] [--timeout-ms <n>]
+  Checks two Sui testnet gRPC-web endpoints for the approval window's test run: testnet's chain identifier, CORS for
+  --origin, SimulateTransaction of an unsigned 1-MIST send (nothing signed or sent) alone and through the window's
+  engine, and that both say a stale coin and a send of the whole coin fail. Exits 1 when an endpoint or the pair
+  can't give the test run.`;
+
+/** The probe send's amount, in MIST. */
+export const PROBE_MIST = 1n;
+/** Its gas budget (0.01 SUI): a plain send uses about a fifth of it. */
+export const PROBE_BUDGET = 10_000_000n;
+/** The least a chosen gas coin holds (0.05 SUI): the budget and the amount, with room. */
+export const PROBE_MIN_COIN = 50_000_000n;
+/** The default recipient: an address nobody holds a key to (all 0x5e); nothing is ever sent to it. */
+export const PROBE_RECIPIENT = `0x${'5e'.repeat(32)}`;
+const SUI_COIN_TYPE = '0x2::coin::Coin<0x2::sui::SUI>';
+const GET_EPOCH = 'sui.rpc.v2.LedgerService/GetEpoch';
+const LIST_OWNED = 'sui.rpc.v2.StateService/ListOwnedObjects';
+
+export interface SuiCoinRef {
+  objectId: string;
+  version: bigint;
+  /** base58 of 32 bytes. */
+  digest: string;
+  balance: bigint;
+}
+
+// --- The plain send's bytes (BCS TransactionData V1), written out here; checked by core's own decoder and rule. ---
+
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+export function base58Decode(s: string): Uint8Array {
+  let n = 0n;
+  for (const c of s) {
+    const i = B58.indexOf(c);
+    if (i < 0) throw new CliError(`${s} is not base58`);
+    n = n * 58n + BigInt(i);
+  }
+  const out: number[] = [];
+  while (n > 0n) {
+    out.unshift(Number(n & 0xffn));
+    n >>= 8n;
+  }
+  for (const c of s) {
+    if (c !== '1') break;
+    out.unshift(0);
+  }
+  return Uint8Array.from(out);
+}
+/** base58 (Bitcoin's alphabet, as Sui prints digests). */
+export function base58Encode(b: Uint8Array): string {
+  let x = 0n;
+  for (const byte of b) x = (x << 8n) | BigInt(byte);
+  let s = '';
+  while (x > 0n) {
+    s = B58[Number(x % 58n)] + s;
+    x /= 58n;
+  }
+  for (const byte of b) {
+    if (byte !== 0) break;
+    s = `1${s}`;
+  }
+  return s;
+}
+const uleb = (n: number): number[] => {
+  const out: number[] = [];
+  do {
+    let b = n & 0x7f;
+    n >>>= 7;
+    if (n > 0) b |= 0x80;
+    out.push(b);
+  } while (n > 0);
+  return out;
+};
+const u64 = (n: bigint): number[] => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, n, true);
+  return [...b];
+};
+const addr = (a: string): number[] => {
+  const c = canonicalSuiAddress(a);
+  if (c === null) throw new CliError(`${a} is not a Sui address`);
+  return Array.from({ length: 32 }, (_, i) => parseInt(c.slice(2 + 2 * i, 4 + 2 * i), 16));
+};
+
+/** A plain send `from` → `to` of `mist`, its fee paid from `coin`: SplitCoins(GasCoin, [amount]), TransferObjects. */
+export function plainSendBytes(o: { from: string; to: string; mist: bigint; coin: Pick<SuiCoinRef, 'objectId' | 'version' | 'digest'>; price: bigint; budget: bigint }): Uint8Array {
+  const digest = base58Decode(o.coin.digest);
+  if (digest.length !== 32) throw new CliError('a coin digest is not 32 bytes');
+  const inputs = [0, ...uleb(8), ...u64(o.mist), 0, ...uleb(32), ...addr(o.to)];
+  const commands = [2, /* SplitCoins */ 2, 0, /* GasCoin */ ...uleb(1), 1, 0, 0, /* Input 0 */ 1, /* TransferObjects */ ...uleb(1), 3, 0, 0, 0, 0, /* NestedResult(0, 0) */ 1, 1, 0 /* Input 1 */];
+  const gas = [...uleb(1), ...addr(o.coin.objectId), ...u64(o.coin.version), ...uleb(32), ...digest, ...addr(o.from), ...u64(o.price), ...u64(o.budget)];
+  return Uint8Array.from([0, /* V1 */ 0, /* ProgrammableTransaction */ ...uleb(2), ...inputs, ...commands, ...addr(o.from), ...gas, 0 /* no expiration */]);
+}
+
+/** The send as core's own rule reads it (the probe's bytes must be exactly what the vault would take). */
+export function checkedSend(bytes: Uint8Array, from: string): SuiPlainSend {
+  const r = suiPlainSend(decodeSuiTransactionData(bytes), from);
+  if (!r.ok) throw new Error(`the probe's own send is not a plain send: ${r.reason}`);
+  return r.send;
+}
+
+// --- The two reads the probe needs to build its send: the epoch (gas price, validators) and an address's coins. ---
+
+const fieldMask = (paths: readonly string[]) => paths.map((p) => lenField(1, p)).reduce((a, b) => Uint8Array.from([...a, ...b]), new Uint8Array(0));
+
+/** GetEpoch (the current one): the reference gas price and the active validators' addresses. */
+export function epochRequest(): Uint8Array {
+  return lenField(2, fieldMask(['reference_gas_price', 'system_state.validators.active_validators.address']));
+}
+
+export function parseEpoch(b: Uint8Array): { gasPrice: bigint; validators: string[] } {
+  const top = readMessage(b, { 1: { kind: 'message' } });
+  const ep = one<Uint8Array>(top, 1);
+  if (!ep) throw new Error('GetEpoch: no epoch');
+  const e = readMessage(ep, { 3: { kind: 'message' }, 8: { kind: 'varint' } });
+  const gasPrice = one<bigint>(e, 8);
+  if (gasPrice === undefined || gasPrice === 0n) throw new Error('GetEpoch: no reference gas price');
+  const validators: string[] = [];
+  const ss = one<Uint8Array>(e, 3);
+  const vs = ss ? one<Uint8Array>(readMessage(ss, { 4: { kind: 'message' } }), 4) : undefined;
+  if (vs) {
+    for (const v of (readMessage(vs, { 2: { kind: 'message', repeated: true } }).get(2) ?? []) as Uint8Array[]) {
+      const a = one<string>(readMessage(v, { 2: { kind: 'string' } }), 2);
+      const c = a === undefined ? null : canonicalSuiAddress(a);
+      if (c) validators.push(c);
+    }
+  }
+  return { gasPrice, validators: [...new Set(validators)] };
+}
+
+/** ListOwnedObjects of `owner`'s SUI coins: id, version, digest and balance. */
+export function coinsRequest(owner: string): Uint8Array {
+  return Uint8Array.from([...lenField(1, owner), ...varintField(2, 50), ...lenField(4, fieldMask(['object_id', 'version', 'digest', 'balance'])), ...lenField(5, SUI_COIN_TYPE)]);
+}
+
+export function parseCoins(b: Uint8Array): SuiCoinRef[] {
+  const out: SuiCoinRef[] = [];
+  for (const o of (readMessage(b, { 1: { kind: 'message', repeated: true } }).get(1) ?? []) as Uint8Array[]) {
+    const m = readMessage(o, { 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'string' }, 101: { kind: 'varint' } });
+    const objectId = canonicalSuiAddress(one<string>(m, 2) ?? '');
+    const version = one<bigint>(m, 3);
+    const digest = one<string>(m, 4);
+    const balance = one<bigint>(m, 101);
+    if (objectId && version !== undefined && digest && balance !== undefined) out.push({ objectId, version, digest, balance });
+  }
+  return out;
+}
+
+/** The coin a probe send pays from: the largest of at least PROBE_MIN_COIN, or null. */
+export const pickCoin = (coins: readonly SuiCoinRef[]): SuiCoinRef | null => [...coins].filter((c) => c.balance >= PROBE_MIN_COIN).sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : a.objectId.localeCompare(b.objectId)))[0] ?? null;
+
+// --- CORS, as the browser checks it for the window's gRPC-web POST. ---
+
+const corsHeaders = (h: Headers): Record<string, string> => {
+  const out: Record<string, string> = {};
+  h.forEach((v, k) => {
+    if (k.startsWith('access-control-') || k === 'vary') out[k] = v;
+  });
+  return out;
+};
+const listHas = (v: string | null, item: string) => v !== null && v.split(',').map((x) => x.trim().toLowerCase()).some((x) => x === '*' || x === item);
+
+/**
+ * The preflight the window's POST needs (2xx; `Access-Control-Allow-Origin` `*` or exactly `origin`; `content-type`
+ * and `x-grpc-web` among the allowed headers; POST allowed or no methods header), then a POST of GetServiceInfo whose
+ * answer allows the origin too. No credentials are sent (the window sends none), so `*` is enough.
+ */
+export async function grpcCorsCheck(url: string, origin: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<{ ok: boolean; line: string; record: unknown }> {
+  const target = `${new URL(url).origin}/${SUI_SERVICE_INFO_METHOD}`;
+  const pre = await fetchImpl(target, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,x-grpc-web' }, redirect: 'error', signal });
+  const post = await fetchImpl(target, { method: 'POST', headers: { origin, 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1' }, body: Uint8Array.of(0, 0, 0, 0, 0), redirect: 'error', signal });
+  await pre.arrayBuffer().catch(() => undefined);
+  await post.arrayBuffer().catch(() => undefined);
+  const record = { preflight: { status: pre.status, headers: corsHeaders(pre.headers) }, post: { status: post.status, headers: corsHeaders(post.headers) } };
+  const allows = (h: Headers) => {
+    const v = h.get('access-control-allow-origin');
+    return v === '*' || v === origin;
+  };
+  const problems: string[] = [];
+  if (pre.status < 200 || pre.status > 299) problems.push(`the preflight answered ${pre.status}`);
+  if (!allows(pre.headers)) problems.push(`the preflight doesn't allow ${origin} (access-control-allow-origin: ${JSON.stringify(pre.headers.get('access-control-allow-origin'))})`);
+  for (const h of ['content-type', 'x-grpc-web']) if (!listHas(pre.headers.get('access-control-allow-headers'), h)) problems.push(`the preflight doesn't allow the ${h} header`);
+  const methods = pre.headers.get('access-control-allow-methods');
+  if (methods !== null && !listHas(methods, 'post')) problems.push(`the preflight doesn't allow POST (access-control-allow-methods: ${JSON.stringify(methods)})`);
+  if (!allows(post.headers)) problems.push(`the POST's answer doesn't allow ${origin} (access-control-allow-origin: ${JSON.stringify(post.headers.get('access-control-allow-origin'))})`);
+  return problems.length === 0 ? { ok: true, line: `CORS ok for ${origin}`, record } : { ok: false, line: `CORS: ${problems.join('; ')}: the window can't call it`, record };
+}
+
+/** `https://host[:port]` or `http://` on the loopback, nothing after it. */
+function isBareOrigin(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return u.origin === v && (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)));
+  } catch {
+    return false;
+  }
+}
+
+/** One line for an endpoint's own simulation of the probe send: it must succeed and be exactly the send. */
+export function describeSimulation(sim: SuiSimulation, send: SuiPlainSend): { ok: boolean; line: string } {
+  if (!sim.ok) return { ok: false, line: `the simulation failed: ${sim.err}` };
+  const run = agreeSuiRuns({ kind: 'read', checkpoint: 0n, simulation: sim }, { kind: 'read', checkpoint: 0n, simulation: sim }, true);
+  if (run.kind !== 'run') return { ok: false, line: `unexpected: ${run.kind}` };
+  const changes = sim.balanceChanges.map((c) => `${c.address === send.from ? 'the sender' : c.address === send.to ? 'the recipient' : c.address} ${c.amount > 0n ? '+' : ''}${c.amount} (${c.coinType})`).join(', ');
+  const facts = `epoch ${sim.epoch}, fee ${suiRunFee(run)} MIST, ${changes}, ${sim.changed.length} changed objects, digest ${sim.digest === null ? 'not given' : 'given'}`;
+  if (notAsShown(send, run)) return { ok: false, line: `the run is not exactly the send: ${facts}` };
+  return { ok: true, line: `ok: exactly the send (${facts})` };
+}
+
+export interface SuiProbeOptions {
+  grpcs: [string, string];
+  origin: string;
+  from?: string;
+  to?: string;
+  record?: string;
+  timeoutMs?: number;
+  log: (line: string) => void;
+  fetchImpl?: typeof fetch;
+  /** Tests only: the agreement's retry wait. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+
+/** Runs the probe; returns the exit code. */
+export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
+  for (const u of o.grpcs) {
+    try {
+      grpcWebTransport(u);
+    } catch {
+      throw new CliError(`--grpc ${u}: must be an https origin with no path or credentials (http only on the loopback)`);
+    }
+  }
+  if (new URL(o.grpcs[0]).origin === new URL(o.grpcs[1]).origin) throw new CliError('the two --grpc endpoints must be different origins');
+  if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
+  for (const a of [o.from, o.to]) if (a !== undefined && !isSuiAddress(a)) throw new CliError(`${a} is not a canonical Sui address (0x and 64 lowercase hex characters)`);
+  if (o.from !== undefined && o.from === (o.to ?? PROBE_RECIPIENT)) throw new CliError('--from and --to must be different addresses');
+  const timeoutMs = o.timeoutMs ?? 15_000;
+  const fetchImpl = o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
+  const signal = () => AbortSignal.timeout(timeoutMs);
+  if (o.record) mkdirSync(o.record, { recursive: true });
+  const all: { url: string; method: string; request: string; answer?: string; error?: string }[] = [];
+  let n = 0;
+  /** A transport that records every call (base64 of the request and of the answer message, or the error). */
+  const transport = (url: string): SuiGrpcTransport => {
+    const t = grpcWebTransport(url, fetchImpl, 1024 * 1024);
+    return {
+      name: t.name,
+      async unary(method, body, s) {
+        const rec: (typeof all)[number] = { url: t.name, method, request: b64(body) };
+        all.push(rec);
+        const save = () => {
+          if (o.record) writeFileSync(join(o.record, `${String(++n).padStart(2, '0')}-${new URL(url).hostname}-${method.split('/')[1]}.json`), `${JSON.stringify(rec, null, 2)}\n`);
+        };
+        try {
+          const answer = await t.unary(method, body, s);
+          rec.answer = b64(answer);
+          return answer;
+        } catch (e) {
+          rec.error = e instanceof GrpcStatusError ? `gRPC ${e.code}: ${e.detail}` : (e as Error).message;
+          throw e;
+        } finally {
+          save();
+        }
+      },
+    };
+  };
+  const transports = o.grpcs.map(transport) as [SuiGrpcTransport, SuiGrpcTransport];
+  let failures = 0;
+  const fail = (line: string) => {
+    o.log(line);
+    failures++;
+  };
+  const done = () => {
+    if (o.record) {
+      const bundle = { _about: `REAL answers recorded by scripts/sui-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Sui testnet; only public addresses and chain data; base64 of each gRPC message)`, real: true, origin: o.origin, records: all };
+      writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
+    }
+    o.log(failures === 0 ? 'result: both endpoints support the Sui test run' : `result: ${failures} check(s) failed: see above`);
+    return failures === 0 ? 0 : 1;
+  };
+
+  for (const t of transports) {
+    try {
+      const info = parseServiceInfo(await t.unary(SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal()));
+      if (info.chainId === SUI_TESTNET_CHAIN_IDENTIFIER) o.log(`${t.name}: testnet (chain ${info.chainId}), checkpoint ${info.checkpoint}, epoch ${info.epoch ?? '?'}, ${info.server ?? 'server not named'}`);
+      else fail(`${t.name}: chain identifier ${info.chainId}, not testnet's ${SUI_TESTNET_CHAIN_IDENTIFIER}`);
+    } catch (e) {
+      fail(`${t.name}: GetServiceInfo failed (${(e as Error).message})`);
+    }
+  }
+  if (failures > 0) return done();
+  for (const url of o.grpcs) {
+    const origin = new URL(url).origin;
+    try {
+      const c = await grpcCorsCheck(url, o.origin, fetchImpl, signal());
+      if (c.ok) o.log(`${origin}: ${c.line}`);
+      else fail(`${origin}: ${c.line}`);
+    } catch (e) {
+      fail(`${origin}: CORS check failed (${(e as Error).message})`);
+    }
+  }
+
+  // The send: a sender with a SUI coin, the gas price, from the first endpoint (public data).
+  const first = transports[0];
+  let from = o.from;
+  let coin: SuiCoinRef | null = null;
+  let price: bigint;
+  try {
+    const epoch = parseEpoch(await first.unary(GET_EPOCH, epochRequest(), signal()));
+    price = epoch.gasPrice;
+    const candidates = from !== undefined ? [from] : epoch.validators.slice(0, 20);
+    for (const a of candidates) {
+      coin = pickCoin(parseCoins(await first.unary(LIST_OWNED, coinsRequest(a), signal())));
+      if (coin) {
+        from = a;
+        break;
+      }
+    }
+    if (!coin || from === undefined) throw new Error(o.from !== undefined ? `--from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST` : 'no active validator holds a SUI coin of at least 0.05 SUI: give --from <a testnet address holding test SUI>');
+    o.log(`the send: ${PROBE_MIST} MIST from ${from}${o.from === undefined ? ' (an active testnet validator’s address)' : ''} to ${o.to ?? PROBE_RECIPIENT}, fee from coin ${coin.objectId} v${coin.version} (${coin.balance} MIST), gas price ${price}, budget ${PROBE_BUDGET}`);
+  } catch (e) {
+    fail(`${first.name}: finding the send's sender and coin failed (${(e as Error).message})`);
+    return done();
+  }
+  const to = o.to ?? PROBE_RECIPIENT;
+  const bytesOf = (c: Pick<SuiCoinRef, 'objectId' | 'version' | 'digest'>, mist: bigint) => plainSendBytes({ from: from as string, to, mist, coin: c, price, budget: PROBE_BUDGET });
+  const txBytes = bytesOf(coin, PROBE_MIST);
+  const send = checkedSend(txBytes, from);
+
+  // Each endpoint alone.
+  for (const t of transports) {
+    const started = Date.now();
+    try {
+      const r = describeSimulation(parseSimulation(await t.unary(SUI_SIMULATE_METHOD, simulateRequest(txBytes), signal())), send);
+      if (r.ok) o.log(`${t.name} alone: ${r.line} (${Date.now() - started} ms)`);
+      else fail(`${t.name} alone: ${r.line} (${Date.now() - started} ms)`);
+    } catch (e) {
+      fail(`${t.name} alone: ${e instanceof GrpcStatusError ? `gRPC status ${e.code}: ${e.detail}` : (e as Error).message} (${Date.now() - started} ms)`);
+    }
+  }
+
+  // Both together, through the window's own engine.
+  const source = suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) });
+  const req = { send, txBytes };
+  const started = Date.now();
+  const run = await source.run(req, signal());
+  if (run.kind === 'run' && !notAsShown(send, run)) o.log(`both together: the run, agreed in epoch ${run.epoch}, exactly the send and nothing else (${Date.now() - started} ms)`);
+  else fail(`both together: ${run.kind}${'why' in run ? ` (${run.why})` : ''}${run.kind === 'run' ? ', but it shows something other than exactly the send' : ''} (${Date.now() - started} ms)`);
+  const recheck = await source.recheck(req, signal());
+  if (recheck === 'ok') o.log('Approve’s re-check: ok (both ran it again; neither says it fails)');
+  else fail(`Approve’s re-check: ${recheck}`);
+
+  // A stale coin reference (the coin's digest changed: what a coin spent elsewhere looks like): both must say it fails.
+  const digest = base58Decode(coin.digest);
+  digest[0] = (digest[0] as number) ^ 0xff;
+  await expectFails('a stale coin', bytesOf({ ...coin, digest: base58Encode(digest) }, PROBE_MIST), 'other');
+  // The whole coin: less is left once the budget is set aside, so the split fails for want of funds.
+  await expectFails('a send of the whole coin', bytesOf(coin, coin.balance), 'funds');
+  return done();
+
+  async function expectFails(what: string, bytes: Uint8Array, why: 'funds' | 'other') {
+    const s = checkedSend(bytes, from as string);
+    for (const t of transports) {
+      try {
+        const sim = parseSimulation(await t.unary(SUI_SIMULATE_METHOD, simulateRequest(bytes), signal()));
+        o.log(`${t.name}, ${what}: ${sim.ok ? 'it succeeds (unexpected)' : `it fails in execution (${sim.err}${suiFailWhy(sim.err) === 'funds' ? ', funds' : ''})`}`);
+      } catch (e) {
+        o.log(`${t.name}, ${what}: ${e instanceof GrpcStatusError ? `refused before running, gRPC status ${e.code}: ${e.detail}` : (e as Error).message}`);
+      }
+    }
+    const r = await suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) }).run({ send: s, txBytes: bytes }, signal());
+    if (r.kind === 'would_fail' && (why === 'other' || r.why === 'funds')) o.log(`both together, ${what}: would fail${r.why === 'funds' ? ', for want of funds' : ''}, as it should`);
+    else fail(`both together, ${what}: ${r.kind}${'why' in r ? ` (${r.why})` : ''}, expected would fail${why === 'funds' ? ' for want of funds' : ''}`);
+  }
+}
+
+/** The CLI: parses argv and runs the probe. */
+export async function suiProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
+  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'record', 'timeout-ms'], multiple: ['grpc'] });
+  const grpcs = args.list('grpc');
+  if (grpcs.length !== 2) throw new CliError('give exactly two --grpc endpoints, from different companies');
+  const origin = args.required('origin');
+  const from = args.str('from');
+  const to = args.str('to');
+  const record = args.str('record');
+  return suiProviderProbe({
+    grpcs: [grpcs[0] as string, grpcs[1] as string],
+    origin,
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(record ? { record } : {}),
+    timeoutMs: args.int('timeout-ms', 15_000, { min: 1000, max: 120_000 }),
+    log,
+  });
+}

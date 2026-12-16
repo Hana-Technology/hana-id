@@ -37,6 +37,7 @@
     "./evm-preview": "./src/evm-preview/index.ts",
     "./evm-preview/permit2-pins": "./src/evm-preview/permit2-pins.ts",
     "./solana-preview": "./src/solana-preview/index.ts",
+    "./sui-preview": "./src/sui-preview/index.ts",
     "./wallet-fingerprint": "./src/wallet-fingerprint/index.ts"
   },
   "files": [

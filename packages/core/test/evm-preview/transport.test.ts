@@ -65,10 +65,11 @@ describe('the module in the package', () => {
     expect(readFileSync(join(root, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/evm-preview"/u);
   });
 
-  it('nothing else in src/ imports it (phase 1: nothing calls the engine) but the Solana test run, as unpublished', () => {
-    // Solana phase 2: src/solana-preview reuses the transport and the view's types; it is left out of the published
-    // build too (solana-preview.test.ts "the module in the package").
-    const outside = files(join(root, 'src')).filter((f) => !relative(join(root, 'src'), f).startsWith('evm-preview') && !relative(join(root, 'src'), f).startsWith('solana-preview'));
+  it('nothing else in src/ imports it (phase 1: nothing calls the engine) but the Solana and Sui test runs, as unpublished', () => {
+    // Solana phase 2: src/solana-preview reuses the transport and the view's types; Sui phase 2: src/sui-preview the
+    // same (the URL rule, the answer cap and the view's types). Both are left out of the published build too
+    // (solana-preview/source.test.ts and sui-preview/source.test.ts "the module in the package").
+    const outside = files(join(root, 'src')).filter((f) => !['evm-preview', 'solana-preview', 'sui-preview'].some((m) => relative(join(root, 'src'), f).startsWith(m)));
     for (const f of outside.filter((x) => x.endsWith('.ts'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/evm-preview/u);
   });
 
@@ -116,6 +117,7 @@ describe('the module in the package', () => {
     const allowed = (p: string) =>
       p.startsWith('packages/core/src/evm-preview/') ||
       p.startsWith('packages/core/src/solana-preview/') ||
+      p.startsWith('packages/core/src/sui-preview/') ||
       p.startsWith('packages/core/test/') ||
       p.startsWith('packages/core/test-anvil/') ||
       p === 'scripts/lib/evm-preview-probe.ts' ||

@@ -485,6 +485,18 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
   and `SUI_WALLETS` `"on"` (the API then takes Sui records and export labels and lists `sui` in `walletChains`). A
   change needs `gen`, a page build and a redeploy. Without the block: no Sui anywhere, no var, the CSP as before.
 
+`sui.preview` (optional, Sui phase 2, D1112, D1114; **off in every env**): the approval window's test run of a
+plain SUI send (`docs/architecture.md` "Sui test run"). Two Sui testnet gRPC-web endpoints, `grpc` and `grpcFallback`,
+each a bare `https` origin (no path, query or credentials; plain http to loopback only in `local*` envs), different
+origins, and outside `local*`/`sandbox*` envs two registrable domains. They back only the test run, never signing (the
+vault keeps `graphql`). `gen` puts them into the auth pages' envs (`HanaEnv.suiPreview`, not the vault's) and
+`gen-wrangler` adds their origins to the auth Worker's `EVM_PREVIEW_ORIGINS`, so only `/approve`'s CSP names them.
+Check a pair first with the probe (`docs/operations.md` "Sui test run").
+
+```json
+"sui": { "network": "testnet", "graphql": "https://graphql.testnet.sui.io/graphql", "preview": { "grpc": "https://fullnode.testnet.sui.io", "grpcFallback": "https://testnet.sui.rpcpool.com" } }
+```
+
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin
 (`https://host[:port]`, no path or trailing slash); `https` is required, and loopback (`localhost`, `*.localhost`,

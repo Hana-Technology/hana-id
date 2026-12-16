@@ -3863,6 +3863,41 @@ call and its retry both get 429, and the window shows nothing. Expect this too o
 that spends the 1,000-a-day budget. It is accepted while the run backs only a plain SOL send. When a tester reports
 the window never warns, check first whether OnFinality answers 429 from their network (run the probe there).
 
+## Sui test run (Sui phase 2, D1112, D1114; built, switched off in every env)
+
+The approval window can test-run a plain SUI send with two providers, silently unless something is wrong
+(`docs/architecture.md` "Sui test run"). It is switched on per env by `sui.preview` in the manifest (beside the `sui`
+block, so testnet `local*`/`sandbox*` envs only; `envs/README.md`), then `gen`, a page build and a redeploy of the
+auth Worker (by a person, `pnpm deploy:all <env>`). Switch it off by removing the block the same way. No checked-in
+manifest has it. The chosen pair (D1112 point 6) is Mysten (`https://fullnode.testnet.sui.io`) and Triton One
+(`https://testnet.sui.rpcpool.com`), after a person's probe; Suiscan (`https://rpc-testnet.suiscan.xyz`) is the spare.
+**Swapping a provider** is one manifest line: change `grpc` or `grpcFallback`, run the probe on the new pair first,
+then `gen`, a page build and a redeploy.
+
+### The provider probe (by hand; read-only, no key, nothing sent)
+
+Before a pair goes into a manifest, a person runs the probe from their own machine. It asks each endpoint, through the
+window's own transport: `GetServiceInfo` (must be testnet's chain identifier), a CORS preflight (`content-type,
+x-grpc-web`) and POST from the env's `authOrigin`, then on the first endpoint only `GetEpoch` (the reference gas price
+and the active validators) and `ListOwnedObjects` (a validator's SUI coins, to pay a send's fee from; or `--from`'s).
+It builds an unsigned plain send of 1 MIST locally (checked by core's own decoder and `suiPlainSend`) and simulates
+it on each endpoint alone, then runs the window's own engine on both together and Approve's re-check. Then it checks
+that both say a send with a stale coin (its digest changed) fails, and a send of the whole coin fails for want of
+funds, and prints how each endpoint answers those (a gRPC refusal or a failed execution). Nothing is signed or sent.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
+  --grpc https://fullnode.testnet.sui.io --grpc https://testnet.sui.rpcpool.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/sui-probe
+```
+
+It ends with `result: both endpoints support the Sui test run` (exit 0) or names what failed (exit 1). `--from
+<address>` pays from that address's coins instead of a validator's (any testnet address holding at least 0.05 test
+SUI; only its address is needed, never a key), `--to <address>` names another recipient; `--record <dir>` writes every
+request and answer (public data only). Its tests (`scripts/test/sui-provider-probe.test.ts`) use a scripted fetch.
+The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
+hand-built answers in core's tests.
+
 ## Reject first on red windows (D1049; built, switched off in every env)
 
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,

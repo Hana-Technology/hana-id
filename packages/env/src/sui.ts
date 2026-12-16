@@ -10,12 +10,28 @@
 // another endpoint, and outside `local*` envs another company (registrable domain). Public endpoints only (the URL is
 // in the page: no key), with the rules of `evm.sponsor`'s URLs, except that the path is `/graphql` (Sui's GraphQL
 // endpoint answers nowhere else). The network is always `testnet`.
+//
+// Phase 2 adds `preview` (D1112): the two testnet gRPC providers the approval window's test run asks (GetServiceInfo,
+// then SimulateTransaction of the unsigned send; nothing is sent or signed). It never gates signing: the vault never
+// calls them (D1112 point 7). Absent: no test run, no fetch, no origin in the window's CSP. Each is an origin only
+// (gRPC-web answers at `/{service}/{method}`): https, no path, no key. Two origins always, and outside `local*` envs two
+// companies (registrable domains).
 import { sponsorRpcUrlProblem } from './evm-sponsor.ts';
 import { isDevEnv, isLocalEnv, siteOf } from './origins.ts';
 import { urlString, z } from './zod.ts';
 
 /** The one path a Sui GraphQL endpoint has. */
 export const SUI_GRAPHQL_PATH = '/graphql';
+
+/** The test run's two providers: both must give the same answer before the window says anything. */
+export const suiPreviewSchema = z
+  .object({
+    /** A public Sui testnet gRPC-web endpoint that answers SimulateTransaction: an https origin, no path, no key. */
+    grpc: urlString(),
+    /** A second one, run by another company (outside `local*` envs). */
+    grpcFallback: urlString(),
+  })
+  .strict();
 
 export const suiSchema = z
   .object({
@@ -25,10 +41,13 @@ export const suiSchema = z
     graphql: urlString(),
     /** Optional: a second one, run by another company; then both must answer and agree. */
     graphqlFallback: urlString().optional(),
+    /** Optional: the approval window's test run of a plain SUI send, on two gRPC providers (suiPreviewSchema). */
+    preview: suiPreviewSchema.optional(),
   })
   .strict();
 
 export type SuiBlock = z.output<typeof suiSchema>;
+export type SuiPreview = z.output<typeof suiPreviewSchema>;
 
 export interface SuiProblem {
   path: (string | number)[];
@@ -52,9 +71,19 @@ export function suiGraphqlUrlProblem(value: string, localEnv: boolean): string |
 }
 
 /**
+ * Why a URL can't be one of the test run's gRPC endpoints, or null: the sponsor URL rules (https, a DNS name, no
+ * credentials, path, query or fragment; a loopback host only in `local*` envs). An origin only: gRPC-web answers at
+ * `/{service}/{method}` under it.
+ */
+export function suiPreviewUrlProblem(value: string, localEnv: boolean): string | null {
+  return sponsorRpcUrlProblem(value, localEnv);
+}
+
+/**
  * The rules of `sui` beyond its shape, as a list (empty = fine): testnet only, and there a dev env (`local*`,
  * `sandbox*`) only; each endpoint usable (suiGraphqlUrlProblem); a second endpoint another origin, and outside `local*`
- * envs another registrable domain.
+ * envs another registrable domain. `preview`: two usable endpoints (suiPreviewUrlProblem), two origins, and outside
+ * `local*` envs two registrable domains.
  */
 export function suiProblems(m: { name: string; network: string; sui?: SuiBlock | undefined }): SuiProblem[] {
   const s = m.sui;
@@ -74,6 +103,19 @@ export function suiProblems(m: { name: string; network: string; sui?: SuiBlock |
       const b = safe(() => new URL(s.graphqlFallback as string).origin);
       if (a === b) at(['graphqlFallback'], 'sui.graphqlFallback must be another endpoint (origin) than graphql: the vault asks both and compares their answers');
       else if (!local && safe(() => siteOf(a as string)) === safe(() => siteOf(b as string))) at(['graphqlFallback'], `sui.graphqlFallback must be another provider (registrable domain) than graphql outside local* envs (both are ${safe(() => siteOf(a as string))})`);
+    }
+  }
+  if (s.preview !== undefined) {
+    const p = s.preview;
+    const pa = suiPreviewUrlProblem(p.grpc, local);
+    if (pa) at(['preview', 'grpc'], `sui.preview.grpc ${pa}`);
+    const pb = suiPreviewUrlProblem(p.grpcFallback, local);
+    if (pb) at(['preview', 'grpcFallback'], `sui.preview.grpcFallback ${pb}`);
+    if (!pa && !pb) {
+      const a = safe(() => new URL(p.grpc).origin);
+      const b = safe(() => new URL(p.grpcFallback).origin);
+      if (a === b) at(['preview', 'grpcFallback'], 'sui.preview.grpcFallback must be another endpoint (origin) than grpc: the window asks both and compares their answers');
+      else if (!local && safe(() => siteOf(a as string)) === safe(() => siteOf(b as string))) at(['preview', 'grpcFallback'], `sui.preview.grpcFallback must be another provider (registrable domain) than grpc outside local* envs (both are ${safe(() => siteOf(a as string))}): two companies must agree`);
     }
   }
   return out;
@@ -101,9 +143,20 @@ export const suiEndpoints = (s: SuiBlock): string[] => [s.graphql, ...(s.graphql
 
 /**
  * Every endpoint's origin, sorted, each once: what the vault page's CSP `connect-src` adds when the switch is on
- * (apps/api SUI_GRAPHQL_ORIGINS). Empty when the block is absent.
+ * (apps/api SUI_GRAPHQL_ORIGINS). Empty when the block is absent. The test run's providers (`preview`) are not among
+ * them: the vault never calls those.
  */
 export function suiOrigins(s: SuiBlock | undefined): string[] {
   if (!s) return [];
   return [...new Set(suiEndpoints(s).map((u) => new URL(u).origin))].sort();
+}
+
+/**
+ * The test run's two endpoints' origins, sorted, each once: what `/approve`'s CSP `connect-src` adds (the build's meta
+ * policy and the auth Worker's header, which apps/api pages-wrangler writes with the EVM preview's and the Solana test
+ * run's into EVM_PREVIEW_ORIGINS). Empty when the block or its `preview` is absent.
+ */
+export function suiPreviewOrigins(s: SuiBlock | undefined): string[] {
+  if (!s?.preview) return [];
+  return [...new Set([new URL(s.preview.grpc).origin, new URL(s.preview.grpcFallback).origin])].sort();
 }

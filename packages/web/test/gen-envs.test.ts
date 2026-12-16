@@ -8,7 +8,7 @@ import { type Manifest, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, mani
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, solanaPreviewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -601,5 +601,35 @@ describe('the Solana test run in the build (Solana phase 2, `solana.preview`)', 
     expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.preview.rpcFallback is not an endpoint the test run accepts.']);
     expect(() => envsModule([bad])).toThrow(/solana\.preview\.rpcFallback is not an endpoint/u);
     expect(solanaPreviewProblems(on)).toEqual([]);
+  });
+});
+
+describe('the Sui test run in the build (Sui phase 2, `sui.preview`, D1112)', () => {
+  const preview = { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' } as const;
+  const on = manifest({ sui: { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql', preview } });
+
+  it('off: no `suiPreview` in any env’s page constants', async () => {
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('suiPreview');
+    expect(hanaEnv(manifest({ sui: { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql' } }))).not.toHaveProperty('suiPreview');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('suiPreview');
+  });
+
+  it('on: its two providers as `suiPreview`; the vault’s `sui` without them', async () => {
+    expect(hanaEnv(on)?.suiPreview).toEqual(preview);
+    expect(hanaEnv(on)?.sui).toEqual({ network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql' });
+    expect((await generated([on]))['sandbox-dev']?.suiPreview).toEqual(preview);
+  });
+
+  it('an endpoint the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
+    for (const bad of ['http://fullnode.testnet.sui.io', 'https://fullnode.testnet.sui.io/v2']) {
+      const m = { ...on, sui: { ...on.sui, preview: { ...preview, grpcFallback: bad } } } as Manifest;
+      expect(suiPreviewProblems(m)).toEqual(['envs/sandbox-dev.json sui.preview.grpcFallback is not an endpoint the test run accepts.']);
+      expect(() => envsModule([m])).toThrow(/sui\.preview\.grpcFallback is not an endpoint/u);
+    }
+    expect(suiPreviewProblems(on)).toEqual([]);
+  });
+
+  it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
+    expect(() => envsModule([{ ...on, name: 'staging' } as Manifest])).toThrow(/sui is for local\*\/sandbox\* envs only/u);
   });
 });

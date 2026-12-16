@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
+import { grpcWebTransport } from '@hana-id/core/sui-preview';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import type { HanaEnv } from '../src/hana-env.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
@@ -66,6 +67,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.sui ? { sui: { network: m.sui.network, graphql: m.sui.graphql, ...(m.sui.graphqlFallback !== undefined ? { graphqlFallback: m.sui.graphqlFallback } : {}) } } : {}),
     // Solana phase 2: the approval window's test run, on its two providers (never the vault's).
     ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
+    // Sui phase 2 (D1112): the approval window's test run, on its two gRPC providers (never the vault's).
+    ...(m.sui?.preview ? { suiPreview: { grpc: m.sui.preview.grpc, grpcFallback: m.sui.preview.grpcFallback } } : {}),
   };
 }
 
@@ -147,6 +150,24 @@ export function solanaPreviewProblems(m: Manifest): string[] {
 }
 
 /**
+ * Why an env's `sui.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint must
+ * be an origin the test run's gRPC-web transport accepts (https, no path), so a block the window couldn't use never
+ * builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ */
+export function suiPreviewProblems(m: Manifest): string[] {
+  const p = m.sui?.preview;
+  if (!p || hanaEnv(m) === null) return [];
+  return (['grpc', 'grpcFallback'] as const).flatMap((f) => {
+    try {
+      grpcWebTransport(p[f]);
+      return [];
+    } catch {
+      return [`envs/${m.name}.json sui.preview.${f} is not an endpoint the test run accepts.`];
+    }
+  });
+}
+
+/**
  * The env's values that are still placeholders (containing `UNSET`, envs/README.md), one message each. ckdNetworkKey is
  * left to ckdKeyProblem, which also checks that the key decodes.
  */
@@ -183,7 +204,7 @@ export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: 
   const problems = [
     ...awaitingPinProblems(),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

@@ -142,6 +142,20 @@ describe('page Worker configs', () => {
     expect(previewOriginsVar(manifest)).toEqual({});
   });
 
+  it('auth: the Sui test run’s two providers join EVM_PREVIEW_ORIGINS, only with a `sui.preview` block (Sui phase 2, D1112)', () => {
+    const sui = { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql', preview: { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' } };
+    const alone = variant({ sui });
+    expect((pagesWranglerConfig(alone, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe('https://fullnode.testnet.sui.io https://testnet.sui.rpcpool.com');
+    expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // The Sui switch without the test run: no var (the vault's own providers are the API Worker's SUI_GRAPHQL_ORIGINS).
+    expect(pagesWranglerConfig(variant({ sui: { network: 'testnet', graphql: sui.graphql } }), 'auth', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // With the Solana test run on too: all four, sorted, each once.
+    const solana = { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com', preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://testnet.sui.rpcpool.com/public' } };
+    expect(previewOriginsVar(variant({ sui, solana }))).toEqual({ EVM_PREVIEW_ORIGINS: 'https://api.devnet.solana.com https://fullnode.testnet.sui.io https://testnet.sui.rpcpool.com' });
+    // Outside local*/sandbox* (a renamed copy that skipped the schema): refused.
+    expect(() => previewOriginsVar({ ...alone, name: 'staging' } as Manifest)).toThrow(/sui is for local\*\/sandbox\* envs only/u);
+  });
+
   it('D1076: refuses the preview without the Permit2 pin table, with a chain it names unpinned, or outside local*/sandbox* envs; both configs or neither', () => {
     const real = loadEnv('sandbox-dev');
     expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON)).toBeNull();

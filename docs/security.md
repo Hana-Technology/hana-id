@@ -4173,6 +4173,28 @@ handshake removes the frame and closes its port, as `destroy()` does.
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
   auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
   build with the switch (`config_mismatch` otherwise).
+- Sui test run, phase 2 (D1112, D1114; built, switched off in every env): only with the manifest's `sui.preview` block
+  beside `sui` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
+  test-runs a plain SUI send with two providers over Sui's gRPC-web (Mysten's and Triton One's after a person's probe,
+  D1112 point 6) and **backs nothing**: the vault's own testnet check gates signing (D1112 point 7), the run never
+  holds Approve, never changes the digest or the signed bytes, and is silent unless something is wrong (anything but
+  the card's exact change: the sender's SUI exactly −amount −fee, the recipient's exactly +amount, no other balance,
+  only the sender's gas coins changing; it would fail; or the two disagree; every line an existing one). One
+  provider's answer alone is never shown: both must answer on testnet's chain identifier, within 60 checkpoints, and
+  agree on fail-or-not and on the epoch, gas, balance changes and changed objects (`agreeSuiRuns`), else nothing
+  (unavailable) or the amber "didn't agree" line. **A lying or failing provider can hide the window's warnings** (as
+  if the switch were off) and can make Approve's re-check pass a press the other would have stopped; it can also show
+  a needless amber or red line. It can't change what is signed. What leaves the browser: to each of the two providers
+  named in the build (only `/approve`'s CSP names them; the vault's never does), the unsigned transaction (which names
+  the sender, the recipient, the amount and the gas coins) and nothing else: no signature, no credentials, referrer or
+  cache, only the headers `content-type` and `x-grpc-web`, nothing of the app (no app name, origin or Support ID).
+  Answers are capped at 64 KiB and read strictly (protobuf: a field twice, a group or a truncation is refused; a
+  digest other than the bytes' own is out of shape). The second provider backs only the test run, not signing (D1112
+  point 7): the vault's check may still rest on Mysten's GraphQL alone on testnet (row 7.25). **Before mainnet, two
+  providers must agree before anything is signed, and that agreement can't be one a page can silence** (row 7.28:
+  unlike this run, a failing provider must then stop the signature, not hide a line). No rate limit was seen on
+  either endpoint (plan probe, 2026-12-16), so no spacing is used; if one starts limiting, the run goes silent, as
+  Solana's (row 7.27's pattern).
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the

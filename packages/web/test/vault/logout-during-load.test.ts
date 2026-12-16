@@ -10,7 +10,7 @@
 import { identityKey } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
-import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, type Reply, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, type Reply, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -77,15 +77,20 @@ const ended = (signin: Signin) => signin.done.then(
 const addressEvents = (t: Tab) => t.events.filter((e) => e.event === 'accountsChanged' && (e.data as { addresses: unknown }).addresses !== null);
 const status = async (t: Tab) => ((await t.request('hana_status')).result as { status: string }).status;
 
-/** Whether `p` has settled now (after the port's messages so far have been handled). */
-async function settledNow(p: Promise<unknown>): Promise<boolean> {
-  let done = false;
-  void p.then(
-    () => (done = true),
-    () => (done = true),
+/**
+ * Awaits the sign-in's answer while POST /v1/login is still held, and returns whether the sign-in's own `done` had
+ * settled by then. `done` settles only once /v1/login has come back, which it can't before `hold.release()`: `false`
+ * proves the page was answered at the abort, not when the request came back. No wall-clock window (a fixed real-time
+ * sleep failed under load): a vault that waited for /v1/login would never answer here and fail on the test's timeout.
+ */
+async function answeredWhileHeld(pending: Promise<Reply>, signin: Signin): Promise<{ reply: Reply; doneSettled: boolean }> {
+  let doneSettled = false;
+  void signin.done.then(
+    () => (doneSettled = true),
+    () => (doneSettled = true),
   );
-  await sleepReal(30);
-  return done;
+  const reply = await pending;
+  return { reply, doneSettled };
 }
 
 describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
@@ -132,11 +137,15 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     const t = await tab(b);
     const { pending, hold, signin } = await loading(b, t);
     const out = t.request('hana_logout');
-    expect(await settledNow(pending)).toBe(true);
-    expect((await pending).error?.code).toBe('login_cancelled');
-    // On the port, the sign-in's answer comes first: a page sees its sign-in end before `logout()` resolves.
+    const { reply, doneSettled } = await answeredWhileHeld(pending, signin);
+    expect(doneSettled).toBe(false);
+    expect(reply.error?.code).toBe('login_cancelled');
+    // On the port, the sign-in's answer comes first: a page sees its sign-in end before `logout()` resolves. The order
+    // is read once both replies are in (the sign-out's may come well after the sign-in's on a loaded machine).
+    const outReply = await out;
     const order = t.replies.map((r) => r.id);
-    expect(order.indexOf((await pending).id)).toBeLessThan(order.indexOf((await out).id));
+    expect(order.indexOf(outReply.id)).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf(reply.id)).toBeLessThan(order.indexOf(outReply.id));
     hold.release();
     await ended(signin);
     expect(addressEvents(t)).toEqual([]);
@@ -153,8 +162,9 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
       const t = await tab(b);
       const { pending, hold, signin } = await loading(b, t);
       end(t);
-      expect(await settledNow(pending)).toBe(true);
-      expect((await pending).error?.code).toBe(code);
+      const { reply, doneSettled } = await answeredWhileHeld(pending, signin);
+      expect(doneSettled).toBe(false);
+      expect(reply.error?.code).toBe(code);
       hold.release();
       await ended(signin);
       expect(addressEvents(t)).toEqual([]);

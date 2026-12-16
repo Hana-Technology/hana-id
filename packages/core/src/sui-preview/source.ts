@@ -10,8 +10,10 @@
 //
 // The two readings go through agreeSuiRuns; on "retry" both simulate once more, SUI_RETRY_DELAY_MS later. So each
 // provider gets 2 calls per approval, at most 3. Approve's re-check is one simulation per provider. A transaction the
-// node refuses before running it (gRPC INVALID_ARGUMENT: a coin version already spent, a gas coin too small for the
-// budget) is that provider saying it fails. Nothing here is sent to the network, signed or kept; the only data leaving
+// node refuses before running it because an object it names is stale or missing (gRPC INVALID_ARGUMENT with one of
+// Sui's own texts for that, SUI_OBJECT_REFUSALS) is that provider saying it fails; any other refusal, INVALID_ARGUMENT
+// included (an empty or misshapen request gets it too), is that provider unavailable, so a node update that changes
+// its refusals can only make the run silent, never turn every send amber. Nothing here is sent to the network, signed or kept; the only data leaving
 // the browser is the unsigned transaction (which names the address; D1112 point 6).
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
@@ -20,6 +22,22 @@ import { GRPC, GrpcStatusError, GrpcWebError, type SuiGrpcTransport } from './gr
 import { SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD, SuiAnswerError, type SuiSimulation, parseServiceInfo, parseSimulation, serviceInfoRequest, simulateRequest } from './messages.ts';
 import { ProtobufError } from './protobuf.ts';
 import type { SuiProviderRead, SuiRecheck, SuiTestRun, SuiTestRunRequest, SuiUnavailableWhy } from './types.ts';
+
+/**
+ * The refusals that mean an object the transaction names is stale or missing (a coin spent elsewhere, the wrong
+ * network's coin): Sui's own UserInputError texts (sui-types error.rs: ObjectNotFound,
+ * ObjectVersionUnavailableForConsumption, InvalidObjectDigest, ObjectDeleted), found anywhere in `grpc-message` (a
+ * node may wrap them), each naming an object id. Only these count as the provider saying the send fails.
+ */
+export const SUI_OBJECT_REFUSALS: readonly RegExp[] = Object.freeze([
+  /Could not find the referenced object 0x[0-9a-fA-F]{1,64} at version /u,
+  /Transaction needs to be rebuilt because object 0x[0-9a-fA-F]{1,64} version [0-9]+ \([^)]*\) is unavailable for consumption, current version/u,
+  /Invalid Object digest for object 0x[0-9a-fA-F]{1,64}\. Expected digest : /u,
+  /Object deleted at reference \(0x[0-9a-fA-F]{1,64}, /u,
+]);
+
+/** Whether a simulation's error is the node refusing the transaction for a stale or missing object (and so "fails"). */
+export const suiObjectRefusal = (e: unknown): boolean => e instanceof GrpcStatusError && e.code === GRPC.INVALID_ARGUMENT && SUI_OBJECT_REFUSALS.some((r) => r.test(e.detail));
 
 /** How long the agreement's one retry waits first: a lagging node's moment to catch up. */
 export const SUI_RETRY_DELAY_MS = 1_000;
@@ -118,7 +136,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
     try {
       answer = await call(ep, SUI_SIMULATE_METHOD, simulateRequest(tx), signal);
     } catch (e) {
-      if (!signal.aborted && e instanceof GrpcStatusError && e.code === GRPC.INVALID_ARGUMENT) return { ok: false, err: 'rejected' };
+      if (!signal.aborted && suiObjectRefusal(e)) return { ok: false, err: 'rejected' };
       throw e;
     }
     const sim = parseSimulation(answer);

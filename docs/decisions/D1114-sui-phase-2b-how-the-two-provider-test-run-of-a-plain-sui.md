@@ -4,7 +4,7 @@
 - **Decision.**
   1. **The switch.** The manifest's `sui.preview` (`{grpc, grpcFallback}`, beside the vault's `graphql`) turns the
      test run on; no checked-in manifest has it. Each is a bare `https` origin (gRPC-web methods are paths of their
-     own), the two different origins, and outside `local*`/`sandbox*` envs two registrable domains (two companies).
+     own), the two different origins, and outside `local*` envs (so in `sandbox*` envs too) two registrable domains (two companies).
      The build carries it as `HanaEnv.suiPreview` (not in `HanaEnv.sui`: the vault never calls these providers, D1112
      point 7) and the auth Worker's `EVM_PREVIEW_ORIGINS` carries its origins beside the EVM and Solana previews'.
   2. **gRPC-web, our own code.** Sui's GraphQL has no simulation the window can use the same way, so the run speaks
@@ -16,10 +16,14 @@
      it, unlike Solana's genesis hash) and one `SimulateTransaction` (checks on, `do_gas_selection` false, a read mask
      of only what is compared). **No per-call retry**: the agreement rule's one retry (1 s later, both simulate again)
      is the only one, so 2 calls per provider, at most 3; calls to one provider never overlap; no spacing.
-  4. **A refusal before running is a failure**: gRPC `INVALID_ARGUMENT` on the simulation (what a node answers for
-     a stale or missing coin) counts as that provider saying the send fails (`rejected`), not as unavailable. Both
-     refusing gives the amber would-fail line; one alone gives a retry then disagree. The probe prints each
-     endpoint's answer for a stale coin so a person can confirm it.
+  4. **A refusal before running is a failure only for a stale or missing object**: gRPC `INVALID_ARGUMENT` on the
+     simulation whose `grpc-message` holds one of Sui's own texts for an object not found, unavailable for
+     consumption, with the wrong digest, or deleted (`SUI_OBJECT_REFUSALS`, from sui-types `error.rs`, each naming
+     an object id) counts as that provider saying the send fails (`rejected`). Any other refusal, `INVALID_ARGUMENT`
+     included (an empty or misshapen request gets it too), is unavailable, so a node update can only make the run
+     silent, never turn every send amber (review of PR 471). Both refusing gives the amber would-fail line; one alone
+     gives a retry then disagree. The probe prints each endpoint's answer for a stale coin and whether the window
+     knows its words, and its CORS check requires `grpc-status` and `grpc-message` to be exposed to the page.
   5. **The fee and the objects**: the fee is computation + storage − rebate and must be at most the gas budget;
      exactly two balance changes (sender −amount −fee, recipient +amount, both SUI); objects not owned by the
      sender before the run are not checked (the recipient's new coin, shared system objects), and the sender's may
@@ -34,5 +38,6 @@
   (plan section 2, probed). Keeping the per-call count at 2 respects keyless endpoints with no published limit.
 - **Rejected.** `@mysten/sui`'s gRPC client in the pages (a large dependency for two calls; our reader is strict
   and small). A per-call retry (up to 5 calls per provider for no gain on a run that backs nothing). Treating
-  `INVALID_ARGUMENT` as unavailable (a stale coin, the commonest real failure, would then always be silent).
+  every `INVALID_ARGUMENT` as unavailable (a stale coin, the commonest real failure, would then always be silent),
+  or every one as "fails" (a node change in what it refuses would turn every send amber).
 - Address impact: **none**.

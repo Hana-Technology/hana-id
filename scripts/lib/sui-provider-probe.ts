@@ -39,6 +39,7 @@ import {
   serviceInfoRequest,
   simulateRequest,
   suiFailWhy,
+  suiObjectRefusal,
   suiRunFee,
   suiTestRunSource,
   varintField,
@@ -209,7 +210,9 @@ const listHas = (v: string | null, item: string) => v !== null && v.split(',').m
 /**
  * The preflight the window's POST needs (2xx; `Access-Control-Allow-Origin` `*` or exactly `origin`; `content-type`
  * and `x-grpc-web` among the allowed headers; POST allowed or no methods header), then a POST of GetServiceInfo whose
- * answer allows the origin too. No credentials are sent (the window sends none), so `*` is enough.
+ * answer allows the origin too and exposes `grpc-status` and `grpc-message` (`Access-Control-Expose-Headers` naming
+ * both, or `*`). A refusal (a stale coin) arrives in those headers with an empty body: hidden from the page, the window
+ * would read every refusal as broken and go silent. No credentials are sent (the window sends none), so `*` is enough.
  */
 export async function grpcCorsCheck(url: string, origin: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<{ ok: boolean; line: string; record: unknown }> {
   const target = `${new URL(url).origin}/${SUI_SERVICE_INFO_METHOD}`;
@@ -229,6 +232,8 @@ export async function grpcCorsCheck(url: string, origin: string, fetchImpl: type
   const methods = pre.headers.get('access-control-allow-methods');
   if (methods !== null && !listHas(methods, 'post')) problems.push(`the preflight doesn't allow POST (access-control-allow-methods: ${JSON.stringify(methods)})`);
   if (!allows(post.headers)) problems.push(`the POST's answer doesn't allow ${origin} (access-control-allow-origin: ${JSON.stringify(post.headers.get('access-control-allow-origin'))})`);
+  const exposed = post.headers.get('access-control-expose-headers');
+  for (const h of ['grpc-status', 'grpc-message']) if (!listHas(exposed, h)) problems.push(`the POST's answer doesn't expose the ${h} header to the page (access-control-expose-headers: ${JSON.stringify(exposed)}), so a refusal would read as a broken answer`);
   return problems.length === 0 ? { ok: true, line: `CORS ok for ${origin}`, record } : { ok: false, line: `CORS: ${problems.join('; ')}: the window can't call it`, record };
 }
 
@@ -412,7 +417,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
         const sim = parseSimulation(await t.unary(SUI_SIMULATE_METHOD, simulateRequest(bytes), signal()));
         o.log(`${t.name}, ${what}: ${sim.ok ? 'it succeeds (unexpected)' : `it fails in execution (${sim.err}${suiFailWhy(sim.err) === 'funds' ? ', funds' : ''})`}`);
       } catch (e) {
-        o.log(`${t.name}, ${what}: ${e instanceof GrpcStatusError ? `refused before running, gRPC status ${e.code}: ${e.detail}` : (e as Error).message}`);
+        o.log(`${t.name}, ${what}: ${e instanceof GrpcStatusError ? `refused before running, gRPC status ${e.code}: ${e.detail} (${suiObjectRefusal(e) ? 'a stale or missing object: the window counts it as "fails"' : 'not a refusal the window knows: it counts it as unavailable'})` : (e as Error).message}`);
       }
     }
     const r = await suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) }).run({ send: s, txBytes: bytes }, signal());

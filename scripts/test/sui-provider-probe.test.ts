@@ -21,7 +21,9 @@ const cat = (...p: Uint8Array[]) => Uint8Array.from(p.flatMap((x) => [...x]));
 
 interface Opts {
   chainId?: string;
-  cors?: 'ok' | 'no-x-grpc-web';
+  cors?: 'ok' | 'no-x-grpc-web' | 'no-expose' | 'expose-star' | 'expose-status-only';
+  /** The stale coin's refusal text. */
+  staleText?: string;
   /** Answer the stale coin with a success instead of a refusal. */
   staleSucceeds?: boolean;
   /** The validators' coins: none funded. */
@@ -35,7 +37,12 @@ function frame(flag: number, payload: Uint8Array): Uint8Array {
   return cat(head, payload);
 }
 const okBody = (msg: Uint8Array) => cat(frame(0, msg), frame(0x80, new TextEncoder().encode('grpc-status: 0\r\n')));
-const grpcHeaders = { 'content-type': 'application/grpc-web+proto', 'access-control-allow-origin': '*' };
+const grpcHeaders = (o: Opts) => ({
+  'content-type': 'application/grpc-web+proto',
+  'access-control-allow-origin': '*',
+  ...(o.cors === 'no-expose' ? {} : { 'access-control-expose-headers': o.cors === 'expose-star' ? '*' : o.cors === 'expose-status-only' ? 'grpc-status' : 'grpc-status,grpc-message,grpc-status-details-bin' }),
+});
+const staleText = (id: string) => `Transaction needs to be rebuilt because object ${id} version 41 (${COIN.digest}) is unavailable for consumption, current version: 42`;
 
 const owner = (a: string) => cat(varintField(1, 1), lenField(2, a));
 /** A SimulateTransaction answer for the send in `tx`: success exactly as the send, or the failure of `kind`. */
@@ -97,9 +104,9 @@ function fakeFetch(per: Record<string, Opts> = {}) {
           return 'unimplemented';
       }
     })();
-    if (answer === 'stale') return new Response(null, { status: 200, headers: { ...grpcHeaders, 'grpc-status': '3', 'grpc-message': 'Object version unavailable' } });
-    if (answer === 'unimplemented') return new Response(null, { status: 200, headers: { ...grpcHeaders, 'grpc-status': '12' } });
-    return new Response(okBody(answer), { status: 200, headers: grpcHeaders });
+    if (answer === 'stale') return new Response(null, { status: 200, headers: { ...grpcHeaders(o), 'grpc-status': '3', 'grpc-message': encodeURIComponent(o.staleText ?? staleText(COIN.objectId)) } });
+    if (answer === 'unimplemented') return new Response(null, { status: 200, headers: { ...grpcHeaders(o), 'grpc-status': '12' } });
+    return new Response(okBody(answer), { status: 200, headers: grpcHeaders(o) });
   }) as typeof fetch;
   return { fetchFn, calls };
 }
@@ -159,7 +166,7 @@ describe('two good endpoints', () => {
     expect(text).toContain(`${A} alone: ok: exactly the send`);
     expect(text).toContain('both together: the run, agreed in epoch 1315, exactly the send and nothing else');
     expect(text).toContain('Approve’s re-check: ok');
-    expect(text).toContain(`${A}, a stale coin: refused before running, gRPC status 3: Object version unavailable`);
+    expect(text).toContain(`${A}, a stale coin: refused before running, gRPC status 3: ${staleText(COIN.objectId)} (a stale or missing object: the window counts it as "fails")`);
     expect(text).toContain('both together, a stale coin: would fail, as it should');
     expect(text).toContain('both together, a send of the whole coin: would fail, for want of funds, as it should');
     expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run');
@@ -194,7 +201,7 @@ describe('two good endpoints', () => {
     expect(files.some((f) => f.endsWith('-SimulateTransaction.json'))).toBe(true);
     const bundle = JSON.parse(readFileSync(join(dir, 'recordings.json'), 'utf8')) as { real: boolean; records: { method: string; answer?: string; error?: string }[] };
     expect(bundle.real).toBe(true);
-    expect(bundle.records.some((r) => r.error === 'gRPC 3: Object version unavailable')).toBe(true);
+    expect(bundle.records.some((r) => r.error === `gRPC 3: ${staleText(COIN.objectId)}`)).toBe(true);
     expect(bundle.records.every((r) => r.answer !== undefined || r.error !== undefined)).toBe(true);
   });
 });
@@ -211,6 +218,30 @@ describe('what fails', () => {
     const h = harness({ [B]: { cors: 'no-x-grpc-web' } });
     expect(await suiProviderProbe(h.opts)).toBe(1);
     expect(h.lines.join('\n')).toContain("the preflight doesn't allow the x-grpc-web header");
+  });
+
+  it.each([
+    ['no access-control-expose-headers', 'no-expose' as const, 'grpc-status'],
+    ['grpc-status exposed but not grpc-message', 'expose-status-only' as const, 'grpc-message'],
+  ])('CORS that hides the gRPC status from the page: %s', async (_, cors, header) => {
+    const h = harness({ [B]: { cors } });
+    expect(await suiProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.join('\n')).toContain(`${B}: CORS: the POST's answer doesn't expose the ${header} header to the page`);
+    expect(h.lines.join('\n')).not.toContain(`${A}: CORS:`);
+  });
+
+  it('`access-control-expose-headers: *` is enough (no credentials are sent)', async () => {
+    const h = harness({ [B]: { cors: 'expose-star' } });
+    expect(await suiProviderProbe(h.opts)).toBe(0);
+    expect(h.lines.join('\n')).toContain(`${B}: CORS ok for ${ORIGIN}`);
+  });
+
+  it('a stale coin refused in words the window doesn’t know: reported, and both together fail the check (unavailable)', async () => {
+    const h = harness({ [A]: { staleText: 'invalid transaction' }, [B]: { staleText: 'invalid transaction' } });
+    expect(await suiProviderProbe(h.opts)).toBe(1);
+    const text = h.lines.join('\n');
+    expect(text).toContain(`${A}, a stale coin: refused before running, gRPC status 3: invalid transaction (not a refusal the window knows: it counts it as unavailable)`);
+    expect(text).toContain('both together, a stale coin: unavailable (refused), expected would fail');
   });
 
   it('an endpoint that runs a stale coin as if it were fine', async () => {

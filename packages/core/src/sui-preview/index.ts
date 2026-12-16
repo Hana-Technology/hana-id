@@ -28,7 +28,7 @@ export {
   suiCoinTypeIsSui,
 } from './messages.ts';
 export { ProtobufError, all, encodeVarint, lenField, one, readFields, readMessage, varintField } from './protobuf.ts';
-export { SUI_RETRY_DELAY_MS, type SuiTestRunSource, type SuiTestRunSourceOptions, suiTestRunSource, suiWhyOf } from './source.ts';
+export { SUI_OBJECT_REFUSALS, SUI_RETRY_DELAY_MS, type SuiTestRunSource, type SuiTestRunSourceOptions, suiObjectRefusal, suiTestRunSource, suiWhyOf } from './source.ts';
 export type { SuiAgreement, SuiFailWhy, SuiProviderRead, SuiRecheck, SuiTestRun, SuiTestRunRequest, SuiUnavailableWhy } from './types.ts';
 export { notAsShown, suiRunFee, suiTestRunView } from './view.ts';
 export { isEndpointUrl } from '../evm-preview/transport.ts';

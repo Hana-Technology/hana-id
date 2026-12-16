@@ -10,8 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { AnswerTooLarge } from '../../src/evm-preview/parse.ts';
 import { GRPC, GrpcStatusError, GrpcWebError } from '../../src/sui-preview/grpc-web.ts';
 import { SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD, SuiAnswerError, simulateRequest } from '../../src/sui-preview/messages.ts';
-import { SUI_RETRY_DELAY_MS, suiTestRunSource, suiWhyOf } from '../../src/sui-preview/source.ts';
-import { REQUEST, SEND, TX, failAnswer, infoAnswer, okExecuted, rejected, scripted, simulateAnswer } from './fixtures.ts';
+import { SUI_OBJECT_REFUSALS, SUI_RETRY_DELAY_MS, suiObjectRefusal, suiTestRunSource, suiWhyOf } from '../../src/sui-preview/source.ts';
+import { GAS_COIN, REQUEST, SEND, TX, failAnswer, infoAnswer, okExecuted, rejected, scripted, simulateAnswer } from './fixtures.ts';
 import { PLAIN } from '../sui-fixtures.ts';
 
 const live = () => new AbortController().signal;
@@ -141,6 +141,53 @@ describe('every failure is unavailable, with its reason', () => {
     expect(await setup({ simulate: [new GrpcStatusError(GRPC.RESOURCE_EXHAUSTED, '')] }, {}).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'refused' });
     expect(await setup({ simulate: [Uint8Array.of(0x0b)] }, {}).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'malformed' });
     expect(await setup({ info: [Uint8Array.of(0x0b)] }, {}).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'malformed' });
+  });
+
+  describe('INVALID_ARGUMENT counts as "fails" only for a stale or missing object, in Sui’s own words', () => {
+    const id = GAS_COIN.objectId;
+    const refusals = [
+      `Could not find the referenced object ${id} at version Some(SequenceNumber(5))`,
+      `Transaction needs to be rebuilt because object ${id} version 5 (${GAS_COIN.digest}) is unavailable for consumption, current version: 6`,
+      `Invalid Object digest for object ${id}. Expected digest : ${GAS_COIN.digest}`,
+      `Object deleted at reference (${id}, SequenceNumber(5), ${GAS_COIN.digest})`,
+      // Wrapped by the node: still found.
+      `Error checking transaction input objects: [Invalid Object digest for object ${id}. Expected digest : ${GAS_COIN.digest}]`,
+    ];
+    it.each(refusals)('fails: %s', async (detail) => {
+      const e = new GrpcStatusError(GRPC.INVALID_ARGUMENT, detail);
+      expect(suiObjectRefusal(e)).toBe(true);
+      expect(await setup({ simulate: [e] }, { simulate: [e] }).source.run(REQUEST, live())).toEqual({ kind: 'would_fail', why: 'other', err: 'rejected' });
+    });
+
+    it.each([
+      [''],
+      ['invalid request: missing transaction'],
+      ['failed to decode Protobuf message: buffer underflow'],
+      ['Transaction gas payment missing'],
+      [`Balance of gas object 10 is lower than the needed amount: 5000000`],
+      ['Gas budget: 1 is lower than min: 2000'],
+      ['Could not find the referenced object at version'],
+      ['is unavailable for consumption'],
+    ])('anything else is unavailable, never amber: %j', async (detail) => {
+      const e = new GrpcStatusError(GRPC.INVALID_ARGUMENT, detail);
+      expect(suiObjectRefusal(e)).toBe(false);
+      // Both providers answering so still shows nothing: a node update can't turn every send amber.
+      expect(await setup({ simulate: [e] }, { simulate: [e] }).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'refused' });
+      expect(await setup({ simulate: [e] }, {}).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'refused' });
+    });
+
+    it('the object texts under another status are not a refusal of the transaction either', () => {
+      for (const code of [GRPC.FAILED_PRECONDITION, GRPC.NOT_FOUND, GRPC.UNAVAILABLE]) expect(suiObjectRefusal(new GrpcStatusError(code, refusals[0] as string))).toBe(false);
+      expect(suiObjectRefusal(new Error(refusals[0]))).toBe(false);
+      expect(SUI_OBJECT_REFUSALS).toHaveLength(4);
+    });
+
+    it('a re-check refused for another reason is "cannot", never "fails"', async () => {
+      const e = new GrpcStatusError(GRPC.INVALID_ARGUMENT, 'invalid request');
+      const { source } = setup({ simulate: [simulateAnswer(), e] }, { simulate: [simulateAnswer(), e] });
+      expect((await source.run(REQUEST, live())).kind).toBe('run');
+      expect(await source.recheck(REQUEST, live())).toBe('cannot');
+    });
   });
 
   it('the caller’s abort is a timeout', async () => {

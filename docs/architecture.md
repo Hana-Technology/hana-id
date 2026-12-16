@@ -1734,7 +1734,7 @@ The approval window can test-run a plain SUI send with two providers and say onl
 Solana test run's pattern, above). It is behind its own manifest block, `sui.preview` (`{grpc, grpcFallback}`,
 `packages/env/src/sui.ts`; with the `sui` switch, so only in a testnet `local*`/`sandbox*` env; no checked-in manifest
 has it). Each is a bare `https` origin (no path: gRPC-web methods are paths of their own), another origin from the
-other, and outside `local*`/`sandbox*` envs another registrable domain. The build puts it into `HanaEnv.suiPreview`
+other, and outside `local*` envs another registrable domain (so in `sandbox*` envs too). The build puts it into `HanaEnv.suiPreview`
 (`gen-envs.ts`, the auth pages only, never the vault's `HanaEnv.sui`; `suiPreviewProblems` refuses any URL the
 transport would refuse) and its two origins into the auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM and Solana
 previews' (`pages-wrangler.ts` `previewOriginsVar`), so only `/approve`'s `connect-src` names them. It backs nothing:
@@ -1751,8 +1751,11 @@ headers `content-type` and `x-grpc-web` are sent, with no credentials, referrer 
 checkpoint is kept) and `TransactionExecutionService/SimulateTransaction` of the unsigned bytes (the window's own,
 re-decoded and checked against the send; checks enabled, `do_gas_selection` false, a read mask of only the digest,
 the effects' status, epoch, gas and changed objects, and the balance changes). A digest the provider gives must be the
-bytes' own. A transaction the node refuses before running it (gRPC `INVALID_ARGUMENT`: a coin version already
-spent, say) is that provider saying it fails. Calls to one provider never overlap; the two providers run side by side;
+bytes' own. A transaction the node refuses before running it because an object it names is stale or missing (gRPC
+`INVALID_ARGUMENT` whose `grpc-message` holds one of Sui's own texts for that, `SUI_OBJECT_REFUSALS`: object not
+found, unavailable for consumption, wrong digest, deleted) is that provider saying it fails; any other refusal,
+`INVALID_ARGUMENT` included (an empty or misshapen request gets it too), is that provider unavailable, so a node
+update can only make the run silent, never turn every send amber. Calls to one provider never overlap; the two providers run side by side;
 each gets 2 calls per approval, at most 3. `agreeSuiRuns` (`agree.ts`) is the rule:
 
 | The two answers | Result |

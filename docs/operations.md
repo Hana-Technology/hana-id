@@ -3878,12 +3878,15 @@ then `gen`, a page build and a redeploy.
 
 Before a pair goes into a manifest, a person runs the probe from their own machine. It asks each endpoint, through the
 window's own transport: `GetServiceInfo` (must be testnet's chain identifier), a CORS preflight (`content-type,
-x-grpc-web`) and POST from the env's `authOrigin`, then on the first endpoint only `GetEpoch` (the reference gas price
+x-grpc-web`) and POST from the env's `authOrigin` (whose answer must also expose `grpc-status` and `grpc-message`,
+or `*`: a refusal comes in those headers with an empty body), then on the first endpoint only `GetEpoch` (the reference gas price
 and the active validators) and `ListOwnedObjects` (a validator's SUI coins, to pay a send's fee from; or `--from`'s).
 It builds an unsigned plain send of 1 MIST locally (checked by core's own decoder and `suiPlainSend`) and simulates
 it on each endpoint alone, then runs the window's own engine on both together and Approve's re-check. Then it checks
 that both say a send with a stale coin (its digest changed) fails, and a send of the whole coin fails for want of
-funds, and prints how each endpoint answers those (a gRPC refusal or a failed execution). Nothing is signed or sent.
+funds, and prints how each endpoint answers those (a gRPC refusal, and whether the window knows its words, or a failed
+execution). A refusal in words the window doesn't know fails the check: add the text to core's `SUI_OBJECT_REFUSALS`
+only if it means a stale or missing object. Nothing is signed or sent.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run sui-provider-probe \

@@ -139,8 +139,8 @@ export type SuiSimulation =
     }
   /**
    * It fails: in execution (`err` "effects:{kind}:{command}", ExecutionError's kind and command) or before it, the node
-   * refusing the transaction itself (`err` "rejected": an object version already spent, a gas coin too small for the
-   * budget, …; gRPC INVALID_ARGUMENT).
+   * refusing the transaction itself (`err` "rejected": an object it names stale or missing; gRPC INVALID_ARGUMENT
+   * with one of source.ts SUI_OBJECT_REFUSALS' texts).
    */
   | { readonly ok: false; readonly err: string };
 

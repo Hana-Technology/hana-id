@@ -87,7 +87,8 @@ export const infoAnswer = (o: { chainId?: string; checkpoint?: bigint } = {}): U
 
 /** One scripted answer: message bytes, or an error the transport throws. */
 export type Answer = Uint8Array | Error;
-export const rejected = () => new GrpcStatusError(GRPC.INVALID_ARGUMENT, 'Object version unavailable for consumption');
+/** A node's refusal of a stale coin, in Sui's own words (ObjectVersionUnavailableForConsumption). */
+export const rejected = () => new GrpcStatusError(GRPC.INVALID_ARGUMENT, `Transaction needs to be rebuilt because object ${GAS_COIN.objectId} version 5 (${GAS_COIN.digest}) is unavailable for consumption, current version: 6`);
 
 /**
  * A transport that answers each method from its own queue (the last answer repeats); records every call, with whether

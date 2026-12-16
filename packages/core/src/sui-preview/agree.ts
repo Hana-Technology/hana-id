@@ -24,7 +24,7 @@ export const SUI_MAX_CHECKPOINT_GAP = 60n;
  * The execution error kinds (ExecutionError.ExecutionErrorKind) that mean the user's own funds: a coin's balance too
  * small for the split (INSUFFICIENT_COIN_BALANCE, 8) or the address balance too small for what it reserves
  * (INSUFFICIENT_FUNDS_FOR_WITHDRAW, 41). Anything else, and a transaction the node refuses before running it
- * ("rejected": a coin version already spent, a gas coin too small for the budget), is "would fail" without a reason.
+ * ("rejected": an object it names stale or missing), is "would fail" without a reason.
  */
 export const SUI_FUNDS_ERROR_KINDS: readonly number[] = Object.freeze([8, 41]);
 

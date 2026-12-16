@@ -498,6 +498,8 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     ['1. abandon 2. …', '1. abandon '.repeat(6_000)],
     ['abandon - abandon …', 'abandon - '.repeat(6_600)],
     ['pass pass pass …', 'pass '.repeat(13_200)],
+    ['password: a password: a …', 'password: a '.repeat(5_500)],
+    ['xxxx…token', `${'x'.repeat(66_000)}token: a`],
   ])('a 64 KiB adversarial line (%s) redacts in under 100 ms', { retry: 0 }, (_what, line) => {
     expect(line.length).toBeGreaterThan(64 * 1024 - 1024);
     const t0 = performance.now();
@@ -559,6 +561,16 @@ describe('redact, round 3 (PR 443\'s review)', () => {
       'gen-console-auth: wrote the file',
     ];
     for (const l of keep) expect(redact(l)).toBe(l);
+    // A real password is often plain words: after PASS, PWD, SECRET, TOKEN or CRED names, after `=` and in quotes,
+    // ordinary words are cut (the coordinator's check on PR 443).
+    expect(redact('password: sunshine')).toBe('password: [redacted]');
+    expect(redact('PASSWORD: correct horse battery staple')).toBe('PASSWORD: [redacted]');
+    expect(redact('db_pass: monkey, user: app')).toBe('db_pass: [redacted], user: app');
+    expect(redact('db_pass: monkey')).toBe('db_pass: [redacted]');
+    expect(redact('the token was sunshine')).toBe('the token was [redacted]');
+    expect(redact('client_secret sunshine')).toBe('client_secret [redacted]');
+    expect(redact('key=sunshine')).toBe('key=[redacted]');
+    expect(redact('key: "sunshine"')).toBe('key: [redacted]');
     // Next to them a real secret is still cut.
     const mixed = redact(`FAILED at console-auth: wrangler said token: ${SHORT_TOK} and password ${SHORT_PW}`);
     expect(mixed).toContain('FAILED at console-auth: wrangler said token: [redacted]');

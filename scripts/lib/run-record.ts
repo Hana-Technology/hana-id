@@ -122,13 +122,28 @@ function plainWords(): Set<string> {
 }
 
 /**
- * Whether a value after a secret-looking name reads as words, not a secret: one ordinary word (any case, a stop at its
- * end), an env name or a `<placeholder>`. A quoted value or one with digits or symbols never does.
+ * Names whose only secret-looking part is KEY or AUTH (`relayer key`, `auth worker`): most of the false positives in
+ * the deploy's own lines. Any other secret part (PASS, PWD, SECRET, TOKEN, CRED, COOKIE, SEED, …) makes a strong name.
  */
-function plainValue(v: string): boolean {
+const weakName = (n: string): boolean =>
+  !/pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature/iu.test(n) && !/(?:^|[-_])pw(?:$|[-_])/iu.test(n);
+
+/** Grammar words no one uses as a password, kept after any name (`token: the Access token is missing`). */
+const GRAMMAR = new Set(['the', 'a', 'an', 'is', 'was', 'not', 'no', 'none', 'missing', 'expired', 'invalid', 'required', 'empty', 'unset', 'set', 'uploaded', 'changed', 'rotated', 'removed', 'from', 'for', 'of', 'in', 'on', 'to', 'and', 'or', 'with']);
+
+/**
+ * Whether a value after a secret-looking name reads as words, not a secret (PR 443's review, 4). Never a quoted value
+ * or a value after `=`. After any name: a `<placeholder>`, a grammar word (`the`, `missing`, …) or an env name of
+ * envs/ (`env-secrets sandbox-dev`). After a weak name (KEY or AUTH only) also an ordinary word. A real password is often a plain word (`password: sunshine`,
+ * `db_pass: monkey`), so after a strong name an ordinary word is cut.
+ */
+function plainValue(v: string, n: string, sep: string): boolean {
+  if (sep.includes('=') || /^["']/u.test(v)) return false;
   if (/^<[\w -]{1,40}>[.,;:!?)]?$/u.test(v)) return true;
   const w = v.replace(/[.,;:!?)…]+$/u, '');
+  if (GRAMMAR.has(w.toLowerCase())) return true;
   if (/^[a-z0-9]+(?:-[a-z0-9]+){0,3}$/u.test(w) && ENV_NAMES().has(w)) return true;
+  if (!weakName(n)) return false;
   return /^[A-Za-z]{1,14}$/u.test(w) && plainWords().has(w.toLowerCase());
 }
 
@@ -209,13 +224,21 @@ export function redact(input: string): string {
     .replace(/(?<![\w.%+-])([\w.%+-]{1,64}):[^\s/@:"']{3,200}@(?=[\w-]{1,63}\.[\w-])/gu, `$1:${REDACTED}@`)
     .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
     .replace(/\b[0-9a-fA-F]{33,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
+    // After a strong name and a colon, an unquoted value runs to a comma, semicolon or brace or the end of the line (up
+    // to 500 characters), as a password may be words (`PASSWORD: correct horse battery staple`). A grammar word, env
+    // name or `<placeholder>` first keeps it (`token: the Access token is missing`).
+    .replace(/(?<![\w-])(?=[\w-]{0,63}?(?:pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature))([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}:[ \t]{0,4})(?!["'\s])([^,;}\n]{1,500})/giu, (m, n: string, sep: string, v: string) => {
+      if (!isSecretName(n) || notSecretName(n) || weakName(n) || v.startsWith(REDACTED)) return m;
+      const first = v.split(/[ \t]/u, 1)[0]!;
+      return plainValue(first, n, sep) ? m : `${n}${sep}${REDACTED}`;
+    })
     // A quoted value runs to its closing quote or, with none, to the end of the line, however long (PR 443's review, 2).
     .replace(/(?<![\w-])(--?)([A-Za-z][\w-]{0,63})([ \t]{1,4}|=)(?!-)("[^"\n]*"?|'[^'\n]*'?|[^\s"']{1,500})/gu, (m, dash: string, n: string, sep: string, v: string) =>
       // `--secret NAME`: this repo's CLIs take a secret's name there, never its value.
-      isSecretName(n) && !notSecretName(n) && !(/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v)) && !plainValue(v) ? `${dash}${n}${sep}${REDACTED}` : m,
+      isSecretName(n) && !notSecretName(n) && !(/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v)) && !plainValue(v, n, sep) ? `${dash}${n}${sep}${REDACTED}` : m,
     )
     .replace(/(?<![\w-])([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}[=:][ \t]{0,4})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}"']{1,500})/gu, (m, n: string, sep: string, v: string) =>
-      isSecretName(n) && !notSecretName(n) && !plainValue(v) ? `${n}${sep}${REDACTED}` : m,
+      isSecretName(n) && !notSecretName(n) && !plainValue(v, n, sep) ? `${n}${sep}${REDACTED}` : m,
     )
     // `password hunter2`, `the password is hunter2` (PR 443's review, 3): a secret name, maybe is or was, a value
     // that doesn't read as a word.
@@ -240,7 +263,7 @@ function cutSpacedValues(line: string): string {
     valueRe.lastIndex = m.index + n.length;
     const v = valueRe.exec(line);
     // `Uploaded secret ADMIN_PASS` (wrangler): after `secret`, an upper-case name is a secret's name, not its value.
-    if (!v || plainValue(v[2]!) || (/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v[2]!))) continue;
+    if (!v || plainValue(v[2]!, n, v[1]!) || (/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v[2]!))) continue;
     out += `${line.slice(at, valueRe.lastIndex - v[2]!.length)}${REDACTED}`;
     at = valueRe.lastIndex;
   }

@@ -1179,8 +1179,11 @@ random-looking runs, and seed phrases (12 or more words in a row from the BIP-39
 `scripts/lib/bip39-english.txt`, checked by its published SHA-256); it cuts a quoted value to its closing quote or, with none, to the end of the line, and the
 value in `password hunter2` or `the password is …` too. It keeps git hashes, code hashes, 32-hex Cloudflare account
 ids, env names, paths and ordinary sentences: a step id or a status word before a colon (`console-auth:`, `passed:`)
-is not a secret name, and a value that is one ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the
-repo's own common words), an env name or a `<placeholder>` is kept. A line is looked at up to 4,000 characters (cut at
+is not a secret name. After a KEY or AUTH name (`relayer key`, `auth worker`), a value that is one ordinary word (the
+BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words) is kept; after any other secret name
+(PASS, SECRET, TOKEN, …) ordinary words are cut, as a password is often words (`PASSWORD: correct horse battery
+staple` is cut to the comma or line end). A grammar word (`token: the …`), an env name or a `<placeholder>` is kept
+after any name; a quoted value or one after `=` never is. A line is looked at up to 4,000 characters (cut at
 a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
 slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.

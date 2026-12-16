@@ -607,8 +607,10 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
  */
 export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins'> = {}): Promise<void> {
   const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
-  const { PERMIT2_CODE_HASHES } = await import('@hana-id/core/evm-preview/permit2-pins');
-  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES });
+  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } = await import('@hana-id/core/evm-preview/permit2-pins');
+  // A pin awaiting the second person's re-derive counts as none.
+  const confirmed = Object.fromEntries(Object.entries(PERMIT2_CODE_HASHES).filter(([id]) => !PERMIT2_PINS_AWAITING_SECOND_PERSON.includes(Number(id))));
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: confirmed });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

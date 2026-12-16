@@ -7062,14 +7062,21 @@ D1102 Q4).** Residual risks beyond the Ethereum family's: the run doesn't move A
 and gas pricing state are the base block's, so a contract reading them through ArbGasInfo sees the last block's); a
 contract reading NUMBER sees the L1 block number, which is the same in the run and the real send only while L1 hasn't
 moved on (an L1 block every 12 s: a contract keyed on it can still behave one way only in the run, as one keyed on
-time can); the L1 data fee Nitro takes from a call's gas before it runs is estimated from the unsigned call, padded,
-so a contract reading `gasleft()` sees a few hundred gas fewer than on the real send (the two providers see the
-same, so no disagreement); tips are charged as on the chain today, and an ArbOS upgrade that changed that would make
-the probe's tipped run fail; the block gap between the two providers was at most 2 blocks against the engine's 8
-(about 0.33 s a block: a slow provider gives stale runs, never a wrong one); Offchain Labs' endpoint and PublicNode
-may run different Nitro builds; Stylus (WASM) contracts were not tried; and PublicNode keeps no old state on this
-chain, so the probe's intrinsic-gas replay is "not checked" for it (a fail, named) and only Offchain Labs' endpoint
-shows the chain's current gas rules. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
+time can); **gas at the first opcode is not exact there** (the review of PR 465): the L1 data fee Nitro takes from a
+call's gas before it runs is estimated in a run from the unsigned call and padded by Nitro itself (256 units plus 1 %),
+so the call starts short of the real send by that padding × the L1 price ÷ the base fee (about 8 to 15 gas on a small
+call at the 2026-12-16 price, none while the price is 0; the two providers see the same, so no disagreement), and a
+contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact before
+signing (the real figure is the compressed size of the signed transaction, and Nitro's padding is applied inside the
+node), so it is switch-on gate A1 for the Tech Lead (operations.md "Adding a chain to the preview"); tips are charged as on the chain today, and an ArbOS upgrade that changed that would make
+the probe's tipped run fail; the block gap between the two providers was at most 3 blocks against the engine's 8
+(about 0.25 s a block, so 8 blocks is about 2 s: a slower provider gives stale runs, never a wrong one; gate A3); Offchain Labs' endpoint and PublicNode
+may run different Nitro builds; Stylus (WASM) contracts were not tried (gate A3); and PublicNode keeps only about the latest 128 blocks of state on
+this chain, so the probe's intrinsic-gas replay passes for it only when a transfer near the head is found (the search
+follows the head and replays at once since the review of PR 465, and then passed in 4 of 4 runs; a run that finds none fails, `not checked`, never a
+pass; gate A2). The Permit2 pin awaits the second person's re-derive and is on
+`PERMIT2_PINS_AWAITING_SECOND_PERSON` (gate A4): the pages' build refuses to run while a chain the engine covers is
+on it, and the build and deploy checks refuse an env naming one. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
 probe run its price was in fact non-zero and each fee run matched what left the account to the wei on both
 providers, but the probe says on every run whether it was exercised.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -463,6 +463,44 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(real.join('\n')).toContain(`Permit2: the known code (${PERMIT2_CODE_HASHES[BASE_SEPOLIA]})`);
     } finally {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
+    }
+  });
+
+  it('the transfer search follows the head: once the chain is more than REPLAY_MAX_LAG blocks past the block being read, it starts again from the head (blocks read once only), so a provider keeping only recent state can replay what it finds', async () => {
+    const c = await startAnvil({ chainId: BASE_SEPOLIA, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: BASE_SEPOLIA, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      // Ten empty blocks above the transfers, then, at the search's first look at the head, 40 more on the first node
+      // (the chain moving on while the search reads).
+      await c.rpc('anvil_mine', ['0xa']);
+      const start = BigInt(await c.rpc<string>('eth_blockNumber', []));
+      const read: bigint[] = [];
+      let heads = 0;
+      const moving: typeof fetch = async (url, init) => {
+        if (String(url).startsWith(c.url) && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body) as { method: string; params: unknown[] };
+          if (body.method === 'eth_blockNumber' && ++heads === 2) await c.rpc('anvil_mine', ['0x28']);
+          if (body.method === 'eth_getBlockByNumber' && body.params[1] === true) read.push(BigInt(body.params[0] as string));
+        }
+        return fetch(url, init);
+      };
+      const lines: string[] = [];
+      await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: moving, permit2Hashes: {} });
+      // The first REPLAY_HEAD_EVERY blocks from the first head, then the new head and down, then below the first ones.
+      const first = Array.from({ length: REPLAY_HEAD_EVERY }, (_, k) => start - BigInt(k));
+      expect(read.slice(0, REPLAY_HEAD_EVERY)).toEqual(first);
+      expect(read[REPLAY_HEAD_EVERY]).toBe(start + 40n);
+      expect(new Set(read).size).toBe(read.length);
+      expect(read).toContain(1n);
+      expect(lines).toContain(`${new URL(c.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+      expect(lines).toContain(`${new URL(d.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+      expect(REPLAY_MAX_LAG).toBe(24n);
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
     }
   });
 

@@ -13,7 +13,7 @@
 // one request (plus one call asking for the rest of the block's gas limit, for information only)? And a few real plain
 // transfers from the latest blocks (`eth_blockNumber`, `eth_getBlockByNumber` with transactions, `eth_getCode` of the
 // recipient, `eth_getTransactionReceipt`: public chain data, other people's public addresses), each replayed by
-// `eth_simulateV1` on its parent block: the gas charged must be the receipt's. And
+// `eth_simulateV1` on its parent block on each endpoint as soon as it is found: the gas charged must be the receipt's. And
 // the engine's own `eth_simulateV1` rounds for harmless transactions from the burn address 0x…dEaD to itself, with no
 // value: one with no fee and no data; one paying exactly the latest block's base fee (no tip); one paying the base fee
 // plus a tip of as much again (the chain must collect the tip, as the engine counts it); and one paying the base fee
@@ -220,6 +220,14 @@ export const GAS_BURN_ADDRESS = '0x0000000000000000000000000000000006a5ca02';
 export const GAS_CAP_STEP = 1_000_000n;
 /** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
 export const REPLAY_BLOCKS = 300;
+/**
+ * How far behind the head the search may fall before it starts again from the new head (every REPLAY_HEAD_EVERY blocks
+ * read it asks): on a fast chain a search reading blocks one by one falls behind (on Arbitrum Sepolia, about 0.25 s a
+ * block, it was some 150 blocks behind after reading 70 on 2026-12-16), past what a provider keeping only recent state
+ * can still simulate on (PublicNode there: about 128 blocks).
+ */
+export const REPLAY_MAX_LAG = 24n;
+export const REPLAY_HEAD_EVERY = 4;
 export const REPLAY_MAX = 3;
 /** A refused replay is sent again this many times. */
 export const REPLAY_RETRIES = 2;
@@ -572,13 +580,42 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   const fullRead = maxReaderGas(family);
   type RawBlock = ReplayTx['block'] & { transactions: { hash: string; type: string; from: string; to: string | null; input: string; value: string; gas: string; nonce: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string; accessList?: unknown[]; authorizationList?: unknown[] }[] };
   const replays: ReplayTx[] = [];
+  // Each endpoint's replays, made as soon as each transfer is found (newest first): a provider that keeps only recent
+  // state (PublicNode's Arbitrum Sepolia endpoint simulated on about the latest 128 blocks, 32 s there, on 2026-12-16)
+  // can then still replay it. A refusal is retried twice: some providers balance requests over nodes that differ in
+  // what they allow. A request that fails outright counts as a refusal (replayed nothing).
+  const replayed = new Map<string, { r: ReplayTx; answer: Answer }[]>(o.rpcs.map((u) => [u, []]));
+  const replayOn = async (url: string, r: ReplayTx): Promise<Answer> => {
+    const once = async (): Promise<Answer> => {
+      try {
+        return JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_simulateV1', params: replayParams(r) }), signal())) as Answer;
+      } catch (e) {
+        return { error: { message: (e as Error).message } };
+      }
+    };
+    let answer = await once();
+    for (let k = 0; k < REPLAY_RETRIES && answer.error !== undefined; k++) answer = await once();
+    return answer;
+  };
   try {
-    // Found once, from the first endpoint (public chain data), and replayed on each.
-    const top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
-    for (let i = 0n; i < BigInt(REPLAY_BLOCKS) && !replaysEnough(replays) && top - i > 0n; i++) {
+    // Found once, from the first endpoint (public chain data), and replayed on each at once.
+    // Newest first; when the head has moved more than REPLAY_MAX_LAG past the block being read, back to the head
+    // (the blocks already read skipped), so a transfer is found, and replayed, while it is still recent.
+    let top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
+    let n = top;
+    const read = new Set<bigint>();
+    for (let scanned = 0; scanned < REPLAY_BLOCKS && !replaysEnough(replays); scanned++) {
+      if (scanned > 0 && scanned % REPLAY_HEAD_EVERY === 0) {
+        const head = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
+        if (head > top && head - n > REPLAY_MAX_LAG) [top, n] = [head, head];
+      }
+      while (read.has(n)) n--;
+      if (n <= 0n) break;
+      read.add(n);
+      const at = n--;
       let b: RawBlock;
       try {
-        b = await ask<RawBlock>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(top - i), true]);
+        b = await ask<RawBlock>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(at), true]);
       } catch {
         // A block too large for the reader's answer cap (or one not answered): skipped, the next one read.
         continue;
@@ -604,7 +641,9 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         const l2Gas = BigInt(receipt.gasUsed) - (arbitrum ? BigInt(receipt.gasUsedForL1 as string) : 0n);
         if (receipt.status !== '0x1' || !keepReplay(replays, l2Gas)) continue;
         const baseFee = arbitrum ? { baseFeePerGas: '0x0' } : b.baseFeePerGas === undefined ? {} : { baseFeePerGas: b.baseFeePerGas };
-        replays.push({ block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...baseFee }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: l2Gas });
+        const r: ReplayTx = { block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...baseFee }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: l2Gas };
+        replays.push(r);
+        await Promise.all(o.rpcs.map(async (url) => replayed.get(url)?.push({ r, answer: await replayOn(url, r) })));
       }
     }
   } catch (e) {
@@ -644,21 +683,9 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         o.log(`${origin}: gas cap, for information: not read (${(e as Error).message})`);
       }
     }
-    try {
-      const answers: { r: ReplayTx; answer: Answer }[] = [];
-      for (const r of replays) {
-        // A refusal is retried twice: some providers balance requests over nodes that differ in what they allow.
-        let answer = await simulate(replayParams(r));
-        for (let k = 0; k < REPLAY_RETRIES && answer.error !== undefined; k++) answer = await simulate(replayParams(r));
-        answers.push({ r, answer });
-      }
-      const d = describeReplay(answers, overhead);
-      o.log(`${origin}: ${d.line}`);
-      if (!d.ok) failures++;
-    } catch (e) {
-      o.log(`${origin}: intrinsic gas: the replay failed (${(e as Error).message})`);
-      failures++;
-    }
+    const d = describeReplay(replayed.get(url) ?? [], overhead);
+    o.log(`${origin}: ${d.line}`);
+    if (!d.ok) failures++;
   }
   if (overheads.length === 2 && overheads[0] !== overheads[1]) {
     o.log(`gas cap: the two endpoints start a call differently (overhead ${overheads[0]} and ${overheads[1]})`);

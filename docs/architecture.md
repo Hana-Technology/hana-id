@@ -3364,7 +3364,8 @@ published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test ch
 script, the approval window's preview code (`packages/web/src/auth/preview/`, `approve-page.ts`), the build's env
 check (`gen-envs.ts`) and their tests import it; the auth Worker's config generator (`apps/api/scripts/gen-wrangler.ts`)
 and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit2 table (`PERMIT2_CODE_HASHES`,
-`permit2-pins.ts`) and nothing else.
+`permit2-pins.ts`) and its list of pins awaiting a second person's re-derive (`PERMIT2_PINS_AWAITING_SECOND_PERSON`,
+counted as no pin; the pages' build refuses to run while a chain in `PREVIEW_CHAINS` is on it) and nothing else.
 
 | File | What |
 |---|---|

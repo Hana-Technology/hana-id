@@ -44,6 +44,15 @@
     tipped one and 554 on the 1,000-byte data run, on both providers. D1102's Q2 stays as decided: the probe says each
     time whether it was exercised. PublicNode refused every intrinsic-gas replay (it keeps only recent state on this
     chain), so the probe fails that one line for it; everything else passed on both.
+  - **After the independent review of PR 465** (fit to merge as a probe-only candidate, three switch-on blockers):
+    gas at the first opcode on Arbitrum can't be made exact before signing (Nitro pads its L1 estimate inside the
+    node, 256 units plus 1 %, and the real deduction is the compressed size of the signed transaction, whose signature
+    doesn't exist yet), so it is switch-on gate A1 for the Tech Lead, not built; a pin no second person has
+    re-derived goes on `PERMIT2_PINS_AWAITING_SECOND_PERSON` (Arbitrum Sepolia's today), which the pages' build
+    refuses for any chain in `PREVIEW_CHAINS` and the build and deploy checks refuse in any env's `evm.preview`
+    (gate A4); the probe's transfer search follows the head (back to it once 24 blocks behind) and replays each
+    transfer on both endpoints at once, after which PublicNode passed in 4 of 4 full runs (about half had failed before) (no pass for "no old state": a run
+    that finds none fails; gate A2); and the 8-block gap (about 2 s there) and untried Stylus contracts are gate A3.
 - **Why.** Each Arbitrum check is as strong as the one it replaces (the design study's section 3); the sequencer
   constant makes a run charge the L1 data fee as a sequencer block does; a fixed read allowance keeps both reads
   identical and fails closed if it ever runs short.

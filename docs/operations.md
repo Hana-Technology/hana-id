@@ -3547,7 +3547,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
   fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
-  earlier transaction of their block) from the latest 300 blocks, found on the first endpoint (`eth_blockNumber`,
+  earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
+  blocks past the block being read, the search starts again from the head, each block read once; since D1107, for
+  providers that keep only recent state), found on the first endpoint and replayed on both as soon as each is found (`eth_blockNumber`,
   blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
   data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
   exactly its receipt's gas (the provider runs the chain's current gas rules); where the overhead isn't the old rules'
@@ -3571,6 +3573,8 @@ the env's): CORS, Permit2 (the candidate pin), gas cap and gas pool ok for both 
 at most 2 blocks, the L1 price 600,588 wei a unit (not zero, so the fee runs exercised it), the latest miner the
 sequencer, and the no-fee, base-fee, tipped and data runs ok alone and together, each fee exactly what left the
 account (L1 data gas 554 on the data run); the one fail was PublicNode's intrinsic-gas replay (`not checked`, above).
+After the transfer search began following the head (the review of PR 465), four more runs that day passed every check
+on both (the L1 price 0 by then, so `not exercised`).
 PublicNode's Sepolia replays were often refused (`Client adjustable
 limit reached`, its limit on simulating past blocks), and one run had all three refused (`not checked`, a fail; the
 next run passed). Exit code 1 on any gap.
@@ -3674,9 +3678,11 @@ Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reade
 its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
 (D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
 its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
-re-derive ("Permit2 code hash pins" above), so steps 1 and 3 are done but for that. What is left, in order: the
-second person's re-derive; the independent security review (D1102 Q4) before its branch merges; step 2/4's probe run
-by a person against the env's real auth origin (it was run on 2026-12-16 with a placeholder):
+re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_SECOND_PERSON`, so the pages' build refuses
+to run if the chain is moved into `PREVIEW_CHAINS` first, and the build and deploy checks refuse an env naming it), so
+steps 1 and 3 are done but for that. Its independent security review (D1102 Q4, PR 465) found it fit to merge as a
+probe-only candidate and named the switch-on gates below. Step 2/4's probe is run by a person against the env's
+real auth origin (it was run on 2026-12-16 with a placeholder):
 
 ```
 corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 421614 --origin <the env's authOrigin> \
@@ -3684,8 +3690,17 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 421614 --o
 ```
 
 A pass there also shows `L1 data fee: price …` (or `not exercised`, which the result line repeats) and both
-endpoints' `intrinsic gas: ok`. PublicNode's replay `not checked` (it keeps only recent state) fails the run today: a
-gap to decide before step 5 (another provider, or a rule for providers without old state); then steps 5 and 6.
+endpoints' `intrinsic gas: ok`. **Switch-on gates for Arbitrum Sepolia**, each closed before step 5, the first three
+by the Tech Lead's decision:
+
+| Gate | What is open | Closed when |
+|---|---|---|
+| A1, gas at the first opcode | Nitro takes the L1 data fee out of a call's gas before it runs. In a run that fee is estimated from the unsigned call and padded by Nitro itself (`PosterDataCost`: 256 units plus 1 %, at the base block's L1 price), so the call starts short of the real send by (256 units + 1 % of the transaction's units + the few bytes the stand-in signature, nonce and tip add) × the L1 price ÷ the base fee: about 8 to 15 gas on a small call at the 2026-12-16 price (600,588 wei a unit, base fee 0.02 gwei), none while the price is 0, far more where L1 data is dear against L2 gas. A contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact in the window: the real figure is the brotli-compressed size of the signed transaction, whose signature doesn't exist until the user approves, and matching Nitro's padding would mean reproducing its brotli output byte for byte in the browser (which has no brotli encoder) at the inclusion block's price | the Tech Lead accepts it as a known gap (beside behaviour switched by time), or keeps Arbitrum out |
+| A2, PublicNode's intrinsic-gas replay | PublicNode keeps about the latest 128 blocks of state there (32 s); the probe's transfer search now follows the head and replays each transfer at once on both endpoints, and with that PublicNode passed in 4 of 4 full runs on 2026-12-16 (about half had failed before), but a run that finds no transfer near the head still fails it (`not checked`, never a pass) | the person's probe run shows `intrinsic gas: ok` for both endpoints |
+| A3, the block gap and Stylus | `MAX_BLOCK_GAP` is 8 blocks, about 2 s on Arbitrum (about 0.25 s a block): a provider more than 2 s behind gives stale runs (amber, never wrong), and the 2026-12-16 runs saw at most 3; Stylus (WASM) contracts were not tried in a run | the Tech Lead accepts both, or asks for a larger gap or a Stylus test first |
+| A4, the Permit2 pin | one person's read | the second person's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_SECOND_PERSON` in a reviewed change |
+
+Then steps 5 and 6.
 
 ### Harmless notes (D1101; a second person re-derives them)
 

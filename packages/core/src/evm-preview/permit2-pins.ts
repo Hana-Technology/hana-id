@@ -21,3 +21,13 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
   421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
 });
+
+/**
+ * The chains whose pin in PERMIT2_CODE_HASHES one person has read but no second person has re-derived yet (four
+ * eyes, docs/operations.md "Permit2 code hash pins"). The pages' build refuses to run while any chain the engine
+ * covers (PREVIEW_CHAINS) is on it, and the build and deploy checks refuse an env's `evm.preview` naming one. A chain
+ * leaves it in the reviewed change that records the second person's re-derive.
+ */
+export const PERMIT2_PINS_AWAITING_SECOND_PERSON: readonly number[] = Object.freeze([
+  421614, // Arbitrum Sepolia
+]);

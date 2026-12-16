@@ -22,6 +22,7 @@ beforeAll(async () => {
       // D1060's migration, on a line of its own (gitleaks' generic rule reads a name after `…key…sql', ` as a key).
       '0049_removal_burst_alarm.sql',
       '0050_sessions_floor.sql',
+      '0051_passkey_late_outcomes.sql',
       '0052_solana_wallets.sql',
       '0053_sui_wallets.sql',
   ]);

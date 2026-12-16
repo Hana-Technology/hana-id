@@ -1,4 +1,4 @@
-// deploy-env.ts <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
+// deploy-env.ts <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
 //
 // `corepack pnpm deploy:env <env>`: every Worker of a testnet env deployed from this checkout in the runbook's order,
 // then checked, by one command run by a person (D958; a step toward D415). Never applies a migration, deploys a

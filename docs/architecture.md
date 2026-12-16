@@ -57,7 +57,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, phase 1): a status page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env` from its run record (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`) | `feat/deploy-console-phase1` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it") |
+| `apps/deploy-console` (D1086, phase 1): a status page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`) | `feat/deploy-console-phase1` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -2912,6 +2912,33 @@ still to set (`operations.md` "Switching passkeys on (sandbox-dev)").
   sign-in reads (below). Only sandbox-dev's manifest has it (D1068; a test holds it so).
 
 **Address impact: none.** No path, key or derivation input changes.
+
+### A passkey relay's late outcome (D972 T8, D1097; migration 0051; built, unreachable in every env)
+
+Every passkey relay (`/v1/login`, Home's derive, the link and removal routes) is recorded wherever its answer is
+heard, so a refusal is never lost because nobody was waiting (`security.md` "Slots nobody settles").
+
+1. The route takes its open-relay slot and passes the relayer a **ticket** with the relay's deadline
+   (`passkey/relay.ts` `lateTicket`, `relayer-pool.ts` `opts.late`): the app (null for Home), the request id and
+   endpoint, the proof's passkey domain and web address and whether they were in force, and the slot's lease (its id
+   and the two rate limiter objects' Durable Object ids). No proof, token, key, `sub` or IP address.
+2. The relayer object (`RelayerKey.relay`, 7th argument) writes one `passkey_late_outcomes` row in D1 for a relay that
+   ended in a failure naming a transaction that may have run (a refusal, the deadline's `timeout` after the send, an
+   unread outcome), before it answers, at most 3 s (`passkey/late-queue.ts`). It judges nothing. Successes, and
+   failures that never ran, write nothing; no other caller passes a ticket.
+3. The request's own wait, when it hears a refusal, takes the row (`claimOnTime`: `pending` to `on_time`) and records
+   it as before (`settledPasskeyRelayRecorded`).
+4. The API's minute cron (`passkey/late.ts` `settleLatePasskeyOutcomes`) takes the rows still `pending` a minute
+   after their write, one after another within a budget of 20 outbound calls a run (or one row's worst case, 21 with four RPC
+   endpoints): one read of each transaction's
+   outcome from the chain (no polling; the row holds no refusal text), then judged as the request would have, the row
+   taken (`recorded` or `no_verdict`) and recorded, with `late: true` in the event and the log line; on a mismatch the
+   address's slot is held for an hour. It never gives a slot back (leases end by themselves). An outcome not known
+   yet, or a second look that could not read the address list, waits for the next run; a transaction unknown with
+   the key's nonce past it in two runs is dropped (no verdict); after 24 h a row is given up
+   (`passkey_late_outcome_unread`). Rows are deleted 7 days after their write (hourly).
+
+One conditional UPDATE decides who takes a row, so each refusal is recorded once. **Address impact: none.**
 
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 

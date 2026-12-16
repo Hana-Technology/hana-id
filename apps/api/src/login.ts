@@ -21,8 +21,8 @@ import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token
 import { appLoginMethods } from './login-methods.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './passkey/chain.ts';
+import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeySuccess, reservePasskeyRelay } from './passkey/limits.ts';
+import { lateTicket, settledPasskeyRelayRecorded } from './passkey/relay.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
@@ -421,7 +421,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     }
 
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
-    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
+    // It also carries the late-outcome ticket (D1097): a refusal this request never hears is recorded by the cron.
+    const judge = passkey ? { proof: { rpId: passkey.rpId, origin: passkey.origin }, pairWasInForce } : null;
+    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot && judge ? { notAfterMs: slot.notAfterMs, late: lateTicket(slot, app, judge, { requestId, endpoint: '/v1/login' }) } : {});
     const noted = firstSession(env, app, ctx, relayed, exec);
     // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
     // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
@@ -438,40 +440,12 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // that throws settles as no verdict, and a slot nothing settles ends with its lease (PASSKEY_OPEN_LEASE_MS).
     // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
     // address and the app, and a fresh read of the passkey settings for the next proof.
+    // Refused for the proof's web address or passkey domain, the text alone is no verdict (this isolate's read of the
+    // contract's list may be up to a minute old): passkey/relay.ts `judgePasskeyRelay` looks again, on both providers,
+    // BEFORE the slot is settled, so a confirmed address mismatch keeps the address's slot as every other mismatch does.
     let result: RelayResult;
-    let addressVerdict: AddressVerdict | null = null;
-    if (slot) {
-      const settled = await settledPasskeyRelay(
-        slot,
-        exec,
-        relayed,
-        async (r) => {
-          if (r.ok) return false;
-          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
-          // read of the contract's list may be up to a minute old, and the owner may have just dropped the pair.
-          // chain.ts `passkeyAddressVerdict` looks again (both providers, at or after the refusal's block): only
-          // "still in force, no doubt" is a mismatch. It is decided HERE, before the slot is settled, so a
-          // confirmed address mismatch keeps the address's slot as every other mismatch does (side-by-side
-          // refused proofs from one address can't outrun the 3-an-hour rule through this path).
-          if (isPasskeyStateRefusal(env, r) && passkey) {
-            addressVerdict = await passkeyAddressVerdict(env, { rpId: passkey.rpId, origin: passkey.origin }, r.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
-            return addressVerdict === 'in_force';
-          }
-          return isPasskeyVerifierMismatch(env, r);
-        },
-        async (r, wasMismatch) => {
-          if (r.ok) return;
-          if (addressVerdict) {
-            if (addressVerdict === 'in_force') await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
-            else await recordPasskeyAddressRefusal(env, app, r.nearTx, addressVerdict, Date.now(), requestId);
-            return;
-          }
-          if (!wasMismatch) return;
-          forgetPasskeyConfig();
-          await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);
-        },
-      );
-      result = settled.result;
+    if (slot && judge) {
+      result = await settledPasskeyRelayRecorded(env, request, exec, relayed, { slot, app, ...judge, requestId, endpoint: '/v1/login' });
     } else {
       result = await relayed;
     }

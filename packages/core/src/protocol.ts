@@ -8,12 +8,13 @@
 //
 // SECURITY: no schema here has a field for key bytes, S, PRK, a CKD response, a Google token or a session secret. The
 // one session secret that crosses postMessage is `relayKey` (hana:auth-params, vault → login popup on authOrigin).
-import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, parseEvmAddress } from './addresses.ts';
+import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, isSuiAddress, parseEvmAddress } from './addresses.ts';
 import { base58 } from '@scure/base';
-import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwork, type SolanaNetwork, approvalKindChain, isNearNetwork, isSolanaNetwork, validateApprovalSubject } from './approval.ts';
+import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwork, type SolanaNetwork, type SuiNetwork, approvalKindChain, isNearNetwork, isSolanaNetwork, isSuiNetwork, validateApprovalSubject } from './approval.ts';
 import { base64Decode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
 import { NEP413_MAX_FIELD_BYTES, encodeNep413Message } from './near/codec.ts';
 import { SOLANA_MAX_TRANSACTION_BYTES, decodeSolanaTransaction } from './solana/codec.ts';
+import { SUI_MAX_TRANSACTION_BYTES } from './sui/codec.ts';
 import { isDisplaySafeLine } from './display-safe.ts';
 import { type UnconfirmedPortAddresses, isEarlyAttempt, isUnconfirmedPortAddresses } from './early-addresses.ts';
 import { IDENTITY_MAX_MAX_AGE_MS, IDENTITY_MIN_MAX_AGE_MS } from './identity.ts';
@@ -222,9 +223,9 @@ const isInt = (v: unknown, min: number, max: number): v is number => Number.isSa
 const isBytes = (v: unknown, min: number, max: number): v is Uint8Array => v instanceof Uint8Array && v.length >= min && v.length <= max;
 /** The chains of the first protocol (autoApproved events, raw signing): Stellar and EVM. */
 const isChain = (v: unknown): v is 'stellar' | 'evm' => v === 'stellar' || v === 'evm';
-/** Every wallet chain (approval requests, exports): Stellar, EVM, NEAR and Solana. */
-export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana';
-const isWalletChain = (v: unknown): v is WalletChain => v === 'stellar' || v === 'evm' || v === 'near' || v === 'solana';
+/** Every wallet chain (approval requests, exports): Stellar, EVM, NEAR, Solana and Sui. */
+export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
+const isWalletChain = (v: unknown): v is WalletChain => v === 'stellar' || v === 'evm' || v === 'near' || v === 'solana' || v === 'sui';
 const isHex = (v: unknown): v is `0x${string}` => typeof v === 'string' && /^0x(?:[0-9a-fA-F]{2})*$/u.test(v);
 
 /** `scheme://host[:port]` exactly as URL.origin prints it. */
@@ -285,7 +286,7 @@ const isOfferedMethods = (v: unknown): v is LoginMethod[] =>
   v.every((m, i) => i === 0 || LOGIN_METHODS.indexOf(m) > LOGIN_METHODS.indexOf(v[i - 1] as LoginMethod));
 const isMs = (v: unknown): v is number => isInt(v, 0, Number.MAX_SAFE_INTEGER);
 const isAddressFor = (chain: WalletChain, v: unknown): v is string =>
-  typeof v === 'string' && (chain === 'stellar' ? isStellarAddress(v) : chain === 'near' ? isNearImplicitAccountId(v) : chain === 'solana' ? isSolanaAddress(v) : isEvmAddress(v));
+  typeof v === 'string' && (chain === 'stellar' ? isStellarAddress(v) : chain === 'near' ? isNearImplicitAccountId(v) : chain === 'solana' ? isSolanaAddress(v) : chain === 'sui' ? isSuiAddress(v) : isEvmAddress(v));
 
 // ---- port: requests ----
 
@@ -341,6 +342,11 @@ export const PORT_METHODS = [
    */
   'solana_signTransaction',
   /**
+   * Sui: sent only by an SDK of SUI_SDK_MIN or later, to a vault that reported a Sui address (a build with the
+   * manifest's `sui` switch on). Phase 1 signs a plain SUI send on testnet only; every other transaction is refused.
+   */
+  'sui_signTransaction',
+  /**
    * The page asks for addresses before the wallet's key has confirmed them (`{mode: 'read-only'}`), for reading only.
    * Sent only by an SDK of 0.6.0 or later whose page set `unconfirmedAddresses: 'read-only'`, once the
    * vault is ready. The answer says whether this app may receive them at all; a vault that predates it answers 4200.
@@ -364,6 +370,7 @@ export const SIGN_METHODS = [
   'near_signDelegateAction',
   'evm_sendSponsored',
   'solana_signTransaction',
+  'sui_signTransaction',
 ] as const satisfies readonly PortMethod[];
 
 export type SignMethod = (typeof SIGN_METHODS)[number];
@@ -390,7 +397,7 @@ export interface PortParamsMap {
   hana_cancelLogin: undefined;
   hana_signinNudge: undefined;
   hana_logout: undefined;
-  /** `near` only from an SDK of NEAR_SDK_MIN or later, `solana` only from one of SOLANA_SDK_MIN or later. */
+  /** `near` only from an SDK of NEAR_SDK_MIN or later, `solana` and `sui` only from one of SOLANA_SDK_MIN (SUI_SDK_MIN) or later. */
   hana_export: { chain: WalletChain };
   hana_revokeOtherDevices: undefined;
   stellar_getAddress: undefined;
@@ -424,6 +431,11 @@ export interface PortParamsMap {
    * and only signer is the user's address. `network`: `devnet`, the only one phase 1 signs for.
    */
   solana_signTransaction: { network: SolanaNetwork; transaction: string };
+  /**
+   * `transaction`: base64 of BCS `TransactionData` (unsigned, as `@mysten/sui` `tx.build()` makes it) whose sender
+   * and gas owner is the user's address. `network`: `testnet`, the only one phase 1 signs for.
+   */
+  sui_signTransaction: { network: SuiNetwork; transaction: string };
   hana_unconfirmedAddresses: { mode: 'read-only' };
 }
 
@@ -574,11 +586,17 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSolanaNetwork(p.network) && isBase64(p.transaction, SOLANA_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES
       ? { network: p.network, transaction: p.transaction }
       : null,
+  sui_signTransaction: (p) =>
+    isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSuiNetwork(p.network) && isBase64(p.transaction, SUI_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SUI_MAX_TRANSACTION_BYTES
+      ? { network: p.network, transaction: p.transaction }
+      : null,
   hana_unconfirmedAddresses: (p) => (isPlainObject(p) && exactKeys(p, ['mode']) && p.mode === 'read-only' ? { mode: 'read-only' } : null),
 };
 
 /** The longest base64 of a Solana transaction (SOLANA_MAX_TRANSACTION_BYTES, padded). */
 const SOLANA_TX_BASE64_MAX = 4 * Math.ceil(SOLANA_MAX_TRANSACTION_BYTES / 3);
+/** The longest base64 of a Sui transaction (SUI_MAX_TRANSACTION_BYTES, padded). */
+const SUI_TX_BASE64_MAX = 4 * Math.ceil(SUI_MAX_TRANSACTION_BYTES / 3);
 
 /** A NEP-413 recipient or callback URL: one line of 1 to NEP413_MAX_FIELD_BYTES bytes of visible text. */
 const isNep413Field = (v: unknown): v is string => isStr(v, 1, NEP413_MAX_FIELD_BYTES) && utf8Length(v) <= NEP413_MAX_FIELD_BYTES && isDisplaySafeLine(v);
@@ -631,7 +649,19 @@ export interface PortAddresses {
    * manifest's `solana` switch on; absent otherwise.
    */
   solana?: string;
+  /**
+   * The Sui address ("0x" and 64 lowercase hex characters). Sent only to an SDK of SUI_SDK_MIN or later, and only by
+   * a build with the manifest's `sui` switch on; absent otherwise.
+   */
+  sui?: string;
 }
+
+/**
+ * The first SDK version that takes `sui` in PortAddresses and sends sui_signTransaction and
+ * `hana_export({chain: 'sui'})`: the same release as Solana's. The vault adds `sui` to the addresses only for an SDK
+ * whose `hana:hello` names this version or later.
+ */
+export const SUI_SDK_MIN = '0.9.0';
 
 /**
  * The first SDK version that takes `solana` in PortAddresses and sends solana_signTransaction and
@@ -830,6 +860,12 @@ export interface PortResultMap {
   /** base58 64-byte signature (the transaction's id) and base64 of the signed wire transaction, ready to send. */
   solana_signTransaction: { signature: string; signedTransaction: string };
   /**
+   * As Sui wallets answer `sui:signTransaction`: `bytes` (base64, the transaction signed, exactly the request's) and
+   * `signature` (base64 of Sui's serialized signature, 0x00 ‖ signature ‖ public key); `digest`, the transaction's id
+   * (base58), for linking to it.
+   */
+  sui_signTransaction: { bytes: string; signature: string; digest: string };
+  /**
    * `enabled`: whether this app may receive unconfirmed addresses (Journear's staff switched it on, and the SDK is new
    * enough). False changes nothing else: sign-in works as without the request.
    */
@@ -855,11 +891,12 @@ const isIdentityTokenState = (v: unknown): v is IdentityTokenState =>
 const isPersistence = (v: unknown): v is Persistence => v === 'session' || v === 'none';
 const isPortAddresses = (v: unknown): v is PortAddresses =>
   isPlainObject(v) &&
-  exactKeys(v, ['stellar', 'evm'], ['near', 'solana']) &&
+  exactKeys(v, ['stellar', 'evm'], ['near', 'solana', 'sui']) &&
   isAddressFor('stellar', v.stellar) &&
   isAddressFor('evm', v.evm) &&
   (v.near === undefined || isAddressFor('near', v.near)) &&
-  (v.solana === undefined || isAddressFor('solana', v.solana));
+  (v.solana === undefined || isAddressFor('solana', v.solana)) &&
+  (v.sui === undefined || isAddressFor('sui', v.sui));
 const isSig64Base64 = (v: unknown): v is string => isBase64(v, 88) && base64Decode(v as string).length === 64;
 const isBase58Hash = (v: unknown): v is string => {
   if (typeof v !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u.test(v)) return false;
@@ -878,6 +915,12 @@ const isBase58Signature = (v: unknown): v is string => {
   } catch {
     return false;
   }
+};
+/** Sui's serialized Ed25519 signature: base64 of 97 bytes, the first 0x00. */
+const isSuiSignature = (v: unknown): v is string => {
+  if (!isBase64(v, 132)) return false;
+  const b = base64Decode(v as string);
+  return b.length === 97 && b[0] === 0;
 };
 const isPolicyId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const isSig65 = (v: unknown): v is `0x${string}` => typeof v === 'string' && /^0x[0-9a-fA-F]{130}$/u.test(v);
@@ -959,6 +1002,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
   near_signDelegateAction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedDelegateAction']) && isSig64Base64(r.signature) && isBase64(r.signedDelegateAction, APPROVAL_MESSAGE_MAX_BYTES),
   evm_sendSponsored: (r) => isPlainObject(r) && exactKeys(r, ['transactionHash', 'status']) && typeof r.transactionHash === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(r.transactionHash) && r.status === 'executed',
   solana_signTransaction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedTransaction']) && isBase58Signature(r.signature) && isBase64(r.signedTransaction, SOLANA_TX_BASE64_MAX),
+  sui_signTransaction: (r) => isPlainObject(r) && exactKeys(r, ['bytes', 'signature', 'digest']) && isBase64(r.bytes, SUI_TX_BASE64_MAX) && isSuiSignature(r.signature) && isBase58Hash(r.digest),
   hana_unconfirmedAddresses: (r) => isPlainObject(r) && exactKeys(r, ['enabled']) && typeof r.enabled === 'boolean',
 };
 
@@ -1600,6 +1644,7 @@ function isApprovalContext(v: unknown): v is ApprovalContext {
   if (exactKeys(v, ['chainId'])) return isInt(v.chainId, 1, Number.MAX_SAFE_INTEGER);
   if (exactKeys(v, ['nearNetwork'])) return isNearNetwork(v.nearNetwork);
   if (exactKeys(v, ['solanaNetwork'])) return isSolanaNetwork(v.solanaNetwork);
+  if (exactKeys(v, ['suiNetwork'])) return isSuiNetwork(v.suiNetwork);
   return false;
 }
 
@@ -1617,6 +1662,7 @@ export const APPROVAL_KIND: Readonly<Record<SignMethod, ApprovalKind>> = {
   near_signDelegateAction: 'near_delegate',
   evm_sendSponsored: 'evm_sponsored',
   solana_signTransaction: 'solana_tx',
+  sui_signTransaction: 'sui_tx',
 };
 const isApprovalKind = (v: unknown): v is ApprovalKind => (APPROVAL_KINDS as readonly unknown[]).includes(v);
 
@@ -1944,6 +1990,8 @@ export function approvalChain(request: Extract<PortRequest, { method: SignMethod
  * - near_signMessage: NEP-413's u32le(2^31 + 413) ‖ borsh(Payload), no context (NEP-413 names no network)
  * - solana_signTransaction: the transaction's message (legacy or v0), what Ed25519 signs as it is, context
  *   {solanaNetwork}; a transaction that doesn't decode (solana/codec.ts, strict) throws
+ * - sui_signTransaction: the BCS TransactionData as sent (its intent digest is what Ed25519 signs), context
+ *   {suiNetwork}
  * - evm_sendSponsored: none here. Its subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject, context {chainId})
  *   holds what the vault chooses (the delegate, the relayer, the nonces, the deadline, the gas floor) from the API's
  *   prepare answer and its own build manifest, so the vault builds it (sponsoredApprovalContent); this throws.
@@ -1977,6 +2025,8 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
       return { bytes: nep413Bytes(request.params), context: {} };
     case 'solana_signTransaction':
       return { bytes: decodeSolanaTransaction(base64Decode(request.params.transaction)).messageBytes, context: { solanaNetwork: request.params.network } };
+    case 'sui_signTransaction':
+      return { bytes: base64Decode(request.params.transaction), context: { suiNetwork: request.params.network } };
     case 'evm_sendSponsored':
       throw new Error('A sponsored action’s approval subject is built by the vault (sponsoredApprovalContent)');
   }

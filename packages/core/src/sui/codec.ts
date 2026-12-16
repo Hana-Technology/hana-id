@@ -1,0 +1,455 @@
+// Sui transaction codec, phase 1 (D1095 points 1, 4 and 12): a strict BCS decoder of `TransactionData` and the one rule
+// the vault signs under, "a plain SUI send from the user's own address". Hand-written on @noble/hashes and
+// @scure/base, no Sui SDK in the vault (D1095 point 8: `@mysten/sui` is a dev dependency of the tests only, which check
+// this decoder against it byte for byte).
+//
+// The format (BCS: little-endian integers, ULEB128 lengths and enum tags, no padding):
+//   TransactionData   = enum { V1(TransactionDataV1) }
+//   TransactionDataV1 = { kind: TransactionKind, sender: address(32), gas_data: GasData, expiration: TransactionExpiration }
+//   TransactionKind   = enum { ProgrammableTransaction { inputs: vector<CallArg>, commands: vector<Command> }, …system kinds }
+//   GasData           = { payment: vector<ObjectRef>, owner: address, price: u64, budget: u64 }
+//   ObjectRef         = (object id(32), version u64, digest vector<u8> of 32)
+//   CallArg           = enum { Pure(vector<u8>), Object(ObjectArg), FundsWithdrawal(…) }
+//   Command           = enum { MoveCall, TransferObjects, SplitCoins, MergeCoins, Publish, MakeMoveVec, Upgrade }
+//   Argument          = enum { GasCoin, Input(u16), Result(u16), NestedResult(u16, u16) }
+//   Expiration        = enum { None, Epoch(u64), ValidDuring{…, chain, nonce}, Validity{…, chain, nonce, proposers} }
+// What a Sui wallet signs is Ed25519 over BLAKE2b-256(intent ‖ bcs), the intent [0, 0, 0] (TransactionData, V0, Sui):
+// a transaction signature can never be a personal message's (another intent) nor the reverse.
+//
+// Strict, as the NEAR and Solana codecs: a non-minimal ULEB128, trailing bytes, a length past the end, an enum variant
+// the decoder doesn't know (Sui adds variants in protocol upgrades: an unknown one is refused, never skipped), a system
+// transaction kind, a bool or option tag other than 0 or 1, a name that isn't UTF-8, a digest that isn't 32 bytes, a
+// gas coin listed twice, or anything over SUI_MAX_TRANSACTION_BYTES is `malformed`, `unsupported` or `too_large`;
+// nothing undecodable is shown or signed.
+//
+// Phase 1's rule (suiPlainSend): a programmable transaction from the user's address, which is also the gas owner (no
+// sponsor) and so the only signer, paying from 1 to SUI_MAX_GAS_COINS of its own coins (never its address balance), of
+// exactly two commands: SplitCoins(GasCoin, [amount]) then TransferObjects([that coin], recipient), the two inputs pure
+// (a u64 amount over 0 and a 32-byte recipient other than the sender), nothing else. An expiration that names a chain
+// must name testnet's. Everything else is refused with its own reason: Move calls, other commands or inputs (objects
+// included), sponsored gas, another sender.
+import { blake2b } from '@noble/hashes/blake2';
+import { base58 } from '@scure/base';
+import { isSuiAddress } from '../addresses.ts';
+import { type Bytes, concatBytes, toBytes, toHex, utf8 } from '../bytes.ts';
+import { fail } from '../decode/errors.ts';
+
+/**
+ * Sui testnet's chain identifier: base58 of its genesis checkpoint's digest (`4c78adac…`, whose first four bytes are
+ * the `4c78adac` Sui's older JSON-RPC `sui_getChainIdentifier` answers). The vault signs only when every provider it
+ * asks names exactly this, so no manifest or provider can make "testnet" another network. Mainnet's is
+ * 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S (`35834a8a…`).
+ */
+export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
+
+/** Journear's size cap for a Sui transaction in phase 1 (Sui's own is 128 KiB; a plain send is a few hundred bytes). */
+export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
+/** The most gas coins a plain send may pay from (Sui allows 256; each one is checked on testnet before any popup). */
+export const SUI_MAX_GAS_COINS = 32;
+/** 1 SUI in MIST. */
+export const MIST_PER_SUI = 1_000_000_000n;
+/** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
+export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
+
+/** How deep a type tag may nest before the decoder gives up (`too_large`). */
+const MAX_TYPE_DEPTH = 16;
+/** The largest ULEB128 BCS value (2^31 − 1, BCS's limit). */
+const MAX_ULEB = 0x7fffffff;
+
+export interface SuiObjectRef {
+  /** "0x" and 64 lowercase hex characters. */
+  readonly objectId: string;
+  readonly version: bigint;
+  /** base58 of the 32-byte digest, as Sui prints it. */
+  readonly digest: string;
+}
+
+export type SuiArgument =
+  | { readonly kind: 'GasCoin' }
+  | { readonly kind: 'Input'; readonly index: number }
+  | { readonly kind: 'Result'; readonly index: number }
+  | { readonly kind: 'NestedResult'; readonly index: number; readonly result: number };
+
+export type SuiCallArg =
+  | { readonly kind: 'Pure'; readonly bytes: Bytes }
+  | { readonly kind: 'ImmOrOwnedObject'; readonly ref: SuiObjectRef }
+  | { readonly kind: 'SharedObject'; readonly objectId: string }
+  | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }
+  | { readonly kind: 'FundsWithdrawal' };
+
+export type SuiCommand =
+  | { readonly kind: 'MoveCall'; readonly package: string; readonly module: string; readonly function: string; readonly arguments: readonly SuiArgument[] }
+  | { readonly kind: 'TransferObjects'; readonly objects: readonly SuiArgument[]; readonly address: SuiArgument }
+  | { readonly kind: 'SplitCoins'; readonly coin: SuiArgument; readonly amounts: readonly SuiArgument[] }
+  | { readonly kind: 'MergeCoins'; readonly destination: SuiArgument; readonly sources: readonly SuiArgument[] }
+  | { readonly kind: 'Publish' }
+  | { readonly kind: 'MakeMoveVec'; readonly elements: readonly SuiArgument[] }
+  | { readonly kind: 'Upgrade' };
+
+export type SuiExpiration =
+  | { readonly kind: 'None' }
+  | { readonly kind: 'Epoch'; readonly epoch: bigint }
+  /** ValidDuring and Validity: what binds the transaction to one chain is `chain` (base58, a chain identifier). */
+  | { readonly kind: 'ValidDuring' | 'Validity'; readonly chain: string };
+
+export interface SuiTransactionData {
+  /** "0x" and 64 lowercase hex characters. */
+  readonly sender: string;
+  readonly gas: { readonly payment: readonly SuiObjectRef[]; readonly owner: string; readonly price: bigint; readonly budget: bigint };
+  readonly expiration: SuiExpiration;
+  readonly inputs: readonly SuiCallArg[];
+  readonly commands: readonly SuiCommand[];
+}
+
+class Reader {
+  at = 0;
+
+  constructor(private readonly b: Uint8Array) {}
+
+  get left(): number {
+    return this.b.length - this.at;
+  }
+
+  u8(): number {
+    if (this.left < 1) fail('malformed', 'The Sui bytes end early');
+    return this.b[this.at++] as number;
+  }
+
+  bytes(n: number): Bytes {
+    if (this.left < n) fail('malformed', 'The Sui bytes end early');
+    const out = toBytes(this.b.subarray(this.at, this.at + n));
+    this.at += n;
+    return out;
+  }
+
+  u16(): number {
+    const lo = this.u8();
+    return lo | (this.u8() << 8);
+  }
+
+  u32(): number {
+    const b = this.bytes(4);
+    return (b[0] as number) + (b[1] as number) * 0x100 + (b[2] as number) * 0x10000 + (b[3] as number) * 0x1000000;
+  }
+
+  u64(): bigint {
+    const b = this.bytes(8);
+    let v = 0n;
+    for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(b[i] as number);
+    return v;
+  }
+
+  /** BCS's ULEB128 (lengths and enum tags): the minimal form only, at most 2^31 − 1. */
+  uleb(): number {
+    let value = 0;
+    for (let i = 0; i < 5; i++) {
+      const byte = this.u8();
+      value += (byte & 0x7f) * 2 ** (7 * i);
+      if ((byte & 0x80) === 0) {
+        if (i > 0 && byte === 0) fail('malformed', 'A Sui length is not in its shortest form');
+        if (value > MAX_ULEB) fail('malformed', 'A Sui length is too large');
+        return value;
+      }
+    }
+    return fail('malformed', 'A Sui length is over 5 bytes');
+  }
+
+  /** A length that must also fit in what is left (each item at least `min` bytes). */
+  len(min = 1): number {
+    const n = this.uleb();
+    if (n * min > this.left) fail('malformed', 'A Sui length is past the end');
+    return n;
+  }
+
+  option<T>(read: () => T): T | null {
+    const tag = this.uleb();
+    if (tag > 1) fail('malformed', 'A Sui option is not None or Some');
+    return tag === 1 ? read() : null;
+  }
+
+  address(): string {
+    return `0x${toHex(this.bytes(32))}`;
+  }
+
+  name(): string {
+    const b = this.bytes(this.len());
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+    } catch {
+      return fail('malformed', 'A Sui name is not UTF-8');
+    }
+  }
+
+  digest(): string {
+    if (this.uleb() !== 32) fail('malformed', 'A Sui digest is not 32 bytes');
+    return base58.encode(this.bytes(32));
+  }
+
+  objectRef(): SuiObjectRef {
+    return { objectId: this.address(), version: this.u64(), digest: this.digest() };
+  }
+
+  vector<T>(read: () => T, min = 1): T[] {
+    const n = this.len(min);
+    const out: T[] = [];
+    for (let i = 0; i < n; i++) out.push(read());
+    return out;
+  }
+}
+
+function typeTag(r: Reader, depth = 0): void {
+  if (depth > MAX_TYPE_DEPTH) fail('too_large', 'A Sui type nests too deeply');
+  const tag = r.uleb();
+  if (tag === 6) {
+    typeTag(r, depth + 1); // vector<T>
+    return;
+  }
+  if (tag === 7) {
+    // struct: address, module, name, type parameters
+    r.address();
+    r.name();
+    r.name();
+    r.vector(() => typeTag(r, depth + 1));
+    return;
+  }
+  if (tag > 10) fail('unsupported', 'Journear doesn’t know this Sui type');
+}
+
+function argument(r: Reader): SuiArgument {
+  const tag = r.uleb();
+  if (tag === 0) return { kind: 'GasCoin' };
+  if (tag === 1) return { kind: 'Input', index: r.u16() };
+  if (tag === 2) return { kind: 'Result', index: r.u16() };
+  if (tag === 3) {
+    const index = r.u16();
+    return { kind: 'NestedResult', index, result: r.u16() };
+  }
+  return fail('unsupported', 'Journear doesn’t know this Sui argument');
+}
+
+function callArg(r: Reader): SuiCallArg {
+  const tag = r.uleb();
+  if (tag === 0) return { kind: 'Pure', bytes: r.bytes(r.len(0)) };
+  if (tag === 1) {
+    const object = r.uleb();
+    if (object === 0) return { kind: 'ImmOrOwnedObject', ref: r.objectRef() };
+    if (object === 1) {
+      const objectId = r.address();
+      r.u64(); // initial shared version
+      if (r.uleb() > 2) fail('unsupported', 'Journear doesn’t know this Sui shared object access'); // Immutable, Mutable, NonExclusiveWrite
+      return { kind: 'SharedObject', objectId };
+    }
+    if (object === 2) return { kind: 'Receiving', ref: r.objectRef() };
+    return fail('unsupported', 'Journear doesn’t know this Sui object input');
+  }
+  if (tag === 2) {
+    // FundsWithdrawal: reservation (MaxAmountU64), type (Balance<T>), from (Sender, Sponsor or SenderAllowance).
+    if (r.uleb() !== 0) fail('unsupported', 'Journear doesn’t know this Sui withdrawal');
+    r.u64();
+    if (r.uleb() !== 0) fail('unsupported', 'Journear doesn’t know this Sui withdrawal');
+    typeTag(r);
+    const from = r.uleb();
+    if (from === 2) {
+      r.address();
+      r.address();
+    } else if (from > 2) fail('unsupported', 'Journear doesn’t know this Sui withdrawal');
+    return { kind: 'FundsWithdrawal' };
+  }
+  return fail('unsupported', 'Journear doesn’t know this Sui input');
+}
+
+function command(r: Reader): SuiCommand {
+  const tag = r.uleb();
+  const args = () => r.vector(() => argument(r));
+  switch (tag) {
+    case 0: {
+      const pkg = r.address();
+      const module = r.name();
+      const fn = r.name();
+      r.vector(() => typeTag(r));
+      return { kind: 'MoveCall', package: pkg, module, function: fn, arguments: args() };
+    }
+    case 1: {
+      const objects = args();
+      return { kind: 'TransferObjects', objects, address: argument(r) };
+    }
+    case 2: {
+      const coin = argument(r);
+      return { kind: 'SplitCoins', coin, amounts: args() };
+    }
+    case 3: {
+      const destination = argument(r);
+      return { kind: 'MergeCoins', destination, sources: args() };
+    }
+    case 4:
+      r.vector(() => r.bytes(r.len(0)));
+      r.vector(() => r.address(), 32);
+      return { kind: 'Publish' };
+    case 5:
+      r.option(() => typeTag(r));
+      return { kind: 'MakeMoveVec', elements: args() };
+    case 6:
+      r.vector(() => r.bytes(r.len(0)));
+      r.vector(() => r.address(), 32);
+      r.address();
+      argument(r);
+      return { kind: 'Upgrade' };
+    default:
+      return fail('unsupported', 'Journear doesn’t know this Sui command');
+  }
+}
+
+function expiration(r: Reader): SuiExpiration {
+  const tag = r.uleb();
+  if (tag === 0) return { kind: 'None' };
+  if (tag === 1) return { kind: 'Epoch', epoch: r.u64() };
+  if (tag === 2 || tag === 3) {
+    for (let i = 0; i < 4; i++) r.option(() => r.u64()); // min/max epoch, min/max timestamp
+    const chain = r.digest();
+    r.u32(); // nonce
+    if (tag === 3) {
+      r.option(() => {
+        r.u64(); // epoch
+        const proposers = r.vector(() => r.u32(), 4);
+        if (proposers.length === 0) fail('malformed', 'A Sui proposer list is empty');
+        for (let i = 1; i < proposers.length; i++) if ((proposers[i] as number) <= (proposers[i - 1] as number)) fail('malformed', 'A Sui proposer list is out of order');
+      });
+    }
+    return { kind: tag === 2 ? 'ValidDuring' : 'Validity', chain };
+  }
+  return fail('unsupported', 'Journear doesn’t know this Sui expiration');
+}
+
+/** Decodes BCS `TransactionData` strictly (V1, a programmable transaction). Throws DecodeError. */
+export function decodeSuiTransactionData(bytes: Uint8Array): SuiTransactionData {
+  if (!(bytes instanceof Uint8Array)) fail('malformed', 'The Sui transaction must be bytes');
+  if (bytes.length > SUI_MAX_TRANSACTION_BYTES) fail('too_large', 'The Sui transaction is over Journear’s size limit');
+  const r = new Reader(bytes);
+  if (r.uleb() !== 0) fail('unsupported', 'Journear reads version 1 Sui transactions only');
+  if (r.uleb() !== 0) fail('unsupported', 'Journear reads programmable Sui transactions only');
+  const inputs = r.vector(() => callArg(r));
+  const commands = r.vector(() => command(r));
+  const sender = r.address();
+  const payment = r.vector(() => r.objectRef(), 73);
+  const owner = r.address();
+  const price = r.u64();
+  const budget = r.u64();
+  const exp = expiration(r);
+  if (r.left !== 0) fail('malformed', 'The Sui transaction has bytes after its end');
+  // The network refuses a gas coin listed twice; so does this decoder.
+  if (new Set(payment.map((p) => p.objectId)).size !== payment.length) fail('malformed', 'A Sui gas coin is listed twice');
+  return { sender, gas: { payment, owner, price, budget }, expiration: exp, inputs, commands };
+}
+
+/** The transaction's digest (its id on Sui, base58): BLAKE2b-256 of "TransactionData::" ‖ bcs. */
+export function suiTransactionDigest(bytes: Uint8Array): string {
+  return base58.encode(blake2b(concatBytes(utf8('TransactionData::'), bytes), { dkLen: 32 }));
+}
+
+/** What a Sui Ed25519 key signs for a transaction: BLAKE2b-256 of the intent [0, 0, 0] ‖ bcs. */
+export function suiTransactionSigningDigest(bytes: Uint8Array): Bytes {
+  return toBytes(blake2b(concatBytes(Uint8Array.from(SUI_TRANSACTION_INTENT), bytes), { dkLen: 32 }));
+}
+
+/**
+ * True when a gas payment entry is a coin reservation (the address balance spent as gas, Sui's newer form): its digest
+ * ends in twenty 0xac bytes. Phase 1 pays only from coins.
+ */
+export function isSuiCoinReservation(ref: SuiObjectRef): boolean {
+  const d = base58.decode(ref.digest);
+  return d.length === 32 && d.subarray(12).every((b) => b === 0xac);
+}
+
+/** Why phase 1 refuses a Sui transaction (stable, the vault's error `reason`). */
+export type SuiRefusalReason =
+  | 'sui_other_sender'
+  | 'sui_sponsored'
+  | 'sui_address_balance'
+  | 'sui_too_many_gas_coins'
+  | 'sui_other_network'
+  | 'sui_move_call'
+  | 'sui_not_a_send'
+  | 'sui_other_inputs'
+  | 'sui_send_to_self'
+  | 'sui_zero_amount';
+
+/** What a plain SUI send is. */
+export interface SuiPlainSend {
+  /** The user's address (the sender, gas owner and only signer). */
+  readonly from: string;
+  readonly to: string;
+  readonly mist: bigint;
+  /** The most the fee can be: the gas budget, in MIST. */
+  readonly gasBudget: bigint;
+  readonly gasPrice: bigint;
+  /** The coins the fee is paid from (each checked on testnet before any popup). */
+  readonly gasCoins: readonly SuiObjectRef[];
+}
+
+export type SuiPlainSendResult = { readonly ok: true; readonly send: SuiPlainSend } | { readonly ok: false; readonly reason: SuiRefusalReason; readonly message: string };
+
+/** The words of each refusal: one line, the request's fault, never a value from it. */
+export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.freeze({
+  sui_other_sender: 'Journear signs only Sui transactions sent from your own address',
+  sui_sponsored: 'Journear signs only Sui transactions whose fee is paid by your own address',
+  sui_address_balance: 'Journear signs only Sui sends whose fee is paid from your coins for now, not your address balance',
+  sui_too_many_gas_coins: `Journear signs only Sui sends that pay their fee from at most ${SUI_MAX_GAS_COINS} coins`,
+  sui_other_network: 'This Sui transaction is for another network than Sui testnet',
+  sui_move_call: 'Journear signs only a plain SUI send on Sui for now: this calls a Move function',
+  sui_not_a_send: 'Journear signs only a plain SUI send on Sui for now: one coin split and one transfer, nothing else',
+  sui_other_inputs: 'Journear signs only a plain SUI send on Sui for now: this uses other objects or inputs',
+  sui_send_to_self: 'This Sui transaction sends SUI to your own address',
+  sui_zero_amount: 'This Sui transaction sends no SUI',
+});
+
+const refuse = (reason: SuiRefusalReason): SuiPlainSendResult => ({ ok: false, reason, message: SUI_REFUSALS[reason] });
+
+function u64le(b: Uint8Array): bigint {
+  let v = 0n;
+  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(b[i] as number);
+  return v;
+}
+
+/** The split coin as libraries pass it to the transfer: the first result of command 0, nested or not. */
+const isFirstSplit = (a: SuiArgument | undefined): boolean => (a?.kind === 'NestedResult' && a.index === 0 && a.result === 0) || (a?.kind === 'Result' && a.index === 0);
+
+/**
+ * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address), or the reason it
+ * isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the vault and
+ * the approval window.
+ */
+export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendResult {
+  if (!isSuiAddress(me)) throw new Error('Malformed Sui address');
+  if (tx.sender !== me) return refuse('sui_other_sender');
+  if (tx.gas.owner !== me) return refuse('sui_sponsored');
+  if (tx.gas.payment.length === 0 || tx.gas.payment.some(isSuiCoinReservation)) return refuse('sui_address_balance');
+  if (tx.gas.payment.length > SUI_MAX_GAS_COINS) return refuse('sui_too_many_gas_coins');
+  const exp = tx.expiration;
+  if ((exp.kind === 'ValidDuring' || exp.kind === 'Validity') && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
+  if (tx.commands.some((c) => c.kind === 'MoveCall')) return refuse('sui_move_call');
+  const [split, transfer] = tx.commands;
+  if (tx.commands.length !== 2 || split?.kind !== 'SplitCoins' || transfer?.kind !== 'TransferObjects') return refuse('sui_not_a_send');
+  const amountArg = split.amounts[0];
+  const toArg = transfer.address;
+  if (
+    split.coin.kind !== 'GasCoin' ||
+    split.amounts.length !== 1 ||
+    amountArg?.kind !== 'Input' ||
+    transfer.objects.length !== 1 ||
+    !isFirstSplit(transfer.objects[0]) ||
+    toArg.kind !== 'Input' ||
+    toArg.index === amountArg.index
+  ) {
+    return refuse('sui_not_a_send');
+  }
+  // Exactly the two pure inputs the commands use: an 8-byte amount and a 32-byte address; no object, nothing unused.
+  if (tx.inputs.length !== 2) return refuse('sui_other_inputs');
+  const amount = tx.inputs[amountArg.index];
+  const to = tx.inputs[toArg.index];
+  if (amount?.kind !== 'Pure' || to?.kind !== 'Pure' || amount.bytes.length !== 8 || to.bytes.length !== 32) return refuse('sui_other_inputs');
+  const recipient = `0x${toHex(to.bytes)}`;
+  if (recipient === me) return refuse('sui_send_to_self');
+  const mist = u64le(amount.bytes);
+  if (mist === 0n) return refuse('sui_zero_amount');
+  return { ok: true, send: { from: me, to: recipient, mist, gasBudget: tx.gas.budget, gasPrice: tx.gas.price, gasCoins: tx.gas.payment } };
+}

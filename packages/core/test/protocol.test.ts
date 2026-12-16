@@ -32,6 +32,7 @@ import {
 import { evmTxSigningPayload, parseEvmTxRequest } from '../src/signers/evm.ts';
 import { NEAR_PARAMS } from './near-fixtures.ts';
 import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER } from './solana-fixtures.ts';
+import { PLAIN_BYTES as SUI_PLAIN } from './sui-fixtures.ts';
 
 const G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -69,6 +70,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   ...NEAR_PARAMS,
   evm_sendSponsored: { chainId: 84532, calls: [{ to: EVM, value: '0x0', data: '0x183ff085' }] },
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
+  sui_signTransaction: { network: 'testnet', transaction: base64Encode(SUI_PLAIN()) },
 };
 
 describe('port requests', () => {
@@ -113,7 +115,7 @@ describe('port requests', () => {
   });
 
   it.each([
-    ['hana_export', { chain: 'sui' }],
+    ['hana_export', { chain: 'aptos' }],
     ['solana_signTransaction', { network: 'mainnet', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { network: 'testnet', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { transaction: base64Encode(PLAIN_LEGACY()) }],

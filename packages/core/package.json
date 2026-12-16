@@ -122,7 +122,7 @@
     "prepack": "pnpm run build:lib",
     "test": "vitest run",
     "test:anvil": "vitest run -c vitest.anvil.config.ts",
-    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-derivation-solana-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-passkey-removal-vectors.mjs && node scripts/gen-passkey-signup-backup-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs",
+    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-derivation-solana-vectors.mjs && node scripts/gen-derivation-sui-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-passkey-removal-vectors.mjs && node scripts/gen-passkey-signup-backup-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {
@@ -132,6 +132,7 @@
     "@stellar/stellar-base": "15.0.0"
   },
   "devDependencies": {
+    "@mysten/sui": "3.1.2",
     "@near-js/crypto": "2.5.1",
     "@near-js/transactions": "2.5.1",
     "@solana/web3.js": "1.99.0",

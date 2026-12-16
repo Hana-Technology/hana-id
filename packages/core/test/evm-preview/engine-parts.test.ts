@@ -251,7 +251,10 @@ describe('one provider\'s round', () => {
 
   it('a token that couldn\'t be read: unavailable; a failed user call: would fail, whatever the tokens', () => {
     expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [5n]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
-    expect(readRound(sim([read(reading(1n, [5n])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    // Phase 5: the user's call's doing when it left the token unreadable, or when this provider's own logs nominated it.
+    expect(readRound(sim([read(reading(1n, [5n])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
+    expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC], new Set(), [], [], new Set())).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
+    expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC], new Set(), [], [], new Set([LISTED_USDC]))).toEqual({ kind: 'unavailable', why: 'unsupported' });
     expect(readRound(sim([read(reading(1n, [null])), user({ ok: false, errorMessage: 'execution reverted' }), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'failed', why: 'revert' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, errorMessage: 'out of gas' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, gasUsed: p.tx.gasLimit, errorMessage: 'execution failed' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });

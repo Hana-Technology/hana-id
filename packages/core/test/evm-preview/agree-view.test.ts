@@ -6,7 +6,7 @@ import type { DecodedApproval } from '../../src/decode/request.ts';
 import { type ApprovalSummary, type SummaryMovement, summarizeApproval } from '../../src/decode/summary.ts';
 import { agreeRuns, sameDeltas } from '../../src/evm-preview/agree.ts';
 import type { AssetDelta, PreviewRun } from '../../src/evm-preview/types.ts';
-import { type EstimatedMovement, NO_PREVIEW, type PreviewView, previewView, previewWanted } from '../../src/evm-preview/view.ts';
+import { type EstimatedMovement, NO_PREVIEW, type PreviewView, previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { CHAIN, LISTED_USDC, UNLISTED, USER, txOf } from './fake-node.ts';
 
 /** Base Sepolia's listed USDC, EIP-55 checksummed, as the engine reports token addresses. */
@@ -135,18 +135,21 @@ const summary = (d: DecodedApproval): ApprovalSummary => Object.freeze(summarize
 const SOFT_WORDS = /\b(safe|verified|no risk|secure)\b/iu;
 
 describe('previewView', () => {
-  it('the request shapes: no card, a "maybe more" card (phase 1); an exact card or another request: no preview', () => {
+  it('the request shapes: no card, a "maybe more" card (phase 1: the estimate); an exact card (phase 5: the double-check); another request: no preview', () => {
     expect(summary(UNKNOWN_CALL).movements).toBeUndefined();
     expect(summary(MAYBE_MORE).movements?.[0]?.maybeMore).toBe(true);
     expect(previewWanted(summary(UNKNOWN_CALL), UNKNOWN_CALL, [CHAIN])).toBe(true);
     expect(previewWanted(summary(MAYBE_MORE), MAYBE_MORE, [CHAIN])).toBe(true);
-    expect(previewWanted(summary(COIN_SEND), COIN_SEND, [CHAIN])).toBe(false);
+    expect(previewKind(summary(UNKNOWN_CALL), UNKNOWN_CALL, [CHAIN])).toBe('estimate');
+    expect(previewKind(summary(MAYBE_MORE), MAYBE_MORE, [CHAIN])).toBe('estimate');
+    expect(previewKind(summary(COIN_SEND), COIN_SEND, [CHAIN])).toBe('check');
+    expect(previewKind(summary(COIN_SEND), COIN_SEND, [])).toBeNull();
     expect(previewWanted(summary(UNKNOWN_CALL), UNKNOWN_CALL, [])).toBe(false); // the switch's list doesn't name it
     const creation = decoded(txOf({ to: null }));
     expect(previewWanted(summary(creation), creation, [CHAIN])).toBe(false);
     const mainnet: DecodedApproval = { kind: 'evm_tx', chainId: 8453, tx: txOf({ chainId: 8453n }) };
     expect(previewWanted(summary(mainnet), mainnet, [8453])).toBe(false);
-    expect(previewView(summary(COIN_SEND), COIN_SEND, { kind: 'disagree' })).toBe(NO_PREVIEW);
+    expect(previewView(summary(COIN_SEND), COIN_SEND, { kind: 'disagree' }).lines).toEqual([{ level: 'warning', code: 'disagree' }]);
     expect(previewView(summary(mainnet), mainnet, { kind: 'disagree' })).toBe(NO_PREVIEW);
   });
 

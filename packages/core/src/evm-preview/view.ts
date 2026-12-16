@@ -31,6 +31,14 @@
 //     danger line, first. A permission given beside such a card, which names none: a danger line too (phase 3; the
 //     design's rule R7). Fewer outflows or more inflows add nothing.
 //   - Lines in order: danger, warning, quiet.
+//   - Phase 5, a window whose exact card already says exactly what moves (a plain coin send, a token's transfer or
+//     approval, a collectible send, an operator: expect.ts `cardPromise`): the test run is a silent double-check. Its
+//     view is empty (nothing shown, nothing that sounds safe) unless the run did more than the card promises
+//     (expect.ts `cardMismatch`, on the run's raw readings): then the red "more leaving" / "more allowed" lines with
+//     the run's rows under them, as beside a "maybe more" card. Besides: "would fail", "too many" and "didn't agree" as
+//     everywhere; when the transaction itself stopped the run (`cause: 'transaction'`) the amber `not_tried` line,
+//     since the card alone would otherwise let a contract that blocks the check pass in silence; any other "no
+//     result", and the wait, show nothing.
 //
 // Token and collection names: only from Journear's list for that chain and contract; any other token is "unlisted" by
 // its contract, any other collection's item a "Collectible".
@@ -38,6 +46,7 @@ import type { DecodedApproval } from '../decode/request.ts';
 import { PINNED_UNLIMITED_WHOLE, PRACTICALLY_UNLIMITED, type ApprovalSummary } from '../decode/summary.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import { evmChainInfo } from '../networks.ts';
+import { type CardPromise, cardMismatch, cardPromise } from './expect.ts';
 import { isPreviewChain } from './limits.ts';
 import type { AssetDelta, ItemChange, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
 
@@ -124,7 +133,9 @@ export type PreviewLineCode =
   | 'too_many'
   | 'not_measured'
   | 'more_leaving'
-  | 'more_allowed';
+  | 'more_allowed'
+  /** Phase 5: beside a card that says exactly what moves, the transaction itself stopped the test run (amber). */
+  | 'not_tried';
 
 export interface PreviewLine {
   readonly level: 'danger' | 'warning' | 'muted';
@@ -197,23 +208,39 @@ const NOT_ONLY_A_BALANCE = new Set([
 /** The call's selector, lowercase, from its data (the decoder's own field may be null for short data). */
 const selectorOf = (data: string): string | null => (/^0x[0-9a-fA-F]{8}/u.test(data) ? data.slice(0, 10).toLowerCase() : null);
 
-/** The exact card's shape the preview runs beside in phase 1: absent, or one coin row marked "and maybe more". */
-function phaseOneCard(summary: ApprovalSummary): 'none' | 'maybe_more' | null {
+/**
+ * The exact card's shape the preview runs beside: absent, or one coin row marked "and maybe more" (phase 1: the
+ * estimate's windows); since phase 5 also a card that says exactly what moves, with its promise in raw values (the
+ * double-check's windows). null: any other card (no preview).
+ */
+type CardShape = { readonly kind: 'none' } | { readonly kind: 'maybe_more' } | { readonly kind: 'exact'; readonly promise: readonly CardPromise[] };
+
+function cardShape(summary: ApprovalSummary, decoded: DecodedApproval): CardShape | null {
   const m = summary.movements;
-  if (m === undefined || m.length === 0) return 'none';
+  if (m === undefined || m.length === 0) return { kind: 'none' };
   const [only] = m;
-  return m.length === 1 && only && only.maybeMore === true && only.direction === 'out' && only.token.kind === 'native' ? 'maybe_more' : null;
+  if (m.length === 1 && only && only.maybeMore === true && only.direction === 'out' && only.token.kind === 'native') return { kind: 'maybe_more' };
+  const promise = cardPromise(summary, decoded);
+  return promise === null ? null : { kind: 'exact', promise };
 }
 
 /**
- * Whether the window should try this request out (phase 1's rule): an ordinary EVM transaction to an existing
- * address, on a chain the engine covers and `chains` (the switch's list) names, whose exact card is absent or says
- * "and maybe more".
+ * How the window tries this request out, or null when it doesn't: an ordinary EVM transaction to an existing address,
+ * on a chain the engine covers (test networks only) and `chains` (the switch's list) names. `'estimate'`: its exact
+ * card is absent or says "and maybe more" (the "Test run" card, its loading line first); `'check'` (phase 5): its card
+ * already says exactly what moves, so the test run is a silent double-check (the slot starts empty and stays so unless
+ * the run finds more, would fail, or couldn't be done because of the transaction itself).
  */
+export function previewKind(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[]): 'estimate' | 'check' | null {
+  if (!applies(decoded)) return null;
+  if (!chains.includes(decoded.chainId)) return null;
+  const card = cardShape(summary, decoded);
+  return card === null ? null : card.kind === 'exact' ? 'check' : 'estimate';
+}
+
+/** Whether the window should try this request out (previewKind gives a kind). */
 export function previewWanted(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[]): boolean {
-  if (!applies(decoded)) return false;
-  if (!chains.includes(decoded.chainId)) return false;
-  return phaseOneCard(summary) !== null;
+  return previewKind(summary, decoded, chains) !== null;
 }
 
 /** An ordinary EVM transaction to an existing address on a chain the engine covers. */
@@ -228,6 +255,15 @@ function notOnlyABalance(decoded: Extract<DecodedApproval, { kind: 'evm_tx' }>):
 }
 
 const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level, code }] });
+
+/**
+ * Phase 5: the amber "couldn't try this out first" view on its own. Approve's re-check shows it on any window when the
+ * transaction itself now stops the run (the security review of PR 455: it can't switch the re-check off).
+ */
+export const notTriedView = (): PreviewView => one('warning', 'not_tried');
+
+/** Phase 5: the double-check's view when it has nothing to say (a new object each time, like `one`'s). */
+const silent = (): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
 
 /** Whether an allowance of `units` has no practical limit, as the exact card judges it (summary.ts `unlimited`). */
 const noLimit = (units: bigint, decimals: number | null): boolean => units >= PRACTICALLY_UNLIMITED || (decimals !== null && units > PINNED_UNLIMITED_WHOLE * 10n ** BigInt(decimals));
@@ -280,11 +316,14 @@ const byNumber = (a: string, b: string): number => {
  */
 export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, run: PreviewRun | 'loading', list: KnownTokenList = KNOWN_TOKENS): PreviewView {
   if (!applies(decoded)) return NO_PREVIEW;
-  const card = phaseOneCard(summary);
+  const card = cardShape(summary, decoded);
   if (card === null) return NO_PREVIEW;
-  if (run === 'loading') return one('muted', 'loading');
+  // Phase 5: the double-check says nothing while it runs, nor when it couldn't run for a reason of its own.
+  const exact = card.kind === 'exact';
+  if (run === 'loading') return exact ? silent() : one('muted', 'loading');
   switch (run.kind) {
     case 'unavailable':
+      if (exact) return run.cause === 'transaction' ? one('warning', 'not_tried') : silent();
       return one('muted', 'unavailable');
     case 'disagree':
       return one('warning', 'disagree');
@@ -336,7 +375,18 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
   rows.sort((a, b) => rank(a) - rank(b) || byText(id(a), id(b)) || byNumber(item(a), item(b)));
 
   const lines: PreviewLine[] = [];
-  if (card === 'maybe_more') {
+  if (card.kind === 'exact') {
+    // Phase 5: silent unless the run did more than the card promises (its raw readings, not the rows above); then the
+    // red lines, and the rows and permissions under them, as beside a "maybe more" card.
+    const { moreLeaving, moreAllowed } = cardMismatch(card.promise, run);
+    // A partial run (both providers saw a change it couldn't read: an item's owner, a log it can't attribute) can't
+    // vouch for the card either: the amber line, as when a token it nominated can't be read (the security review of
+    // PR 455), never silence.
+    if (!moreLeaving && !moreAllowed) return run.kind === 'partial' ? one('warning', 'not_tried') : silent();
+    if (moreLeaving) lines.push({ level: 'danger', code: 'more_leaving' });
+    if (moreAllowed) lines.push({ level: 'danger', code: 'more_allowed' });
+  }
+  if (card.kind === 'maybe_more') {
     // The card names only the coin sent with the call: any token or collectible leaving, or more coin than that, is more
     // than it says.
     const value = decoded.tx.value;

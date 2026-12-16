@@ -397,6 +397,7 @@ export function unmeasuredChange(
   read: ReadonlyMap<string, PermissionAfter> = new Map(),
   blockTime = 0n,
   items: ReadonlyMap<string, ItemAfter> = new Map(),
+  harmless: ReadonlySet<SimLog> = new Set(),
 ): boolean {
   const me = word(user);
   const covered = coveredPermissions(logs, user, read, blockTime);
@@ -409,6 +410,8 @@ export function unmeasuredChange(
     const q = permissionOf(log, user);
     if (q !== null && covered.has(permissionKey(q))) continue;
     if (itemLogCovered(log, me, itemsCovered)) continue;
+    // D1101: a pinned contract's exact note that its own balance read agrees with (measure.ts harmlessLogs).
+    if (harmless.has(log)) continue;
     return true;
   }
   return false;

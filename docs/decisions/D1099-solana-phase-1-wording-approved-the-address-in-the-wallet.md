@@ -27,7 +27,7 @@
 - **Why.** The address on record is what Home and support find a wallet by; doing it with the migration now costs one
   D1 change instead of two. One provider is a testnet trade, not a harmless one: a Solana message
   names no cluster, so one lying provider could make the vault sign a mainnet transaction the user saw and approved as
-  a test-network send, and that signature is valid on mainnet for the same address (mainnet-readiness row 7.21).
+  a test-network send, and that signature is valid on mainnet for the same address (mainnet-readiness row 7.24).
   Accepted because Solana is devnet only, behind a switch that only testnet sandbox envs can turn on, and the user
   approves every send in the window; it must change before any mainnet Solana.
 - **Rejected.** Leaving the record for phase 2 (D1098 point 7, the build's first proposal). A Solana record without

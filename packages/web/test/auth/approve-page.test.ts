@@ -77,7 +77,7 @@ import { plainAboveFold } from './plain-words.ts';
 
 /** A live app's note under a message Journear reads (D1007 piece 1), for the tests' app name. */
 const AGREE_LIVE = summaryString(MESSAGE_AGREE_NOTE, 'Partner App');
-import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
+import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
 
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 const TX = { chainId: '0xaa36a7', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: EVM, value: '0xde0b6b3a7640000', data: '0x' };
@@ -3254,6 +3254,26 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on Stellar: ${OTHER}`);
     expect(pageText()).toContain('This can move about');
     expect(document.querySelector('.demo-bridge')).toBeNull();
+  });
+
+  // Stage A1: a swap paying out on Solana or Sui names the receiver there in that network's own spelling, read from the
+  // bytes (the vault has bound it to the session's own address before this window opened).
+  it.each([
+    ['Solana', 'solana', new Uint8Array(32).fill(7), (b: Uint8Array) => base58.encode(b)],
+    ['Sui', 'sui', new Uint8Array(32).fill(7), (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`],
+  ] as const)('names a swap’s receiver on %s from its own decoding of the bytes', (name, to, bytes, spell) => {
+    startDemo(async () => rpcAnswer('0x0'));
+    sodaxRequest(sodaxEvmSwapDeposit('base', to, EVM, `0x${Buffer.from(bytes).toString('hex')}`));
+    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on ${name}: ${spell(bytes)}`);
+    expect(minimumLine()?.textContent).toBe('Minimum you receive: 0.9 USDC');
+    expect(pageText()).toContain('This can move about');
+  });
+
+  it('names no receiver on Solana for one of the wrong length, and no value', () => {
+    startDemo(async () => rpcAnswer('0x0'));
+    sodaxRequest(sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(31)}`));
+    expect(document.querySelector('.demo-swap')).toBeNull();
+    expect(pageText()).not.toContain('This can move about');
   });
 
   // The hub assets and decimals pinned by packages/core/test/mainnet-demo.test.ts.

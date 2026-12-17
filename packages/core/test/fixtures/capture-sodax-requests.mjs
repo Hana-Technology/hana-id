@@ -71,8 +71,15 @@ const ARBITRUM_TOKENS = {
   'Arbitrum ETH': { chain: 'arbitrum', addr: '0x0000000000000000000000000000000000000000', amount: 10n ** 15n },
   'Arbitrum USDC': { chain: 'arbitrum', addr: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', amount: 1_000_000n },
 };
-const key = (c) => (c === 'base' ? ChainKeys.BASE_MAINNET : c === 'arbitrum' ? ChainKeys.ARBITRUM_MAINNET : c === 'stellar' ? ChainKeys.STELLAR_MAINNET : F4[c].key);
-const own = (c) => (c === 'stellar' ? USER : EVM_USER);
+/**
+ * Stage A1 of Solana and Sui mainnet: the receivers on Solana and Sui, the Ed25519 public key of the seed 32 × 0x09 as
+ * its Solana address, and BLAKE2b-256(0x00 ‖ that key) as its Sui address (core's solanaAddress and suiAddress).
+ */
+const SOLANA_USER = 'J2xccRtuG43drESLYznHhLhQkLTdfepcKYbiQ9BsJVaf';
+const SUI_USER = '0x6c889013fb165a3a991a62d706af2435d3145a2655347074db6fc94b0eb97ad3';
+const PAYOUT = { solana: { key: ChainKeys.SOLANA_MAINNET, user: SOLANA_USER }, sui: { key: ChainKeys.SUI_MAINNET, user: SUI_USER } };
+const key = (c) => (c === 'base' ? ChainKeys.BASE_MAINNET : c === 'arbitrum' ? ChainKeys.ARBITRUM_MAINNET : c === 'stellar' ? ChainKeys.STELLAR_MAINNET : c in PAYOUT ? PAYOUT[c].key : F4[c].key);
+const own = (c) => (c === 'stellar' ? USER : c in PAYOUT ? PAYOUT[c].user : EVM_USER);
 const out = { swaps: [], bridges: [] };
 const hexTx = (tx) => ({ to: tx.to, value: tx.value.toString(), data: tx.data });
 
@@ -167,5 +174,21 @@ for (const fee of FEES.slice(1)) {
 out.f4Bridges = [];
 const MEMBERS = ['Base USDC', 'Stellar USDC', 'Arbitrum USDC', 'Optimism USDC', 'Polygon USDC', 'Avalanche USDC', 'Ethereum USDC'];
 for (const from of MEMBERS) for (const to of MEMBERS) if (from !== to && (EVERY[from].chain in F4 || EVERY[to].chain in F4)) out.f4Bridges.push(await bridge(from, EVERY[from], to, EVERY[to]));
+// Stage A1 of Solana and Sui mainnet, as `solsuiSwaps` and `solsuiBridges`: from Base's, Arbitrum's and Stellar's coin
+// and USDC to Solana's SOL and USDC and Sui's SUI and USDC (each with no fee; from Base USDC also with each kind of
+// fee), and the USDC bridge from Base, Arbitrum and Stellar to Solana and to Sui. Nothing from Solana or Sui (stages A2
+// and A3). Appended to the checked-in file from a run of 2026-12-17 UTC (the rest left as it was: intent ids are random).
+const PAYOUT_TOKENS = {
+  'Solana SOL': { chain: 'solana', addr: '11111111111111111111111111111111', amount: 10n ** 7n },
+  'Solana USDC': { chain: 'solana', addr: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', amount: 1_000_000n },
+  'Sui SUI': { chain: 'sui', addr: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', amount: 10n ** 9n },
+  'Sui USDC': { chain: 'sui', addr: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', amount: 1_000_000n },
+};
+const SOURCES = ['Base ETH', 'Base USDC', 'Arbitrum ETH', 'Arbitrum USDC', 'Stellar XLM', 'Stellar USDC'];
+out.solsuiSwaps = [];
+for (const from of SOURCES) for (const [to, t] of Object.entries(PAYOUT_TOKENS)) out.solsuiSwaps.push(await swap(from, ALL[from], to, t));
+for (const fee of FEES.slice(1)) for (const to of ['Solana USDC', 'Sui USDC']) out.solsuiSwaps.push(await swap('Base USDC', ALL['Base USDC'], to, PAYOUT_TOKENS[to], fee));
+out.solsuiBridges = [];
+for (const from of ['Base USDC', 'Arbitrum USDC', 'Stellar USDC']) for (const to of ['Solana USDC', 'Sui USDC']) out.solsuiBridges.push(await bridge(from, ALL[from], to, PAYOUT_TOKENS[to]));
 const sdk = JSON.parse((await import('node:fs')).readFileSync(`${SAMPLE}/@sodax/sdk/package.json`, 'utf8')).version;
-console.log(JSON.stringify({ source: `@sodax/sdk ${sdk}, offline (capture-sodax-requests.mjs)`, user: USER, evmUser: EVM_USER, deadline: DEADLINE.toString(), ...out }, null, 1));
+console.log(JSON.stringify({ source: `@sodax/sdk ${sdk}, offline (capture-sodax-requests.mjs)`, user: USER, evmUser: EVM_USER, solanaUser: SOLANA_USER, suiUser: SUI_USER, deadline: DEADLINE.toString(), ...out }, null, 1));

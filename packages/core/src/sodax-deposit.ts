@@ -21,28 +21,66 @@
 // the deposit. A swap or bridge may deliver only to a network the caller's listing has, and a swap's output is a listed
 // asset of that destination network, never another network's. What comes out goes to the user's own wallet when the
 // caller passes the user's wallets, and is only read (canonically) when it passes 'shown'.
+//
+// Solana and Sui (stage A1) are destinations only: a swap or bridge from Base, Arbitrum or Stellar may pay out there,
+// to the user's own Solana or Sui address, when the caller's listing has that network and its wallets name that
+// address. Nothing signed on Solana or Sui is read here.
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { DecodedApproval } from './decode/request.ts';
 import type { StellarContractCall, StellarInvocation, StellarScVal, StellarTransaction } from './decode/stellar.ts';
 import { keccak_256 } from '@noble/hashes/sha3';
-import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, encodeStrKey } from './addresses.ts';
+import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, encodeStrKey, parseSolanaAddress, parseSuiAddress, solanaAddress } from './addresses.ts';
 import { concatBytes, from0xHex, toHex } from './bytes.ts';
-import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxEvmNetwork, type SodaxNetwork, type SodaxNetworkId, type SodaxNetworkName, type SodaxStellarNetwork, type SodaxUsdcVaultMember } from './sodax-networks.ts';
+import {
+  SODAX_NETWORKS,
+  SODAX_PAYOUT_NETWORKS,
+  SODAX_USDC_VAULT_MEMBERS,
+  SODAX_USDC_VAULT_PAYOUT_MEMBERS,
+  type SodaxDestination,
+  type SodaxDestinationName,
+  type SodaxEvmNetwork,
+  type SodaxNetwork,
+  type SodaxNetworkId,
+  type SodaxNetworkName,
+  type SodaxPayoutNetwork,
+  type SodaxPayoutNetworkId,
+  type SodaxStellarNetwork,
+  type SodaxUsdcVaultMember,
+  type SodaxUsdcVaultPayoutMember,
+} from './sodax-networks.ts';
 
-export { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxEvmNetwork, type SodaxNetwork, type SodaxNetworkId, type SodaxNetworkName, type SodaxStellarNetwork, type SodaxUsdcVaultMember } from './sodax-networks.ts';
+export {
+  SODAX_NETWORKS,
+  SODAX_PAYOUT_NETWORKS,
+  SODAX_USDC_VAULT_MEMBERS,
+  SODAX_USDC_VAULT_PAYOUT_MEMBERS,
+  type SodaxDestination,
+  type SodaxDestinationName,
+  type SodaxEvmNetwork,
+  type SodaxNetwork,
+  type SodaxNetworkId,
+  type SodaxNetworkName,
+  type SodaxPayoutNetwork,
+  type SodaxPayoutNetworkId,
+  type SodaxStellarNetwork,
+  type SodaxUsdcVaultMember,
+  type SodaxUsdcVaultPayoutMember,
+} from './sodax-networks.ts';
 
 /** The chain family a Sodax spoke deposit is made on. */
 export type SodaxSpokeChain = 'evm' | 'stellar';
+/** The chain family a swap or bridge may deliver on: a spoke family, or Solana or Sui (payout only). */
+export type SodaxDestinationChain = SodaxSpokeChain | SodaxPayoutNetwork['kind'];
 
 /** One member of the USDC bridge (a sodaUSDC vault member), with its network's family, name and relay id beside it. */
-export interface SodaxBridgeAsset {
+export interface SodaxBridgeAsset<Chain extends SodaxDestinationChain = SodaxSpokeChain> {
   readonly hubAsset: string;
   /** The spoke token's decimals: what the amount on that network is in. */
   readonly decimals: number;
-  readonly chain: SodaxSpokeChain;
+  readonly chain: Chain;
   /** The member's network's name (sodax-networks.ts). */
-  readonly chainName: SodaxNetworkName;
+  readonly chainName: Chain extends SodaxSpokeChain ? SodaxNetworkName : SodaxDestinationName;
   /** Sodax's relay id for the spoke: what the hub wallet derives from, with the user's address on it. */
   readonly relayChainId: number;
 }
@@ -56,30 +94,48 @@ export const sodaxEvmNetwork = (chainId: number): SodaxEvmNetwork | undefined =>
  * (checked when this module loads), so a name is the network.
  */
 export const sodaxNetworkNamed = (name: string): SodaxNetwork | undefined => SODAX_NETWORKS.find((n) => n.name === name);
+/** The payout-only network with id `id` (Solana, Sui), if Sodax has one. */
+export const sodaxPayoutNetworkById = (id: string): SodaxPayoutNetwork | undefined => SODAX_PAYOUT_NETWORKS.find((n) => n.id === id);
 
 /** The table's invariants, checked once when this module loads: a broken table is a build that can't read Sodax. */
 function checkedNetworks(): SodaxStellarNetwork {
   const unique = (values: readonly unknown[]): boolean => new Set(values).size === values.length;
   const evm = SODAX_NETWORKS.filter((n): n is SodaxEvmNetwork => n.kind === 'evm');
   const stellar = SODAX_NETWORKS.filter((n): n is SodaxStellarNetwork => n.kind === 'stellar');
-  if (!unique(SODAX_NETWORKS.map((n) => n.id)) || !unique(SODAX_NETWORKS.map((n) => n.name)) || !unique(SODAX_NETWORKS.map((n) => n.relayChainId)) || !unique(evm.map((n) => n.chainId))) {
+  // Payout-only networks share the spoke networks' ids, names and relay ids: a relay id is one network, whichever table.
+  const all: readonly SodaxDestination[] = [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS];
+  if (!unique(all.map((n) => n.id)) || !unique(all.map((n) => n.name)) || !unique(all.map((n) => n.relayChainId)) || !unique(evm.map((n) => n.chainId))) {
     throw new Error('Sodax networks: an id, a name, a relay id or a chain id is listed twice');
   }
+  if (!SODAX_PAYOUT_NETWORKS.every((n) => n.kind === n.id)) throw new Error('Sodax networks: a payout network of another kind');
   // An id names entries, records and note paths (`sodax-{id}-swap`): lower-case letters and digits only.
-  if (!SODAX_NETWORKS.every((n) => /^[a-z][a-z0-9]*$/u.test(n.id) && Number.isSafeInteger(n.relayChainId) && n.relayChainId > 0) || !evm.every((n) => Number.isSafeInteger(n.chainId) && n.chainId > 0)) {
+  if (!all.every((n) => /^[a-z][a-z0-9]*$/u.test(n.id) && Number.isSafeInteger(n.relayChainId) && n.relayChainId > 0) || !evm.every((n) => Number.isSafeInteger(n.chainId) && n.chainId > 0)) {
     throw new Error('Sodax networks: a malformed id, chain id or relay id');
   }
   if (stellar.length !== 1) throw new Error('Sodax networks: the reader reads exactly one Stellar network');
   // One member per network, each hub asset once: the bridge finds a network's member by its network.
   const members = SODAX_USDC_VAULT_MEMBERS;
-  if (!members.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique(members.map((m) => m.hubAsset.toLowerCase())) || !unique(members.map((m) => m.network))) throw new Error('Sodax networks: a vault member on no network, or listed twice');
+  const payout = SODAX_USDC_VAULT_PAYOUT_MEMBERS;
+  const everyMember: readonly { readonly network: string; readonly hubAsset: string }[] = [...members, ...payout];
+  if (
+    !members.every((m) => sodaxNetworkById(m.network) !== undefined) ||
+    !payout.every((m) => sodaxPayoutNetworkById(m.network) !== undefined) ||
+    !unique(everyMember.map((m) => m.hubAsset.toLowerCase())) ||
+    !unique(everyMember.map((m) => m.network))
+  ) {
+    throw new Error('Sodax networks: a vault member on no network, or listed twice');
+  }
   return stellar[0] as SodaxStellarNetwork;
 }
 const STELLAR_NETWORK = checkedNetworks();
 
-const networkOf = (m: SodaxUsdcVaultMember): SodaxNetwork => sodaxNetworkById(m.network) as SodaxNetwork;
+const networkOf = (m: SodaxUsdcVaultMember | SodaxUsdcVaultPayoutMember): SodaxDestination => (sodaxNetworkById(m.network) ?? sodaxPayoutNetworkById(m.network)) as SodaxDestination;
 const bridgeAsset = (m: SodaxUsdcVaultMember): SodaxBridgeAsset => {
-  const n = networkOf(m);
+  const n = networkOf(m) as SodaxNetwork;
+  return Object.freeze({ hubAsset: m.hubAsset, decimals: m.decimals, chain: n.kind, chainName: n.name, relayChainId: n.relayChainId });
+};
+const payoutBridgeAsset = (m: SodaxUsdcVaultPayoutMember): SodaxBridgeAsset<SodaxPayoutNetwork['kind']> => {
+  const n = networkOf(m) as SodaxPayoutNetwork;
   return Object.freeze({ hubAsset: m.hubAsset, decimals: m.decimals, chain: n.kind, chainName: n.name, relayChainId: n.relayChainId });
 };
 
@@ -109,6 +165,8 @@ export const SODAX = Object.freeze({
     hubAssetManager: '0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0',
     /** The sodaUSDC vault's members (sodax-networks.ts SODAX_USDC_VAULT_MEMBERS), each with its network's facts. */
     usdc: Object.freeze(SODAX_USDC_VAULT_MEMBERS.map(bridgeAsset)) as readonly SodaxBridgeAsset[],
+    /** The members on Solana and Sui (SODAX_USDC_VAULT_PAYOUT_MEMBERS): the bridge may deliver there, never start there. */
+    payoutUsdc: Object.freeze(SODAX_USDC_VAULT_PAYOUT_MEMBERS.map(payoutBridgeAsset)) as readonly SodaxBridgeAsset<SodaxPayoutNetwork['kind']>[],
   }),
 });
 
@@ -132,6 +190,19 @@ export interface SodaxAssetListing<A extends SodaxListedAsset = SodaxListedAsset
   readonly evm: Readonly<Record<number, { readonly native: A; readonly tokens: Readonly<Record<string, A>> }>>;
   /** The native asset and classic assets by `CODE:ISSUER`, each with its Stellar asset contract (C…). */
   readonly stellar: { readonly native: A & { readonly assetContract: string }; readonly assets: Readonly<Record<string, A & { readonly assetContract: string }>> };
+  /** Solana as a payout network only: SOL and tokens by mint. Absent: no swap or bridge pays out on Solana. */
+  readonly solana?: SodaxPayoutListing;
+  /** Sui as a payout network only: SUI and coins by coin type. Absent: no swap or bridge pays out on Sui. */
+  readonly sui?: SodaxPayoutListing;
+}
+
+/**
+ * What a swap may pay out on a payout-only network (Solana, Sui): its coin and its tokens, by mint on Solana and by
+ * coin type on Sui. Never valued and never deposited: nothing is read from these networks, only delivered to them.
+ */
+export interface SodaxPayoutListing {
+  readonly native: SodaxListedAsset;
+  readonly tokens: Readonly<Record<string, SodaxListedAsset>>;
 }
 
 /**
@@ -144,7 +215,19 @@ export interface SodaxAssetListing<A extends SodaxListedAsset = SodaxListedAsset
  * read the same bytes with `wallets` and refused anything else. Omitted: a bridge or a swap is `unread`. In every mode
  * the deposit's spoke `to` must be the signing address's own hub wallet (checked offline from the signing address).
  */
-export type SodaxReceivers = { readonly wallets: { readonly evm: string; readonly stellar: string } } | 'shown';
+export type SodaxReceivers = { readonly wallets: SodaxWallets } | 'shown';
+
+/**
+ * The user's own addresses, as the session holds them: the EVM address and the Stellar account always, the Solana
+ * address and the Sui address only when the session has them (a build with that chain's switch on). A swap or bridge
+ * to Solana or Sui is delivered only to the address named here; with none, it isn't the user's own.
+ */
+export interface SodaxWallets {
+  readonly evm: string;
+  readonly stellar: string;
+  readonly solana?: string;
+  readonly sui?: string;
+}
 
 /** A deposit's spoke side, for the hub wallet and intent checks: its network, its `to`, its signer and the time. */
 export interface SodaxSpokeDeposit {
@@ -164,8 +247,8 @@ export interface SodaxBridge {
   /** The amount as a decimal number ("1", "0.25"): what leaves the source chain and arrives on the destination. */
   readonly amount: string;
   readonly fromChain: SodaxBridgeAsset['chainName'];
-  readonly toChain: SodaxBridgeAsset['chainName'];
-  /** On the destination network: StrKey G… or EIP-55 0x…. */
+  readonly toChain: SodaxDestinationName;
+  /** On the destination network: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
 }
 
@@ -185,8 +268,8 @@ export interface SodaxSwapFee {
 
 /** A read Sodax swap: where its output goes and its terms, from the intent. */
 export interface SodaxSwap {
-  readonly toChain: SodaxBridgeAsset['chainName'];
-  /** On the destination chain: StrKey G… or EIP-55 0x…. */
+  readonly toChain: SodaxDestinationName;
+  /** On the destination chain: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
   /** The intent's minimum output as a decimal number ("1.234"), in the output asset's decimals. Never checked against a value. */
   readonly minimumOutput: string;
@@ -361,10 +444,19 @@ function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint,
 
 /**
  * The Sodax networks the caller's listing has, in the table's order: each EVM network it lists by chain id, and Stellar
- * (every listing has it). What a swap or bridge may deliver to: for this caller, any other network is not Sodax's.
+ * (every listing has it), then Solana and Sui when it lists them and `receivers` can receive there (the popup's
+ * 'shown', or wallets that name the session's address on that network). What a swap or bridge may deliver to: for
+ * this caller, any other network is not Sodax's. So a session with no Solana or Sui address (a build with that switch
+ * off, or an SDK that doesn't take that chain) reads every request exactly as before Solana and Sui were added.
  */
-function listedNetworks(listing: SodaxAssetListing): SodaxNetwork[] {
-  return SODAX_NETWORKS.filter((n) => n.kind === 'stellar' || Object.hasOwn(listing.evm, n.chainId));
+function listedNetworks(listing: SodaxAssetListing, receivers: SodaxReceivers | undefined): SodaxDestination[] {
+  const receives = (n: SodaxPayoutNetwork): boolean => receivers === 'shown' || (receivers !== undefined && receivers.wallets[n.kind] !== undefined);
+  return [...SODAX_NETWORKS.filter((n) => n.kind === 'stellar' || Object.hasOwn(listing.evm, n.chainId)), ...SODAX_PAYOUT_NETWORKS.filter((n) => payoutListingOf(listing, n) !== undefined && receives(n))];
+}
+
+/** The listing's assets on a payout-only network, if it has that network (an own property only). */
+function payoutListingOf(listing: SodaxAssetListing, n: SodaxPayoutNetwork): SodaxPayoutListing | undefined {
+  return Object.hasOwn(listing, n.kind) ? listing[n.kind] : undefined;
 }
 
 /**
@@ -373,9 +465,19 @@ function listedNetworks(listing: SodaxAssetListing): SodaxNetwork[] {
  * `decimals` are also the units of an intent's minimum output, which Sodax's SDK passes through unscaled from a quote in
  * the destination token's smallest unit. A hub asset's own `decimals()` on Sonic answers 0, so it can't be used for this.
  */
-function outputAsset(listing: SodaxAssetListing, to: SodaxNetwork, hubAsset: string): SodaxListedAsset | undefined {
+function outputAsset(listing: SodaxAssetListing, to: SodaxDestination, hubAsset: string): SodaxListedAsset | undefined {
   const chain = to.kind === 'evm' ? (Object.hasOwn(listing.evm, to.chainId) ? listing.evm[to.chainId] : undefined) : undefined;
-  const listed: SodaxListedAsset[] = to.kind === 'evm' ? (chain ? [chain.native, ...Object.values(chain.tokens)] : []) : [listing.stellar.native, ...Object.values(listing.stellar.assets)];
+  const payout = to.kind === 'solana' || to.kind === 'sui' ? payoutListingOf(listing, to) : undefined;
+  const listed: SodaxListedAsset[] =
+    to.kind === 'evm'
+      ? chain
+        ? [chain.native, ...Object.values(chain.tokens)]
+        : []
+      : to.kind === 'stellar'
+        ? [listing.stellar.native, ...Object.values(listing.stellar.assets)]
+        : payout
+          ? [payout.native, ...Object.values(payout.tokens)]
+          : [];
   return listed.find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, hubAsset));
 }
 
@@ -396,7 +498,7 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   if (!eq(bytesOf(items[10]), `0x${toHex(encodedSodaxAddress(src.kind, spoke.signer))}`)) wrongDestination('a swap that names another source address');
   const dstChain = uintOf(items[9]);
   // The destination by its relay id, among the networks the caller lists only.
-  const dst = listedNetworks(listing).find((n) => BigInt(n.relayChainId) === dstChain);
+  const dst = listedNetworks(listing, receivers).find((n) => BigInt(n.relayChainId) === dstChain);
   if (!dst) return wrongDestination('a swap to a chain the demo doesn’t list');
   const recipient = ownRecipient(bytesOf(items[11]), dst.kind, receivers);
   const output = outputAsset(listing, dst, addressOf(items[3]));
@@ -471,8 +573,10 @@ function bridgeCall(item: AbiValue, target: string, what: ReturnType<typeof fn>,
  */
 function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: bigint, receivers: SodaxReceivers | undefined, listing: SodaxAssetListing, source: SodaxNetwork): SodaxBridge {
   const b = SODAX.bridge;
-  const listed = new Set(listedNetworks(listing).map((n) => n.id));
+  const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
+  // The source is a spoke member only; the destination may also be a payout member (Solana, Sui) the listing has.
   const members = SODAX_USDC_VAULT_MEMBERS.filter((m) => listed.has(m.network));
+  const destinations: readonly (SodaxUsdcVaultMember | SodaxUsdcVaultPayoutMember)[] = [...members, ...SODAX_USDC_VAULT_PAYOUT_MEMBERS.filter((m) => listed.has(m.network))];
   const src = members.find((m) => eq(m.hubAsset, hubAsset) && m.network === source.id);
   if (!src) return unknownCall('a bridge of an asset other than USDC');
   if (!receivers) return unknownCall('a bridge whose recipient can’t be checked');
@@ -489,7 +593,7 @@ function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: 
   const withdrawn = amount * 10n ** BigInt(18 - src.decimals);
   const withdrawAsset = addressOf(withdraw[0]);
   // Another listed member, on another network: a bridge back to the source's own network is not read.
-  const dst = members.find((m) => m.network !== src.network && eq(m.hubAsset, withdrawAsset));
+  const dst = destinations.find((m) => m.network !== src.network && eq(m.hubAsset, withdrawAsset));
   if (!dst || uintOf(withdraw[1]) !== withdrawn) return unknownCall('a bridge withdrawal that differs from the deposit');
 
   const transfer = bridgeCall(transferCall, b.hubAssetManager, SODAX_SPOKE_TRANSFER, 'transfer');
@@ -556,9 +660,21 @@ function checkSpokeHubWallet(spoke: SodaxSpokeDeposit): void {
 
 /**
  * The destination-network address a bridge's or swap's recipient bytes canonically encode, bound to the user's own
- * wallet: on every EVM network the user's one EVM address, on Stellar their Stellar account.
+ * wallet: on every EVM network the user's one EVM address, on Stellar their Stellar account, on Solana and Sui the
+ * session's own Solana or Sui address (exactly 32 bytes, as Sodax's `encodeAddress` gives them; with no such address in
+ * the session, no recipient there is the user's).
  */
-function ownRecipient(hex: string, kind: SodaxSpokeChain, receivers: SodaxReceivers): string {
+function ownRecipient(hex: string, kind: SodaxDestinationChain, receivers: SodaxReceivers): string {
+  if (kind === 'solana' || kind === 'sui') {
+    const bytes = from0xHex(hex);
+    if (bytes.length !== 32) return wrongDestination('a recipient of the wrong length');
+    if (receivers !== 'shown') {
+      const own = kind === 'solana' ? receivers.wallets.solana : receivers.wallets.sui;
+      // The session's own address, parsed strictly: a second spelling, or none, matches nothing.
+      if (own === undefined || !sameBytes(own, kind, bytes)) wrongDestination('a recipient that isn’t yours');
+    }
+    return kind === 'solana' ? solanaAddress(bytes) : `0x${toHex(bytes)}`;
+  }
   if (kind === 'evm') {
     const bytes = from0xHex(hex);
     if (bytes.length !== 20) return wrongDestination('a recipient of the wrong length');
@@ -569,6 +685,15 @@ function ownRecipient(hex: string, kind: SodaxSpokeChain, receivers: SodaxReceiv
   if (from0xHex(hex).length !== 44 || !hex.startsWith(STELLAR_RECIPIENT_PREFIX)) return wrongDestination('a recipient of the wrong form');
   if (receivers !== 'shown' && hex !== `${STELLAR_RECIPIENT_PREFIX}${toHex(decodeStrKey(STRKEY_VERSION.ed25519PublicKey, receivers.wallets.stellar))}`) wrongDestination('a recipient that isn’t yours');
   return encodeStrKey(STRKEY_VERSION.ed25519PublicKey, from0xHex(`0x${hex.slice(STELLAR_RECIPIENT_PREFIX.length)}`));
+}
+
+/** Whether `address` (a Solana or Sui address, strictly parsed) is exactly `bytes`; false for one that doesn't parse. */
+function sameBytes(address: string, kind: 'solana' | 'sui', bytes: Uint8Array): boolean {
+  try {
+    return toHex(kind === 'solana' ? parseSolanaAddress(address) : parseSuiAddress(address)) === toHex(bytes);
+  } catch {
+    return false;
+  }
 }
 
 /** `amount` in the asset's whole units: no trailing zeros ("1", "0.25"). */

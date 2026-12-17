@@ -57,6 +57,42 @@ export type SodaxNetwork = SodaxEvmNetwork | SodaxStellarNetwork;
 /** Every Sodax network Journear knows, in a fixed order (Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
 export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(ROWS.map((r) => Object.freeze({ ...r }) as SodaxNetwork));
 
+/**
+ * Sodax's networks a swap or bridge may pay out on but that no deposit is read from (stage A1 of Solana and Sui
+ * mainnet): Journear reads where a swap or bridge from Base, Arbitrum or Stellar delivers on them, never a transaction
+ * signed on them. Relay ids from @sodax/types 2.4.0's `RelayChainIdMap`. They have no asset manager here and no
+ * reviewed entries: the reviewed program calls and the upgrade watch never read this table.
+ */
+const PAYOUT_ROWS = [
+  { id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 },
+  { id: 'sui', name: 'Sui', kind: 'sui', relayChainId: 21 },
+] as const;
+
+/** How the code names a payout-only network (PAYOUT_ROWS). */
+export type SodaxPayoutNetworkId = (typeof PAYOUT_ROWS)[number]['id'];
+/** A payout-only network's name as the window shows it ("Receiver on {name}"). */
+export type SodaxPayoutNetworkName = (typeof PAYOUT_ROWS)[number]['name'];
+
+/**
+ * A network a swap or bridge pays out on and nothing is read from. The recipient is Sodax's `encodeAddress` of the
+ * address: on Solana the 32 bytes of the public key, on Sui the 32 bytes of the address.
+ */
+export interface SodaxPayoutNetwork {
+  readonly id: SodaxPayoutNetworkId;
+  readonly name: SodaxPayoutNetworkName;
+  readonly kind: 'solana' | 'sui';
+  /** Sodax's relay id for the network: what an intent's destination names. */
+  readonly relayChainId: number;
+}
+
+/** Solana (relay id 1) and Sui (relay id 21), in that order. */
+export const SODAX_PAYOUT_NETWORKS: readonly SodaxPayoutNetwork[] = Object.freeze(PAYOUT_ROWS.map((r) => Object.freeze({ ...r }) as SodaxPayoutNetwork));
+
+/** A network a swap or bridge may deliver to: one of Sodax's spoke networks, or a payout-only one. */
+export type SodaxDestination = SodaxNetwork | SodaxPayoutNetwork;
+/** A destination's name ("On {name}", "Receiver on {name}"). */
+export type SodaxDestinationName = SodaxNetworkName | SodaxPayoutNetworkName;
+
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
 export interface SodaxUsdcVaultMember {
   readonly network: SodaxNetworkId;
@@ -80,4 +116,23 @@ export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.
   Object.freeze({ network: 'polygon', hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6 }),
   Object.freeze({ network: 'avalanche', hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6 }),
   Object.freeze({ network: 'ethereum', hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6 }),
+] as const);
+
+/** A sodaUSDC vault member on a payout-only network: the bridge may deliver there, never take a deposit from there. */
+export interface SodaxUsdcVaultPayoutMember {
+  readonly network: SodaxPayoutNetworkId;
+  readonly hubAsset: string;
+  /** The spoke token's decimals: what an amount delivered on that network is in. */
+  readonly decimals: number;
+}
+
+/**
+ * The sodaUSDC vault's members on Solana and Sui (stage A1): Circle's USDC on each, 6 decimals. From @sodax/types
+ * 2.4.0's packaged config; the hub's `assetInfo` names exactly these spoke tokens for both, and the vault lists both as
+ * supported with no deposit or withdrawal fee (both Sonic providers, 2026-12-16 about 16:30 UTC). Kept apart from
+ * SODAX_USDC_VAULT_MEMBERS, which the reviewed program calls' entries are built from: these change no entry.
+ */
+export const SODAX_USDC_VAULT_PAYOUT_MEMBERS: readonly SodaxUsdcVaultPayoutMember[] = Object.freeze([
+  Object.freeze({ network: 'solana', hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6 }),
+  Object.freeze({ network: 'sui', hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6 }),
 ] as const);

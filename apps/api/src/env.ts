@@ -89,8 +89,8 @@ export interface Env {
    */
   EVM_SPONSOR?: string;
   /**
-   * Optional var (manifest `solana`, Solana phase 1): a JSON array of the devnet providers' origins, which the vault
-   * page's CSP connect-src adds. Absent or unreadable: no Solana origin (the vault's Solana check then can't reach a
+   * Optional var (manifest `solana`, Solana phase 1): a JSON array of the devnet providers' origins (and the
+   * `solana.mainnet` pair's, M2b), which the vault page's CSP connect-src adds. Absent or unreadable: no Solana origin (the vault's Solana check then can't reach a
    * provider and refuses; nothing else changes).
    */
   SOLANA_RPC_ORIGINS?: string;
@@ -101,8 +101,8 @@ export interface Env {
    */
   SOLANA_WALLETS?: string;
   /**
-   * Optional var (manifest `sui`, Sui phase 1): a JSON array of the testnet GraphQL providers' origins, which the vault
-   * page's CSP connect-src adds. Absent or unreadable: no Sui origin (the vault's Sui check then can't reach a provider
+   * Optional var (manifest `sui`, Sui phase 1): a JSON array of the testnet GraphQL providers' origins (and the
+   * `sui.mainnet` gRPC-web pair's, M2b: the name stays), which the vault page's CSP connect-src adds. Absent or unreadable: no Sui origin (the vault's Sui check then can't reach a provider
    * and refuses; nothing else changes).
    */
   SUI_GRAPHQL_ORIGINS?: string;

@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadEnv, manifestPath, manifestSchema, repoRoot, suiDevEnvProblem, suiEndpoints, suiGraphqlUrlProblem, suiOrigins, suiPreviewOrigins, suiPreviewUrlProblem, suiProblems, type SuiBlock } from './index.ts';
+import { loadEnv, manifestPath, manifestSchema, repoRoot, suiDevEnvProblem, suiEndpoints, suiGraphqlUrlProblem, suiMainnetEndpoints, suiOrigins, suiPreviewOrigins, suiPreviewUrlProblem, suiProblems, type SuiBlock } from './index.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const messages = (m: unknown): string[] => {
@@ -148,5 +148,127 @@ describe('sui.preview: the test run’s two gRPC providers (Sui phase 2, D1112)'
     expect(suiPreviewOrigins(undefined)).toEqual([]);
     expect(suiOrigins(block)).toEqual(['https://graphql.testnet.sui.io']);
     expect(suiEndpoints(block)).toEqual(['https://graphql.testnet.sui.io/graphql']);
+  });
+});
+
+// M2b (D1164, D1137): the optional `mainnet` sub-block. Off in every checked-in manifest; every case here adds it to a copy.
+describe('sui.mainnet: two mainnet gRPC providers, never one', () => {
+  const MAINNET = {
+    grpc: 'https://fullnode.mainnet.sui.io',
+    grpcFallback: 'https://rpc-mainnet.suiscan.xyz',
+    preview: { grpc: 'https://fullnode.mainnet.sui.io', grpcFallback: 'https://rpc-mainnet.suiscan.xyz' },
+  };
+  const PREVIEW = { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' };
+  const withMainnet = (mainnet: unknown, base: SuiBlock = ONE): SuiBlock => ({ ...base, mainnet }) as SuiBlock;
+
+  it('no checked-in manifest has it', () => {
+    const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    for (const n of names) expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"mainnet":{');
+  });
+
+  it('the plan’s example parses in sandbox-dev; loopback pairs parse in local-e2e', () => {
+    expect(messages({ ...raw(), sui: withMainnet(MAINNET, TWO) })).toEqual([]);
+    expect(messages({ ...raw(), sui: withMainnet({ grpc: MAINNET.grpc, grpcFallback: MAINNET.grpcFallback }) })).toEqual([]);
+    const local: SuiBlock = { network: 'testnet', graphql: 'http://127.0.0.1:9125/graphql' };
+    expect(problems(withMainnet({ grpc: 'http://127.0.0.1:9201', grpcFallback: 'http://127.0.0.1:9202', preview: { grpc: 'http://127.0.0.1:9203', grpcFallback: 'http://127.0.0.1:9204' } }, local), 'local-e2e')).toEqual([]);
+  });
+
+  it('D1137 point 3: with mainnet present, one testnet provider is still enough in a dev env', () => {
+    const block = withMainnet(MAINNET);
+    expect(block.graphqlFallback).toBeUndefined();
+    expect(problems(block, 'sandbox-dev')).toEqual([]);
+    expect(messages({ ...raw(), sui: block })).toEqual([]);
+  });
+
+  it('refused outside a testnet local*/sandbox* env, and on a mainnet manifest', () => {
+    const block = withMainnet(MAINNET, TWO);
+    expect(problems(block, 'staging')).toContain('sui is for a testnet dev env (local*, sandbox*) only: switching Sui on for staging needs its own decision first');
+    expect(problems(block, 'production', 'mainnet')).toContain('sui is testnet only (network mainnet)');
+    expect(messages({ ...raw(), name: 'staging', sui: block }).join('\n')).toMatch(/sui is for a testnet dev env/u);
+    expect(messages({ ...raw(), network: 'mainnet', sui: block }).length).toBeGreaterThan(0);
+    expect(suiDevEnvProblem({ name: 'staging', network: 'testnet', sui: block })).toMatch(/local\*\/sandbox\* envs only/u);
+    expect(suiDevEnvProblem({ name: 'sandbox-dev', network: 'mainnet', sui: block })).toMatch(/testnet only/u);
+  });
+
+  it('only inside the block: refused loudly at the top level, refused without the block’s own fields', () => {
+    expect(messages({ ...raw(), mainnet: MAINNET })).toEqual(['mainnet: mainnet is not a top-level manifest key: the mainnet providers go in solana.mainnet and sui.mainnet (envs/README.md)']);
+    expect(messages({ ...raw(), mainnet: {} })).toHaveLength(1);
+    expect(messages({ ...raw(), mainnet: null })).toHaveLength(1);
+    expect(messages({ ...raw(), sui: { mainnet: MAINNET } }).join('\n')).toMatch(/sui\.(network|graphql)/u);
+  });
+
+  it('both endpoints are required, and nothing else (one-provider shapes and unknown keys refused)', () => {
+    expect(messages({ ...raw(), sui: withMainnet({ grpc: MAINNET.grpc }) }).join('\n')).toMatch(/sui\.mainnet\.grpcFallback/u);
+    expect(messages({ ...raw(), sui: withMainnet({ grpcFallback: MAINNET.grpcFallback }) }).join('\n')).toMatch(/sui\.mainnet\.grpc/u);
+    expect(messages({ ...raw(), sui: withMainnet({ ...MAINNET, graphql: 'https://graphql.mainnet.sui.io/graphql' }) }).join('\n')).toMatch(/sui\.mainnet/u);
+    expect(messages({ ...raw(), sui: withMainnet({ ...MAINNET, chainIdentifier: 'x' }) }).join('\n')).toMatch(/sui\.mainnet/u);
+    expect(messages({ ...raw(), sui: withMainnet({ ...MAINNET, preview: { grpc: MAINNET.grpc } }) }).join('\n')).toMatch(/sui\.mainnet\.preview\.grpcFallback/u);
+    expect(messages({ ...raw(), sui: withMainnet({ ...MAINNET, preview: { ...MAINNET.preview, key: 'x' } }) }).join('\n')).toMatch(/sui\.mainnet\.preview/u);
+  });
+
+  it('the same origin twice, or (outside local*) one company twice, is refused', () => {
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: MAINNET.grpc }))).toEqual(['sui.mainnet.grpcFallback must be another endpoint (origin) than grpc: the vault asks both and compares their answers']);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://rpc.mainnet.sui.io' }))).toEqual(['sui.mainnet.grpcFallback must be another provider (registrable domain) than grpc outside local* envs (both are https://sui.io): two companies must agree']);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: MAINNET.grpc, grpcFallback: MAINNET.grpc } }))).toEqual(['sui.mainnet.preview.grpcFallback must be another endpoint (origin) than grpc: the window asks both and compares their answers']);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: 'https://a.suiscan.xyz', grpcFallback: MAINNET.grpcFallback } }))).toEqual(['sui.mainnet.preview.grpcFallback must be another provider (registrable domain) than grpc outside local* envs (both are https://suiscan.xyz): two companies must agree']);
+  });
+
+  it('a mainnet endpoint on an origin the block’s testnet endpoints use is refused (one host, two networks)', () => {
+    expect(problems(withMainnet({ grpc: 'https://graphql.testnet.sui.io', grpcFallback: MAINNET.grpcFallback }))).toEqual(["sui.mainnet.grpc must not be on a host the block's testnet endpoints use (graphql.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://sui-testnet.example.org' }, TWO))).toEqual(["sui.mainnet.grpcFallback must not be on a host the block's testnet endpoints use (sui-testnet.example.org, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: PREVIEW.grpcFallback }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.grpcFallback must not be on a host the block's testnet endpoints use (testnet.sui.rpcpool.com, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: PREVIEW.grpc, grpcFallback: MAINNET.grpcFallback } }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.preview.grpc must not be on a host the block's testnet endpoints use (fullnode.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet(MAINNET, { ...TWO, preview: PREVIEW }))).toEqual([]);
+  });
+
+  it('L1: another port, or another scheme, on a test-network host is the same host', () => {
+    expect(problems(withMainnet({ grpc: 'https://graphql.testnet.sui.io:8443', grpcFallback: MAINNET.grpcFallback }))).toEqual(["sui.mainnet.grpc must not be on a host the block's testnet endpoints use (graphql.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: 'https://graphql.testnet.sui.io:444', grpcFallback: MAINNET.grpcFallback } }))[0]).toMatch(/^sui\.mainnet\.preview\.grpc must not be on a host/u);
+  });
+
+  it('M1: a pair under a shared hosting suffix (PSL private section) is refused outside local*: two tenants are not two companies', () => {
+    const shared = (s: string) => `sui.mainnet.grpcFallback is under the shared hosting suffix ${s}: two tenants there are not two companies; name each provider's own domain`;
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://rpc.workers.dev' }))).toEqual([shared('workers.dev')]);
+    expect(problems(withMainnet({ grpc: 'https://a.workers.dev', grpcFallback: 'https://b.workers.dev' }))).toEqual([`sui.mainnet.grpc is under the shared hosting suffix workers.dev: two tenants there are not two companies; name each provider's own domain`, shared('workers.dev')]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://x.vercel.app' }))).toEqual([shared('vercel.app')]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: MAINNET.grpc, grpcFallback: 'https://x.github.io' } }))).toEqual([`sui.mainnet.preview.grpcFallback is under the shared hosting suffix github.io: two tenants there are not two companies; name each provider's own domain`]);
+    // ICANN domains pass; the test-network rules are unchanged (no such check there).
+    expect(problems(withMainnet(MAINNET))).toEqual([]);
+    expect(problems({ ...ONE, preview: { grpc: 'https://a.workers.dev', grpcFallback: 'https://b.workers.dev' } })).toEqual([]);
+  });
+
+  it.each([
+    ['http://fullnode.mainnet.sui.io', /https/u],
+    ['https://fullnode.mainnet.sui.io/sui.rpc.v2.LedgerService', /no path/u],
+    ['https://graphql.mainnet.sui.io/graphql', /no path/u],
+    ['https://u:p@fullnode.mainnet.sui.io', /credentials/u],
+    ['https://fullnode.mainnet.sui.io?key=x', /query/u],
+    ['https://34.49.79.168', /IP/u],
+    ['https://localhost', /loopback|DNS/u],
+  ])('an unusable endpoint %s, in the vault pair and the test run', (url, why) => {
+    expect(problems(withMainnet({ grpc: url, grpcFallback: MAINNET.grpcFallback })).join('\n')).toMatch(why);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: url }))[0]).toMatch(/^sui\.mainnet\.grpcFallback /u);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: url, grpcFallback: MAINNET.grpcFallback } }))[0]).toMatch(/^sui\.mainnet\.preview\.grpc /u);
+  });
+
+  it('http and loopback only in local* envs', () => {
+    expect(problems(withMainnet({ grpc: 'http://127.0.0.1:9201', grpcFallback: 'http://127.0.0.1:9202' })).join('\n')).toMatch(/https|loopback/u);
+  });
+
+  it('the vault’s CSP gets the mainnet pair; the window’s gets mainnet.preview; both sorted, each once', () => {
+    const block = withMainnet(MAINNET, TWO);
+    expect(suiMainnetEndpoints(block)).toEqual([MAINNET.grpc, MAINNET.grpcFallback]);
+    expect(suiMainnetEndpoints(TWO)).toEqual([]);
+    expect(suiEndpoints(block)).toEqual(suiEndpoints(TWO));
+    expect(suiOrigins(block)).toEqual(['https://fullnode.mainnet.sui.io', 'https://graphql.testnet.sui.io', 'https://rpc-mainnet.suiscan.xyz', 'https://sui-testnet.example.org']);
+    expect(suiPreviewOrigins(block)).toEqual(['https://fullnode.mainnet.sui.io', 'https://rpc-mainnet.suiscan.xyz']);
+    expect(suiPreviewOrigins(withMainnet(MAINNET, { ...TWO, preview: PREVIEW }))).toEqual(['https://fullnode.mainnet.sui.io', 'https://fullnode.testnet.sui.io', 'https://rpc-mainnet.suiscan.xyz', 'https://testnet.sui.rpcpool.com']);
+    expect(suiPreviewOrigins(withMainnet({ grpc: MAINNET.grpc, grpcFallback: MAINNET.grpcFallback }, TWO))).toEqual([]);
+  });
+
+  it('without the sub-block every list is what it was', () => {
+    expect(suiOrigins(TWO)).toEqual(['https://graphql.testnet.sui.io', 'https://sui-testnet.example.org']);
+    expect(suiOrigins(ONE)).toEqual(['https://graphql.testnet.sui.io']);
+    expect(suiPreviewOrigins(TWO)).toEqual([]);
   });
 });

@@ -126,3 +126,13 @@ export function siteOf(origin: string): string {
   const domain = getDomain(url.hostname, { allowPrivateDomains: true }) ?? url.hostname;
   return `${url.protocol}//${domain}`;
 }
+
+/**
+ * The private-section Public Suffix List suffix `hostname` sits under (`workers.dev`, `vercel.app`, `github.io`, …),
+ * or null for an ICANN domain, an IP address or a name the list doesn't know. Under such a suffix anyone can rent a
+ * "registrable domain", so two of them are two tenants of one host, not two companies.
+ */
+export function privateSuffixOf(hostname: string): string | null {
+  const p = parse(hostname, { allowPrivateDomains: true });
+  return p.isPrivate === true && p.publicSuffix ? p.publicSuffix : null;
+}

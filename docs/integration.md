@@ -2485,7 +2485,7 @@ form), with the same safeguards as the other chains ([section 4](#4-log-in-log-o
 ### Solana (off for now)
 
 **Solana is off in every environment for now.** Journear will tell you when it is on for yours. Until then
-`hana.addresses` has no `solana`, `hana.solana.address` is `null` and every Solana call rejects with `4100`. It needs
+`hana.addresses` has no `solana`, `hana.solana.address` is `null` and every Solana call fails with `4100`. It needs
 an SDK of 0.9.0 or later.
 
 **What the user gets:** one Solana address per user in your app's scope, from the same login, with its own key (not
@@ -2648,7 +2648,7 @@ Phantom and `solana-keygen` import.
 ### Sui (off for now)
 
 **Sui is off in every environment for now.** Journear will tell you when it is on for yours. Until then
-`hana.addresses` has no `sui`, `hana.sui.address` is `null` and every Sui call rejects with `4100`. It needs an SDK of
+`hana.addresses` has no `sui`, `hana.sui.address` is `null` and every Sui call fails with `4100`. It needs an SDK of
 0.9.0 or later.
 
 **What the user gets:** one Sui address per user in your app's scope, from the same login, with its own key (not the

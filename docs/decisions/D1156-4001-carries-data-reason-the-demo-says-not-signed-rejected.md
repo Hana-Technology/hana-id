@@ -17,7 +17,7 @@
      `data.reason: 'window_closed'` beside `data.code`.
   3. **When causes overlap.** The first end the vault sees settles the request; nothing after it changes the outcome.
      - A Reject the vault takes before its 0.5 s poll sees the window closed is `rejected`; a window seen closed first
-       is `window_closed`, and a Reject arriving after it is answered and ignored.
+       is `window_closed`, and a Reject arriving after it is dropped without an answer.
      - A request past its 5 minutes is `timed_out` whatever ended it: a late (throttled) timer, then a Reject, an
        Approve or a close seen after the 5 minutes.
      - The vault closing the window itself never makes a reason: it closes one only after the request on show was

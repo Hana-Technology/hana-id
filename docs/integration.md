@@ -403,7 +403,7 @@ nothing to install, and no code of yours changes. From `sandbox-dev`'s next depl
   `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
   `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
 - **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
-  cause none of the three names. Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
+  cause none of the three names. Journear Passport sends `data.reason` only once the SDK is 0.9.0; until then only the SDK's own two reasons appear (a waiting sign-in window closed, and the EVM provider's sign-in window closed). Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
   gets exactly the `4001` it got before, with no reason.
 
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
@@ -3340,7 +3340,7 @@ showed Journear Passport's window and wasn't approved rejects with `4001`, as it
 | `data.reason` | What happened |
 |---|---|
 | `'rejected'` | The user pressed **Reject**. |
-| `'window_closed'` | The window closed, or went away, with the request on show and no answer. A sign-in window the user closed during `eth_requestAccounts` (`data.code: 'login_cancelled'`) and a waiting window closed while the wallet loads are this too. |
+| `'window_closed'` | The window closed, or went away, with the request on show and no answer. A sign-in window the user closed during `eth_requestAccounts` (`data.code: 'login_cancelled'`) and a waiting window closed while the wallet loads are this too. It means the window closed while the request was on show, not that the person saw it. |
 | `'timed_out'` | 5 minutes passed without an answer. A Reject, an Approve or a close that comes after those 5 minutes is this too. |
 | none | Unknown: Journear Passport's window or service before this release, a page on an older SDK, or a cause none of the three names. Never read it as a Reject. |
 

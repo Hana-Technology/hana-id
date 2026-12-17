@@ -887,7 +887,7 @@ describe('Approvals', () => {
       expect(await one).toBe('rejected');
     });
 
-    it('a window seen closed first stays window_closed: a Reject arriving after it is answered and changes nothing', async () => {
+    it('a window seen closed first stays window_closed: a Reject arriving after it is dropped without an answer and changes nothing', async () => {
       const { approvals, connect, send, timers } = make(new ManualTimers());
       const one = approvals.requestApproval(subject());
       const popup = connect();

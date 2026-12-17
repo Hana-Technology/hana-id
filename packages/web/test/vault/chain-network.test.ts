@@ -4,8 +4,8 @@
 import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
-import { MAINNET_CHECK_REFUSED, SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
-import { VaultError } from '../../src/vault/errors.ts';
+import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
+import { REQUEST_NOT_SIGNED, VaultError } from '../../src/vault/errors.ts';
 import { SolanaView } from '../../src/vault/solana.ts';
 import { SUI_COIN_UNKNOWN, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
 import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
@@ -262,7 +262,7 @@ describe('checkSuiNetwork', () => {
       const s = suiViews();
       const e = await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'testnet'));
       expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, 'The request could not be signed', { reason: 'sui_is_mainnet', chain: 'sui' }]);
-      expect(MAINNET_CHECK_REFUSED).toBe('The request could not be signed');
+      expect(REQUEST_NOT_SIGNED).toBe('The request could not be signed');
     });
 
     it.each<[string, Record<string, GrpcProvider>]>([
@@ -341,10 +341,31 @@ describe('checkSuiNetwork', () => {
       expect(s.grpcCalls).toEqual([]);
     });
 
-    it('a coin owned by another address on mainnet, or at another digest there: not this sender’s coin, so not mainnet’s transaction: passes', async () => {
-      const other = `0x${'ee'.repeat(32)}`;
-      const s = suiViews({ mainnet: { [MYSTEN]: { coins: new Map([[`${GAS.objectId}@7`, { digest: GAS.digest, owner: other }]]) }, [SUISCAN]: { coins: new Map([[`${GAS.objectId}@7`, { digest: TOKEN.digest }]]) } } });
+    it.each<[string, { kind?: number; owner?: string | null }]>([
+      ['another address', { owner: `0x${'ee'.repeat(32)}` }],
+      ['an object', { kind: 2 }],
+      ['shared, no owner address', { kind: 3, owner: null }],
+    ])('H a coin on mainnet at its id, version and digest, owned by %s: still sui_is_mainnet (the owner isn’t asked)', async (_, who) => {
+      const s = suiViews({ mainnet: { [MYSTEN]: { coins: new Map([[`${GAS.objectId}@7`, { digest: GAS.digest, ...who }]]) }, [SUISCAN]: {} } });
+      expect((await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'testnet'))).data?.reason).toBe('sui_is_mainnet');
+    });
+
+    it('a coin on mainnet at another digest, or another version: not the transaction’s object there: passes', async () => {
+      const s = suiViews({ mainnet: { [MYSTEN]: { coins: new Map([[`${GAS.objectId}@7`, { digest: TOKEN.digest }]]) }, [SUISCAN]: { coins: new Map([[`${GAS.objectId}@8`, { digest: GAS.digest }]]) } } });
       await checkSuiNetwork(s.views, plain, OWNER_ADDR, 'testnet');
+    });
+
+    it('H the testnet check refuses while both mainnet providers hang: testnet’s refusal at once, the mainnet calls aborted', async () => {
+      const hang = () => new Promise<Response>(() => undefined);
+      const g = graphql(new Set());
+      const m = grpcFake({ [MYSTEN]: { answer: hang }, [SUISCAN]: { answer: hang } });
+      const views = { testnet: new SuiView([GQL], g.fetchFn), mainnet: new SuiGrpcView([MYSTEN, SUISCAN], m.fetchFn, undefined, { network: 'mainnet' }) };
+      const t0 = performance.now();
+      const e = await refusal(checkSuiNetwork(views, plain, OWNER_ADDR, 'testnet'));
+      expect(performance.now() - t0).toBeLessThan(1_000);
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' }]);
+      expect(m.calls.length).toBeGreaterThan(0);
+      expect(m.calls.every((c) => (c.init?.signal as AbortSignal | undefined)?.aborted === true)).toBe(true);
     });
 
     it('a mainnet request is not asked the reverse question (one check, on mainnet)', async () => {
@@ -430,7 +451,7 @@ describe('checkSuiNetwork', () => {
 
 describe('withMainnetCheck (shared by the Sui half and, later, Solana’s)', () => {
   class Unavailable extends Error {}
-  const check = (ask: () => Promise<'on_mainnet' | 'not_on_mainnet'>) => ({ chain: 'solana' as const, unavailable: Unavailable, ask });
+  const check = (ask: (signal: AbortSignal) => Promise<'on_mainnet' | 'not_on_mainnet'>) => ({ chain: 'solana' as const, unavailable: Unavailable, ask });
 
   it('no mainnet check: exactly the test-network check', async () => {
     await withMainnetCheck(async () => undefined, null);
@@ -457,6 +478,18 @@ describe('withMainnetCheck (shared by the Sui half and, later, Solana’s)', () 
     const late = () => new Promise<never>((_, reject) => setTimeout(() => reject(own), 5));
     await expect(withMainnetCheck(late, check(async () => 'on_mainnet'))).rejects.toBe(own);
     await expect(withMainnetCheck(late, check(async () => Promise.reject(new Unavailable())))).rejects.toBe(own);
+  });
+
+  it('a test-network refusal aborts the mainnet check’s signal; a pass leaves it alone', async () => {
+    const own = new VaultError(ErrorCode.unauthorized, 'testnet’s own');
+    let seen: AbortSignal | undefined;
+    const waits = check((signal) => {
+      seen = signal;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Unavailable())));
+    });
+    await expect(withMainnetCheck(async () => Promise.reject(own), waits)).rejects.toBe(own);
+    expect(seen?.aborted).toBe(true);
+    await withMainnetCheck(async () => undefined, check(async (signal) => (signal.aborted ? 'on_mainnet' : 'not_on_mainnet')));
   });
 
   it('the SuiRpcUnavailable class is the Sui half’s "can’t answer"', async () => {

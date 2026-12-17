@@ -460,7 +460,7 @@ describe('SuiGrpcView: the constructor re-checks the pair', () => {
 describe('SuiGrpcView.anyCoinOn (the test-send check)', () => {
   it('neither provider holds any coin: not_held, one round, both providers asked once each, no wait', async () => {
     const { v, calls, waits } = view({ [A]: {}, [B]: {} });
-    expect(await v.anyCoinOn([GAS], OWNER, [TOKEN])).toBe('not_held');
+    expect(await v.anyCoinOn([GAS, TOKEN])).toBe('not_held');
     expect([asked(calls, A, 'GetServiceInfo'), asked(calls, A, 'BatchGetObjects'), asked(calls, B, 'GetServiceInfo'), asked(calls, B, 'BatchGetObjects')]).toEqual([1, 1, 1, 1]);
     expect(waits).toEqual([]);
   });
@@ -471,7 +471,7 @@ describe('SuiGrpcView.anyCoinOn (the test-send check)', () => {
     ['one holds only the token coin', { [A]: { coins: held(TOKEN) }, [B]: {} }],
   ])('H %s: held, never re-asked', async (_, per) => {
     const { v, calls, waits } = view(per);
-    expect(await v.anyCoinOn([GAS], OWNER, [TOKEN])).toBe('held');
+    expect(await v.anyCoinOn([GAS, TOKEN])).toBe('held');
     expect(asked(calls, A, 'BatchGetObjects') + asked(calls, B, 'BatchGetObjects')).toBe(2);
     expect(waits).toEqual([]);
   });
@@ -479,16 +479,16 @@ describe('SuiGrpcView.anyCoinOn (the test-send check)', () => {
   it('H a coin named twice (the second at its mainnet version, or as a token coin too): unavailable, nothing asked, never not_held', async () => {
     const real = ref(0x11, 8n);
     const { v, calls } = view({ [A]: { coins: held(real) }, [B]: { coins: held(real) } });
-    await unavailable(v.anyCoinOn([GAS, real], OWNER), /a coin named twice/u);
-    await unavailable(v.anyCoinOn([GAS], OWNER, [GAS]), /a coin named twice/u);
+    await unavailable(v.anyCoinOn([GAS, real]), /a coin named twice/u);
+    await unavailable(v.anyCoinOn([GAS, GAS]), /a coin named twice/u);
     expect(calls).toEqual([]);
   });
 
   it('H no coin to ask about, or more than one batch takes: unavailable, nothing asked', async () => {
     const { v, calls } = view({ [A]: {}, [B]: {} });
-    await unavailable(v.anyCoinOn([], OWNER, []), /no coin to ask mainnet about/u);
+    await unavailable(v.anyCoinOn([]), /no coin to ask mainnet about/u);
     const many = Array.from({ length: 65 }, (_, i) => ref(i + 1));
-    await unavailable(v.anyCoinOn(many, OWNER), /more coins than one batch/u);
+    await unavailable(v.anyCoinOn(many), /more coins than one batch/u);
     expect(calls).toEqual([]);
   });
 
@@ -500,11 +500,24 @@ describe('SuiGrpcView.anyCoinOn (the test-send check)', () => {
     ['one out of shape', { [A]: { answer: (m) => (m === 'BatchGetObjects' ? grpcOk(errorResult(5)) : undefined) }, [B]: {} }],
   ])('H %s: unavailable, never not_held', async (_, per) => {
     const { v } = view(per);
-    await unavailable(v.anyCoinOn([GAS, TOKEN], OWNER));
+    await unavailable(v.anyCoinOn([GAS, TOKEN]));
   });
 
-  it('a coin at its version but not the sender’s (another owner, or another digest): not that sender’s coin there', async () => {
-    const { v } = view({ [A]: { coins: new Map([[`${GAS.objectId}@7`, { digest: GAS.digest, owner: OTHER }]]) }, [B]: { coins: new Map([[`${GAS.objectId}@7`, { digest: TOKEN.digest }]]) } });
-    expect(await v.anyCoinOn([GAS], OWNER)).toBe('not_held');
+  it('H a coin at its id, version and digest owned by another address: held (the owner isn’t asked); another digest: not held', async () => {
+    expect(await view({ [A]: { coins: new Map([[`${GAS.objectId}@7`, { digest: GAS.digest, owner: OTHER }]]) }, [B]: {} }).v.anyCoinOn([GAS])).toBe('held');
+    expect(await view({ [A]: {}, [B]: { coins: new Map([[`${GAS.objectId}@7`, { digest: TOKEN.digest }]]) } }).v.anyCoinOn([GAS])).toBe('not_held');
+  });
+
+  it('an aborted signal: unavailable, the calls in flight stopped', async () => {
+    const hang = () => new Promise<Response>(() => undefined);
+    const { v, calls } = view({ [A]: { answer: hang }, [B]: { answer: hang } });
+    const ctl = new AbortController();
+    const p = v.anyCoinOn([GAS], ctl.signal);
+    ctl.abort();
+    await unavailable(p);
+    expect(calls.every((c) => (c.init?.signal as AbortSignal | undefined)?.aborted === true)).toBe(true);
+    const before = new AbortController();
+    before.abort();
+    await unavailable(view({ [A]: {}, [B]: {} }).v.anyCoinOn([GAS], before.signal));
   });
 });

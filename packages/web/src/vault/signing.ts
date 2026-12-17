@@ -63,7 +63,7 @@ import {
   signStellarRaw,
   signStellarTransaction,
 } from '@hana-id/core/signers/stellar';
-import { VaultError } from './errors.ts';
+import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 
 /**
  * The session's addresses: Stellar and EVM, NEAR's implicit account id (D720; absent only in old test doubles), and
@@ -426,6 +426,6 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
     }
   } catch (e) {
     if (e instanceof VaultError) throw e;
-    throw new VaultError(ErrorCode.unauthorized, 'The request could not be signed', { reason: 'invalid_request' });
+    throw new VaultError(ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'invalid_request' });
   }
 }

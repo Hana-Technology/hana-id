@@ -1847,14 +1847,16 @@ say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are a
 **The test-send check (M2g).** In a build with the mainnet view (a demo build whose env has `suiMainnet`), a testnet
 request with any coin object (gas or a token send's) is also asked of mainnet's pair, started at the same time as the
 testnet check (`chain-network.ts` `withMainnetCheck`, the coins from the same single `suiTransaction` evaluation):
-`SuiGrpcView.anyCoinOn`, one round of the same calls with the same gap check and 20 s budget, no re-ask. Either
-provider holding any one coin at its version and digest as the sender's is 4100 `sui_is_mainnet`; either failing,
+`SuiGrpcView.anyCoinOn`, one round of the same calls with the same gap check and 20 s budget, no re-ask, aborted as
+soon as the testnet check refuses. Either provider holding any one coin at its id, version and digest (whoever owns
+it) is 4100 `sui_is_mainnet`; either failing,
 out of time, out of shape, not on mainnet, the two more than 60 checkpoints apart, or a coin named twice is
 `api_unavailable` `sui_mainnet_check_unavailable`; only both answering that they hold none lets the request go on.
 Both refusals say signing.ts's generic "The request could not be signed", with `chain: 'sui'`. Both checks are
-settled before answering: when the testnet check refuses, its refusal is the answer, words and data unchanged. With
-no coin object (the fee and the send from the address balance) nothing is asked of mainnet: the rule has bound the
-transaction to testnet offline. Without the mainnet view, nothing changes. Solana's devnet path doesn't ask mainnet
+settled before answering: when the testnet check refuses, its refusal is the answer, words and data unchanged. The
+one shape with no coin object, a plain SUI send paid by the address balance's reservation alone, asks nothing of
+mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
+with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path doesn't ask mainnet
 yet. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`

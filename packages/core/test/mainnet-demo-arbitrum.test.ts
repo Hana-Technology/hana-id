@@ -5,7 +5,7 @@
 // requests read exactly as before (mainnet-demo-before-reader.ts). Requests are @sodax/sdk 2.4.0's own (fixtures/sodax-sdk-requests.json, piece F2), changed one
 // field at a time.
 import { Asset, Operation, xdr } from '@stellar/stellar-base';
-import { type Hex, encodeFunctionData, parseAbi, serializeTransaction } from 'viem';
+import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
@@ -23,6 +23,7 @@ import {
 import { parsePortEvent } from '../src/protocol.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { SODAX_NETWORKS, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
 import { OTHER, USER } from './stellar-fixtures.ts';
@@ -32,6 +33,7 @@ import {
   type Captured,
   EVM_USER,
   type EvmTx,
+  HUB_TRANSFER_ABI,
   HUB_VAULT_ABI,
   NOW,
   OTHER_EVM,
@@ -138,8 +140,29 @@ describe('as built: the staff demo on Arbitrum, as on Base, while Arbitrum’s r
     expect(demoNetworkOf(decodeApprovalRequest(arbTx({ to: OTHER_EVM, value: 1n })))).toEqual({ chain: 'evm', chainId: 42161 });
   });
 
+  // sdk-v0.8.0's own check of the event's chains (protocol.ts there, MAINNET_DEMO_EVM_CHAINS [8453]), frozen: it drops
+  // the whole event when `evmChains` names Arbitrum.
+  const takenBySdk080 = (chains: readonly unknown[]): boolean => chains.length <= 1 && new Set(chains).size === chains.length && chains.every((c) => typeof c === 'number' && [8453].includes(c));
+
+  it.each([['0.8.0'], ['0.1.0'], ['0.8.99'], [undefined], [null], [''], ['garbage'], ['0.9.0-beta.1'], ['0.9'], [' 0.9.0'], ['0.9.0 '], ['00.9.0'], ['v0.9.0'], ['0.9.0.1']] as const)(
+    'names Base alone to an SDK whose hello says %j (older than Arbitrum’s, or not a version): what sdk-v0.8.0 takes',
+    (sdk) => {
+      const state = mainnetDemoState(sdk);
+      expect(state.evmChains).toEqual([8453]);
+      expect(takenBySdk080(state.evmChains)).toBe(true);
+      expect(parsePortEvent({ v: 1, event: 'mainnetDemo', data: state })).not.toBeNull();
+    },
+  );
+
+  it.each([['0.9.0'], ['0.9.1'], ['0.10.0'], ['1.0.0']] as const)('names Base and Arbitrum to an SDK whose hello says %s (a check that takes both; 0.8.0’s wouldn’t)', (sdk) => {
+    const state = mainnetDemoState(sdk);
+    expect(state.evmChains).toEqual([8453, 42161]);
+    expect(takenBySdk080(state.evmChains)).toBe(false);
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemo', data: state })).not.toBeNull();
+  });
+
   it('lists Base and Arbitrum to the SDK, which takes them, and nothing else', () => {
-    const state = mainnetDemoState();
+    const state = mainnetDemoState('0.9.0');
     expect(state.evmChains).toEqual([8453, 42161]);
     expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
@@ -269,6 +292,45 @@ describe('as built: the staff demo on Arbitrum, as on Base, while Arbitrum’s r
       const stellar = named(SWAPS, 'Stellar XLM → Arbitrum USDC');
       expect(ok(subjectOf(stellar)).swap).toMatchObject({ toChain: 'Arbitrum', recipient: EVM_USER });
       for (const c of [base, stellar]) expect(refused(subjectOf(c), { wallets: { evm: OTHER_EVM, stellar: USER } }).reason).toBe('mainnet_demo_wrong_destination');
+    });
+  });
+
+  // Piece F4's five networks are in Sodax's tables but not in the demo: every route to one is refused, a swap with that
+  // network's own relay id and hub asset as a wrong destination, a bridge to its real vault member as an unknown call.
+  describe('never pays out on a piece F4 network (Optimism, Polygon, BNB Chain, Avalanche, Ethereum)', () => {
+    const F4 = SODAX_NETWORKS.filter((n) => ['optimism', 'polygon', 'bnb', 'avalanche', 'ethereum'].includes(n.id));
+    it('covers the five, relay ids 24, 5, 4, 6 and 2', () => expect(F4.map((n) => n.relayChainId)).toEqual([24, 5, 4, 6, 2]));
+
+    const SWAP_TO = F4.flatMap((n) => SODAX_HUB_ASSETS.filter((h) => h.network === n.id).map((h) => [`${n.name} (relay ${n.relayChainId}) ${h.symbol}`, BigInt(n.relayChainId), h.hubAsset as Hex] as const));
+    it.each(SWAP_TO)('refuses a swap from Arbitrum and from Base to %s, the user’s own wallet named', (_n, relay, hub) => {
+      const change = (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain: relay, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: hub });
+      for (const mode of [{ wallets: WALLETS }, 'shown'] as const) {
+        expect(refused(arbSwap('Arbitrum USDC → Base USDC', change), mode as never).reason).toBe('mainnet_demo_wrong_destination');
+        expect(refused(evmSubject(baseSwapWith(named(SWAPS, 'Base USDC → Arbitrum ETH'), change)), mode as never).reason).toBe('mainnet_demo_wrong_destination');
+      }
+    });
+
+    const MEMBERS = SODAX_USDC_VAULT_MEMBERS.filter((m) => F4.some((n) => n.id === m.network));
+    it('has a real vault member on four of them (BNB Chain has none)', () => expect(MEMBERS.map((m) => m.network)).toEqual(['optimism', 'polygon', 'avalanche', 'ethereum']));
+    // The withdrawal and the delivery both of that member, the rest as the SDK built it: a whole, consistent bridge.
+    const toMemberOf = (hub: Hex) => (calls: readonly (readonly [Hex, bigint, Hex])[]) =>
+        calls.map((x, i) => {
+          if (i === 2) return [x[0], x[1], encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [hub, 10n ** 18n] })] as const;
+          if (i !== 3) return x;
+          const t = decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: x[2] });
+          const [, to, amount, data] = t.args as readonly [Hex, Hex, bigint, Hex];
+          return [x[0], x[1], encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [hub, to, amount, data] })] as const;
+        }) as never;
+    it('the rewrite itself keeps a bridge whole: Base’s bridge rewritten to Arbitrum’s own member is still signed', () => {
+      expect(ok(evmSubject(baseCallsWith(named(BRIDGES, 'Base USDC → Arbitrum USDC'), toMemberOf(ARB_USDC_HUB)))).bridge?.toChain).toBe('Arbitrum');
+    });
+    it.each(MEMBERS.map((m) => [m.network, m.hubAsset as Hex] as const))('refuses a bridge from Base and from Arbitrum to %s’s USDC member', (_n, hub) => {
+      const toMember = toMemberOf(hub);
+      for (const [name, chainId] of [['Base USDC → Arbitrum USDC', 8453], ['Arbitrum USDC → Base USDC', 42161]] as const) {
+        for (const mode of [{ wallets: WALLETS }, 'shown'] as const) {
+          expect(refused(evmSubject(baseCallsWith(named(BRIDGES, name), toMember), chainId), mode as never).reason, `${name} ${String(mode)}`).toBe('mainnet_demo_unknown_call');
+        }
+      }
     });
   });
 

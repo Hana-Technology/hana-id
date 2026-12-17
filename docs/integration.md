@@ -3151,7 +3151,7 @@ the wallet's balance. Partner apps can't get it, and in production it doesn't ex
 
 - `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
-  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]`. Only then does `hana.ethereum` let those chains through.
+  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`

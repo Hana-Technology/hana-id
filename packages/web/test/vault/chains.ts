@@ -200,14 +200,16 @@ const HUB_ABI = parseAbi([
   'function approve(address spender, uint256 amount)',
   'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
 ]);
-/** USDC on Base and on Arbitrum (Circle's), each with its Sodax hub asset and its network's relay id. */
+/** USDC on Base, Arbitrum and Optimism (Circle's), each with its Sodax hub asset and its network's relay id. */
 export const SODAX_USDC = {
   base: { chainId: 8453, relay: 30n, usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C' },
   arbitrum: { chainId: 42161, relay: 23n, usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' },
+  // Piece F4's: in the reviewed listing, not in the mainnet demo.
+  optimism: { chainId: 10, relay: 24n, usdc: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', hubAsset: '0xb7C213CbD24967dE9838fa014668FDDB338f724B' },
 } as const;
 
 /**
- * A Sodax swap of 1 USDC from `from` to `to` (Base or Arbitrum), as @sodax/sdk's constructCreateIntentData encodes it
+ * A Sodax swap of 1 USDC from `from` to `to` (Base, Arbitrum or Optimism), as @sodax/sdk's constructCreateIntentData encodes it
  * (approve then createIntent on the hub), from `signer`'s own hub wallet on `from` (relay id) and delivered to
  * `recipient` (an EVM address) on `to`; the deposit to Sodax's asset manager, the same address on both.
  */

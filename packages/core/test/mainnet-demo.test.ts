@@ -125,7 +125,6 @@ const refused = (s: ApprovalSubject, now = NOW) => {
 
 describe('the reviewed config', () => {
   it('names exactly Base, Arbitrum and Stellar’s public network, and the identifiers Circle and Sodax publish', () => {
-    // Arbitrum is on only once its review is signed (mainnet-demo-arbitrum.test.ts); as built, Base alone.
     expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
     expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
     expect(MAINNET_DEMO.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
@@ -155,7 +154,7 @@ describe('the reviewed config', () => {
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {
-    const state = mainnetDemoState();
+    const state = mainnetDemoState('0.9.0');
     expect(state).toEqual({ evmChains: [8453, 42161], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: MAINNET_DEMO.validUntilMs });
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
     expect(event(state)).not.toBeNull();

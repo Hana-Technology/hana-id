@@ -2264,7 +2264,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    port event, then `hana.mainnetDemo.prices`).
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
-   `hana.mainnetDemo` and its EVM provider lets exactly those chains (Base and Arbitrum) through its early D39 check.
+   `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
+   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
 2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
@@ -2278,7 +2280,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). **Arbitrum in the demo (piece F3, D1143).**
    The staff demo signs on Arbitrum exactly as on Base: `MAINNET_DEMO` holds Base and Arbitrum (42161: ETH and
    Circle's USDC only, the same prices, balance from Offchain Labs' `https://arb1.arbitrum.io/rpc`) and Stellar, and
-   `MAINNET_DEMO_EVM_CHAINS` (what the SDK is told) is `[8453, 42161]`. The same switch, cap and checks apply; the
+   `MAINNET_DEMO_EVM_CHAINS` is `[8453, 42161]` (the SDK is told both from 0.9.0, Base alone before, step 1). The same
+   switch, cap and checks apply; the
    demo doesn't wait on Journear's review of Arbitrum's entries, which gates only a partner app's card (below). The
    USDC bridge runs between any two of Base, Arbitrum and Stellar (three-way, amending D476); same-network swaps on
    Arbitrum are allowed, as on Base (D492), with relay id 23 for its hub wallet and `srcChain`. The fee counted is the
@@ -4216,7 +4219,8 @@ read the field, with their switch on ("Reviewed program calls").
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
-  (`readSodaxDeposit` with the session's two addresses as receivers, every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`), the
+  (`readSodaxDeposit` with the session's two addresses as receivers, every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`: Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain,
+  Avalanche and Ethereum), the
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a

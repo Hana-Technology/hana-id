@@ -42,6 +42,8 @@ import {
   sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { MAINNET_DEMO_ARBITRUM_SDK_MIN } from './demo-config.ts';
+import { sdkAtLeast } from './support-id.ts';
 import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from './mainnet-demo-prices.ts';
 
 export { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, fixedMainnetDemoPrices, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
@@ -110,10 +112,10 @@ export const MAINNET_DEMO = Object.freeze({
   /** Sodax's intents contract on the hub (Sonic): the shared reader's (sodax-deposit.ts SODAX). */
   sodaxIntents: SODAX.intents,
   /**
-   * Sodax's USDC ⇄ USDC bridge between Base and Stellar, as the shared reader pins it (sodax-deposit.ts SODAX, from
-   * @sodax/sdk 2.2.0's packaged config, pinned by test/mainnet-demo.test.ts): the sodaUSDC vault, the hub asset manager,
-   * and the two USDC hub assets with their spoke decimals. The demo's bridge reading takes any two vault members on
-   * different listed networks (Base's, Arbitrum's and Stellar's USDC), checked by the shared reader. A bridge of anything else is refused, and a Sodax redeploy
+   * Sodax's USDC ⇄ USDC bridge, as the shared reader pins it (sodax-deposit.ts SODAX, from @sodax/sdk's packaged
+   * config, pinned by test/mainnet-demo.test.ts): the sodaUSDC vault, the hub asset manager, and the vault's seven USDC
+   * members with their spoke decimals. The demo bridges only between two of them on different networks it lists (Base,
+   * Arbitrum and Stellar), checked by the shared reader; a bridge to any other member is refused. A bridge of anything else is refused, and a Sodax redeploy
    * of any of these fails closed.
    */
   sodaxBridge: Object.freeze({
@@ -222,10 +224,13 @@ export type DemoAssessment =
 /**
  * What the vault tells the SDK about an app with the mainnet demo on (the `mainnetDemo` port event), so the page can
  * show it and its EVM provider lets exactly these chains through its early check. The vault stays the authority.
+ * `sdk` is the version the SDK's `hana:hello` named: Arbitrum is named only to an SDK at MAINNET_DEMO_ARBITRUM_SDK_MIN or
+ * later (an older one's check drops an event naming it); anything else (none, malformed, a pre-release) gets Base alone.
  */
-export function mainnetDemoState(): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
+export function mainnetDemoState(sdk: string | null | undefined): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
+  const all = Object.keys(MAINNET_DEMO.evm).map(Number);
   return {
-    evmChains: Object.keys(MAINNET_DEMO.evm).map(Number),
+    evmChains: sdkAtLeast(sdk, MAINNET_DEMO_ARBITRUM_SDK_MIN) ? all : all.filter((c) => c !== 42161),
     stellarNetworkPassphrase: MAINNET_DEMO.stellar.networkPassphrase,
     txCapUsdMicros: MAINNET_DEMO.txCapUsdMicros.toString(),
     pricesReviewedAt: MAINNET_DEMO.reviewedAt,
@@ -438,8 +443,10 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 
 /** The demo network a decoded request is for, or null when it names none of the demo's (another mainnet or none). */
 export function demoNetworkOf(decoded: DecodedApproval): DemoNetwork | null {
-  if (decoded.kind === 'evm_tx') return Object.hasOwn(MAINNET_DEMO.evm, decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
-  if (decoded.kind === 'eip712') return decoded.chainId !== null && MAINNET_DEMO_EVM_CHAINS.includes(decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
+  if (decoded.kind === 'evm_tx' || decoded.kind === 'eip712') {
+    // One list for both: MAINNET_DEMO.evm (whose keys are MAINNET_DEMO_EVM_CHAINS, pinned by the config test).
+    return decoded.chainId !== null && Object.hasOwn(MAINNET_DEMO.evm, decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
+  }
   if (decoded.kind === 'stellar_tx' || decoded.kind === 'stellar_auth_entry') {
     return decoded.networkPassphrase === MAINNET_DEMO.stellar.networkPassphrase ? { chain: 'stellar', network: 'pubnet' } : null;
   }

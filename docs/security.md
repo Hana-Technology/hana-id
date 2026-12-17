@@ -4715,7 +4715,7 @@ into one). Off,
   entry, all bound to their network by what is signed; a NEAR transaction, bound by its block hash, which the vault
   found on the test network) and on one the window can't read (no Approve); the second shortened to
   `TEST_APP_DEMO_DETAILS` with the same facts. Every line about the request itself stays in view, word for word: the
-  red and amber boxes; the real-money demo's red banner and its why line on a request for Base or Stellar's public
+  red and amber boxes; the real-money demo's red banner and its why line on a request for Base, Arbitrum or Stellar's public
   network; on a relayed NEAR call, the note itself, or with the demo on the demo's paragraph (the renderer leaves out a
   live app's "could also be used on the real NEAR network" line for a test app, D726, D729, so the note is that
   call's caution); typed data's "not limited to test money" note (with the demo on, where before the badge only the
@@ -5584,7 +5584,7 @@ pays the user; only with their switch on and an entry signed does anything on sc
   for the partner's port; this message never reaches the partner's SDK).
 - **Not covered yet** (piece C's to settle): a swap paying someone else carries no field, so the window can't say
   whose account it is (it reads as today: red, "Journear can't check what this does"; kept so, D1081); the reading
-  uses every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`: Base, Stellar and Arbitrum) since piece F3; a swap's deadline is checked on the vault's clock, and the window will check on its own.
+  uses every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`: Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum) since piece F3; a swap's deadline is checked on the vault's clock, and the window will check on its own.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts` (when it is sent, every shape the validator refuses, an older
 window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-own-addresses.test.ts` (a demo and a
@@ -8223,7 +8223,7 @@ signature over the whole body (D311, D313 amended; "Wallet directory" in the API
 with (m), which needs the victim's own approval and only ever lists a row under the attacker's own user.
 
 **(o) The mainnet demo puts real funds behind testnet custody. Open, by design (D428; dev envs only).** A demo app's
-users hold real funds on Base and Stellar at addresses whose keys the testnet MPC derives; the per-transaction cap
+users hold real funds on Base, Arbitrum and Stellar at addresses whose keys the testnet MPC derives; the per-transaction cap
 ($9.99) and the popup bound what a page can take per request, not what the MPC's operators (or a compromise of the
 testnet MPC) can take, which is everything at the address. Mitigations: the balance warning above $10, the demo only
 in dev envs and only by staff, and key export. Remove the switch from every app when the Sodax demo ends.

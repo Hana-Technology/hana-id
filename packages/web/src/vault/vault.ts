@@ -1954,7 +1954,7 @@ export class Vault {
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {
       this.announcedDemo = on;
-      this.emit('mainnetDemo', on ? mainnetDemoState() : null);
+      this.emit('mainnetDemo', on ? mainnetDemoState(this.sdkVersion) : null);
     }
   }
 
@@ -4851,8 +4851,9 @@ export class Vault {
     // Sodax rows piece B: the session's own addresses go to the window only beside a request the vault reads itself, with
     // the shared reader's full checks, as a Sodax swap or bridge to the user's own wallets (core sodaxOwnAddresses), for
     // every app. They are the session's, never the page's; the window's reviewed program calls (piece C, D1078) are their only reader.
-    // Read with the reviewed listing (piece F3, D1131 point 2): every Sodax network with reviewed entries (Base, Arbitrum,
-    // Stellar), a superset of the demo's, so a network's card can show once its entries are signed. What decides
+    // Read with the reviewed listing (piece F3, D1131 point 2): every Sodax network with reviewed entries (Base, Stellar,
+    // Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum), a superset of the demo's, so a network's card can
+    // show once its entries are signed. What decides
     // signing is unchanged: this never refuses or allows anything.
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);

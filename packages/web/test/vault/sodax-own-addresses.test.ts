@@ -132,6 +132,23 @@ describe('the vault reads ownAddresses with the reviewed listing (piece F3): Arb
   });
 });
 
+describe('a piece F4 network (Optimism), read with the reviewed listing: ownAddresses for the user’s own wallet only', () => {
+  const onOptimism = (data: string) => evmTx({ chainId: '0xa', to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data });
+
+  it('a live app’s Sodax swap on Optimism to the user’s own Base wallet: the session’s own two addresses', async () => {
+    const s = await session({ live: true });
+    const m = await requestShown(s, 'eth_signTransaction', { tx: onOptimism(sodaxEvmSwapDeposit('optimism', 'base', s.evm, s.evm)) });
+    expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
+    expect(m).toMatchObject({ kind: 'evm_tx', address: s.evm, context: { chainId: 10 } });
+  });
+
+  it('not beside an Optimism swap to someone else', async () => {
+    const s = await session({ live: true });
+    const m = await requestShown(s, 'eth_signTransaction', { tx: onOptimism(sodaxEvmSwapDeposit('optimism', 'base', s.evm, EVM_FRIEND)) });
+    expect('ownAddresses' in m).toBe(false);
+  });
+});
+
 describe('the partner page can’t set ownAddresses', () => {
   const FORGED = { evm: '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB', stellar: OTHER };
 

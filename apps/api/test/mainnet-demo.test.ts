@@ -182,7 +182,7 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
     expect(toMainnetDemoEvent({ ...ev, network: '42161' })).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
-    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
+    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '56' }, { ...ev, network: '137' }, { ...ev, network: '43114' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
       expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
     }
     const { app, near } = await demoSession();

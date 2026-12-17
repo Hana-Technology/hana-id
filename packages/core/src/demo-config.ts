@@ -8,6 +8,13 @@
  */
 export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 42161]);
 
+/**
+ * The first SDK version whose `mainnetDemo` event check takes Arbitrum (42161) in `evmChains`. An older SDK's check
+ * takes at most one chain, Base, and drops the whole event when it names another (so the demo would be off for it, on
+ * Base too). The vault names Arbitrum only to an SDK whose `hana:hello` names this version or later.
+ */
+export const MAINNET_DEMO_ARBITRUM_SDK_MIN = '0.9.0';
+
 /** The mainnet demo's per-transaction cap in USD micros, fee included: $9.99 (the user: "limit funds to <$10"). */
 export const MAINNET_DEMO_TX_CAP_USD_MICROS = 9_990_000n;
 

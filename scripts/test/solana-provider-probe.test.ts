@@ -3,8 +3,9 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, solanaPlainTransfer } from '@hana-id/core';
+import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';
 import { CliError } from '../lib/cli.ts';
 import { PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
 
@@ -128,17 +129,30 @@ describe('solana-provider-probe: a run', () => {
     expect(h.f.calls.filter((c) => c.method === 'getVoteAccounts' || c.method === 'getLatestBlockhash').every((c) => c.origin === A)).toBe(true);
   });
 
-  it('every request to one endpoint at least the spacing after the one before, the preflight included', async () => {
-    // The real clock (a fake one shared by two endpoints' waits would jump for both): a short spacing.
-    const f = fakeFetch({}, () => Date.now());
-    const lines: string[] = [];
-    expect(await solanaProviderProbe({ rpcs: [A, B], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: f.fetchFn, spacingMs: 40 })).toBe(0);
-    for (const origin of [A, 'https://solana-devnet.other.example']) {
-      const mine = f.calls.filter((c) => c.origin === origin);
-      expect(mine.length).toBeGreaterThan(5);
-      // A millisecond of slack for the clock's rounding. The one exception: the back-to-back preflight and POST.
-      const close = mine.slice(1).flatMap((c, i) => (c.at - (mine[i] as (typeof mine)[number]).at < 39 ? [[(mine[i] as (typeof mine)[number]).kind, c.kind]] : []));
-      expect(close, origin).toEqual([['OPTIONS', 'POST']]);
+  it('every request to one endpoint at least the spacing after the one before, the preflight included', { retry: 0 }, async () => {
+    // The probe's own clock and timers (Date.now and setTimeout), faked: one virtual clock that both endpoints' waits
+    // share, each wait ending exactly when it is due. On the real clock the time the fake fetch reads at a send also
+    // counts the probe's own work between its stamp and the send, which a loaded machine stretches; here nothing but
+    // the probe's waits moves the clock, so the gaps are the probe's own and the bound is exact.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const f = fakeFetch({}, () => Date.now());
+      const lines: string[] = [];
+      let done = false;
+      const run = solanaProviderProbe({ rpcs: [A, B], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: f.fetchFn }).finally(() => {
+        done = true;
+      });
+      while (!done) await vi.advanceTimersToNextTimerAsync();
+      expect(await run, lines.join('\n')).toBe(0);
+      for (const origin of [A, 'https://solana-devnet.other.example']) {
+        const mine = f.calls.filter((c) => c.origin === origin);
+        expect(mine.length).toBeGreaterThan(5);
+        // The one exception: the back-to-back preflight and POST.
+        const close = mine.slice(1).flatMap((c, i) => (c.at - (mine[i] as (typeof mine)[number]).at < SOLANA_PROVIDER_SPACING_MS ? [[(mine[i] as (typeof mine)[number]).kind, c.kind]] : []));
+        expect(close, origin).toEqual([['OPTIONS', 'POST']]);
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

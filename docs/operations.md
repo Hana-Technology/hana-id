@@ -4226,6 +4226,23 @@ request and answer (public data only). Its tests (`scripts/test/sui-provider-pro
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
 
+`--vault-origin <the env's vaultOrigin>` (M2e, D1166's Sui note) runs the vault's own network check too, through the
+vault's reader (`packages/web/src/vault/sui-grpc.ts` `SuiGrpcView`, the code that will gate mainnet signing), with
+that `Origin` and the generic User-Agent `chain-provider-probe`: a gRPC-web CORS preflight and POST per endpoint
+(`grpc-status` and `grpc-message` must be exposed), then the check on the send's coin (must be `valid`), on the same
+coin with its digest changed, at its version - 1 and as another address's (each must be `not_valid`), and 10 times in
+a row as the vault asks; each line prints what each node said of the coin (there, or its per-object gRPC status), its
+checkpoint height, the gap, any 429 and the time. It checks testnet until the probe takes `--network` (M2c); on
+mainnet the view refuses a gap over 60 checkpoints and re-asks once on a split. Its tests are
+`scripts/test/sui-vault-probe.test.ts`.
+
+**2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
+Mysten `https://fullnode.mainnet.sui.io` and Suiscan `https://rpc-mainnet.suiscan.xyz`, on a validator's SUI coin:
+CORS ok on both (preflight, and `grpc-status`/`grpc-message` exposed); the coin `valid`; its digest changed, another
+owner and version - 1 `not_valid` (both nodes answer version - 1 with `OUT_OF_RANGE`, 11); 3 more in a row `valid`;
+checkpoint gap 0 to 2; about 0.5 s a check (two calls per provider); no 429 over the 7 checks. The Tech Lead's run from
+the real vault origin is still owed before a pair goes into a manifest.
+
 ### Sui token sends (phase 3, D1122; built, switched off in every env)
 
 The vault signs a Sui token send only in a build with the manifest's `sui.preview` block beside `sui`, the build

@@ -1,13 +1,16 @@
-// The vault's network check of a Solana transaction, by the network it is checked for (M2d, D1166), kept out of
-// vault.ts so it can be tested without opening the port. Sui's twin (checkSuiNetwork) joins it in M2e.
+// The vault's network check of a Solana or a Sui transaction, by the network it is checked for (Solana M2d, Sui M2e,
+// D1166), kept out of vault.ts so it can be tested without opening the port.
 //
-// In M2 only `devnet` ever reaches it: the port takes no other Solana network (core isSolanaNetwork), the request's
-// type names devnet alone, and the mainnet view exists only in a demo build with the manifest's `solana.mainnet`
-// (none has it). The mainnet branch is here so the check is written, and tested, once.
-import { ErrorCode, decodeSolanaMessage } from '@hana-id/core';
+// In M2 only the test networks ever reach it: the port takes no other Solana or Sui network (core isSolanaNetwork,
+// isSuiNetwork), the requests' types name devnet and testnet alone, and the mainnet views exist only in a demo build
+// with the manifest's `solana.mainnet` / `sui.mainnet` (none has them). The mainnet branches are here so the checks
+// are written, and tested, once.
+import { ErrorCode, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
+import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, type SuiView } from './sui.ts';
+import type { SuiGrpcView } from './sui-grpc.ts';
 
 /** A network a Solana transaction can be checked for (core's SolanaCheckNetwork, by name here). */
 export type SolanaNetworkName = 'devnet' | 'mainnet';
@@ -51,4 +54,58 @@ export async function checkSolanaNetwork(views: SolanaViews, messageBytes: Uint8
       ...extra,
     });
   }
+}
+
+/** A network a Sui transaction can be checked for (core's SuiCheckNetwork, by name here). */
+export type SuiNetworkName = 'testnet' | 'mainnet';
+
+/**
+ * The views the vault holds: the build's testnet GraphQL providers (SuiView, Sui phase 1) and, only in a demo build
+ * with `sui.mainnet`, mainnet's gRPC-web pair (SuiGrpcView, M2e).
+ */
+export interface SuiViews {
+  readonly testnet: SuiView | null;
+  readonly mainnet: SuiGrpcView | null;
+}
+
+/** Mainnet's words for a token send's coins not there (the testnet ones are SUI_COIN_UNKNOWN, approved in Sui phase 3). */
+export const SUI_MAINNET_COIN_UNKNOWN = 'This transaction’s coins aren’t on Sui mainnet: build it again from a mainnet RPC';
+
+/**
+ * Whether a Sui transaction may go on to the popup for `network`. Its bytes name the network only through the objects
+ * it spends, so each gas coin, and each coin of a token send, must exist at exactly its version and digest, owned by
+ * `owner`, on that network's providers (testnet: every one the build names, SuiView; mainnet: both of two, agreeing,
+ * SuiGrpcView). A coin reservation (the address balance) is no object to look up: the rule checks it offline (core
+ * suiCoinReservationId). Throws:
+ * - `unsupportedMethod` when the build has no view for the network (nothing is fetched);
+ * - `api_unavailable`, reason `sui_rpc_unavailable`, when any provider fails (fail closed);
+ * - 4100, reason `sui_gas_unknown`, when a provider doesn't vouch for a gas coin (another network's, or another's);
+ * - 4100, reason `sui_coin_unknown`, when the gas coins stood and a provider doesn't vouch for a token send's coin.
+ * The testnet words and data are Sui phase 1's and 3's, as they were; mainnet's name the network and carry
+ * `network: 'mainnet'`. The vault doesn't check a coin's type: a wrong one fails on chain.
+ */
+export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owner: string, network: SuiNetworkName): Promise<void> {
+  const mainnet = network === 'mainnet';
+  if (!mainnet && network !== 'testnet') throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
+  const view = mainnet ? views.mainnet : views.testnet;
+  if (!view) throw new VaultError(ErrorCode.unsupportedMethod, mainnet ? 'Sui mainnet is off in this Journear Passport environment' : 'Sui is off in this Journear Passport environment');
+  const extra = mainnet ? { network } : {};
+  // The coins only. A token send's own coins (Sui phase 3) are asked in the same query: with no gas coin at all (the
+  // fee from the address balance), they are what proves the transaction is the network's. The token send is read by
+  // the signing rule, which in M2 is testnet's (a mainnet reservation or expiry is refused): M3 gives mainnet its own.
+  const tx = decodeSuiTransactionData(txBytes);
+  const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
+  const checked = suiTransaction(tx, owner);
+  const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
+  let answer: SuiGasAnswer;
+  try {
+    answer = mainnet ? await (view as SuiGrpcView).coinsOn(coins, owner, tokenCoins) : await (view as SuiView).testnetGasCoins(coins, owner, tokenCoins);
+  } catch (e) {
+    if (!(e instanceof SuiRpcUnavailable)) throw e;
+    throw new VaultError('api_unavailable', `Journear couldn’t check this transaction on Sui ${network}, try again`, { reason: 'sui_rpc_unavailable', ...extra });
+  }
+  if (answer === 'not_valid') {
+    throw new VaultError(ErrorCode.unauthorized, `This transaction’s gas coins aren’t on Sui ${network}: build it again from a ${network} RPC`, { reason: 'sui_gas_unknown', chain: 'sui', ...extra });
+  }
+  if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, mainnet ? SUI_MAINNET_COIN_UNKNOWN : SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui', ...extra });
 }

@@ -100,9 +100,6 @@ import {
   NEAR_SDK_MIN,
   SOLANA_SDK_MIN,
   SUI_SDK_MIN,
-  decodeSuiTransactionData,
-  isSuiCoinReservation,
-  suiTransaction,
   APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
@@ -155,9 +152,10 @@ import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAc
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
-import { checkSolanaNetwork } from './chain-network.ts';
+import { checkSolanaNetwork, checkSuiNetwork } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
-import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, SuiView } from './sui.ts';
+import { SuiView } from './sui.ts';
+import { SuiGrpcView } from './sui-grpc.ts';
 import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
 import {
@@ -956,6 +954,12 @@ export class Vault {
   private solanaMainnet: SolanaView | null = null;
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
   private sui: SuiView | null = null;
+  /**
+   * M2e (D1166): Sui mainnet's two gRPC-web providers' reader, only in a demo build (a test app in a dev testnet env)
+   * whose env has `sui` and `suiMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet
+   * provider. No request reaches it in M2: the port takes only testnet.
+   */
+  private suiMainnet: SuiGrpcView | null = null;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
   private store: RecordStore | null = null;
@@ -1232,6 +1236,17 @@ export class Vault {
     }
     const sui = this.env.sui;
     this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
+    const suiMainnet = this.env.suiMainnet;
+    this.suiMainnet = null;
+    if (sui && suiMainnet && this.demoBuild) {
+      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: a mainnet
+      // request then gets 4200, still fail closed.
+      try {
+        this.suiMainnet = new SuiGrpcView([suiMainnet.grpc, suiMainnet.grpcFallback], fetchFn, undefined, { network: 'mainnet' });
+      } catch (e) {
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
+      }
+    }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
     this.approvals = new Approvals({
       authOrigin: this.env.authOrigin,
@@ -4821,9 +4836,10 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
-    // Sui testnet coins of this address on every provider the build names, each first proved testnet, before any popup.
+    // coins of this address on the network the request names (testnet: the port takes no other) on that network's
+    // providers, each first proved on it by its chain identifier, before any popup (chain-network.ts).
     if (request.method === 'sui_signTransaction') {
-      await this.checkSuiGasCoins(subject.bytes, subject.address);
+      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet }, subject.bytes, subject.address, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4911,39 +4927,6 @@ export class Vault {
    * - claimed `mainnet` (a live app; a test app's was refused before): the block must not be a testnet block, else
    *   4100 `near_network_mismatch`; Hana has no mainnet RPC, so the popup shows mainnet as the app's claim.
    */
-  /**
-   * Sui phase 1: a Sui transaction is signed only for testnet. Its bytes name the network only through the objects it
-   * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
-   * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
-   * failure (`api_unavailable`, reason `sui_rpc_unavailable`); a coin any of them doesn't vouch for is refused (4100
-   * `sui_gas_unknown`): a mainnet transaction's is. Phase 3: a token send's coins the same way, in the same query (4100
-   * `sui_coin_unknown` for one not there as the sender's). The vault doesn't check a coin's type: a wrong one fails on
-   * chain. The check is by version, so it proves the coins exist on testnet, not that they are unspent (a spent
-   * version still answers; that transaction then fails on chain).
-   */
-  private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
-    if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
-    // The coins only: a coin reservation (the address balance) is no object to look up, and the rule already checked
-    // offline that it is this sender's testnet balance (core suiCoinReservationId). A token send's own coins (phase 3)
-    // are asked in the same query: with no gas coin at all (the fee from the address balance), they are what proves
-    // the transaction is testnet's.
-    const tx = decodeSuiTransactionData(txBytes);
-    const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
-    const checked = suiTransaction(tx, owner);
-    const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
-    let answer: SuiGasAnswer;
-    try {
-      answer = await this.sui.testnetGasCoins(coins, owner, tokenCoins);
-    } catch (e) {
-      if (!(e instanceof SuiRpcUnavailable)) throw e;
-      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' });
-    }
-    if (answer === 'not_valid') {
-      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
-    }
-    if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' });
-  }
-
   private async checkNearBlock(txBytes: Uint8Array, claimed: 'testnet' | 'mainnet'): Promise<void> {
     if (this.testApp) this.requireIndependentNear();
     const blockHash = nearHashString(decodeNearTransaction(txBytes).blockHash);

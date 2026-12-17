@@ -1,0 +1,252 @@
+// The vault's Sui network check on two gRPC-web providers (M2e, D1166's Sui note): the mainnet twin of sui.ts's
+// testnet SuiView (GraphQL, unchanged). Before any popup, a transaction's gas coins, and a token send's own coins,
+// must exist on the network it is checked for, on BOTH of two providers from two companies (`sui.mainnet`, D1164),
+// each first proving that network by its chain identifier (core's SUI_CHAIN_IDENTIFIER_OF): each coin at exactly the
+// version and digest the transaction names, owned by the sender's address. A Sui transaction names its network only
+// through the objects it spends, so this check is what ties it to one.
+//
+// Per provider, one call after the other (the providers side by side), every time (the re-ask included):
+//   1. LedgerService/GetServiceInfo: the chain identifier must be the view's network's, else unavailable and nothing
+//      more is asked of it; its checkpoint height is kept;
+//   2. when there are coins, one LedgerService/BatchGetObjects for all of them at their versions, with
+//      SUI_COIN_REF_READ_MASK (core parseBatchGetObjects, strict). A per-object NOT_FOUND (5) or OUT_OF_RANGE (11) is
+//      "not there"; any other per-object status, or any failure of a call, is unavailable.
+// The two heights must be within core's SUI_MAX_CHECKPOINT_GAP (checked before the answers are read). One re-ask after
+// SUI_MAINNET_REASK_MS when exactly one provider vouched; after it only two `valid` pass, and a refusal is the
+// strictest either round gave. The whole check has SUI_GRPC_CHECK_BUDGET_MS. Public gRPC-web only: no key, no
+// credentials, no referrer, no cache, no redirect (core grpcWebTransport).
+//
+// In M2 no request reaches it: the port takes only `testnet` (core isSuiNetwork), and the vault builds the mainnet
+// view only in a demo build whose env has `suiMainnet` (no manifest has it). The probe (scripts/lib/sui-vault-probe.ts)
+// runs it on either network.
+import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, type SuiObjectRef, isSuiCheckNetwork } from '@hana-id/core';
+import {
+  GRPC,
+  GrpcStatusError,
+  OWNER_ADDRESS,
+  SUI_BATCH_GET_OBJECTS_METHOD,
+  SUI_MAX_ANSWER_BYTES,
+  SUI_MAX_BATCH_OBJECTS,
+  SUI_MAX_CHECKPOINT_GAP,
+  SUI_SERVICE_INFO_METHOD,
+  type SuiBatchObject,
+  type SuiGrpcTransport,
+  type SuiVersionedId,
+  batchGetObjectsRequest,
+  grpcWebTransport,
+  parseBatchGetObjects,
+  parseServiceInfo,
+  serviceInfoRequest,
+} from '@hana-id/core/sui-preview';
+import { type SuiGasAnswer, SuiRpcUnavailable } from './sui.ts';
+
+type Fetch = typeof fetch;
+
+/** One provider call's time limit, the body's read included. */
+export const SUI_GRPC_TIMEOUT_MS = 8_000;
+/** The largest answer read (64 coins at under 300 bytes each is under 20 KiB): a bigger one fails closed before it is parsed. */
+export const SUI_GRPC_MAX_BYTES = SUI_MAX_ANSWER_BYTES;
+/** The wait before the one re-ask of both providers when exactly one vouched (D1166's Sui note). */
+export const SUI_MAINNET_REASK_MS = 1_000;
+/**
+ * The whole check's time (both rounds and the wait): each call's limit is the smaller of SUI_GRPC_TIMEOUT_MS and what
+ * is left of it, so a slow provider can hold the user before the popup at most this long, never two rounds of 8 s calls.
+ */
+export const SUI_GRPC_CHECK_BUDGET_MS = 20_000;
+
+/** One provider's read, for the probe's report (public chain data only). */
+export interface SuiGrpcRead {
+  /** The provider's origin. */
+  readonly provider: string;
+  /** Its checkpoint height (self-reported). */
+  readonly checkpoint: bigint;
+  /** What it said of each object asked, in the order asked (empty when no coin was asked about). */
+  readonly objects: readonly SuiBatchObject[];
+}
+
+export interface SuiGrpcViewOptions {
+  /** The network both providers must prove by their chain identifier (core's SUI_CHAIN_IDENTIFIER_OF). */
+  readonly network: SuiCheckNetwork;
+  /** Tests only: the wait before the one re-ask (default a real timer of SUI_MAINNET_REASK_MS). */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** The probe only: each provider's read once it is parsed (before the agreement rules). */
+  readonly onRead?: (read: SuiGrpcRead) => void;
+}
+
+/** The strictest of two answers: a gas coin not there, then a token coin not there, then valid. */
+function stricter(a: SuiGasAnswer, b: SuiGasAnswer): SuiGasAnswer {
+  if (a === 'not_valid' || b === 'not_valid') return 'not_valid';
+  if (a === 'coins_not_valid' || b === 'coins_not_valid') return 'coins_not_valid';
+  return 'valid';
+}
+
+/** Why a call failed, for the probe's lines (a gRPC status keeps its code). */
+function failure(e: unknown): string {
+  if (e instanceof GrpcStatusError) return `gRPC status ${e.code}`;
+  return e instanceof Error && e.message ? e.message : 'failed';
+}
+
+export class SuiGrpcView {
+  private readonly network: SuiCheckNetwork;
+  private readonly chainId: string;
+  private readonly transports: readonly [SuiGrpcTransport, SuiGrpcTransport];
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly onRead: ((read: SuiGrpcRead) => void) | undefined;
+
+  constructor(
+    endpoints: readonly string[],
+    fetchFn: Fetch | undefined,
+    private readonly timeoutMs: number = SUI_GRPC_TIMEOUT_MS,
+    options: SuiGrpcViewOptions,
+  ) {
+    const network: unknown = options?.network;
+    if (!isSuiCheckNetwork(network)) throw new Error('Sui: the network is testnet or mainnet');
+    // Exactly two https origins on two hosts. The manifest schema already asks for more (D1164: two registrable
+    // domains, no shared hosting suffix, which needs the Public Suffix List this page doesn't carry); the view checks
+    // again what it can without it, so an answer can never rest on one host asked twice (the same origin, another
+    // port, another letter case, or a trailing-dot spelling of the same name).
+    if (!Array.isArray(endpoints) || endpoints.length !== 2) throw new Error(`Sui ${network}: exactly two providers`);
+    const hosts = endpoints.map((u) => {
+      let url: URL;
+      try {
+        url = new URL(u);
+      } catch {
+        throw new Error(`Sui ${network}: a provider is not a URL`);
+      }
+      if (url.protocol !== 'https:') throw new Error(`Sui ${network}: a provider is not https`);
+      if (url.username !== '' || url.password !== '') throw new Error(`Sui ${network}: a provider URL carries credentials`);
+      if (url.hostname === '' || url.hostname.endsWith('.')) throw new Error(`Sui ${network}: a provider host ends in a dot`);
+      if (url.port !== '') throw new Error(`Sui ${network}: a provider names a port`);
+      if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || /[?#]/u.test(u)) throw new Error(`Sui ${network}: a provider is not an origin (a path, query or fragment)`);
+      return url.hostname;
+    });
+    if (hosts[0] === hosts[1]) throw new Error(`Sui ${network}: the two providers must be on two hosts`);
+    const fetchImpl: Fetch = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+    this.transports = endpoints.map((u) => grpcWebTransport(u, fetchImpl, SUI_GRPC_MAX_BYTES)) as unknown as [SuiGrpcTransport, SuiGrpcTransport];
+    this.network = network;
+    this.chainId = SUI_CHAIN_IDENTIFIER_OF[network];
+    this.sleep = options.sleep ?? ((ms) => new Promise<void>((r) => globalThis.setTimeout(r, ms)));
+    this.onRead = options.onRead;
+  }
+
+  /**
+   * One unary call, given up after the smaller of the call limit and what is left of the check's budget. The limit
+   * covers the whole call, the answer's body included, whatever the fetch does with the abort. Every failure is
+   * SuiRpcUnavailable.
+   */
+  private async call(t: SuiGrpcTransport, method: string, request: Uint8Array, deadline: number): Promise<Uint8Array> {
+    const what = `Sui gRPC ${t.name}: ${method.split('/')[1] ?? method}`;
+    const limit = Math.min(this.timeoutMs, deadline - Date.now());
+    if (limit <= 0) throw new SuiRpcUnavailable(`${what}: out of time`);
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = globalThis.setTimeout(() => {
+        ctl.abort();
+        reject(new SuiRpcUnavailable(`${what} timed out`));
+      }, limit);
+    });
+    try {
+      return await Promise.race([t.unary(method, request, ctl.signal), expired]);
+    } catch (e) {
+      if (e instanceof SuiRpcUnavailable) throw e;
+      throw new SuiRpcUnavailable(`${what} failed (${failure(e)})`);
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One provider's read: its chain identifier first (asked every time: a provider re-pointed at another network
+   * mid-page, or between the first ask and the re-ask, is caught, not trusted from an earlier answer), and nothing
+   * else is asked of one that isn't on the view's network; then, when `refs` isn't empty, one batch for them all.
+   */
+  private async read(t: SuiGrpcTransport, refs: readonly SuiVersionedId[], deadline: number): Promise<SuiGrpcRead> {
+    const infoBytes = await this.call(t, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), deadline);
+    let info: ReturnType<typeof parseServiceInfo>;
+    try {
+      info = parseServiceInfo(infoBytes);
+    } catch {
+      throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: GetServiceInfo answered out of shape`);
+    }
+    if (info.chainId !== this.chainId) throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: the provider is not on ${this.network}`);
+    let objects: readonly SuiBatchObject[] = [];
+    if (refs.length > 0) {
+      const bytes = await this.call(t, SUI_BATCH_GET_OBJECTS_METHOD, batchGetObjectsRequest(refs), deadline);
+      try {
+        objects = parseBatchGetObjects(bytes, refs);
+      } catch {
+        throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: BatchGetObjects answered out of shape`);
+      }
+    }
+    const read: SuiGrpcRead = { provider: t.name, checkpoint: info.checkpoint, objects };
+    this.onRead?.(read);
+    // Only "no such version here" means not there; any other per-object status is the provider failing.
+    for (const o of objects) if (!o.there && o.code !== GRPC.NOT_FOUND && o.code !== GRPC.OUT_OF_RANGE) throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: BatchGetObjects gave status ${o.code} for an object`);
+    return read;
+  }
+
+  /** What one provider's read says of the coins: every gas coin there, then every token coin there. */
+  private static answerOf(read: SuiGrpcRead, refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string): SuiGasAnswer {
+    const byId = new Map<string, SuiBatchObject>();
+    refs.forEach((r, i) => byId.set(r.objectId, read.objects[i] as SuiBatchObject));
+    // A coin stands only at exactly its version and digest, owned by the sender's address (an object, shared,
+    // immutable, consensus or unknown owner, or another address, is no coin of this sender's). The batch is by
+    // version, so a version the coin has since moved past may still answer: this proves the coin exists on the
+    // network (so the transaction is that network's), not that it is unspent; a spent one fails on chain.
+    const there = (c: SuiObjectRef) => {
+      const o = byId.get(c.objectId);
+      return o !== undefined && o.there && o.version === c.version && o.digest === c.digest && o.ownerKind === OWNER_ADDRESS && o.ownerAddress === owner;
+    };
+    if (!gas.every(there)) return 'not_valid';
+    return tokenCoins.every(there) ? 'valid' : 'coins_not_valid';
+  }
+
+  /**
+   * Both providers' answers, refused (unavailable) when their checkpoint heights are more than SUI_MAX_CHECKPOINT_GAP
+   * apart, before the answers are read: a provider that far behind can't vouch, nor cause a re-ask. Each height is the
+   * provider's own word: the gap stops an honest node that lags, not a lying one (a liar can give any height); the
+   * defence against a liar is that both of two providers must prove the network and vouch.
+   */
+  private async round(refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string, deadline: number): Promise<[SuiGasAnswer, SuiGasAnswer]> {
+    const [a, b] = (await Promise.all(this.transports.map((t) => this.read(t, refs, deadline)))) as [SuiGrpcRead, SuiGrpcRead];
+    const gap = a.checkpoint > b.checkpoint ? a.checkpoint - b.checkpoint : b.checkpoint - a.checkpoint;
+    if (gap > SUI_MAX_CHECKPOINT_GAP) throw new SuiRpcUnavailable('Sui gRPC: the two providers are too many checkpoints apart');
+    return [SuiGrpcView.answerOf(a, refs, gas, tokenCoins, owner), SuiGrpcView.answerOf(b, refs, gas, tokenCoins, owner)];
+  }
+
+  /**
+   * Whether every gas coin, and every coin of a token send (`tokenCoins`), exists on the view's network as a coin of
+   * `owner` at its version and digest, on both providers: 'valid' only when both say so; 'not_valid' when one didn't
+   * vouch for a gas coin; 'coins_not_valid' when the gas coins stood and one didn't vouch for a token coin.
+   *
+   * Agreement (D1166's Sui note): the same answer from both is the answer. Exactly one `valid`: both are asked once
+   * more (their chain identifier too), after SUI_MAINNET_REASK_MS; then only two `valid` pass, and otherwise the
+   * answer is the strictest of both rounds (a re-ask never softens a refusal of the first round). Two refusals are
+   * the stricter at once, never re-asked. No coins at all (the fee and the send from the address balance alone): both
+   * must still answer the network's chain identifier, within the checkpoint gap; nothing else can be asked.
+   *
+   * Throws SuiRpcUnavailable when either provider fails, times out, answers out of shape, is not on the network, or
+   * the two are too far apart: no single answer can stand in for a missing one.
+   */
+  async coinsOn(coins: readonly SuiObjectRef[], owner: string, tokenCoins: readonly SuiObjectRef[] = []): Promise<SuiGasAnswer> {
+    const deadline = Date.now() + SUI_GRPC_CHECK_BUDGET_MS;
+    // Each object once, at the version first named; a coin named again at another version or digest can't stand.
+    const refs: SuiVersionedId[] = [];
+    const seen = new Set<string>();
+    for (const c of [...coins, ...tokenCoins]) {
+      if (seen.has(c.objectId)) continue;
+      seen.add(c.objectId);
+      refs.push({ objectId: c.objectId, version: c.version });
+    }
+    // More than one batch may ask about (the transaction rules allow no more): refused, nothing asked.
+    if (refs.length > SUI_MAX_BATCH_OBJECTS) return 'not_valid';
+    const [a, b] = await this.round(refs, coins, tokenCoins, owner, deadline);
+    if (a === b) return a;
+    if (a !== 'valid' && b !== 'valid') return stricter(a, b);
+    await this.sleep(SUI_MAINNET_REASK_MS);
+    const [c, d] = await this.round(refs, coins, tokenCoins, owner, deadline);
+    if (c === 'valid' && d === 'valid') return 'valid';
+    return stricter(stricter(a, b), stricter(c, d));
+  }
+}

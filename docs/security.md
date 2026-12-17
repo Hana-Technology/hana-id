@@ -4479,7 +4479,19 @@ into one). Off,
   (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
   lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
   and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
-  different companies, both required to agree.** The fee shown is the gas budget, a true upper bound, with no cap or
+  different companies, both required to agree.** The vault's half is built (M2e, D1166's Sui note) and has no caller
+  yet: a mainnet `SuiGrpcView` (gRPC-web) takes exactly two https origins on two hosts (else it throws, and the vault
+  leaves mainnet off: 4200; the schema's two-registrable-domain rule needs the Public Suffix List, which the vault page
+  doesn't carry, so it holds at build time only), asks each its chain identifier every time before anything else,
+  needs both to hold every gas and token coin at its version and digest as the sender's (owner kind address, exactly;
+  only per-object statuses 5 and 11 mean "not there", any other is unavailable), refuses (unavailable) two checkpoint
+  heights more than 60 apart (each height is the provider's own word, so this stops an honest node that lags, not a
+  lying one; the defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1 s
+  when exactly one vouched, passing only two `valid` and otherwise giving the strictest refusal of either round (a
+  re-ask never softens a refusal; two refusals are never re-asked). The whole check has 20 s. As on testnet, it proves
+  the coins exist on mainnet, not that they are unspent. It is built only in a demo build whose env has `sui.mainnet`,
+  the port still takes only `testnet` and `suiTransaction` still refuses a mainnet reservation or expiry, so no request
+  reaches it and the signer refuses a mainnet send. The fee shown is the gas budget, a true upper bound, with no cap or
   warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.26). The address reaches only an SDK of 0.9.0 or later, and only such an
   SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is

@@ -4,7 +4,7 @@
 // D1112: readable text only, refused before any popup otherwise, no provider asked), the export's context and the
 // wallet record's Sui entry.
 import { ed25519 } from '@noble/curves/ed25519';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   SUI_MESSAGE_REFUSALS,
   SUI_REFUSALS,
@@ -24,7 +24,8 @@ import { chainAddress } from '@hana-id/core/derivation';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { APP_ID, Browser, ENV, type Google, SCOPE, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, Browser, ENV, type Google, SCOPE, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { type SuiCoin, type SuiTxOver, coin, reservation, suiSend } from '../sui-bytes.ts';
 
 let g: Google;
@@ -477,5 +478,89 @@ describe('signWalletRecords with Sui', () => {
     await expect(signWalletRecords(prk, kp.privateKey, ctx, a)).rejects.toThrow(/NEAR/u);
     const four = await signWalletRecords(prk, kp.privateKey, ctx, { ...a, near: chainAddress(prk, 'near') });
     expect(Object.keys(four.body.wallets)).toEqual(['stellar', 'evm', 'near', 'sui']);
+  });
+});
+
+// M2e (D1166's Sui note): Sui mainnet's gRPC-web provider pair. Its view is built only in a demo build (a test app in a
+// dev testnet env) whose env has `sui` and `suiMainnet`; no request reaches it in M2 (the port takes only testnet), so
+// no mainnet provider is ever asked (the fake logs and fails any call to one). Hostile cases are marked H.
+describe('Sui mainnet providers (M2e): built only in a demo build, asked by no request', () => {
+  const MAINNET_PAIR = { grpc: SUI_MAINNET_GRPC, grpcFallback: SUI_MAINNET_GRPC_FALLBACK };
+  const WITH_MAINNET: HanaEnv = Object.freeze({ ...SUI_ENV, suiMainnet: MAINNET_PAIR });
+  const mainnetView = (t: Tab) => (t.vault as unknown as { suiMainnet: unknown }).suiMainnet;
+
+  it('a test app in a dev testnet build with the field: the view is built; a testnet request asks no mainnet provider', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    expect(mainnetView(s.t)).toBeInstanceOf(SuiGrpcView);
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    expect(new Set(s.t.browser.backend.suiCalls.map((c) => c.endpoint))).toEqual(new Set([SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK]));
+  });
+
+  it('without the field: no mainnet view', async () => {
+    const s = await session();
+    expect(mainnetView(s.t)).toBeNull();
+  });
+
+  it('H a live app, even in a dev build with the field: no mainnet view, and its testnet request asks no mainnet provider', async () => {
+    const s = await session({ env: WITH_MAINNET, config: makeConfig({ publishableKey: LIVE }) });
+    expect(mainnetView(s.t)).toBeNull();
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it.each<[string, HanaEnv]>([
+    ['a production build (not a dev env)', Object.freeze({ ...WITH_MAINNET, devEnv: false })],
+    // HanaEnv's type takes only testnet; the vault's demoBuild checks the network anyway.
+    ['a mainnet env', Object.freeze({ ...WITH_MAINNET, network: 'mainnet' }) as unknown as HanaEnv],
+  ])('H a test app in %s with the field: no mainnet view, no mainnet provider asked', async (_, env) => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env });
+    tabs.push(t);
+    await login(t, g).catch(() => undefined);
+    expect(mainnetView(t)).toBeNull();
+    expect(t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it.each<[string, { grpc: string; grpcFallback: string }, string]>([
+    ['one host twice', { grpc: SUI_MAINNET_GRPC, grpcFallback: `${SUI_MAINNET_GRPC}/` }, 'Sui mainnet: the two providers must be on two hosts'],
+    ['a port', { grpc: SUI_MAINNET_GRPC, grpcFallback: `${SUI_MAINNET_GRPC_FALLBACK}:8443` }, 'Sui mainnet: a provider names a port'],
+  ])('H a pair the view refuses (%s): the vault still starts, mainnet stays off (null), a warning, testnet still signs', async (_, pair, why) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session({ env: Object.freeze({ ...SUI_ENV, suiMainnet: pair }) });
+      expect(mainnetView(s.t)).toBeNull();
+      expect(warn.mock.calls.some((c) => String(c[0]).includes(`Sui mainnet is off: its providers were refused (${why})`))).toBe(true);
+      const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+      expect(reply.error).toBeUndefined();
+      expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('H a field without the sui block: no mainnet view (the sub-block lives inside it)', async () => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env: Object.freeze({ ...ENV, suiMainnet: MAINNET_PAIR }) });
+    tabs.push(t);
+    await login(t, g);
+    expect(mainnetView(t)).toBeNull();
+  });
+
+  it.each(['mainnet', 'Mainnet', 'devnet', 'sui:mainnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
+    const s = await session({ env: WITH_MAINNET });
+    expect(mainnetView(s.t)).toBeInstanceOf(SuiGrpcView);
+    s.t.port.postMessage({ v: 1, id: 'bad-network', method: 'sui_signTransaction', params: { network, transaction: tx(s) } });
+    // A request after it is answered, so the bad one was read (and dropped) first; then a moment more for any late work.
+    expect((await s.t.request('hana_status')).error).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.t.replies.filter((r) => r.id === 'bad-network')).toEqual([]);
+    expect(s.t.browser.backend.suiCalls).toEqual([]);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    expect(s.t.launcher.label).toBeNull();
+    // The same transaction for testnet is checked (testnet providers only) and goes on to the popup.
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });
 });

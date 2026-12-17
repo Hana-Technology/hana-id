@@ -214,7 +214,7 @@ export async function handleVaultActivity(request: Request, env: Env, requestId:
     if (fresh === 'stale') return done(ctx, 400, { error: 'The session proof is too old or too new', code: 'stale_proof', serverTimeMs: Date.now() });
     if (fresh === 'used') return reject(ctx, 409, 'proof_replayed', 'This session proof was already used');
     for (const level of levels) {
-      const h = await level.obj.hitSteps(level.hour ? [[level.hour], level.day] : [level.day]);
+      const h = await level.obj.hitSteps(level.hour ? [[level.hour], level.day] : [level.day], at);
       if (!h.ok) {
         await settleAll((it) => -it.n, taken);
         const what = level.hour && h.step === 0 ? `Too many activity reports ${level.why} this hour` : `Too many activity reports ${level.why} today`;

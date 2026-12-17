@@ -314,28 +314,34 @@ export class RateLimiter extends DurableObject<Env> {
    * D1144 (PR 515's review): several groups of windows in one call, each window with its own `n`. The groups are tried
    * in order, each all or none; a group refused stops there and the groups before it stay counted (a caller's
    * always-counted window, such as a per-hour try count, goes first). `step`: the refused group's index. Every window
-   * here is hard (`soft` is not read).
+   * here is hard (`soft` is not read). The same window twice in a group counts both; an `n` that isn't a whole number
+   * of 0 or more is a bad call, refused with `invalid` and nothing counted.
    */
-  hitSteps(steps: { limit: Limit; n: number }[][], caller?: number): HitResult & { step?: number } {
+  hitSteps(steps: { limit: Limit; n: number }[][], caller?: number): HitResult & { step?: number; invalid?: true } {
+    // A bad call is refused before anything is counted: every `n` a whole number of 0 or more.
+    for (const [i, group] of steps.entries()) {
+      for (const { limit, n } of group) if (!Number.isSafeInteger(n) || n < 0) return { ok: false, limit: limit.name, retryAfterS: 0, step: i, invalid: true };
+    }
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     for (const [i, group] of steps.entries()) {
-      let refused: { limit: string; waitMs: number } | null = null;
-      const slots = group.map(({ limit: l, n }) => {
+      // The same window twice in a group counts both: its `n`s are summed first, then checked and written once.
+      const slots = new Map<string, { l: Limit; start: number; count: number; n: number }>();
+      for (const { limit: l, n } of group) {
         const start = Math.floor(now / l.windowMs) * l.windowMs;
         const key = `${l.name}@${start}`;
-        const count = kv.get<number>(key) ?? 0;
-        if (count + n > l.max) {
-          const waitMs = start + l.windowMs - now;
-          if (!refused || waitMs > refused.waitMs) refused = { limit: l.name, waitMs };
-        }
-        return { key, count, n };
-      });
-      if (refused) {
-        const r = refused as { limit: string; waitMs: number };
-        return { ok: false, limit: r.limit, retryAfterS: Math.max(1, Math.ceil(r.waitMs / 1000)), step: i };
+        const had = slots.get(key);
+        if (had) had.n += n;
+        else slots.set(key, { l, start, count: kv.get<number>(key) ?? 0, n });
       }
-      for (const x of slots) kv.put(x.key, x.count + x.n);
+      let refused: { limit: string; waitMs: number } | null = null;
+      for (const x of slots.values()) {
+        if (x.count + x.n <= x.l.max) continue;
+        const waitMs = x.start + x.l.windowMs - now;
+        if (!refused || waitMs > refused.waitMs) refused = { limit: x.l.name, waitMs };
+      }
+      if (refused) return { ok: false, limit: refused.limit, retryAfterS: Math.max(1, Math.ceil(refused.waitMs / 1000)), step: i };
+      for (const [key, x] of slots) kv.put(key, x.count + x.n);
       this.prune(
         group.map((g) => g.limit),
         now,
@@ -345,7 +351,8 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
-   * Settles earlier counts by `delta` each, never refused: a negative one is given back (as `unhit`: never below zero,
+   * Settles earlier counts by `delta` each, never refused (a delta that isn't a finite number is ignored): a negative
+   * one is given back (as `unhit`: never below zero,
    * only in the window current at both `at` and now), a positive one is added to the current window even past its
    * max (a cost already spent is always counted).
    */
@@ -353,7 +360,8 @@ export class RateLimiter extends DurableObject<Env> {
     const kv = this.ctx.storage.kv;
     const now = this.clock();
     for (const { limit: l, delta } of items) {
-      if (delta === 0) continue;
+      // Zero, NaN or a non-finite delta changes nothing (never a counter deleted by a bad value).
+      if (delta === 0 || !Number.isFinite(delta)) continue;
       const key = `${l.name}@${Math.floor(now / l.windowMs) * l.windowMs}`;
       const count = kv.get<number>(key) ?? 0;
       if (delta > 0) kv.put(key, count + delta);

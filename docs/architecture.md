@@ -1300,7 +1300,7 @@ and signs only on a match, deriving the chain key from PRK per signature and zer
 `hana:approve-bye` as the timeout does (D471); a request the vault sent while that bye was on its way (the next of
 a queue crossing Close now, for instance on "Still checking") was never seen and is queued again for the launcher,
 not rejected (D1055's note). A request is answerable for 5 minutes: then the vault rejects it (the
-partner gets 4001, a consent `{granted: false}`), and when it was on show with nothing to show after it, the vault
+partner gets 4001 `timed_out`, a consent `{granted: false}`), and when it was on show with nothing to show after it, the vault
 tells the window to close (`hana:approve-close`, as at a logout; D1053, `approvals.ts` `expire`), so the window never
 offers Approve for a request that can no longer be signed. "Approved" / "Allowed" only on the vault's word (D1054): the
 vault answers every result from its popup with `hana:approve-answered {id, outcome}` (`approved` only for an approval
@@ -4850,7 +4850,7 @@ and the SDK closes its waiting window (a `logout()` during the load ends the att
 false, with any SDK); a transaction call is refused if the chain changed during the wait; a call
 that ends without a request lets go of its hold and the window closes when no call holds it. The SDK polls its
 window's `closed` every 0.5 s (`WAITING_WINDOW_POLL_MS`): closed after the vault's `approvalWaiting` is the user's
-"no" (4001 for every waiting call, the sign-in carries on); closed without it (an older approval page or vault
+"no" (4001 `window_closed` for every waiting call, D1156; the sign-in carries on); closed without it (an older approval page or vault
 closed it after 8 s) keeps the calls waiting, nudges the card, and the request later goes to the card's "Review in
 Journear Passport". In the vault (`approvals.ts`), a partner-opened window's hello with nothing queued asks
 `signinWait()` (`vault.ts` `signinWaitFor`: the pending sign-in is not aborted and its `chain` step began): the
@@ -5246,6 +5246,36 @@ or a limit):
   or sooner in Safari, where the vault's handle then reads closed (4001 within about 2 s; `docs/security.md`, the
   partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both openers, three browsers) and
   `network-change.spec.ts` "the Safari hand check" check it.
+
+**Why a request wasn't approved: the 4001's `data.reason` (D1156; built, not merged, not deployed).** The approval
+queue (`approvals.ts`) ends a request with its own `ApprovalOutcome`: `approved`; `rejected` (Reject, or Don't allow
+on a consent screen, whatever its digest); `window_closed` (the window seen closed with the request on show: the
+0.5 s poll, or a closed window found at a new partner window's hello, `partnerHello`); `timed_out` (its 5 min, the
+timer's `expire`; also a result or a close the vault sees after the 5 min when a throttled timer had not fired,
+`goneOutcome`); `unmatched` (an Approve or Allow whose digest didn't match); `cancelled` (logout, session end).
+`vault.ts` `notApproved` makes the first three a 4001 with `data.reason` and `unmatched` a 4001 without one; a
+`cancelled` or a session that changed meanwhile is 4900, as before. Both approval calls (`sign`, which every chain's
+signing method goes through, and the sponsored EVM action) use it. A consent's end gives no 4001 (`{granted: false}`,
+or the sign request goes on to its own window).
+
+- **First end wins.** `settle` takes the first outcome; the request leaves `current` as it settles, so a later Reject
+  is answered `rejected` to the window and changes nothing, and a later close finds nothing on show.
+- **The vault's own close makes no reason.** `dropPopup` stops the poll before it closes the window, and the vault
+  closes one only after the request on show was settled (an answer, `expire`, `cancelAll`).
+- **A reload is no end** (D1155): the window's hello puts the request on show back at the head of the queue; a bye
+  with an unseen request does the same.
+- **Versions.** `errors.ts` `toProtocol` drops a 4001's `reason` unless the SDK's hello names
+  `REJECT_REASON_SDK_MIN` (0.9.0; `vault.ts` `sdkTakesRejectReason`), so an older SDK gets the 4001 it was built
+  against. The SDK (`client/errors.ts` `checkedData`) keeps a 4001's `data.reason` only when it is one of core's
+  `USER_REJECTED_REASONS` and drops anything else, so a missing reason (an older vault) stays unknown. The approval
+  window sends nothing new. The SDK's own 4001 for a waiting window the person closed (`client.ts` `#watchWaiting`)
+  is `window_closed`; the EIP-1193 provider's 4001 for a sign-in closed by the user (`login_cancelled`
+  `popup_closed`) gets `data.reason: 'window_closed'` beside `data.code` (`toProviderRpcErrorOf`). The SWK module's
+  errors keep SWK's `{code, message, ext}`. The export window's 4001s carry none (not a signature).
+- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for every signing 4001, whatever
+  the reason. Tests: `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client),
+  the NEAR, Solana, Sui and sponsored-action files, `packages/core/test/protocol.test.ts`, and
+  `apps/e2e/tests/reject-reason.spec.ts` (three browsers).
 
 **WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
 back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache

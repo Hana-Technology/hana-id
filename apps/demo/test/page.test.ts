@@ -458,7 +458,7 @@ describe('demo page', () => {
     reject(Object.assign(new Error('User rejected'), { code: 4001 }));
     await flush();
     expect($('error').hidden).toBe(false);
-    expect($('error').textContent).toBe('Rejected in the Journear Passport window: nothing was signed.');
+    expect($('error').textContent).toBe('Not signed: rejected or window closed.');
     expect(($('sign-stellar') as HTMLButtonElement).disabled).toBe(false);
     expect($('results').textContent).toContain('EVM personal_sign: not signed');
   });
@@ -1296,7 +1296,7 @@ describe('the NEAR card', () => {
   it.each([
     ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /^Your NEAR account is still being set up, so nothing was signed\. /u],
     ['the vault refuses an expired action', 'signDelegateAction', hanaError(4100, { reason: 'near_delegate_expiry' }), /ran out of time before it was approved.*nothing was signed/u],
-    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Rejected in the Journear Passport window: nothing was signed\.$/u],
+    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Not signed: rejected or window closed\.$/u],
     ['the relayer refuses the receiver', 'relay', hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), /^Journear isn’t set up to pay for this guestbook, so it refused this request\. Nothing was sent\./u],
     ['the relayer refuses with a code the demo doesn’t know', 'relay', hanaError(4100, { status: 400, reason: 'brand_new_code' }), /^Journear refused this request \(brand_new_code\)/u],
     ['the relayer is down', 'relay', hanaError('api_unavailable', { status: 503, reason: 'relayer_unavailable' }), /can’t tell whether it went through\. Check the guestbook list/u],
@@ -1404,7 +1404,7 @@ describe('the NEAR card', () => {
   });
 
   it.each([
-    ['the person rejects', (): void => void fake.near.signTransaction.mockRejectedValueOnce(hanaError(4001)), 'Rejected in the Journear Passport window: nothing was signed.'],
+    ['the person rejects', (): void => void fake.near.signTransaction.mockRejectedValueOnce(hanaError(4001)), 'Not signed: rejected or window closed.'],
     ['the read fails before the window', (): void => {
       wall += 61_000;
       rpc.down = true;

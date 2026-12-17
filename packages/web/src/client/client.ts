@@ -929,7 +929,7 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   /**
    * The waiting window's close watch. Closed after the vault said the window took the wait (`approvalWaiting`): the
-   * person closed it, every waiting call rejects 4001 and the sign-in carries on. Closed without that word (an older
+   * person closed it, every waiting call rejects 4001 (`data.reason: 'window_closed'`) and the sign-in carries on. Closed without that word (an older
    * approval page or vault closes itself after its own timeout): the calls keep waiting, the card says "Almost ready…",
    * and the request goes to the vault's "Review in Journear Passport" button when the wallet is ready.
    */
@@ -940,7 +940,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       if (this.#wait !== wait) return;
       const w = this.#windows.waitingWindow();
       if (w === 'open') return this.#watchWaiting(wait);
-      if (w === 'closed_acked') wait.end(hanaError(ErrorCode.userRejected, 'The approval window was closed'));
+      if (w === 'closed_acked') wait.end(hanaError(ErrorCode.userRejected, 'The approval window was closed', { reason: 'window_closed' }));
       else if (w === 'closed_unacked') this.#nudgeCard();
     }, WAITING_WINDOW_POLL_MS);
   }

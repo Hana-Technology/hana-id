@@ -6,7 +6,11 @@
 // D405: an error that came from a Hana API answer carries that request's ID in `data.requestId` (from a vault of this
 // SDK's version or later), which is what a partner sends Hana's support with the Support ID. It is read only in its
 // exact shape (core `isApiRequestId`); a value of any other shape is dropped here.
-import { ErrorCode, type HanaErrorCode, type ProtocolError, isApiRequestId } from '@hana-id/core';
+//
+// D1156: a 4001 says why in `data.reason` (`rejected`, `window_closed`, `timed_out`: core USER_REJECTED_REASONS) from
+// a vault of this SDK's version or later. Only those three are kept on a 4001; any other value is dropped, so a 4001
+// without one (an older vault, or a cause none of them names) is unknown, never a Reject.
+import { ErrorCode, type HanaErrorCode, type ProtocolError, isApiRequestId, isUserRejectedReason } from '@hana-id/core';
 import { userMessageFor } from './user-messages.ts';
 
 /** JSON-RPC codes the client itself uses (EIP-1474): bad arguments, an internal fault, a rate limit. */
@@ -23,10 +27,15 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 /** `data.requestId` when it is a request ID, else null. */
 const requestIdIn = (data: unknown): string | null => (isObj(data) && isApiRequestId(data.requestId) ? data.requestId : null);
 
-/** `data` without a `requestId` that isn't one; anything else as it came. */
-function checkedData(data: unknown): unknown {
-  if (!isObj(data) || !Object.hasOwn(data, 'requestId') || isApiRequestId(data.requestId)) return data;
-  const { requestId: _dropped, ...rest } = data;
+/** `data` without a `requestId` that isn't one, and for a 4001 without a `reason` that isn't one; anything else as it came. */
+function checkedData(code: unknown, data: unknown): unknown {
+  if (!isObj(data)) return data;
+  const badId = Object.hasOwn(data, 'requestId') && !isApiRequestId(data.requestId);
+  const badReason = code === ErrorCode.userRejected && Object.hasOwn(data, 'reason') && !isUserRejectedReason(data.reason);
+  if (!badId && !badReason) return data;
+  const rest: Record<string, unknown> = { ...data };
+  if (badId) delete rest.requestId;
+  if (badReason) delete rest.reason;
   return Object.keys(rest).length === 0 ? undefined : rest;
 }
 
@@ -74,7 +83,7 @@ export class HanaError extends Error {
   }
 
   static from(e: ProtocolError): HanaError {
-    return new HanaError(e.code, e.message, checkedData(e.data));
+    return new HanaError(e.code, e.message, checkedData(e.code, e.data));
   }
 }
 
@@ -151,8 +160,11 @@ export function toProviderRpcError(e: unknown): ProviderRpcError {
 function toProviderRpcErrorOf(h: HanaError): ProviderRpcError {
   if (typeof h.code === 'number') return new ProviderRpcError(h.code, h.message, h.data);
   const requestId = h.requestId;
-  const data = { code: h.code, ...(requestId === null ? {} : { requestId }), ...(h.data === undefined ? {} : { data: h.data }) };
-  return new ProviderRpcError(STRING_TO_NUMERIC[h.code] ?? RpcCode.internal, h.message, data);
+  const code = STRING_TO_NUMERIC[h.code] ?? RpcCode.internal;
+  // D1156: a sign-in whose window the user closed is a 4001 `window_closed`, as a closed approval window is.
+  const closed = code === ErrorCode.userRejected && h.code === 'login_cancelled' && isObj(h.data) && h.data.reason === 'popup_closed';
+  const data = { code: h.code, ...(closed ? { reason: 'window_closed' } : {}), ...(requestId === null ? {} : { requestId }), ...(h.data === undefined ? {} : { data: h.data }) };
+  return new ProviderRpcError(code, h.message, data);
 }
 
 // ---- Stellar Wallets Kit ----

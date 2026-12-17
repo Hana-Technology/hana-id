@@ -279,7 +279,15 @@ export const GUIDE_PARTS = [
     file: 'guide-errors.ts',
     start: '## 13. Errors',
     end: '## 14. Security notes for integrators',
-    prelude: ['declare const payButton: HTMLButtonElement;', 'declare const errorBox: HTMLElement;', 'declare const tx: { to: string; value: string };', 'declare function onSent(hash: unknown): void;'],
+    prelude: [
+      'declare const payButton: HTMLButtonElement;',
+      'declare const errorBox: HTMLElement;',
+      'declare const tx: { to: string; value: string };',
+      'declare function onSent(hash: unknown): void;',
+      // The "Why a request wasn't signed" sample.
+      'declare const xdr: string;',
+      'declare const note: HTMLElement;',
+    ],
   },
 ] as const;
 

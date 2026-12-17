@@ -7393,19 +7393,25 @@ work left, so it never gives a false `deferred`. With sponsorship switched on (D
 8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
 balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
 whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
-`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0056,
-`evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
-block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
-still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
-its deadline) is started again past that point, so every read a `lost` rests on is made after it. From that point a
-sweep is also started again once it is an hour old (`POLL_FRESH_MS`, PR 507's re-check), so no "no receipt" behind a
-`lost` is more than an hour old: before, it could be 6 hours old, and a hash that mined in between, with the relayer
-having forgotten the digest, was billed at the reservation. The re-reads come out of the same per-chain 8, inside the
-EVM relay check's share (the run's last backlog share): never from the safety checks. The cost: about 6 hashes a run
-on the 4 billing minutes, so a row with more than about 24 hashes is never given up by the cron; it stays open, and
-`evm_relay_stuck` (hourly) raises it, and an engineer looks (docs/playbooks.md, the EVM relayer's step 5). A receipt found with
-no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
-deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+`out_of_budget`, warn, counted in `deferred`). A row's receipts are all read in **one run, or not at all** (D1146, proposed): its hashes (up to 80) go in JSON-RPC
+batches of 20 (`evmReceiptBatch`; `receiptsBatch`, one call of the chain's 8 each, so at most 4), and the row is read
+only when all its batches and one read for a settlement's block time fit in what is left of the share; otherwise it
+is left untouched for the next run (`deferred`). So a `lost` rests only on reads made seconds before, whatever the
+number of hashes, and a row with many hashes at the head of the queue leaves room for the rows behind it (80 hashes
+take 4 of the 7 left after the balance). A batch whose answer isn't exactly one good entry per hash (a missing, extra
+or repeated entry, an error entry such as a provider's per-second limit, a receipt of another transaction, not an
+array, an HTTP error) counts as unknown, never as "no receipt": the row stays open. Batches of one client are at
+least 1 s apart. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
+`sepolia.base.org` took them but answered past 25 a second with error entries (code -32007); publicnode took 100;
+dRPC's free plan refuses any batch over 3 (HTTP 400). dRPC is only ever a broadcast fallback here (reads go to the
+one read endpoint, `EVM_SPONSOR_RPC_<chainId>`), so **the provider chosen for that secret must take batches of 20**
+before sponsorship goes on: with one that refuses them, rows are never settled from a receipt by the cron (they stay
+open, and the hour's `evm_relay_stuck` counts them in `receiptsUnread`: the playbook's EVM relayer step 5 says to ask
+an engineer, who checks the provider). Such a row can still settle from the relayer's `mined` verdict or
+inline; it is only never given up as `lost`. Migration 0056's `evm_sponsor_polls` (a row's reads carried over between runs, by
+the first build of phase 2) is no longer written; `pruneEvmSponsorSends` deletes its rows once their send is no longer
+open. A receipt found with no read left for its block's time leaves the row open for the next run (never billed
+without the time). The API's deploy still requires 0056 (applied after 0055, before the API). Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -7453,10 +7459,11 @@ version, so a schedule changed by hand stays until the next deploy (a `wrangler 
 checks:
 
 - `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output has exactly one `Deployed <worker>
-  triggers (<s> sec)` line and the indented target lines right under it list exactly one schedule, `schedule: * * * *
-  *` (`judgeApiDeploy`, wrangler 4.151.1's shape). Anything it doesn't know fails the step: no such line or two, the
-  time in another format, a schedule line anywhere else, a schedule worded differently, another schedule or a second
-  one. The step fails after the API is live: check the trigger by hand (below), then resume with the command
+  triggers (<s> sec)` line, naming the manifest's API Worker (`cloudflare.workerName`), and the indented target lines
+  right under it list exactly one schedule, `schedule: * * * * *` (`judgeApiDeploy`, wrangler 4.151.1's shape).
+  Anything it doesn't know fails the step: no such line, two, or one for another Worker; the time in another format;
+  any line outside the block that starts with `schedule:` (any case or indentation); a target in the block that
+  names schedules or crons in other words; another schedule or a second one. The step fails after the API is live: check the trigger by hand (below), then resume with the command
   deploy:env prints. Without script(1) the output isn't read: then check by hand.
 - A wrangler upgrade that rewords those lines fails the scripts' tests before any deploy: `scripts/test/deploy-env.test.ts`
   reads the installed wrangler's `cli.js` for the calls that print them (`triggersDeploy`, `formatTime`, the

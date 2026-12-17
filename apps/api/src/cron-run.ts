@@ -147,8 +147,8 @@ export async function runScheduled(env: Env, at: number, cron: string, budget: C
   // by design; one that does anyway is logged by the step it came from.
   const usage = usageShare ? runUsage(env, at, usageShare, rollupShare) : undefined;
   // EVM sponsorship (D848): the relayer's balance and stuck transactions, and the billing copy; nothing without its
-  // config. Never fails the run.
-  const evmRelayCheck = evmShare ? checkEvmSponsorRelay(env, undefined, evmShare).catch(() => undefined) : undefined;
+  // config. Its clock is the run's scheduled time, as every other job's minute. Never fails the run.
+  const evmRelayCheck = evmShare ? checkEvmSponsorRelay(env, at, evmShare).catch(() => undefined) : undefined;
 
   const [vault, identity, guarded, drift, labels, labelDrift] = await hourlyJobs;
   await Promise.all([lateOutcomes, usage, fingerprintLogs, recordVolume, evmRelayCheck, nearBilling, platformKeys, rollupStale]);

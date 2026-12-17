@@ -48,7 +48,7 @@ function relayerFromBinding(env: Env, chainId: number): EvmRelayerPort | null {
 export const relayerBinding = (env: Env): Env["EVM_RELAYER"] => env.EVM_RELAYER;
 
 /** The chain reads the handlers make (SponsorChain's methods; `read` for a block's timestamp). */
-export type SponsorChainPort = Pick<SponsorChain, 'code' | 'transactionCount' | 'balance' | 'latestBlock' | 'call' | 'receipt' | 'read'>;
+export type SponsorChainPort = Pick<SponsorChain, 'code' | 'transactionCount' | 'balance' | 'latestBlock' | 'call' | 'receipt' | 'receiptsBatch' | 'read'>;
 export type SponsorReceipt = EvmReceipt;
 
 /**

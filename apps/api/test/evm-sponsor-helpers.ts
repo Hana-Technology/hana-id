@@ -179,6 +179,11 @@ export function fakeChain(): FakeChain {
       if (f.down || f.receiptDown) throw new Error('down');
       return f.receipts.get(hash) ?? null;
     },
+    async receiptsBatch(hashes) {
+      f.calls.push({ method: 'receiptsBatch', args: [...hashes] });
+      if (f.down || f.receiptDown) throw new Error('down');
+      return hashes.map((h) => f.receipts.get(h) ?? null);
+    },
     async read(method, params, parse) {
       f.calls.push({ method, args: params });
       if (f.down) throw new Error('down');

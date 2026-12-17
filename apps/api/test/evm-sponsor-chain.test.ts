@@ -2,8 +2,9 @@
 // secret, else `rpc`) with no failover, broadcasts to every configured URL with the same raw, the chain-ID check and
 // its expiry, the fetch budget, the body limit, receipt parsing (OP Stack fees) and no URL in any error or log.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EVM_RPC_CHAIN_CHECK_RETRY_MS, EVM_RPC_CHAIN_CHECK_TTL_MS, EvmRpcError, SponsorChain, classifyRejection, forgetVerifiedChains, receiptCostWei, sponsorRpcEndpoints } from '../src/evm/sponsor-chain.ts';
+import { EVM_RPC_CHAIN_CHECK_RETRY_MS, EVM_RPC_CHAIN_CHECK_TTL_MS, EvmRpcError, SponsorChain, evmReceiptBatch, classifyRejection, forgetVerifiedChains, receiptCostWei, sponsorRpcEndpoints } from '../src/evm/sponsor-chain.ts';
 import { EvmMock, FALLBACK_RPC, type Hex, PRIMARY_RPC } from './evm-mock.ts';
+import { CallBudget } from '../src/call-limit.ts';
 
 const KEYED = 'https://keyed.test.invalid/v2/SECRET-PROVIDER-KEY';
 const ADDR = '0x1111111111111111111111111111111111111111' as Hex;
@@ -188,5 +189,83 @@ describe('broadcast', () => {
     await c.broadcast(await raw());
     expect(`${err.message} ${String(err.stack)} ${lines.join('\n')}`).not.toMatch(/test\.invalid|SECRET-PROVIDER-KEY/u);
     expect(lines.length).toBeGreaterThan(0);
+  });
+});
+
+describe('receiptsBatch: one JSON-RPC batch, all or nothing (the API cron’s receipt reads)', () => {
+  const H = (i: number): Hex => `0x${i.toString(16).padStart(64, '0')}` as Hex;
+  const mined = (hash: string) => ({ transactionHash: hash, status: '0x1', blockNumber: '0x10', gasUsed: '0x5208', effectiveGasPrice: '0x3b9aca00', logs: [] });
+  type Entry = { jsonrpc: string; id: number; method: string; params: [string] };
+  /** The read endpoint: eth_chainId for this chain, and `answer` for each batch (its HTTP status `status`). */
+  function endpoint(answer: (reqs: Entry[]) => unknown, status = 200): { batches: Entry[][]; urls: string[] } {
+    const batches: Entry[][] = [];
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(input instanceof Request ? input.url : String(input));
+      const body = JSON.parse(String(init!.body)) as Entry | Entry[];
+      if (!Array.isArray(body)) return Response.json({ jsonrpc: '2.0', id: body.id, result: '0x7a69' });
+      batches.push(body);
+      return new Response(JSON.stringify(answer(body)), { status, headers: { 'content-type': 'application/json' } });
+    });
+    return { batches, urls };
+  }
+  const ok = (reqs: Entry[], minedHash?: string) => reqs.map((r) => ({ jsonrpc: '2.0', id: r.id, result: r.params[0] === minedHash ? mined(r.params[0]) : null }));
+  beforeEach(() => {
+    evmReceiptBatch.gapMs = 0;
+  });
+  afterEach(() => {
+    evmReceiptBatch.gapMs = 1_000;
+  });
+
+  it('asks every hash in one fetch to the read endpoint, charged once, and answers in the order asked (ids in any order)', async () => {
+    const hashes = Array.from({ length: 20 }, (_, i) => H(i + 1));
+    const e = endpoint((reqs) => ok(reqs, H(7)).reverse());
+    const budget = new CallBudget(3);
+    const c = new SponsorChain(31337, sponsorRpcEndpoints({}, chainCfg), { timeoutMs: 200, budget });
+    const got = await c.receiptsBatch(hashes);
+    expect(e.batches).toHaveLength(1);
+    expect(e.batches[0]!.map((r) => [r.method, r.params[0]])).toEqual(hashes.map((h) => ['eth_getTransactionReceipt', h]));
+    expect(e.urls.every((u) => u === PRIMARY_RPC)).toBe(true);
+    // The chain-ID check and the batch: two fetches, two calls of the budget.
+    expect(budget.used).toBe(2);
+    expect(got.map((r) => (r ? r.transactionHash : null))).toEqual(hashes.map((h) => (h === H(7) ? H(7) : null)));
+    // More than evmReceiptBatch.size is refused before anything is sent.
+    await expect(c.receiptsBatch(Array.from({ length: evmReceiptBatch.size + 1 }, (_, i) => H(i + 1)))).rejects.toThrow('too many');
+    expect(e.batches).toHaveLength(1);
+  });
+
+  it('any partial or malformed answer throws (never "no receipt"): a missing, extra, repeated or unknown entry, an error entry, a wrong hash, not an array, HTTP 400', async () => {
+    const hashes = [H(1), H(2), H(3)];
+    const cases: [string, (reqs: Entry[]) => unknown, number?][] = [
+      ['an entry missing', (reqs) => ok(reqs).slice(1)],
+      ['an extra entry', (reqs) => [...ok(reqs), { jsonrpc: '2.0', id: 999, result: null }]],
+      ['a repeated id', (reqs) => ok(reqs).map((x, i) => (i === 2 ? { ...x, id: reqs[0]!.id } : x))],
+      ['an unknown id', (reqs) => ok(reqs).map((x, i) => (i === 1 ? { ...x, id: 999 } : x))],
+      ['a provider’s per-second limit on one entry', (reqs) => ok(reqs).map((x, i) => (i === 2 ? { jsonrpc: '2.0', id: x.id, error: { code: -32007, message: '25/second request limit reached' } } : x))],
+      ['an entry with no result', (reqs) => ok(reqs).map((x, i) => (i === 0 ? { jsonrpc: '2.0', id: x.id } : x))],
+      ['a receipt of another transaction', (reqs) => ok(reqs).map((x, i) => (i === 0 ? { ...x, result: mined(H(9)) } : x))],
+      ['not jsonrpc 2.0', (reqs) => ok(reqs).map((x) => ({ ...x, jsonrpc: '1.0' }))],
+      ['one object, not an array', (reqs) => ({ jsonrpc: '2.0', id: reqs[0]!.id, result: null })],
+      ['not JSON', () => 'nope'],
+      ['dRPC’s free plan (HTTP 400)', (reqs) => reqs.map((r) => ({ jsonrpc: '2.0', id: r.id, error: { message: 'Batch of more than 3 requests are not allowed on free plan' } })), 400],
+    ];
+    for (const [what, answer, status] of cases) {
+      forgetVerifiedChains();
+      endpoint(answer, status ?? 200);
+      await expect(client().receiptsBatch(hashes), what).rejects.toBeInstanceOf(EvmRpcError);
+      vi.mocked(globalThis.fetch).mockRestore();
+    }
+  });
+
+  it('waits evmReceiptBatch.gapMs between two batches of one client (a provider counting each entry a second)', async () => {
+    vi.mocked(Date.now).mockRestore();
+    evmReceiptBatch.gapMs = 150;
+    const e = endpoint((reqs) => ok(reqs));
+    const c = client();
+    const t0 = Date.now();
+    await c.receiptsBatch([H(1)]);
+    await c.receiptsBatch([H(2)]);
+    expect(e.batches).toHaveLength(2);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
   });
 });

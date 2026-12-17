@@ -243,44 +243,58 @@ export const API_CRON = '* * * * *';
  * target at all it prints `No targets deployed for <worker>` instead. scripts/test/deploy-env.test.ts checks these
  * calls in the installed wrangler, so a wrangler that words them differently fails the tests before any deploy.
  */
+const triggersHeader = (worker: string): RegExp => new RegExp(`^Deployed ${worker.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} triggers \\(\\d+\\.\\d{2} sec\\)$`, 'u');
+/** Any worker's triggers line (to tell "another Worker's block" from "no block"). */
 export const TRIGGERS_HEADER = /^Deployed \S+ triggers \(\d+\.\d{2} sec\)$/u;
 const TARGET_LINE = /^ {2}(\S.*)$/u;
 const SCHEDULE_TARGET = /^schedule: (.+)$/u;
+/** A line that looks like a schedule anywhere else, or a target that names schedules or crons in other words. */
+const SCHEDULE_ANYWHERE = /^\s*schedule:/iu;
+const SCHEDULE_WORDS = /schedul|cron/iu;
+
+/** The output's lines, carriage returns and trailing spaces dropped. */
+const outputLines = (output: string): string[] => output.split('\n').map((l) => l.replace(/\r$/u, '').trimEnd());
 
 /**
- * The targets wrangler listed under its triggers line: the indented lines right after it, up to the first line that
- * isn't one. Null unless the output has exactly one triggers line (none: the triggers were not set, or wrangler words
- * it differently; two: not one API deploy).
+ * `worker`'s triggers block: the index of its one triggers line and the targets right after it (the indented lines up
+ * to the first that isn't one). Null unless the output has exactly one triggers line, and it names `worker`.
  */
-export function deployedTargets(output: string): string[] | null {
-  const lines = output.split('\n').map((l) => l.replace(/\r$/u, '').trimEnd());
+export function deployedTargets(output: string, worker: string): { at: number; targets: string[] } | null {
+  const lines = outputLines(output);
   const at = lines.flatMap((l, i) => (TRIGGERS_HEADER.test(l) ? [i] : []));
-  if (at.length !== 1) return null;
+  if (at.length !== 1 || !triggersHeader(worker).test(lines[at[0]!]!)) return null;
   const targets: string[] = [];
   for (const l of lines.slice(at[0]! + 1)) {
     const m = TARGET_LINE.exec(l);
     if (!m) break;
     targets.push(m[1]!);
   }
-  return targets;
+  return { at: at[0]!, targets };
 }
 
 /**
- * The API's deploy: as `base` judged it, and wrangler's triggers block must list exactly one schedule, the one-minute
- * trigger. Anything else fails the step: no triggers line or two, a schedule line outside the block, another
- * schedule, a second one, or a schedule worded differently (then the block lists none).
+ * The API's deploy: as `base` judged it, and wrangler's triggers block for `worker` (the manifest's API Worker) must
+ * list exactly one schedule, the one-minute trigger. Anything else fails the step: no triggers line, two, or one for
+ * another Worker; a schedule line outside the block; a target in it that names schedules or crons another way;
+ * another schedule, or a second one.
  */
-export function judgeApiDeploy(r: RunResult, base: Verdict): Verdict {
+export function judgeApiDeploy(r: RunResult, base: Verdict, worker: string): Verdict {
   if (!base.ok || r.unseen) return base;
   const see = 'See docs/operations.md "The API cron\'s call budget"';
-  const targets = deployedTargets(r.output);
-  if (targets === null) {
+  const block = deployedTargets(r.output, worker);
+  if (block === null) {
     return {
       ok: false,
-      why: `wrangler did not print one "Deployed <worker> triggers (… sec)" line, so the API's one-minute trigger ("schedule: ${API_CRON}") can't be seen: the API is deployed, but check its trigger by hand before you go on. ${see}`,
+      why: `wrangler did not print one "Deployed ${worker} triggers (… sec)" line, so the API's one-minute trigger ("schedule: ${API_CRON}") can't be seen: the API is deployed, but check its trigger by hand before you go on. ${see}`,
     };
   }
-  const schedules = targets.flatMap((t) => SCHEDULE_TARGET.exec(t)?.[1] ?? []);
+  const lines = outputLines(r.output);
+  const inBlock = (i: number): boolean => i > block.at && i <= block.at + block.targets.length;
+  const stray = lines.find((l, i) => !inBlock(i) && SCHEDULE_ANYWHERE.test(l));
+  if (stray !== undefined) return { ok: false, why: `wrangler printed a schedule line outside its triggers block ("${stray.trim().slice(0, 120)}"): its output isn't the shape this check knows. Check the API's trigger by hand. ${see}` };
+  const odd = block.targets.find((t) => !SCHEDULE_TARGET.test(t) && SCHEDULE_WORDS.test(t));
+  if (odd !== undefined) return { ok: false, why: `wrangler listed a trigger that names schedules or crons in words this check doesn't know ("${odd.slice(0, 120)}"). Check the API's trigger by hand. ${see}` };
+  const schedules = block.targets.flatMap((t) => SCHEDULE_TARGET.exec(t)?.[1] ?? []);
   if (schedules.length === 1 && schedules[0] === API_CRON) return base;
   const saw = schedules.length ? schedules.map((c) => `"${c}"`).join(', ') : 'none';
   return { ok: false, why: `wrangler did not show the API's one-minute trigger ("schedule: ${API_CRON}"; it showed ${saw}): most cron jobs would not run. ${see}` };
@@ -471,7 +485,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   // `wrangler deploy`); the pages' script runs two deploys, so it has its own strict twin, `deploy:pages:strict`.
   const deploy = (app: string, script = 'deploy') => (!strict ? pnpm('--filter', `@hana-id/${app}`, 'run', script) : script === 'deploy:pages' ? pnpm('--filter', `@hana-id/${app}`, 'run', 'deploy:pages:strict') : pnpm('--filter', `@hana-id/${app}`, 'run', script, '--strict'));
   add('files', 'deploy files', 'deploy', cmd(deploy('files'), main), genSkip.files);
-  add('api', 'deploy api', 'deploy', cmd(deploy('api'), main), null, (r) => judgeApiDeploy(r, strict ? judgeStrictDeploy(r, 1, 'the api Worker') : judgeDeploy(r, 1)));
+  add('api', 'deploy api', 'deploy', cmd(deploy('api'), main), null, (r) => judgeApiDeploy(r, strict ? judgeStrictDeploy(r, 1, 'the api Worker') : judgeDeploy(r, 1), m.cloudflare.workerName));
   const pagesSkip = m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin');
   // A read, not a deploy: the live API (just deployed, or already there with --only pages / --from pages) must answer
   // the pages' relay route before they go live (D984; PR 243's review).

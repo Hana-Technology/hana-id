@@ -6,8 +6,10 @@
 // against copies of the crate: an honest `#[cfg(test)] mod tests;` is allowed, and the three inputs PR 476's second
 // review found (a long \u{…} char, a lifetime before a string, a macro-made #[path]) are refused because rustc reads
 // src/tests.rs.
+import { execFile } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
 import { gitIn } from '../verify-stamp.mjs';
@@ -348,11 +350,19 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
     writeFileSync(join(dir, 'src/lib.rs'), change(readFileSync(join(dir, 'src/lib.rs'), 'utf8')));
     return root;
   };
-  const readsIn = (root: string) => sourcesRead({ crateDir: join(root, CRATE), root, targetDir: target });
+  /**
+   * sourcesRead on the copy, for real, in a process of its own (sources-read-child.ts), awaited: its cargo runs are
+   * synchronous and take a minute or more here, and that long a block in this vitest 3 worker times out vitest's
+   * worker-to-main RPC ("Timeout calling onTaskUpdate", the run failed with every test passed; 2026-12-17).
+   */
+  const readsIn = async (root: string): Promise<string[] | string> => {
+    const { stdout } = await run(process.execPath, ['--import', 'tsx', CHILD, JSON.stringify({ crateDir: join(root, CRATE), root, targetDir: target })], { cwd: SCRIPTS, maxBuffer: 64 * 1024 * 1024 });
+    return JSON.parse(stdout) as string[] | string;
+  };
   /** testOnlyChange for `files` changed, with rustc's reads from the copy (a failed check is a refusal too). */
-  const verdict = (name: string, add: string, files: string[], extra: Record<string, string> = {}) => {
+  const verdict = async (name: string, add: string, files: string[], extra: Record<string, string> = {}) => {
     const root = copy(name, (lib) => `${lib}\n${add}`, extra);
-    const reads = readsIn(root);
+    const reads = await readsIn(root);
     return { reads, v: testOnlyChange(git, 'HEAD', files, () => reads, root) };
   };
   const TESTS = `${CRATE}/src/tests.rs`;
@@ -360,9 +370,9 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
   const FIXTURE = `${CRATE}/src/test_fixture.json`;
   const STANDIN = { 'src/tests/zz.rs': '// a listed test file\n' };
 
-  it('the crate as it is: an honest #[cfg(test)] mod tests; is not read, so a change to it is test-only', () => {
+  it('the crate as it is: an honest #[cfg(test)] mod tests; is not read, so a change to it is test-only', async () => {
     const root = copy('honest', (l) => l);
-    const out = readsIn(root);
+    const out = await readsIn(root);
     if (typeof out === 'string') throw new Error(out);
     expect(lib(out)).toBe(true);
     expect(out).not.toContain(TESTS);
@@ -374,8 +384,8 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
     ['a \\u{…} char longer than 8 characters', "const _A: char = '\\u{0_0_0_0_4_1}';\nmod tests;\n"],
     ['a lifetime right before a string', "fn _f() -> &'static str {\n    'r: loop {\n        break 'r\"/*\";\n    }\n}\nmod tests;\n"],
     ['an attribute built by a macro', 'macro_rules! m {\n    ($($a:tt)*) => {\n        #[$($a)*]\n        mod hidden;\n    };\n}\nm!(path = "tests.rs");\n'],
-  ])('refused, because rustc reads src/tests.rs: %s (PR 476 second review)', (why, add) => {
-    const { reads, v } = verdict(why.replace(/\W+/gu, '-'), add, [TESTS]);
+  ])('refused, because rustc reads src/tests.rs: %s (PR 476 second review)', async (why, add) => {
+    const { reads, v } = await verdict(why.replace(/\W+/gu, '-'), add, [TESTS]);
     expect(reads).toContain(TESTS);
     expect(v).toEqual({ testOnly: false, why: `the non-test wasm build reads ${TESTS} (rustc's dep-info), so it is not test-only` });
   }, 240_000);
@@ -384,21 +394,21 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
     ['#[cfg(near)] #[path] to a listed file', '#[cfg(near)]\n#[path = "tests/zz.rs"]\nmod z;\n', ZZ],
     ['#[cfg(near)] include_str! of a listed fixture', '#[cfg(near)]\nconst _F: &str = include_str!("test_fixture.json");\n', FIXTURE],
     ['#[cfg(not(near))] #[path] to a listed file (the plain run)', '#[cfg(not(near))]\n#[path = "tests/zz.rs"]\nmod z;\n', ZZ],
-  ])('refused, because the build with cargo-near\'s flags (or without) reads it: %s (PR 476 third review)', (why, add, file) => {
-    const { reads, v } = verdict(why.replace(/\W+/gu, '-'), add, [file], STANDIN);
+  ])('refused, because the build with cargo-near\'s flags (or without) reads it: %s (PR 476 third review)', async (why, add, file) => {
+    const { reads, v } = await verdict(why.replace(/\W+/gu, '-'), add, [file], STANDIN);
     expect(reads).toContain(file);
     expect(v).toEqual({ testOnly: false, why: `the non-test wasm build reads ${file} (rustc's dep-info), so it is not test-only` });
   }, 240_000);
 
-  it('a file changed with its old mtime after a warm run: rustc reads the crate again, so the new #[path] is seen (PR 476 fourth review)', () => {
+  it('a file changed with its old mtime after a warm run: rustc reads the crate again, so the new #[path] is seen (PR 476 fourth review)', async () => {
     const root = copy('mtime', (l) => l, STANDIN);
-    const first = readsIn(root);
+    const first = await readsIn(root);
     expect(first).not.toContain(ZZ);
     const libRs = join(root, CRATE, 'src/lib.rs');
     const { atime, mtime } = statSync(libRs);
     writeFileSync(libRs, `${readFileSync(libRs, 'utf8')}\n#[path = "tests/zz.rs"]\nmod z;\n`);
     utimesSync(libRs, atime, mtime);
-    const second = readsIn(root);
+    const second = await readsIn(root);
     expect(second).toContain(ZZ);
     expect(testOnlyChange(git, 'HEAD', [ZZ], () => second, root).testOnly).toBe(false);
   }, 240_000);
@@ -406,14 +416,17 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
   it.each([
     ['#[path = "tests/ZZ.rs"]', '#[path = "tests/ZZ.rs"]\nmod z;\n', ZZ],
     ['include_bytes!("TEST_FIXTURE.JSON")', 'const _F: &[u8] = include_bytes!("TEST_FIXTURE.JSON");\n', FIXTURE],
-  ])('refused, another spelling of a listed file (a case-insensitive file system reads it; a case-sensitive one fails the check): %s', (why, add, file) => {
-    const { reads, v } = verdict(why.replace(/\W+/gu, '-'), add, [file], STANDIN);
+  ])('refused, another spelling of a listed file (a case-insensitive file system reads it; a case-sensitive one fails the check): %s', async (why, add, file) => {
+    const { reads, v } = await verdict(why.replace(/\W+/gu, '-'), add, [file], STANDIN);
     expect(v.testOnly).toBe(false);
     if (typeof reads === 'string') expect(v.why).toBe(reads);
     else expect(v.why).toBe(`the non-test wasm build reads ${file} (rustc's dep-info), so it is not test-only`);
   }, 240_000);
 });
 const lib = (out: string[]) => out.includes(`${CRATE}/src/lib.rs`);
+const run = promisify(execFile);
+const SCRIPTS = join(repoRoot, 'scripts');
+const CHILD = join(SCRIPTS, 'test/sources-read-child.ts');
 
 describe('cargo itself missing', () => {
   it('cargo not on PATH: refused, naming the step-by-step deploy (real spawn)', () => {

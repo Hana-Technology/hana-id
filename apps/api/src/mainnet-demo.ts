@@ -50,12 +50,13 @@ export interface MainnetDemoReport {
 const bytesOf = (v: unknown, n: number): Uint8Array | null =>
   Array.isArray(v) && v.length === n && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255) ? Uint8Array.from(v as number[]) : null;
 
-/** The event fields, exactly: a demo network, its kind, a value within the cap. */
+/** The event fields, exactly: a demo network (one the vault signs on), its kind, a value within the cap. */
 export function toMainnetDemoEvent(b: Record<string, unknown>): MainnetDemoEvent | null {
   const { chain, network, kind, usdMicros } = b;
   if (typeof usdMicros !== 'string' || !/^\d{1,9}$/u.test(usdMicros) || BigInt(usdMicros) > MAINNET_DEMO_TX_CAP_USD_MICROS) return null;
   if (chain === 'evm') {
-    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^\d{1,10}$/u.test(network) || !MAINNET_DEMO_EVM_CHAINS.includes(Number(network))) return null;
+    // The chain id in its one decimal form (no leading zero), so a stored row names the network one way.
+    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^[1-9]\d{0,9}$/u.test(network) || !MAINNET_DEMO_EVM_CHAINS.includes(Number(network))) return null;
   } else if (chain === 'stellar') {
     if (kind !== 'stellar_tx' || network !== 'pubnet') return null;
   } else return null;

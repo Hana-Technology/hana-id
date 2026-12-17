@@ -101,7 +101,7 @@ describe('the EVM chains Sodax lists', () => {
     },
   );
 
-  it('the mainnet demo stays Base only', () => {
-    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453]);
+  it('the mainnet demo may only ever sign on Base and Arbitrum (Arbitrum once its review is signed)', () => {
+    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
   });
 });

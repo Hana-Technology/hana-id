@@ -289,7 +289,8 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (rules.testApp) {
     const mainnet = mainnetOfRequest(request);
     if (mainnet) {
-      // The mainnet demo covers Base and Stellar's public network only: NEAR mainnet is always refused (D726).
+      // The mainnet demo covers Base, Arbitrum and Stellar's public network only: NEAR mainnet
+      // is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
       // Both of the session's addresses: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses });

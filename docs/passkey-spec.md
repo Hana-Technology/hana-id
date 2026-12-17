@@ -435,7 +435,8 @@ part once the passkey's answer passed its check and any notice it led to was ans
 passkey waits, even after Continue: then nothing early and no record write), the API's
 `POST /v1/wallets/lookup` takes the passkey proof in the token's place, and the record is written after the key, under
 the passkey's own path. The reserved bytes stay zero (the Tech Lead's Q3). No contract change, no address change.
-Where it runs: `architecture.md` (the passkey sign-in and "Instant sign-in: the vault's early check"), `api.md`
+Since D1152 (2026-12-17) the lookup alone is sent beside the vault's check and held until it passes; nothing reaches
+the page and nothing is written before the check. Where it runs: `architecture.md` (the passkey sign-in and "Instant sign-in: the vault's early check"), `api.md`
 (the lookup), `security.md`.
 
 ### Why two forms

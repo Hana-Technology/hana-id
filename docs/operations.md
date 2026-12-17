@@ -4172,7 +4172,7 @@ reader (`packages/web/src/vault/solana.ts` `SolanaView`, the code that gates sig
 preflight and POST per endpoint, then (after a pause of the spacing, so the probe's own calls don't count against
 the vault's) the check on a fresh blockhash from the first endpoint (must be `valid`), on the other network's genesis
 hash (must be `not_valid`), and 10 times in a row as the vault asks, each line with any 429 and the two endpoints'
-slot gap. It checks devnet until the probe takes `--network` (M2c); on mainnet the view itself refuses a gap over 32
+slot gap. It checks the probe's `--network` (devnet by default); on mainnet the view itself refuses a gap over 32
 slots and re-asks once on a split. Its tests are `scripts/test/solana-vault-probe.test.ts`.
 
 **2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
@@ -4220,8 +4220,8 @@ A pass: both lines `…: mainnet (genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147
 agreed at slot …`; `Approve’s re-check: ok`; no `refused for its rate limit` line; and the last line `result: both
 endpoints support the Solana mainnet test run` (exit 0). **Any `refused for its rate limit` line means no pass, even
 at exit 0** (the M2 plan's "no 429"): the window would hit that limit too. Write the line down (it carries the
-provider's own limit headers and words). The vault's own check from the vault's origin (`--vault-origin`, the
-plan's step 2 in full) comes with M2d.
+provider's own limit headers and words). The vault's own check from the vault's origin is `--vault-origin` (M2d,
+above: the plan's step 2 in full).
 
 **2026-12-17 (Claude, read-only, origin `https://auth.example`):** PublicNode (`https://solana-rpc.publicnode.com`)
 and Tatum (`https://solana-mainnet.gateway.tatum.io`) both mainnet, CORS ok for both (preflight 204, cached 172,800 s

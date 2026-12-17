@@ -1,5 +1,5 @@
 ### D1146. EVM sponsor settle: lost only on fresh receipt reads
-- Date 2026-12-17 · Status: **proposed; waiting for the Tech Lead's confirmation** (asked through the hana-id-decisions session) · Branch: `fix/cron-budget-followups`
+- Date 2026-12-17 · Status: **accepted** (the Tech Lead, 2026-12-17, through the hana-id-decisions session; their earlier "1 hour" answer is void) · Branch: `fix/cron-budget-followups`
 - **Decision.** In the API cron, the EVM reconciler gives a sponsored send up as `lost` (billed at its reservation)
   only on receipt reads made in that same run. It reads every hash of a row in that run, in JSON-RPC batches of 20 (one
   call each from the chain's share of 8), or reads none of them and leaves the row for the next run. A batch whose

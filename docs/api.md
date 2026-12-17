@@ -3864,7 +3864,7 @@ or what is left, in order: late outcomes, the billing reads and copy, usage, the
 a sponsored chain). A call past a share throws `OutOfBudget` before it is sent: never a failover, never an endpoint
 marked down, never a billing try, a late row `deferred`, an EVM row left open with its receipt reads carried to the
 next run, its receipts read whole in one run in JSON-RPC batches of 20 (one call each) or not at all, so a `lost` rests
-only on that run's reads (a partial or malformed batch answer is unknown, never "no receipt"; D1146, proposed) and never
+only on that run's reads (a partial or malformed batch answer is unknown, never "no receipt"; D1146) and never
 billed without its block's time. One `api_cron_budget` line a run gives each job's ceiling,
 share, use and refusals and the jobs that left work (operations.md "The API cron's call budget"). Requests never pass
 a budget. Independent jobs (one failing doesn't skip the others):

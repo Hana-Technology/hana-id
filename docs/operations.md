@@ -7393,7 +7393,7 @@ work left, so it never gives a false `deferred`. With sponsorship switched on (D
 8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
 balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
 whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
-`out_of_budget`, warn, counted in `deferred`). A row's receipts are all read in **one run, or not at all** (D1146, proposed): its hashes (up to 80) go in JSON-RPC
+`out_of_budget`, warn, counted in `deferred`). A row's receipts are all read in **one run, or not at all** (D1146): its hashes (up to 80) go in JSON-RPC
 batches of 20 (`evmReceiptBatch`; `receiptsBatch`, one call of the chain's 8 each, so at most 4), and the row is read
 only when all its batches and one read for a settlement's block time fit in what is left of the share; otherwise it
 is left untouched for the next run (`deferred`). So a `lost` rests only on reads made seconds before, whatever the

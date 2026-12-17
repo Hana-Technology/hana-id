@@ -165,3 +165,27 @@ describe('the runs', () => {
     expect(await source.tokenCheck(REQ, ctrl.signal)).toEqual({ kind: 'unavailable', why: 'timeout' });
   });
 });
+
+describe('the network asked for (M2a, D1163): the token check proves it every time', () => {
+  const MAINNET = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+  const on = (network: 'testnet' | 'mainnet', a: Parameters<typeof scripted>[1], b: Parameters<typeof scripted>[1] = a) => {
+    const ta = scripted('https://fullnode.mainnet.sui.example', { simulate: [tokenAnswer()], ...a });
+    const tb = scripted('https://rpc-mainnet.suiscan.example', { simulate: [tokenAnswer()], ...b });
+    const sleep = async (_: number, signal: AbortSignal) => {
+      if (signal.aborted) throw new Error('aborted');
+    };
+    return { ta, source: suiTestRunSource({ endpoints: [ta, tb], sleep, network }) };
+  };
+  const main = { info: [infoAnswer({ chainId: MAINNET })] };
+
+  it('mainnet: both on mainnet check as on testnet; a testnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+    expect(await on('mainnet', main).source.tokenCheck(REQ, live())).toEqual({ kind: 'exact' });
+    const { ta, source } = on('mainnet', {}, main);
+    expect(await source.tokenCheck(REQ, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD]);
+  });
+
+  it('testnet: a mainnet provider is unavailable (chain)', async () => {
+    expect(await on('testnet', main, {}).source.tokenCheck(REQ, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+  });
+});

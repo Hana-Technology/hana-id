@@ -112,7 +112,7 @@ export type SolanaMessageResult =
   | { readonly ok: true; readonly message: SolanaSignableMessage }
   | { readonly ok: false; readonly reason: SolanaMessageRefusalReason; readonly message: string };
 
-const refuse = (reason: SolanaMessageRefusalReason): SolanaMessageResult => ({ ok: false, reason, message: SOLANA_MESSAGE_REFUSALS[reason] });
+const refuse = (reason: SolanaMessageRefusalReason): Extract<SolanaMessageResult, { ok: false }> => ({ ok: false, reason, message: SOLANA_MESSAGE_REFUSALS[reason] });
 
 // Without the `u` flag a regex sees UTF-16 code units: a surrogate that is not half of a pair (TextEncoder would turn
 // it into U+FFFD, so the bytes wouldn't be the text).
@@ -267,11 +267,17 @@ function lessThan(a: Uint8Array, b: Uint8Array): boolean {
   return false;
 }
 
+/** An off-chain message's layout, read strictly, before the checks that need the user's key. */
+type OffchainLayout =
+  | { readonly ok: true; readonly version: 0 | 1; readonly applicationDomain: Uint8Array | null; readonly format: 0 | 1 | 2 | null; readonly signers: readonly Uint8Array[]; readonly text: string }
+  | Extract<SolanaMessageResult, { ok: false }>;
+
 /**
- * Form B: an off-chain message (the bytes start with SOLANA_OFFCHAIN_DOMAIN and are at most SOLANA_MESSAGE_MAX_BYTES),
- * for `me` (its raw public key). Strict: anything off the layout is `solana_offchain_unsupported`.
+ * Form B's layout (the bytes start with SOLANA_OFFCHAIN_DOMAIN and are at most SOLANA_MESSAGE_MAX_BYTES), every check
+ * but the two that need the user's key, in the rule's order (those two come last). Strict: anything off the layout is
+ * `solana_offchain_unsupported`.
  */
-function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
+function offchainLayout(bytes: Bytes): OffchainLayout {
   let at = SOLANA_OFFCHAIN_DOMAIN.length;
   const left = (): number => bytes.length - at;
   if (left() < 1) return refuse('solana_offchain_unsupported');
@@ -309,13 +315,36 @@ function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
   const text = readableText(body);
   if (text === null) return refuse('solana_message_not_text');
   if (format === 0 && !/^[\x20-\x7e]+$/u.test(text)) return refuse('solana_offchain_unsupported');
-  if (count !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
+  return { ok: true, version, applicationDomain, format, signers, text };
+}
+
+/** Form B: an off-chain message for `me` (its raw public key): its layout, then the user's own key as its only signer. */
+function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
+  const layout = offchainLayout(bytes);
+  if (!layout.ok) return layout;
+  const { version, applicationDomain, format, signers, text } = layout;
+  if (signers.length !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
   if (signInForOther(text, solanaAddress(me))) return refuse('solana_sign_in_other_address');
   if (signInWithoutDomain(text)) return refuse('solana_message_not_text');
   return {
     ok: true,
     message: { form: 'offchain', version, applicationDomain: applicationDomain === null ? null : base58.encode(applicationDomain), format, text, bytes },
   };
+}
+
+/**
+ * The text a Solana message shows, for any signer: an off-chain message's body, or the bytes as readable text (form
+ * A's rule 6); null when there is none. What the blind-hash rule reads (`isBlindHashRequest`); the rule
+ * itself is still `classifySolanaMessage`.
+ */
+export function solanaMessageText(bytes: Uint8Array): string | null {
+  const b = toBytes(bytes);
+  if (b.length === 0 || b.length > SOLANA_MESSAGE_MAX_BYTES) return null;
+  if (startsWith(b, SOLANA_OFFCHAIN_DOMAIN)) {
+    const layout = offchainLayout(b);
+    return layout.ok ? layout.text : null;
+  }
+  return readableText(b);
 }
 
 /**

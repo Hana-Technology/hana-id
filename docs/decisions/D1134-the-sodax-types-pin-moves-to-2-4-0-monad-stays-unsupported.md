@@ -26,3 +26,5 @@
 - **Rejected.** Naming Monad or the five others now (unreviewed wording and coin); staying on 2.2.0 (the sample partner and Sodax's
   current release are on 2.4.0); updating the reviewed-call sources here (that is the two-person review's to do).
 - Address impact: **none**.
+
+Superseded by: D1145: point 1, a test app's `personal_sign` of the 32-byte hash is refused (4100 `hash_message_not_allowed_for_test_apps`), and a live app's needs `raw_sign` on: a blind hash message follows the raw-signing rule (was: not refused, a message names no network)

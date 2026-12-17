@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LoginResult } from '@hana-id/core';
+import { type LoginResult, from0xHex, isHashMessage } from '@hana-id/core';
 import { policyId } from '@hana-id/core/policy';
 import type { HanaAddresses, HanaConfig, HanaStatus } from '@hana-id/web';
 import type { PageEnv } from '../src/config.ts';
@@ -467,6 +467,8 @@ describe('vault smoke page: auto-approve demo', () => {
     button('sign-personal').click();
     await vi.waitFor(() => expect(rows('signs')[0]).toMatch(/personal_signrejected \(4001\)/u));
     expect(c.ethereum.request.mock.calls[1]![0]).toMatchObject({ method: 'personal_sign', params: [expect.stringMatching(/^0x[0-9a-f]+$/u), A.evm] });
+    // Never a blind hash (32 bytes, or a hash's hex as text): a test app's would be refused before any window.
+    expect(isHashMessage(from0xHex((c.ethereum.request.mock.calls[1]![0] as { params: [string] }).params[0]))).toBe(false);
 
     button('sign-raw').click();
     await vi.waitFor(() => expect(rows('signs')[0]).toMatch(/refused: 4100: Raw signing is off/u));

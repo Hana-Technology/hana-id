@@ -414,6 +414,56 @@ test.describe('raw signing', () => {
   });
 });
 
+test.describe('a message that is a blind hash (personal_sign)', () => {
+  // 32 bytes, or text that is only a 32-byte hash in hex: the raw-signing rule. A test app is refused before any
+  // window; a live app only with raw_sign on, and then under raw signing's red window.
+  const HASH = `0x${'5a'.repeat(32)}` as const;
+  const hexOf = (text: string) => `0x${Buffer.from(text, 'utf8').toString('hex')}` as const;
+
+  test('a test app: 32 bytes and a hash’s hex as text are refused with 4100 and no window, even with raw_sign approval', async ({ page }) => {
+    await loggedIn(page, await newApp({ settings: { rawSign: 'approval' } }));
+    for (const [name, hex] of [['bytes', HASH], ['text', hexOf(`0x${'5a'.repeat(32)}`)]] as const) {
+      await runAction(page, name, 'personalSignHex', hex);
+      expect(await errorOf(page, name)).toEqual({ code: 4100, reason: 'hash_message_not_allowed_for_test_apps' });
+    }
+    await expect(launcher(page).getByRole('button', { name: 'Review in Journear Passport' })).toHaveCount(0);
+  });
+
+  test('a test app: other bytes that aren’t text (48) still get the amber window', async ({ page }) => {
+    await loggedIn(page);
+    await runAction(page, 'amber', 'personalSignHex', `0x${'ff'.repeat(48)}`);
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await expect(popup.getByText('Journear can’t read this message, so it’s shown below in its raw form.', { exact: false })).toBeVisible();
+    await expect(popup.getByText('Signing this could hand over your whole account', { exact: false })).toHaveCount(0);
+    await reject(popup);
+    expect(await errorCode(page, 'amber')).toBe(4001);
+  });
+
+  test("a live app with raw_sign off: 4100 hash_message_off, with no window", async ({ page }) => {
+    await loggedInLive(page, await newLiveApp());
+    await runAction(page, 'h', 'personalSignHex', HASH);
+    expect(await errorOf(page, 'h')).toEqual({ code: 4100, reason: 'hash_message_off' });
+    await expect(launcher(page).getByRole('button', { name: 'Review in Journear Passport' })).toHaveCount(0);
+  });
+
+  test('a live app with raw_sign approval: raw signing’s red window, the bytes only in the details; the signature is personal_sign’s', async ({ page, browserName }) => {
+    await loggedInLive(page, await newLiveApp({ settings: { rawSign: 'approval' } }));
+    await runAction(page, 'h', 'personalSignHex', HASH);
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await expect(popup.locator('.summary-headline')).toHaveText('Sign something Journear can’t read');
+    await expect(popup.getByText('Signing this could hand over your whole account and everything in it.', { exact: false })).toBeVisible();
+    await expect(popup.getByText('Your signature counts on every network, real-money ones included.', { exact: true })).toBeVisible();
+    await expect(popup.getByText('Journear can’t read this message', { exact: false })).toHaveCount(0);
+    await expect(popup.getByText('Read all of this', { exact: false })).toHaveCount(0);
+    await expect(popup.locator('.request > code.mono', { hasText: HASH })).toHaveCount(0);
+    await expect(popup.locator('.request details code.mono', { hasText: HASH })).toHaveCount(1);
+    await animationsDone(popup);
+    await shot(popup, 'blind-hash-personal-sign-red', browserName);
+    await approve(popup);
+    expect(await okValue(page, 'h')).toMatchObject({ valid: true });
+  });
+});
+
 test('the approval popup is on authOrigin and was opened by the vault', async ({ page }) => {
   await loggedIn(page);
   await runAction(page, 'sig', 'stellarSignMessage', 'where');

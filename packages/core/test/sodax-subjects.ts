@@ -217,3 +217,16 @@ export function stellarCallsWith(c: Captured, change: (calls: HubCall[]) => HubC
   const changed = encodeCalls(change(callsOf(data)));
   return [...args.slice(0, 4), xdr.ScVal.scvBytes(Buffer.from(changed.slice(2), 'hex'))];
 }
+
+// ---- hub calls alone (a Sui deposit's `data` input, piece M5b) ----
+
+/** The intent a swap's hub calls carry. */
+export type HubIntent = Intent;
+/** A swap's hub calls (a deposit's `data`) with the intent changed by `change`, the approval kept. */
+export function swapDataWith(data: Hex, change: (intent: Intent) => Intent): Hex {
+  const calls = callsOf(data);
+  const intent = decodeFunctionData({ abi: INTENTS, data: calls[1]![2] }).args[0] as Intent;
+  return encodeCalls([calls[0]!, [calls[1]![0], calls[1]![1], encodeIntent(change(intent))]]);
+}
+/** Hub calls (a deposit's `data`) with their list changed by `change`. */
+export const callsDataWith = (data: Hex, change: (calls: HubCall[]) => HubCall[]): Hex => encodeCalls(change(callsOf(data)));

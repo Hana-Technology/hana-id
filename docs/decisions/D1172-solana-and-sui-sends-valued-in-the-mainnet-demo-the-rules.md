@@ -1,5 +1,5 @@
 ### D1172. Solana and Sui sends valued in the mainnet demo; the rules and signers take a required network
-- Date 2026-12-17 · Status: **engineering choice while building M3c** (the M3 plan's section 1.5; the cap's rules are its section 2; switch-on stays D1170's) · Branch: `feat/solsui-mainnet-m3c-valuation`
+- Date 2026-12-17 · Status: **engineering choice while building M3c** (the M3 plan's section 1.5; the cap's rules are its section 2; switch-on stays the Tech Lead's, after the plan's section 4 gates) · Branch: `feat/solsui-mainnet-m3c-valuation`
 - **Decision.**
   1. **A required network everywhere a Solana or Sui rule or signer reads one.** `solanaTransaction`, `solanaTokenSend`,
      `buildSolanaTokenSend`, `signSolanaTransfer`, `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and

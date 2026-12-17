@@ -9,6 +9,7 @@ import { Asset, Operation } from '@stellar/stellar-base';
 import { parseSolanaAddress, parseSuiAddress } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { APP_ID, Browser, ENV, type Google, HOUR, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { sdk090TakesMainnetDemoPrices } from '../../../core/test/mainnet-demo-prices-sdk-0.9.ts';
 import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
@@ -404,10 +405,14 @@ describe('the mainnet demo in the vault', () => {
   });
 
   describe('prices from the API (D436)', () => {
-    const LIVE = {
+    const LIVE_PAGE = {
       atMs: NOW,
       assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1048950', source: 'live' }, EURC: { usdMicros: '1165500', source: 'live' } },
     };
+    /** What the API answers: the six-asset book (SOL and SUI since M3a). The page is told LIVE_PAGE. */
+    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } };
+    const FIXED_PAGE = { atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } };
+    const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' };
     /** 0.002 ETH: $16 at the fixed table, refused; about $4.50 at the market. */
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
@@ -463,7 +468,7 @@ describe('the mainnet demo in the vault', () => {
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
       await sleepReal(20);
       const before = pricesOf(s.t).length;
-      expect(pricesOf(s.t).at(-1)).toEqual(LIVE);
+      expect(pricesOf(s.t).at(-1)).toEqual(LIVE_PAGE);
       // The same answer again: nothing new.
       s.t.browser.timers.advance(11_000);
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
@@ -475,7 +480,34 @@ describe('the mainnet demo in the vault', () => {
       s.t.browser.timers.advance(11_000);
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
       await sleepReal(20);
-      expect(pricesOf(s.t).at(-1)).toEqual(next);
+      expect(pricesOf(s.t).at(-1)).toEqual({ atMs: NOW + 5_000, assets: { ...LIVE_PAGE.assets, XLM: { usdMicros: '160000', source: 'live' } } });
+      // A change to SOL or SUI alone is no change to the page's view: the vault reads it and tells the page nothing.
+      const told = pricesOf(s.t).length;
+      const reads = s.t.browser.backend.count('/v1/app');
+      s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: { ...next, assets: { ...next.assets, SOL: { usdMicros: '60000000', source: 'live' }, SUI: FIXED_SUI } } };
+      s.t.browser.timers.advance(5 * 60_000 + 1);
+      await s.t.waitUntil(() => s.t.browser.backend.count('/v1/app') > reads, 'the price re-read');
+      await sleepReal(20);
+      expect(pricesOf(s.t)).toHaveLength(told);
+    });
+
+    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s six, every time', async () => {
+      const browser = new Browser();
+      browser.backend.serverNow = () => NOW;
+      // Only SOL and SUI live: the page's view is the fixed table's four, with no time.
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI } } };
+      const t = await readyTab(browser, { googleJwk: g.jwk, sdk: '0.9.0', config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+      tabs.push(t);
+      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo'), 'the demo’s rules');
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: LIVE };
+      browser.timers.advance(5 * 60_000 + 1);
+      await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE_PAGE), 'the API’s prices');
+      const sent = pricesOf(t);
+      expect(sent).toEqual([FIXED_PAGE, LIVE_PAGE]);
+      for (const book of sent) {
+        expect(sdk090TakesMainnetDemoPrices(book)).toBe(true);
+        expect(Object.keys((book as { assets: object }).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
+      }
     });
 
     it('announces the fixed table before ready, then the API’s prices, without waiting for a sign request', async () => {
@@ -485,11 +517,11 @@ describe('the mainnet demo in the vault', () => {
       const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
       tabs.push(t);
       // The API's prices come after ready (its GET /v1/app): wait for them, not for a guessed time.
-      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo') && JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE), 'the API’s prices');
+      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo') && JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE_PAGE), 'the API’s prices');
       const names = t.events.map((e) => e.event);
       expect(names.indexOf('mainnetDemoPrices')).toBeLessThan(names.indexOf('mainnetDemo'));
-      expect(pricesOf(t)[0]).toEqual({ atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } });
-      expect(pricesOf(t).at(-1)).toEqual(LIVE);
+      expect(pricesOf(t)[0]).toEqual(FIXED_PAGE);
+      expect(pricesOf(t).at(-1)).toEqual(LIVE_PAGE);
     });
 
     it('re-reads the prices on its own while the demo is on, and stops when it is off', async () => {

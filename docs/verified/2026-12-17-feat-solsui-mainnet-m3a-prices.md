@@ -1,0 +1,6 @@
+# Verified on 2026-12-17: `feat/solsui-mainnet-m3a-prices`
+
+- `docs/mainnet-demo-and-key-export-spec.md`: the price table's SOL ($300), SUI ($3.00) and Solana/Sui USDC ($1.05) rows and the M3a note checked against `MAINNET_DEMO_PRICE_BOUNDS` and `MAINNET_DEMO.solana`/`.sui` in `packages/core/src/mainnet-demo-prices.ts` and `mainnet-demo.ts`; expiry still 2027-01-28 (not merged, not deployed)
+- `docs/api.md`: `GET /v1/app`'s six-asset `mainnetDemoPrices`, the one CoinGecko call for six ids, the per-asset fallback, the `…/v2` cache key and the page's four-asset view checked against `apps/api/src/mainnet-demo-prices.ts` and `vault.ts` `announceMainnetDemo` (not merged, not deployed)
+- `docs/architecture.md`: the demo's prices step (six-asset book, four-asset port event via `mainnetDemoPagePrices`, a SOL or SUI change alone sends nothing) and the Solana/Sui payout listing's prices checked against `vault.ts` and `mainnet-demo.ts` (not merged, not deployed)
+- `docs/security.md`: the price feed row's SOL and SUI floors and ceilings and their 8.6× and 10× worst case, and the Solana/Sui payout row's prices that nothing reads, checked against `MAINNET_DEMO_PRICE_BOUNDS` and D1137 point 4 (not merged, not deployed)

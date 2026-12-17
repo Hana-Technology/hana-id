@@ -6,4 +6,5 @@
 - `docs/operations.md`: the mainnet demo's refusal list with `mainnet_demo_low_minimum`, and the step before the Solana and Sui mainnet switch-on: one real Sodax quote per destination-decimals class (7, 9, 18) proving `minOutputAmount` is in the destination token's smallest unit, checked against `checkSwapIntent`'s `decimalAmount(minOutputAmount, output.decimals)` and `demoSwapFloor` (not merged, not deployed)
 - `docs/mainnet-readiness.md`: row 7.31, the same quote check, not built (not merged, not deployed)
 - `docs/mainnet-demo-and-key-export-spec.md`: the rule's step 6 and R5's row, checked against `mainnet-demo.ts` (not merged, not deployed)
-- `docs/system-overview.md` and `docs/roadmap.md`: the readiness totals (167 rows, 76 not built) recounted with row 7.31 by the docs-records test (not merged, not deployed)
+- `docs/system-overview.md`: the readiness totals (53 of 167, 76 not built) recounted with row 7.31 by the docs-records test (not merged, not deployed)
+- `docs/roadmap.md`: the checklist's 167 rows, recounted the same way (not merged, not deployed)

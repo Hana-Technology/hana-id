@@ -252,30 +252,51 @@ describe('start: only the page holding the token, a known env and action, one ru
     expect(readdirSync(dir)).toEqual([LOCK_FILE]);
   });
 
-  it('two consoles racing for a dead lock: exactly one gets it', { retry: 0 }, async () => {
+  // Three child processes race in each round. Process start-up is slow under load, so there is no wall-clock gate:
+  // each child starts once, then for each round it gets the lock's path, says it is armed and spins until the go file
+  // exists, so all three call takeLock at the same moment however long they took to start. The timeout covers only
+  // starting three Node processes with tsx, which took more than 5 s on a loaded machine (pnpm verify, load 26 on 16
+  // cores); it does not decide the race.
+  it('two consoles racing for a dead lock: exactly one gets it', { retry: 0, timeout: 30_000 }, async () => {
     const { spawn } = await import('node:child_process');
-    for (let round = 0; round < 5; round++) {
-      const dir = tempDir();
-      const file = join(dir, LOCK_FILE);
-      writeFileSync(file, '999999 deaddeaddead\n', { mode: 0o600 });
-      const script = `import { takeLock } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'deploy.ts'))};
-        const at = Number(process.argv[2]);
-        while (Date.now() < at) {}
-        process.stdout.write(String(takeLock(${JSON.stringify(file)}, { pid: process.pid, nonce: 'n' + process.pid + 'xxxxxxxx' }, (p) => p !== 999999)));`;
-      const at = Date.now() + 1_500;
-      const outs = await Promise.all(
-        [0, 1, 2].map(
-          () =>
-            new Promise<string>((resolve) => {
-              const p = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, String(at)], { cwd: join(import.meta.dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'] });
-              let out = '';
-              p.stdout.on('data', (c: Buffer) => (out += c));
-              p.on('exit', () => resolve(out));
-            }),
-        ),
-      );
-      expect(outs.filter((o) => o === 'true'), JSON.stringify(outs)).toHaveLength(1);
-      expect(outs.filter((o) => o === 'false')).toHaveLength(2);
+    const { createInterface } = await import('node:readline');
+    const script = `import { existsSync } from 'node:fs';
+      import { createInterface } from 'node:readline';
+      import { takeLock } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'deploy.ts'))};
+      const owner = { pid: process.pid, nonce: 'n' + process.pid + 'xxxxxxxx' };
+      process.stdout.write('ready\\n');
+      for await (const line of createInterface({ input: process.stdin })) {
+        const [file, go] = JSON.parse(line);
+        process.stdout.write('armed\\n');
+        while (!existsSync(go)) {}
+        process.stdout.write(String(takeLock(file, owner, (p) => p !== 999999)) + '\\n');
+      }`;
+    const kids = [0, 1, 2].map(() => {
+      const p = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: join(import.meta.dirname, '..'), stdio: ['pipe', 'pipe', 'inherit'] });
+      const lines = createInterface({ input: p.stdout! })[Symbol.asyncIterator]();
+      const next = async () => {
+        const r = await lines.next();
+        if (r.done) throw new Error('a racing child ended early');
+        return r.value;
+      };
+      return { p, next };
+    });
+    try {
+      expect(await Promise.all(kids.map((k) => k.next()))).toEqual(['ready', 'ready', 'ready']);
+      for (let round = 0; round < 5; round++) {
+        const dir = tempDir();
+        const file = join(dir, LOCK_FILE);
+        const go = join(dir, 'go');
+        writeFileSync(file, '999999 deaddeaddead\n', { mode: 0o600 });
+        for (const k of kids) k.p.stdin!.write(`${JSON.stringify([file, go])}\n`);
+        expect(await Promise.all(kids.map((k) => k.next()))).toEqual(['armed', 'armed', 'armed']);
+        writeFileSync(go, '');
+        const outs = await Promise.all(kids.map((k) => k.next()));
+        expect(outs.filter((o) => o === 'true'), JSON.stringify(outs)).toHaveLength(1);
+        expect(outs.filter((o) => o === 'false'), JSON.stringify(outs)).toHaveLength(2);
+      }
+    } finally {
+      for (const k of kids) k.p.kill();
     }
   });
 

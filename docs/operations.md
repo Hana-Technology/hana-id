@@ -2709,7 +2709,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0056** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0059** now, which comes after it: the next
 section and "The API cron's call budget"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2758,7 +2758,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
-  0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it.
+  0059** (`--require-migrations DB:0059_passkey_removals.sql`, D1162's removal cut-off), which comes after it.
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -6507,6 +6507,45 @@ corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remo
 
 Rollback: an older API ignores the table; it can stay.
 
+**A passkey removal taking force ends the wallet's shares (hot-DB migration 0059, D1162 part A; not merged, not
+deployed).** `apps/api/migrations/0059_passkey_removals.sql` creates `passkey_removals` and two indexes, empty; no other
+table or row changes. The API writes one row per wallet when it relays a `retire_root` that succeeded (the contract's
+due time); a write that fails logs `passkey_removal_record_failed` (error) and changes no answer. The cron's removal
+cut-off (`apps/api/src/removal-cutoff.ts`; the late outcomes' minutes but :05, the first backlog job, at most 2 rows a
+run, 8 calls worst: "The API cron's call budget") reads `get_account` at `final` for each row that has come due: in
+force, the wallet's shares opened before it took force end (`link_shares_revoked`, endpoint `cron:removal_cutoff`,
+with the count) and the row closes `ended`. In force but not yet recorded on chain (during a pause: an unpause that
+raises the unlock floor can send it back to waiting, PR 538's review M1), the shares end the same way but the row stays
+`waiting`, read again hourly until the chain records it or 14 days pass (`unrecorded` in the line; past the 14 days
+`passkey_removal_cutoff_unrecorded` `gave_up`, warn, and the row closes `ended`). No removal: `cancelled` (nothing
+ends). Still waiting: read again at the chain's own time, a day on at most. No answer (or a moment of taking force past
+the API's clock + 2 minutes): read again a minute on, and 14 days past due `expired` (`passkey_removal_cutoff_expired`,
+error). A row whose D1 writes fail is moved on the same way, as best it can be (`passkey_removal_cutoff_failed`, warn,
+with `what`: the error's class and first line, so `no such table` tells apart from a D1 outage). Hourly at :10, rows
+closed 30 days ago are deleted. **Its line:** `passkey_removal_cutoff` with `removalCutoff: {read, ended, unrecorded,
+cancelled, waiting, failed, deferred, expired}`, only on a run that had a row due; `info`, `warn` when a read failed
+or a row gave up. **Capacity:** 2 rows a run × 51 runs an hour = **102 rows an hour**. A `deferred` above 0 run after
+run means more removals come due than that: tell the developer team. **After an unpause** every removal that came due
+during the pause shows as in force unrecorded, then (if the unlock floor moved) waiting again; each such row is read
+hourly, so a pause over N due removals adds about N reads an hour (at 102 an hour, up to about 100 such wallets keep
+pace; more are read over the following hours, never lost). A `failed` that keeps coming back is the RPC
+(`near_rpc_failover` lines). With
+`PASSKEYS` off nothing writes the table; the cron finds it empty (one indexed query, no outside call).
+
+**Deploy:** the API of this build **requires 0059** (`--require-migrations DB:0059_passkey_removals.sql`), applied
+after 0056 (0057 and 0058, on their own branches, come between when they merge first; the API requires whichever is
+last). `pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel
+bookmark first), then `pnpm deploy:env <env>` (or `pnpm deploy:all <env>`). Either API runs on either schema: the
+older one never names the table. A removal requested before this build has no row: its wait-time sign-ins end at their
+own limit, as before. To see the rows (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_removals GROUP BY state"
+```
+
+Rollback: an older API neither writes nor reads the table; it can stay (waiting rows are read again by the next API
+of this build or later).
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -7681,7 +7720,8 @@ phases:
    (4), the relay funds (4), the billing nonce check (one read per relay key, at most 10), then the issuer keys (23).
    They run side by side (the D1-only hourly jobs start with them).
 2. When they are all done, what they did not use goes back to the pool. Then the **backlog jobs** get their ceiling
-   or what is left, in this order: late outcomes (21), the billing reads and copy (10 less the nonce reads, + 1),
+   or what is left, in this order: the passkey removals that came due (8, D1162), late outcomes (21), the billing
+   reads and copy (10 less the nonce reads, + 1),
    usage (partitions and the two copies, 5), the roll-up (1), the EVM relay check (5 for its copy, + 8 a sponsored
    chain).
 
@@ -7705,8 +7745,8 @@ whose chain has no read left stays open, never settled or lost on a refused read
 block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
 its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
-no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
-deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+no read left for its block's time leaves the row open for the next run (never billed without the time). 0056 is
+applied after 0055, before the API (whose deploy now requires 0059, D1162); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -7722,6 +7762,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Sessions floor (`vault/floor.ts`) | every minute | 2 a provider + 2 retries a run (`FLOOR_RUN_RETRIES`) | 10 |
 | Issuer keys (`issuer-keys.ts`) | :00 :15 :30 :45 | 3 JWKS fetches + 3 views + **8 for the transactions** (`ISSUER_TX_FETCHES`: the nonce read, sends, polls) | 23 |
 | Late outcomes (`passkey/late.ts`) | every minute but the 8 below | `lateCallBudget`: 20, or one row's worst case (2 × endpoints + 13) | 21 |
+| Removal cut-off (`removal-cutoff.ts`, D1162) | the late outcomes' minutes but :05 (51 an hour) | `REMOVALS_PER_RUN` 2 rows, one `get_account` each (× endpoints); a row starts only when its whole view fits | 8 |
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements (its retries included); on: + 8 reads a chain (`EVM_RELAY_CHECK_CHAIN_CALLS`), the run's last share | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (`ROLLUP_CALLS`, D1132) | 6 |
@@ -7734,12 +7775,16 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
 | :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
 | :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
-| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest) |
-| :10 | floor + late outcomes + the hourly D1 jobs | 31 |
-| every other minute | floor + late outcomes | 31 |
+| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest, with the 51 below) |
+| :10 | floor + late outcomes + removal cut-off + the hourly D1 jobs | 39 |
+| every other minute | floor + late outcomes + removal cut-off | 39 |
 
-Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes and 2 to the safety
-minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
+So **52 of the 60 minutes are now at 39 of 40** (every late-outcome minute: :05 and the 51 removal cut-off minutes);
+only the 8 quarter-hour and billing minutes have more room (33, 32, 26). A job added to those 52 minutes must take
+from an existing cap first.
+
+Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes, 2 to the removal cut-off
+and 2 to the safety minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
 outcomes ran at :00 (69 calls worst, 57 at the other quarter hours, and an issuer-key change with no bound at all).
 
 What moved, and what it costs: a late outcome waits up to 2 more minutes on the 8 busy minutes an hour; the billing

@@ -210,7 +210,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -2005,12 +2005,15 @@ export class Vault {
   private announceMainnetDemo(): void {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
-    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436).
+    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
+    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
+    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
     if (on) {
-      const book = JSON.stringify(this.mainnetDemoPrices);
+      const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
+      const book = JSON.stringify(view);
       if (book !== this.announcedDemoPrices) {
         this.announcedDemoPrices = book;
-        this.emit('mainnetDemoPrices', this.mainnetDemoPrices);
+        this.emit('mainnetDemoPrices', view);
       }
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {

@@ -12,15 +12,18 @@
 // - A closed body: at most 40 entries of {chain, kind, outcome, n}, each value from core's lists, n 1 to 50 (so a
 //   report counts at most 2 000 events), no key twice; anything else is 400 and nothing is written.
 // - Its own windows, apart from the app's vault quota (a report never uses up what unlocks and touches need): the vault
-//   gate's per-IP flood limit; per session 60 reports an hour (the vault sends at most 30) and 2 000 counted events a
-//   UTC day; per app 50 000 counted events a UTC day; and the hot DB's own cost in rows read and written a UTC day, per
-//   session (10 000 read, 200 written), per app (50 000, 1 000) and for the env (500 000, 10 000: a tenth of D1's free
-//   tier, D417). Each report reserves its worst case (400 read, 6 written) and is settled to D1's `meta` after the
-//   write. Past one: 429 with `retry-after`, nothing written, and every window it had taken given back; the vault
-//   drops that batch and never retries.
+//   gate's per-IP flood limit; per session 40 reports an hour (the vault sends at most 20 a tab) and 2 000 counted
+//   events a UTC day; per app 50 000 counted events a UTC day; and the hot DB's own cost in rows read and written a UTC
+//   day, per session (20 000 read, 400 written), per app (100 000, 2 000: a fifth of the env's, D1151) and for the env
+//   (500 000, 10 000: a tenth of D1's free tier, D417). Each report reserves its worst case (400 read, 6 written) and is settled to D1's `meta` after the
+//   write (the unused reserve given back, any overage always counted, even past a window's max); a failed write keeps
+//   its whole reserve. Past one: 429 with `retry-after`, nothing written, and the day windows it had taken given back
+//   (never the session's hour: each try counts, so a session over its budget is still stopped at 40 tries an hour);
+//   the vault drops that batch and never retries. One reserve and one settle per limiter object: 7 Durable Object
+//   calls for an accepted report (the marker, the session's, the app's and the env's), 2 to 6 for a refused one.
 // - What a flood can still do: a session's rows budget is a fifth of its app's, so 5 sessions sending the costliest
-//   reports (330 rows read each, about 30 a session a day) fill an app's day; an app's is a tenth of the env's, so it
-//   takes 50 sessions on 10 apps to fill the env's. Then honest reports are refused until UTC midnight and those
+//   reports (330 rows read each, about 60 a session a day) fill an app's day; an app's is a fifth of the env's, so it
+//   takes 25 sessions on 5 apps to fill the env's. Then honest reports are refused until UTC midnight and those
 //   counts are lost. The counts are an estimate (they say so); nothing else stops working.
 // - One batch of two statements: the entries added to the app's row of the API's UTC day and to its row of the month
 //   (one row per app and period, whatever the number of entries). Nothing else is stored, no usage event is written
@@ -47,22 +50,25 @@ const DAY = 86_400_000;
 
 /**
  * The endpoint's windows (on top of the vault gate's per-IP flood limit). The hot DB's cost is held in its own units,
- * rows read and rows written a UTC day, at three levels: a session at most a fifth of its app's, an app at most a tenth
- * of the env's, and the env at most a tenth of D1's free 5 000 000 rows read and 100 000 written a day (D417 stops
+ * rows read and rows written a UTC day, at three levels: a session at most a fifth of its app's, an app at most a fifth
+ * of the env's (D1151), and the env at most a tenth of D1's free 5 000 000 rows read and 100 000 written a day (D417 stops
  * anything past half), the env's window the last breaker. Each report reserves its worst case before the write and is
- * settled to what D1 says it used after (`meta.rows_read`, `meta.rows_written`).
+ * settled to what D1 says it used after (`meta.rows_read`, `meta.rows_written`); a failed write keeps its reserve.
  */
 export const ACTIVITY_WINDOWS = {
-  /** Reports one session may send an hour (the vault itself sends at most half of it, so two tabs still fit). */
-  perSessionPerHour: 60,
+  /**
+   * Reports (tries) one session may send an hour: the vault sends at most 20 a tab (every 5 minutes, plus the tab
+   * hidden or closed), so two tabs still fit (D1151).
+   */
+  perSessionPerHour: 40,
   /** Counted events (the sum of the entries' `n`) one session may send a UTC day: one report's most. */
   eventsPerSessionPerDay: 2000,
   /** Counted events one app may receive a UTC day. */
   eventsPerAppPerDay: 50_000,
-  rowsReadPerSessionPerDay: 10_000,
-  rowsWrittenPerSessionPerDay: 200,
-  rowsReadPerAppPerDay: 50_000,
-  rowsWrittenPerAppPerDay: 1000,
+  rowsReadPerSessionPerDay: 20_000,
+  rowsWrittenPerSessionPerDay: 400,
+  rowsReadPerAppPerDay: 100_000,
+  rowsWrittenPerAppPerDay: 2000,
   rowsReadPerDay: 500_000,
   rowsWrittenPerDay: 10_000,
 } as const;
@@ -176,73 +182,67 @@ export async function handleVaultActivity(request: Request, env: Env, requestId:
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
   }
-  const day = (name: string, max: number): Limit[] => [{ name, windowMs: DAY, max }];
-  // The three levels' rows budgets, each reserved and settled the same way.
-  const budgets = [
-    { obj: session, read: day('activity:session:read:day', ACTIVITY_WINDOWS.rowsReadPerSessionPerDay), written: day('activity:session:written:day', ACTIVITY_WINDOWS.rowsWrittenPerSessionPerDay) },
-    { obj: appLimiter, read: day('activity:app:read:day', ACTIVITY_WINDOWS.rowsReadPerAppPerDay), written: day('activity:app:written:day', ACTIVITY_WINDOWS.rowsWrittenPerAppPerDay) },
-    { obj: global, read: day('activity:global:read:day', ACTIVITY_WINDOWS.rowsReadPerDay), written: day('activity:global:written:day', ACTIVITY_WINDOWS.rowsWrittenPerDay) },
+  const day = (name: string, max: number): Limit => ({ name, windowMs: DAY, max });
+  // Per limiter object, one reserve and one settle: the session's hour first and on its own (a try is always counted,
+  // never given back), then each level's day windows all or none: its events where it counts them, and its rows read
+  // and written, reserved at the worst case.
+  type Item = { limit: Limit; n: number };
+  const rows = (prefix: string, read: number, written: number): Item[] => [
+    { limit: day(`${prefix}:read:day`, read), n: ACTIVITY_RESERVE.rowsRead },
+    { limit: day(`${prefix}:written:day`, written), n: ACTIVITY_RESERVE.rowsWritten },
   ];
-  // Every window accepted so far, so a refusal by a later one gives them back (a refused report costs nothing).
-  const taken: { obj: typeof session; limits: Limit[]; n: number }[] = [];
+  const W = ACTIVITY_WINDOWS;
+  const levels: { obj: typeof session; hour?: Item; day: Item[]; why: string }[] = [
+    {
+      obj: session,
+      hour: { limit: { name: 'activity:session:hour', windowMs: HOUR, max: W.perSessionPerHour }, n: 1 },
+      day: [{ limit: day('activity:session:events:day', W.eventsPerSessionPerDay), n: events }, ...rows('activity:session', W.rowsReadPerSessionPerDay, W.rowsWrittenPerSessionPerDay)],
+      why: 'for this session',
+    },
+    { obj: appLimiter, day: [{ limit: day('activity:app:events:day', W.eventsPerAppPerDay), n: events }, ...rows('activity:app', W.rowsReadPerAppPerDay, W.rowsWrittenPerAppPerDay)], why: 'for this app' },
+    { obj: global, day: rows('activity:global', W.rowsReadPerDay, W.rowsWrittenPerDay), why: '' },
+  ];
+  // The levels whose day windows were taken, so a refusal by a later one gives them back (never the session's hour).
+  let taken = 0;
   const at = Date.now();
-  const giveBack = () => Promise.all(taken.map((t) => t.obj.unhit(t.limits, at, t.n).catch(() => undefined)));
+  const settleAll = (delta: (it: Item) => number, upTo: number) =>
+    Promise.all(levels.slice(0, upTo).map((l) => l.obj.settle(l.day.map((it) => ({ limit: it.limit, delta: delta(it) })), at).catch(() => undefined)));
   try {
     // Single use first (a replay costs no window), then the session's windows, then the app's, then the env's, each
     // only once the one before it accepted (one session flooding never reaches the app's or the env's windows).
     const fresh = await session.reserveFresh(await proofMarker(r), r.issuedAtMs + MARKER_MS, r.issuedAtMs + ACTIVITY_LIMITS.proofWindowMs, now);
     if (fresh === 'stale') return done(ctx, 400, { error: 'The session proof is too old or too new', code: 'stale_proof', serverTimeMs: Date.now() });
     if (fresh === 'used') return reject(ctx, 409, 'proof_replayed', 'This session proof was already used');
-    const steps: { obj: typeof session; limits: Limit[]; n: number; why: string }[] = [
-      { obj: session, limits: [{ name: 'activity:session:hour', windowMs: HOUR, max: ACTIVITY_WINDOWS.perSessionPerHour }], n: 1, why: 'Too many activity reports for this session' },
-      { obj: session, limits: day('activity:session:events:day', ACTIVITY_WINDOWS.eventsPerSessionPerDay), n: events, why: 'Too many counted events for this session today' },
-      { obj: session, limits: budgets[0]!.read, n: ACTIVITY_RESERVE.rowsRead, why: 'Too many activity reports for this session today' },
-      { obj: session, limits: budgets[0]!.written, n: ACTIVITY_RESERVE.rowsWritten, why: 'Too many activity reports for this session today' },
-      { obj: appLimiter, limits: day('activity:app:events:day', ACTIVITY_WINDOWS.eventsPerAppPerDay), n: events, why: 'Too many counted events for this app today' },
-      { obj: appLimiter, limits: budgets[1]!.read, n: ACTIVITY_RESERVE.rowsRead, why: 'Too many activity reports for this app today' },
-      { obj: appLimiter, limits: budgets[1]!.written, n: ACTIVITY_RESERVE.rowsWritten, why: 'Too many activity reports for this app today' },
-      { obj: global, limits: budgets[2]!.read, n: ACTIVITY_RESERVE.rowsRead, why: 'Too many activity reports today' },
-      { obj: global, limits: budgets[2]!.written, n: ACTIVITY_RESERVE.rowsWritten, why: 'Too many activity reports today' },
-    ];
-    for (const step of steps) {
-      const h = await step.obj.hit(step.limits, undefined, step.n);
+    for (const level of levels) {
+      const h = await level.obj.hitSteps(level.hour ? [[level.hour], level.day] : [level.day]);
       if (!h.ok) {
-        await giveBack();
-        return reject(ctx, 429, 'rate_limited', step.why, { 'retry-after': String(h.retryAfterS) });
+        await settleAll((it) => -it.n, taken);
+        const what = level.hour && h.step === 0 ? `Too many activity reports ${level.why} this hour` : `Too many activity reports ${level.why} today`;
+        return reject(ctx, 429, 'rate_limited', what.replace('  ', ' '), { 'retry-after': String(h.retryAfterS) });
       }
-      taken.push(step);
+      taken++;
     }
   } catch {
-    await giveBack();
+    await settleAll((it) => -it.n, taken);
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
   }
   lap(ctx, 'limits');
-  let used = { read: 0, written: 0 };
-  let failed = false;
+  let used: { read: number; written: number } | null = { read: 0, written: 0 };
   try {
     const results = await env.DB.batch(activityUpsert(env, app, utcDay(Date.now()), r.entries));
     for (const x of results) used = { read: used.read + (x.meta.rows_read ?? 0), written: used.written + (x.meta.rows_written ?? 0) };
   } catch {
-    failed = true;
+    used = null;
   }
-  // Settled to what D1 used: the unused reserve given back, anything past it counted on top (never refused: done).
-  await Promise.all(
-    budgets.flatMap((b) =>
-      (
-        [
-          [b.read, ACTIVITY_RESERVE.rowsRead, used.read],
-          [b.written, ACTIVITY_RESERVE.rowsWritten, used.written],
-        ] as const
-      ).map(([limits, reserved, actual]) =>
-        (actual < reserved ? b.obj.unhit(limits, at, reserved - actual) : actual > reserved ? b.obj.hit(limits, undefined, actual - reserved) : Promise.resolve()).catch(() => undefined),
-      ),
-    ),
-  );
-  if (failed) {
-    // The app and a code only: never the session, the nonce or the counts.
+  if (used === null) {
+    // A failed write keeps its whole reserve (what it cost isn't known). The app and a code only: never the session,
+    // the nonce or the counts.
     log({ event: 'activity_unrecorded', requestId, appId: app.id, endpoint: ctx.endpoint, code: 'write_failed' }, 'warn');
     return reject(ctx, 503, 'activity_unavailable', 'Could not record the activity');
   }
+  // Settled to what D1 used: the unused reserve given back, anything past it always added, even past a window's max.
+  const u = used;
+  await settleAll((it) => (it.limit.name.endsWith(':read:day') ? u.read - it.n : it.limit.name.endsWith(':written:day') ? u.written - it.n : 0), levels.length);
   lap(ctx, 'write');
   return done(ctx, 200, { recorded: true });
 }

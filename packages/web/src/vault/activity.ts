@@ -18,10 +18,13 @@
 import { ACTIVITY_LIMITS, type ActivityBody, type ActivityEntry, type ActivityOutcome, activityKeyFits, activityMessage } from '@hana-id/core';
 import type { Timers } from './runtime.ts';
 
-/** How long counts wait for a report after the first of them. */
-export const ACTIVITY_FLUSH_MS = 60_000;
-/** Reports an hour, at most (the API allows 60 a session: two tabs of one session stay under it). */
-export const ACTIVITY_SENDS_PER_HOUR = 30;
+/** How long counts wait for a report after the first of them: 5 minutes (the page going away reports at once). */
+export const ACTIVITY_FLUSH_MS = 300_000;
+/**
+ * Reports an hour, at most: 12 on the timer plus the tab hidden or closed now and then (the API allows 40 a session, so
+ * two tabs of one session stay under it).
+ */
+export const ACTIVITY_SENDS_PER_HOUR = 20;
 /** How long a report may take before it is given up (its counts are gone either way). */
 export const ACTIVITY_SEND_TIMEOUT_MS = 10_000;
 /** Keys (chain, kind, outcome) held at once; a new key past it isn't counted. */

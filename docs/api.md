@@ -1323,8 +1323,9 @@ still the vault's word (the API never sees it); staff see the rows as "reported 
 
 **Built, deployed nowhere yet** (`src/vault/activity.ts`; core `packages/core/src/activity.ts`, also served on the
 workspace subpath `@hana-id/core/activity` for the API; hot-DB migration 0057). The vault frame counts its own approval
-windows by chain, kind and outcome and reports the counts here (`packages/web/src/vault/activity.ts`): about once a minute
-while there are any, and when the tab is hidden or goes away (keepalive); at most 30 reports an hour a tab; a report is
+windows by chain, kind and outcome and reports the counts here (`packages/web/src/vault/activity.ts`): every 5 minutes
+while there are any (D1151), and when the tab is hidden or goes away (keepalive, best effort); at most 20 reports an
+hour a tab; a report is
 sent once, never retried, whatever the answer. The counts are **the browser's word**: the platform usage report shows them
 under `approvals`, marked `reportedByBrowser: true` ("Platform usage report" below), and nothing is ever billed on them.
 
@@ -1345,23 +1346,31 @@ vectors `packages/core/test/vectors/activity-v1.json` from an independent genera
 session live on chain in the app's scope, read once (`503 session_not_visible` with `retry-after: 1` while it isn't
 visible, `410 session_ended`, `403 scope_mismatch`); the proof unused (`409 proof_replayed`, a single-use marker per
 session key; the chain read comes first, as on the other single-read routes, so a replayed proof costs one chain read
-within its 60 s); then its windows, each only once the one before it accepted: **60 reports an hour** and **2 000
+within its 60 s); then its windows, each only once the one before it accepted: **40 reports an hour** and **2 000
 counted events (the sum of `n`) a UTC day per session**, **50 000 counted events a UTC day per app**, and the hot DB's
-own cost in **rows read and rows written a UTC day**: per session 10 000 and 200, per app 50 000 and 1 000, for the
+own cost in **rows read and rows written a UTC day**: per session 20 000 and 400, per app 100 000 and 2 000 (a fifth of
+the env's, D1151), for the
 whole env 500 000 and 10 000 (a tenth of D1's free 5 000 000 read and 100 000 written a day, D417; the env's the last
 breaker). Each report reserves its worst case, 400 read and 6 written, at each level before the write, and is settled
-to D1's own count after it (`meta.rows_read`, `meta.rows_written`: the unused reserve given back, anything past it
-added). A refusal is `429 rate_limited` with `retry-after`, nothing written, and every window the report had taken
-given back. Then one batch adds the entries to the app's row of the API's UTC day and its row of the month
-(`app_activity_days`, one row per app and period); a failed write logs `activity_unrecorded` (app and code only), is
-`503 activity_unavailable` and is settled to what it used. No usage event is written and the usage ledger is never
-touched.
+to D1's own count after it (`meta.rows_read`, `meta.rows_written`): the unused reserve is given back, and anything past
+it is always added, even past a window's max (the cost was spent). A refusal is `429 rate_limited` with `retry-after`,
+nothing written, and the day windows the report had taken given back; the session's hour is never given back, so every
+try counts and a session over its budget is still stopped at 40 tries an hour. Then one batch adds the entries to the
+app's row of the API's UTC day and its row of the month (`app_activity_days`, one row per app and period); a failed
+write logs `activity_unrecorded` (app and code only), is `503 activity_unavailable` and keeps its whole reserve (what
+it cost isn't known). No usage event is written and the usage ledger is never touched. Durable Object calls: one
+reserve and one settle per limiter object, so 7 for an accepted report (the single-use marker, then the session's,
+the app's and the env's), 2 to 6 for a refused one.
 
-**What a report costs** (`apps/api/test/vault-activity.test.ts`, measured on miniflare): a first small report of the
-day 10 rows read and 6 written (two new rows, 3 each with their index entries); a small one after it about 30 and 2;
-the costliest, 40 entries onto rows holding every chain and kind (16), 330 read and 2 written. So the env's day is at
-most 500 000 read (about 1 500 of the costliest reports, about 16 000 small ones) and 10 000 written (about 5 000
-reports). Miniflare counts the rows of `json_each` in `rows_read`; production's count may differ, and the settling
+**What a report costs** (`apps/api/test/vault-activity.test.ts`, measured on miniflare). It depends mostly on the rows
+it adds to, which hold one member per chain and kind used that day (or month): the first report of the day 10 rows
+read and 6 written (two new rows, 3 each with their index entries); after that, a one-entry report reads 30 onto rows
+of 1 chain and kind, 142 onto rows of 8 and 270 onto rows of 16, and writes 2; the costliest, 40 entries onto rows of
+16, reads 330. **So the budgets are a ceiling on reports** (D1151): an app's day allows about 370 to 1 000 reports
+(370 when its rows hold all 16 chains and kinds, 1 000 by writes when they hold few), a session's about 74 to 200, and
+the env's about 1 500 to 5 000. At one report every 5 minutes while approvals happen, a person approving over half an
+hour sends about 8, so an app's day holds about 45 to 125 such people (about 10 times what one report a minute and a
+tenth of the env's budget gave). Past it that day, reports are refused and their counts lost. Miniflare counts the rows of `json_each` in `rows_read`; production's count may differ, and the settling
 uses whatever D1 reports. To be checked once on a deployed env by a person (not by an agent): `wrangler d1 execute
 <db> --remote --command "<the merge statement with a report's values>" --json` and compare its `rows_read` with these.
 
@@ -1369,8 +1378,8 @@ uses whatever D1 reports. To be checked once on a deployed env by a person (not 
 above, but only that app's (the app is the gate's and the session must be of its scope). On a scope shared by several
 apps (D912), a session of the scope can count for any app of it through that app's own gate, as signing in on that app
 would let them. That is why the counts are an estimate, labelled so wherever they are read. A flood can also suppress
-counts: a session's rows budget is a fifth of its app's, so 5 sessions sending the costliest reports (about 30 each a
-day) fill an app's day; an app's is a tenth of the env's, so filling the env takes 50 such sessions on 10 apps.
+counts: a session's rows budget is a fifth of its app's, so 5 sessions sending the costliest reports (about 60 each a
+day) fill an app's day; an app's is a fifth of the env's, so filling the env takes 25 such sessions on 5 apps.
 Then honest reports are refused (`429`) until UTC midnight and those counts are lost. Nothing else stops working: the
 approvals and signatures never wait for a report.
 

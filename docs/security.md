@@ -1210,13 +1210,20 @@ So a report counts only for the app whose gate it passed, a session of another s
 scope_mismatch`), a report signed for another app or env is `401`, and a replay is `409` (tested, with a forged key, a
 changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
 any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
-(tested: only the gate's app counts). A session inflating its counts is held to 60 reports an hour, 40 entries of at
+(tested: only the gate's app counts). A session inflating its counts is held to 40 reports an hour, 40 entries of at
 most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 50 000 counted events a UTC day.
-The hot DB's cost is held in its own units, rows read and rows written a UTC day: per session 10 000 and 200, per app
-50 000 and 1 000, for the env 500 000 and 10 000, a tenth of D1's free tier for reads and writes alike (D417). Each
+The hot DB's cost is held in its own units, rows read and rows written a UTC day: per session 20 000 and 400, per app
+100 000 and 2 000 (a fifth of the env's, D1151), for the env 500 000 and 10 000, a tenth of D1's free tier for reads and writes alike (D417). Each
 report reserves its worst case (400 read, 6 written; measured worst 330 and 6) and is settled to D1's own `meta` after
-the write, so the budget is what D1 counts, not an estimate of it. A report refused by any window gives back every
-window it had taken. Each cap is tested, with the limiter's failure `503` and nothing written, and the costliest
+the write, so the budget is what D1 counts, not an estimate of it: an overage is always added (even past a window's
+max) and a failed write keeps its whole reserve. A report refused by any window gives back the day windows it had
+taken, never the session's hour, so every try counts and a session over its budget is still stopped at 40 tries an
+hour. **Durable Object cost**: one reserve and one settle per limiter object, so 7 calls for an accepted report and 2
+to 6 for a refused one (each RPC call on a stub is one billed request; the Workers Free plan allows 100 000 a day,
+reset at 00:00 UTC, checked 2026-12-17 in Cloudflare's Durable Objects pricing page). At the env's 5 000 reports a
+day that is at most 35 000. A refused try costs 2 calls when the session's own windows refuse it (its single-use
+marker and its windows), so a session past its budget or its hour is held by those and the vault gate's per-IP flood
+limit; it never reaches the app's or the env's objects. Each cap is tested, with the limiter's failure `503` and nothing written, and the costliest
 report is measured against its reserve. Miniflare counts `json_each` rows in `rows_read`; production's count is to be
 checked once by a person on a deployed env (`docs/api.md`). These windows are the endpoint's own, so a flood of
 reports never uses up the app's vault quota for unlocks and touches.
@@ -1227,9 +1234,9 @@ counts, so a replace can do no more than an update (tested). The stored text is 
 escape, NUL, space or sign), so a key can't hide a control character.
 
 **Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: a session's rows
-budget is a fifth of its app's, so 5 sessions of the app's scope sending the costliest reports (about 30 a session a
-day; on a shared scope, sessions of any app of it) fill the app's day; an app's budget is a tenth of the env's, so
-filling the env's takes 50 such sessions on 10 apps. Honest reports are then refused (`429`) until UTC midnight and
+budget is a fifth of its app's, so 5 sessions of the app's scope sending the costliest reports (about 60 a session a
+day; on a shared scope, sessions of any app of it) fill the app's day; an app's budget is a fifth of the env's, so
+filling the env's takes 25 such sessions on 5 apps; the env's window stays the last breaker. Honest reports are then refused (`429`) until UTC midnight and
 their counts are lost. Accepted for an estimate: approvals and signatures never wait for a report, and nothing is
 billed or decided on the counts. A replayed proof costs one chain read before its `409` (the same order as the other
 single-read routes, D513), and a proof is only worth replaying within its 60 s.
@@ -1243,7 +1250,7 @@ a deleted app's, an unnamed scope's and a staff-made app's rows).
 **It never costs a request.** In the vault, counting is a map update in a try, called after the window was sent or the
 signature made, and the send runs from a timer or the page going away, never awaited by a request: a report that fails,
 is refused or never answers changes nothing about a window or a signature (tested), its counts are dropped, and it is
-never retried. The vault holds at most 64 keys and sends at most 30 reports an hour a tab; a send is given up after
+never retried. The vault holds at most 64 keys and sends every 5 minutes, at most 20 reports an hour a tab; a send is given up after
 10 s.
 
 **Kept** 25 months, or until 30 days after the app's deletion, by the database's clock (a trigger refuses an earlier

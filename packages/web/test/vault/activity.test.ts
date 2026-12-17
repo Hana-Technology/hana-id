@@ -1,6 +1,7 @@
 // The approval counter (src/vault/activity.ts, D1144): what the vault frame counts for the partner usage report
 // (approval windows shown, approved, rejected, and requests auto-approved, by chain and kind), how it reports them
-// (signed by the session key, at most once a minute and 30 times an hour, never retried), and what it never does
+// (signed by the session key, at most every 5 minutes on the timer and 20 times an hour, at once when the page goes
+// away, never retried), and what it never does
 // (delay a request or a signature, send anything about a person, grow without bound).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ACTIVITY_LIMITS, type ActivityBody, activityMessage } from '@hana-id/core';
@@ -89,7 +90,8 @@ const EVM_TX = { chain: 'evm', kind: 'evm_tx' } as const;
 const STELLAR_TX = { chain: 'stellar', kind: 'stellar_tx' } as const;
 
 describe('the reporter', () => {
-  it('counts wait a minute after the first, then go in one report signed by the session key over the activity layout', async () => {
+  it('counts wait 5 minutes after the first (D1151), then go in one report signed by the session key over the activity layout', async () => {
+    expect([ACTIVITY_FLUSH_MS, ACTIVITY_SENDS_PER_HOUR]).toEqual([5 * 60_000, 20]);
     const x = await rig();
     x.r.count(EVM_TX, 'shown');
     x.r.count(EVM_TX, 'approved');
@@ -144,7 +146,7 @@ describe('the reporter', () => {
     await flushed();
     expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: ACTIVITY_LIMITS.maxN }]);
     expect(x.r.pending()).toBe(ACTIVITY_MAX_COUNT - ACTIVITY_LIMITS.maxN);
-    // 45 keys: 40, then 5 a minute later.
+    // 45 keys: 40, then 5 one interval later.
     const y = await rig();
     const kinds = ['stellar_tx', 'stellar_auth_entry', 'stellar_message', 'raw'] as const;
     const keys: [string, string][] = [];
@@ -171,11 +173,13 @@ describe('the reporter', () => {
     expect(y.r.pending()).toBe(0);
   });
 
-  it('at most 30 reports an hour: past that the counts wait for the oldest report to leave the hour', async () => {
+  it('at most 20 reports an hour: past that the counts wait for the oldest report to leave the hour', async () => {
     const x = await rig();
     for (let i = 0; i < ACTIVITY_SENDS_PER_HOUR; i++) {
       x.r.count(EVM_TX, 'shown');
-      x.clock.advance(ACTIVITY_FLUSH_MS);
+      // A tab hidden and shown again every 2 minutes: each hide reports at once.
+      x.clock.advance(2 * 60_000);
+      x.r.pageHidden();
       // Each report signed and sent (the signing is real, so its time varies), then settled.
       await vi.waitFor(() => expect(x.sent).toHaveLength(i + 1));
       await flushed();
@@ -258,6 +262,18 @@ describe('the reporter', () => {
     x.r.pageHidden();
     await flushed();
     expect(x.sent).toHaveLength(2);
+  });
+
+  it('the page going away reports at once (keepalive), long before the 5 minutes', async () => {
+    const x = await rig();
+    x.r.count(EVM_TX, 'shown');
+    x.clock.advance(1000);
+    x.r.pageHidden();
+    await flushed();
+    expect(x.sent).toHaveLength(1);
+    expect(x.sent[0]!.keepalive).toBe(true);
+    expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }]);
+    expect(x.r.pending()).toBe(0);
   });
 
   it('no session: the counts wait for one; the page going away reports at once, keepalive', async () => {
@@ -357,7 +373,7 @@ async function approveOnce(t: Tab, approved: boolean, tx = evmTx()) {
 }
 
 describe('the counter in the vault', () => {
-  it('a window shown then approved: counted once each by its chain and kind, reported a minute later, signed by the session, nothing about the person', async () => {
+  it('a window shown then approved: counted once each by its chain and kind, reported 5 minutes later, signed by the session, nothing about the person', async () => {
     const s = await session();
     const { reply, tx } = await approveOnce(s.t, true);
     expect(evmTxSigner(reply.result as string, tx)).toBe(s.evm);

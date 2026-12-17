@@ -2726,9 +2726,13 @@ within the caps, or use the caps up so that later counts that day are lost).
   sends no reports; a newer page on an older API gets `404` and drops its counts, silently). No ledger table changes
   (`ledger-check` compares as before).
 - Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows live in the existing rate
-  limiter: 60 reports an hour and 2 000 counted events a UTC day a session, 50 000 events a UTC day an app, and rows
-  read and written a UTC day (per session 10 000 and 200, per app 50 000 and 1 000, for the env 500 000 and 10 000: a
-  tenth of D1's free tier, D417), each report reserving 400 read and 6 written and settled to D1's `meta`.
+  limiter: 40 reports an hour and 2 000 counted events a UTC day a session, 50 000 events a UTC day an app, and rows
+  read and written a UTC day (per session 20 000 and 400, per app 100 000 and 2 000, for the env 500 000 and 10 000: a
+  tenth of D1's free tier, D417; D1151), each report reserving 400 read and 6 written and settled to D1's `meta` (an
+  overage always added, a failed write keeping its reserve). That is a ceiling: about 370 to 1 000 reports a day an
+  app (about 45 to 125 people approving over half an hour, at the vault's one report every 5 minutes), 74 to 200 a
+  session. Durable Object calls: 7 an accepted report, 2 to 6 a refused one (the Free plan allows
+  100 000 a day).
 - **Once on a deployed env (a person, not an agent)**: miniflare counts `json_each` rows in `rows_read`, so check
   production's count for one merge with `wrangler d1 execute <db> --remote --json` and compare with `docs/api.md`'s
   measured costs (330 read for the costliest report). The windows settle to whatever D1 reports, so a difference
@@ -2737,10 +2741,10 @@ within the caps, or use the caps up so that later counts that day are lost).
   that report's counts are lost (the vault never retries). Many `429`s on `/v1/vault/activity` from one app: a session
   or a script inflating its counts; the caps hold it, and the report's figures for that app are an estimate anyway.
   Once an app's or the env's daily cap is full, honest reports are refused until UTC midnight too (their counts lost):
-  5 sessions sending the costliest reports fill an app's day, 50 on 10 apps the env's.
+  5 sessions sending the costliest reports fill an app's day, 25 on 5 apps the env's.
 - **Retention**: the admin Worker's monthly job purges them with the per-app usage copy (`AdminRpc.purgeUsageDays`,
   step `usage_days`: `activityDaysExpired`, `activityDaysDeletedApps`; an API without 0057 answers 0).
-- **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait a minute (or
+- **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait 5 minutes (or
   hide the tab), then `SELECT period, approvals_json FROM app_activity_days WHERE app_id = '<app id>'` (through
   `wrangler d1 execute <db> --remote`) lists today's row and the month's, each with `shown` 2 and `approved` 2; the
   platform usage report shows them under that app's `approvals` for today.

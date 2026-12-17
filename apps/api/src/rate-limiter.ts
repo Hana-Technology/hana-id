@@ -311,6 +311,64 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
+   * D1144 (PR 515's review): several groups of windows in one call, each window with its own `n`. The groups are tried
+   * in order, each all or none; a group refused stops there and the groups before it stay counted (a caller's
+   * always-counted window, such as a per-hour try count, goes first). `step`: the refused group's index. Every window
+   * here is hard (`soft` is not read).
+   */
+  hitSteps(steps: { limit: Limit; n: number }[][], caller?: number): HitResult & { step?: number } {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    for (const [i, group] of steps.entries()) {
+      let refused: { limit: string; waitMs: number } | null = null;
+      const slots = group.map(({ limit: l, n }) => {
+        const start = Math.floor(now / l.windowMs) * l.windowMs;
+        const key = `${l.name}@${start}`;
+        const count = kv.get<number>(key) ?? 0;
+        if (count + n > l.max) {
+          const waitMs = start + l.windowMs - now;
+          if (!refused || waitMs > refused.waitMs) refused = { limit: l.name, waitMs };
+        }
+        return { key, count, n };
+      });
+      if (refused) {
+        const r = refused as { limit: string; waitMs: number };
+        return { ok: false, limit: r.limit, retryAfterS: Math.max(1, Math.ceil(r.waitMs / 1000)), step: i };
+      }
+      for (const x of slots) kv.put(x.key, x.count + x.n);
+      this.prune(
+        group.map((g) => g.limit),
+        now,
+      );
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Settles earlier counts by `delta` each, never refused: a negative one is given back (as `unhit`: never below zero,
+   * only in the window current at both `at` and now), a positive one is added to the current window even past its
+   * max (a cost already spent is always counted).
+   */
+  settle(items: { limit: Limit; delta: number }[], at: number): void {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock();
+    for (const { limit: l, delta } of items) {
+      if (delta === 0) continue;
+      const key = `${l.name}@${Math.floor(now / l.windowMs) * l.windowMs}`;
+      const count = kv.get<number>(key) ?? 0;
+      if (delta > 0) kv.put(key, count + delta);
+      else if (this.current(l, at, now)) {
+        if (count > -delta) kv.put(key, count + delta);
+        else if (count > 0) kv.delete(key);
+      }
+    }
+    this.prune(
+      items.map((i) => i.limit),
+      now,
+    );
+  }
+
+  /**
    * One-time markers (e.g. an owner token reserved for, or already used by, one relay). `reserve` is an atomic
    * test-and-set: true (and marked until `untilMs`) only if no unexpired marker exists, so concurrent requests with
    * the same key can't all pass. A call reads one row however many markers the object holds (D475): an expired marker

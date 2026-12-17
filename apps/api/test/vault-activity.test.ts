@@ -237,7 +237,7 @@ describe('POST /v1/vault/activity', () => {
 });
 
 describe('its caps (a session inflating counts)', () => {
-  it('per session: 60 an hour, then 429 with retry-after and nothing more written; another session of the app still counts', async () => {
+  it('per session: 40 an hour, then 429 with retry-after and nothing more written; another session of the app still counts', async () => {
     const { app, near } = await vaultSetup();
     const spk = spentSession(near, app.scope);
     const one = [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }];
@@ -269,7 +269,7 @@ describe('its caps (a session inflating counts)', () => {
     expect((await sessionRows(spk)).written).toBe(8);
   });
 
-  it('per session and UTC day: 10 000 rows read; a report that would pass them is 429 and gives back every window it took (nothing counted, nothing written)', async () => {
+  it('per session and UTC day: 20 000 rows read; a report that would pass them is 429, its try counted in the hour, nothing else counted, nothing written', async () => {
     const { app, near } = await vaultSetup();
     const spk = spentSession(near, app.scope);
     expect((await report(app, reportBody(app, spk))).status).toBe(200);
@@ -280,8 +280,9 @@ describe('its caps (a session inflating counts)', () => {
     const over = await report(app, reportBody(app, spk));
     expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
     expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
-    // The hour's and the day's events taken before the refusal were given back; the app's and the env's never reached.
-    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(hourBefore);
+    // The try counts in the hour (never given back); the day's events were never taken (the day windows are all or
+    // none); the app's and the env's never reached.
+    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe((hourBefore ?? 0) + 1);
     expect((await sessionLimiter.count(EVENTS_SESSION))['activity:session:events:day']).toBe(7);
     expect(await appRows(app.id)).toEqual(used);
     expect(await countOf(app.id)).toBe(7);
@@ -289,7 +290,7 @@ describe('its caps (a session inflating counts)', () => {
     expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
   });
 
-  it('per app and UTC day: 1 000 rows written; past them 429 for every session of the app, the session’s windows given back; another app is untouched', async () => {
+  it('per app and UTC day: 2 000 rows written; past them 429 for every session of the app, the session’s day windows given back (its hour kept); another app is untouched', async () => {
     const near = chain();
     const app = await seedApp();
     const other = await seedApp();
@@ -299,7 +300,8 @@ describe('its caps (a session inflating counts)', () => {
     expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
     expect(await sessionRows(spk)).toEqual({ read: 0, written: 0 });
     const sessionLimiter = limiter(env, `activity:${Buffer.from(spk).toString('hex')}`);
-    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(0);
+    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(1);
+    expect((await sessionLimiter.count(EVENTS_SESSION))['activity:session:events:day']).toBe(0);
     expect(await rowsOf(app.id)).toEqual([]);
     expect((await report(other, reportBody(other, spentSession(near, other.scope)))).status).toBe(200);
   });
@@ -382,14 +384,102 @@ describe('its caps (a session inflating counts)', () => {
     expect(worst.written).toBe(2);
     const stored = await env.DB.prepare("SELECT (SELECT count(*) FROM json_each(approvals_json)) AS n FROM app_activity_days WHERE app_id = ?1").bind(app.id).all<{ n: number }>();
     expect(stored.results.map((r) => r.n)).toEqual([pairs.length, pairs.length]);
-    // The levels: a session a fifth of its app, an app a tenth of the env, the env a tenth of 5 000 000 read and 100 000 written.
+    // The levels (D1151): a session a fifth of its app, an app a fifth of the env, the env a tenth of 5 000 000 read and
+    // 100 000 written, so the env's window stays the last breaker (5 full apps reach it).
     const W = ACTIVITY_WINDOWS;
     expect(W.rowsReadPerDay).toBeLessThanOrEqual(5_000_000 / 10);
     expect(W.rowsWrittenPerDay).toBeLessThanOrEqual(100_000 / 10);
-    expect(W.rowsReadPerAppPerDay * 10).toBeLessThanOrEqual(W.rowsReadPerDay);
-    expect(W.rowsWrittenPerAppPerDay * 10).toBeLessThanOrEqual(W.rowsWrittenPerDay);
+    expect(W.rowsReadPerAppPerDay * 5).toBe(W.rowsReadPerDay);
+    expect(W.rowsWrittenPerAppPerDay * 5).toBe(W.rowsWrittenPerDay);
+    expect([W.rowsReadPerAppPerDay, W.rowsWrittenPerAppPerDay, W.rowsReadPerSessionPerDay, W.rowsWrittenPerSessionPerDay]).toEqual([100_000, 2000, 20_000, 400]);
+    // The session's hour fits two tabs at the vault's own most (20 an hour each: every 5 minutes plus hides and closes).
+    expect(W.perSessionPerHour).toBe(40);
     expect(W.rowsReadPerSessionPerDay * 5).toBeLessThanOrEqual(W.rowsReadPerAppPerDay);
     expect(W.rowsWrittenPerSessionPerDay * 5).toBeLessThanOrEqual(W.rowsWrittenPerAppPerDay);
+  });
+
+  it('a session over its budget is still stopped at 40 tries an hour (a refused try is never given back the hour)', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const sessionLimiter = limiter(env, `activity:${Buffer.from(spk).toString('hex')}`);
+    await sessionLimiter.hit(READ_SESSION, undefined, ACTIVITY_WINDOWS.rowsReadPerSessionPerDay);
+    const one = [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }];
+    for (let i = 0; i < ACTIVITY_WINDOWS.perSessionPerHour; i++) {
+      const r = await report(app, reportBody(app, spk, { entries: one }));
+      expect([r.status, (await json(r)).error], `try ${i + 1}`).toEqual([429, 'Too many activity reports for this session today']);
+    }
+    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(ACTIVITY_WINDOWS.perSessionPerHour);
+    const over = await report(app, reportBody(app, spk, { entries: one }));
+    expect([over.status, (await json(over)).error]).toEqual([429, 'Too many activity reports for this session this hour']);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await rowsOf(app.id)).toEqual([]);
+  });
+
+  it('Durable Object calls: 7 for an accepted report, 2 for one refused by its session, 4 by its app, 6 by the env', async () => {
+    const near = chain();
+    let calls = 0;
+    const real = env.RATE_LIMITER;
+    const counting = new Proxy(real, {
+      get(target, prop) {
+        if (prop !== 'get') return Reflect.get(target, prop, target).bind?.(target) ?? Reflect.get(target, prop, target);
+        return (id: DurableObjectId, o?: DurableObjectNamespaceGetDurableObjectOptions) => {
+          const stub = target.get(id, o);
+          return new Proxy(stub, {
+            get(st, m) {
+              const v = Reflect.get(st, m, st);
+              return typeof v === 'function' ? (...args: unknown[]) => (calls++, Reflect.apply(v, st, args)) : v;
+            },
+          });
+        };
+      },
+    });
+    const bindings = { RATE_LIMITER: counting } as unknown as Partial<typeof env>;
+    const callsFor = async (app: { key: string; id: string; scope: string }, spk = spentSession(near, app.scope)) => {
+      calls = 0;
+      const r = await report(app, reportBody(app, spk), hanaHeaders(app), bindings);
+      return [r.status, calls];
+    };
+    const app = await seedApp();
+    expect(await callsFor(app)).toEqual([200, 7]);
+    // Refused by the session's day windows: the marker and the session's call.
+    const spk = spentSession(near, app.scope);
+    await limiter(env, `activity:${Buffer.from(spk).toString('hex')}`).hit(READ_SESSION, undefined, ACTIVITY_WINDOWS.rowsReadPerSessionPerDay);
+    expect(await callsFor(app, spk)).toEqual([429, 2]);
+    // Refused by the app's: the marker, the session's, the app's and the session's give-back.
+    const full = await seedApp();
+    await limiter(env, `activity-app:${full.id}`).hit(WRITTEN_APP, undefined, ACTIVITY_WINDOWS.rowsWrittenPerAppPerDay);
+    expect(await callsFor(full)).toEqual([429, 4]);
+    // Refused by the env's: two give-backs.
+    const now = await envRows();
+    await limiter(env, 'activity:global').hit(READ_ENV, undefined, ACTIVITY_WINDOWS.rowsReadPerDay - now.read);
+    try {
+      expect(await callsFor(await seedApp())).toEqual([429, 6]);
+    } finally {
+      await limiter(env, 'activity:global').unhit(READ_ENV, Date.now(), ACTIVITY_WINDOWS.rowsReadPerDay);
+    }
+  });
+
+  it('a failed write keeps its whole reserve; an overage past the reserve is always counted, even past a window’s max', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    // Only the write's batch fails; the gate's own reads work.
+    const db = new Proxy(env.DB, {
+      get: (t, p) => (p === 'batch' ? () => Promise.reject(new Error('D1 down')) : typeof Reflect.get(t, p, t) === 'function' ? (Reflect.get(t, p, t) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p, t)),
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // One good report first, so the gate's app config is already at hand (its read uses a batch too).
+    expect((await report(app, reportBody(app, spk))).status).toBe(200);
+    const was = { s: await sessionRows(spk), a: await appRows(app.id) };
+    const fr = await report(app, reportBody(app, spk), hanaHeaders(app), { DB: db } as unknown as Partial<typeof env>);
+    expect([fr.status, (await json(fr)).code]).toEqual([503, 'activity_unavailable']);
+    const kept = (x: { read: number; written: number }) => ({ read: x.read + ACTIVITY_RESERVE.rowsRead, written: x.written + ACTIVITY_RESERVE.rowsWritten });
+    expect(await sessionRows(spk)).toEqual(kept(was.s));
+    expect(await appRows(app.id)).toEqual(kept(was.a));
+    // The settle the handler makes for a write that cost more than its reserve, onto a window already at its max.
+    const sessionLimiter = limiter(env, `activity:${Buffer.from(spk).toString('hex')}`);
+    await sessionLimiter.hit(READ_SESSION, undefined, ACTIVITY_WINDOWS.rowsReadPerSessionPerDay - (await sessionRows(spk)).read);
+    await sessionLimiter.settle([{ limit: READ_SESSION[0]!, delta: 50 }], Date.now());
+    expect((await sessionRows(spk)).read).toBe(ACTIVITY_WINDOWS.rowsReadPerSessionPerDay + 50);
   });
 
   it('a limiter that fails refuses (503) and writes nothing; a D1 write that fails is 503 with the app and a code logged, nothing else', async () => {

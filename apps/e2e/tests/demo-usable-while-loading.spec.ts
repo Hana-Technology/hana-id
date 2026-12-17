@@ -11,6 +11,10 @@
 //    naming it): Journear's card draws nothing from start to end. A load still running 12 s after the window
 //    left: the card says "Taking a bit longer…" and the page stays usable.
 // 3. The held sign-in fails: the signed-out look again, with the card's own words, "Sign-in didn’t finish.".
+// 5. D1148: a returning wallet's early address in the pill. With the env's switch on and the demo app's early
+//    addresses on, the third sign-in of the same wallet (the first writes its records, the second confirms them):
+//    held, the pill shows the EVM address short and marked, `0x3Ab7…a5fd · loading`, and the list every chain early;
+//    let go, the confirmed address replaces it.
 // 4. Sign out while a Sign click waits for the wallet (D1025): Sign out is clickable, the other actions wait their
 //    turn; it ends the wait (Journear's window closes) and the sign-in (D1026), the page is signed out at once, with
 //    no failure words.
@@ -22,7 +26,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { DEMO_ORIGIN } from '../src/stack.ts';
 import { DEMO_APP, LOGIN_ENDPOINT, VAULT_FRAME, approve, chooseAccount, expect, newApp, test } from './fixtures.ts';
-import { OWN_SDK_QUIET, QUIET_PAGE, card, cardShots, nameSdk, namedSdk, watchCard } from './instant-signin-steps.ts';
+import { CONFIRM_MARGIN_MS, OWN_SDK_QUIET, QUIET_PAGE, card, cardShots, control, nameSdk, namedSdk, newSub, short, statesOf, watchCard } from './instant-signin-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
@@ -56,8 +60,8 @@ async function holdLogin(page: Page): Promise<{ seen: Promise<void>; release(): 
 }
 
 /** `sdk`: the page names that SDK version to the vault instead of its own (the card is quiet from 0.7.0). */
-async function openDemo(page: Page, sdk: string | null = null): Promise<void> {
-  await newApp(DEMO_APP);
+async function openDemo(page: Page, sdk: string | null = null, app: NonNullable<Parameters<typeof newApp>[0]> = {}): Promise<void> {
+  await newApp({ ...DEMO_APP, ...app });
   if (sdk !== null) await nameSdk(page, sdk);
   await page.setViewportSize(VIEWPORTS.desktop);
   expect((await page.goto(`${DEMO_ORIGIN}/`))?.status()).toBe(200);
@@ -235,5 +239,49 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     await expect(page.locator('#near')).toBeHidden();
     for (const name of ['Sign in with Google', 'Sign in with email']) await expect(page.getByRole('button', { name })).toBeEnabled();
     await shot(page, '5-failed');
+  });
+
+  test('D1148: a returning wallet’s early address shows in the pill at once, marked “· loading”; the confirmed one replaces it', async ({ page, google }) => {
+    test.setTimeout(180_000);
+    const sub = newSub();
+    google.accounts = [{ sub, label: 'EP', email: `e2e-ep-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
+    await control('/__e2e/instant-signin', { on: true });
+    try {
+      await openDemo(page, null, { earlyAddresses: true });
+      const signIn = async (): Promise<void> => {
+        const popup = page.waitForEvent('popup');
+        await page.getByRole('button', { name: 'Sign in with Google' }).click();
+        await chooseAccount(await popup);
+      };
+      const signOut = async (): Promise<void> => {
+        await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+        await expect(page.locator('#status')).toHaveText('Signed out.');
+      };
+      // 1: writes the records; 2 (after the confirm's margin): confirms them. Neither shows anything early.
+      await signIn();
+      await expect(page.locator('#evm-address')).toHaveText(/^0x[0-9a-fA-F]{40}$/u);
+      const evm = (await page.locator('#evm-address').textContent())!;
+      await expect.poll(() => statesOf(evm), { timeout: 15_000 }).toEqual(['stellar:on_chain', 'evm:on_chain', 'near:on_chain']);
+      await signOut();
+      await page.waitForTimeout(CONFIRM_MARGIN_MS);
+      await signIn();
+      await expect(page.locator('#evm-address')).toHaveText(evm);
+      await expect.poll(() => statesOf(evm), { timeout: 15_000 }).toEqual(['stellar:confirmed', 'evm:confirmed', 'near:confirmed']);
+      await signOut();
+
+      // 3, held: the early address in the pill, marked; the list has every chain early.
+      const hold = await signInHeld(page);
+      await expect(page.locator('#wallet-pill-address')).toHaveText(`${short('evm', evm)} · loading`);
+      await expect(page.locator('#wallet-pill')).not.toContainText(evm);
+      await page.locator('#wallet-pill').click();
+      await expect(page.locator('#unconfirmed li')).toHaveCount(3);
+      await shot(page, '6-early-pill');
+      hold.release();
+      await expect(page.locator('#wallet-pill-address')).toHaveText(short('evm', evm));
+      await expect(page.locator('#unconfirmed')).toBeHidden();
+    } finally {
+      await control('/__e2e/instant-signin', { on: false });
+      await newApp({ ...DEMO_APP, earlyAddresses: false });
+    }
   });
 });

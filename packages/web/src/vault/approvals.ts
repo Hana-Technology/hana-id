@@ -32,7 +32,11 @@
 // nothing of a request, and no request can be queued before the session exists (the vault refuses to sign without
 // one), so the window waits on words alone. A sign-in that fails closes it (hana:approve-close).
 // Reject, a popup closed while a request is on show, or a request older than 5 min resolves 'rejected' (4001). A
-// request that reaches its 5 min on show, with nothing to show after it, also closes the window (hana:approve-close).
+// closed popup is seen only by polling its `closed` (CLOSED_POLL_MS): the window sends nothing as it goes, since a
+// reload goes the same way and a reloaded window gets its request again on its hello (D1155). The poll is a timer of
+// the vault's frame, which browsers slow or pause in a background tab: on a phone the 4001 may come only once the
+// app's tab is in front again. A request that reaches its 5 min on show, with nothing to show after it, also closes
+// the window (hana:approve-close).
 // A request is refused at once (4100) when MAX_PENDING_APPROVALS are already waiting or on show, or when the message
 // the popup would get fails the popup's own validator (parseWindowMessage), which would otherwise drop it silently and
 // leave the request hanging until its 5 min end.

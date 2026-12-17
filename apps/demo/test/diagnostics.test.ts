@@ -52,7 +52,7 @@ describe('diagnostics', () => {
       supportId: 'HANA-2750-G5HM',
       requestIds: [],
       unlockMs: 213,
-      logins: [{ at: '2026-10-29T11:00:00.000Z', method: 'google', totalMs: 7012, stages: { app: 120, popup: 900, google: 4000, verify: 15, chain: 6200, decrypt: 40 } }],
+      logins: [{ at: '2026-10-29T11:00:00.000Z', method: 'google', totalMs: 7012, earlyShownMs: null, stages: { app: 120, popup: 900, google: 4000, verify: 15, chain: 6200, decrypt: 40 } }],
       errors: [],
       userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15',
     });
@@ -99,6 +99,20 @@ describe('diagnostics', () => {
     expect(d.logins[0]!.stages).toEqual({ chain: 5 });
     expect(d.addresses).toBeNull();
     expect(d.sessionExpiresAt).toBeNull();
+  });
+
+  it('D1148: earlyShownMs, when after the click the page got early addresses: a rounded number, else null; never an address', () => {
+    const base = { at: 'x', method: 'passkey' as const, totalMs: 9000, stages: null };
+    const logins = [
+      { ...base, earlyShownMs: 2126.6 },
+      { ...base, earlyShownMs: null },
+      base,
+      { ...base, earlyShownMs: Number.NaN },
+      { ...base, earlyShownMs: ADDRESSES.evm as unknown as number },
+    ];
+    const d = diagnostics(input({ logins }), 0) as { logins: { earlyShownMs: unknown }[] };
+    expect(d.logins.map((l) => l.earlyShownMs)).toEqual([2127, null, null, null, null]);
+    expect(JSON.stringify(d.logins)).not.toContain(ADDRESSES.evm);
   });
 });
 

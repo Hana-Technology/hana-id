@@ -235,6 +235,35 @@ test('/approve’s scripts fail every time: the line; the request waits; closed,
   expect(fail.loads()).toBe(3);
 });
 
+test('the Safari hand check (D1128, D1155): a request on show, a reload whose scripts fail, the line; the network back, Try again shows the same request, still pending, and it signs once', async ({ page, context }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  // As the demo's sign button does: the window opened in the click, with the request on show.
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'sig', 'personalSign', 'hand check');
+  const popup = await popupP;
+  await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  // From here every /approve load's scripts fail; the person reloads the window (Cmd+R).
+  const fail = await failLoads(context, { path: '/approve', kind: 'script', loads: 'all' });
+  await popup.reload();
+  // The reload fails, the watcher's one reload fails too: the line.
+  await expectLine(popup);
+  await popup.waitForTimeout(3_000);
+  expect(fail.loads()).toBe(2);
+  // The reload ended nothing (before D1155, WebKit's Reject at `pagehide` gave the partner 4001 here).
+  expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
+  fail.stop();
+  await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => fail.loads()).toBe(3);
+  // WebKit too: here the files that failed are the page's own module and chunks after a healthy first load, not a
+  // failed `modulepreload` it keeps (reloadRecoversChunks), so Try again brings the page back in all three.
+  // The same request, again in the same window: the only call the page made, so Approve signs that one.
+  await expect(popup.getByText('hand check').first()).toBeVisible();
+  await approve(popup);
+  expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
+  await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+});
+
 test('the stylesheet fails on /login’s first load: one reload, then a styled page', async ({ page, context }) => {
   const app = await newApp();
   expect(await openPartner(page, app)).toBe('ok');

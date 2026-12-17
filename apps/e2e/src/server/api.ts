@@ -30,8 +30,9 @@
 //
 // Control endpoints for the tests (`/__e2e/*`, no CORS, so no page can call them):
 //   POST /__e2e/apps                  {name?, scopeId?, origins, status?, settings?, publishableKey?, live?, loginMethods?, launched?} → {appId, pk}
-//                                     (with publishableKey: created once, then the same app is returned; live: a
-//                                     pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
+//                                     (with publishableKey: created once, then the same app is returned, its
+//                                     early_addresses set to earlyAddresses when that is given (D1148: the demo's own
+//                                     app); live: a pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
 //   POST /__e2e/apps/<pk>/revoke      every live share of the app is revoked (an unlock then gets 410 share_revoked)
 //   GET  /__e2e/apps/<pk>/shares      [{counter, revoked, partnerOrigin}], oldest first
 //   GET  /__e2e/health                {ok, fingerprint, clockOffsetMs} (fingerprint.ts; the run's clock, clock-offset.ts)
@@ -422,7 +423,11 @@ export class MockApi {
       if (spec.live) throw new Error('a live app gets a fresh key: publishableKey is for pk_test_ apps');
       if (!/^pk_test_[1-9A-HJ-NP-Za-km-z]{16,64}$/u.test(spec.publishableKey)) throw new Error('publishableKey must be a pk_test_ key');
       const existing = this.d1.db.prepare('SELECT app_id AS id FROM app_keys WHERE key = ?').get(spec.publishableKey) as { id: string } | undefined;
-      if (existing) return { appId: existing.id, pk: spec.publishableKey };
+      if (existing) {
+        // D1148: the demo page's key is built in, so its one app is switched for the test that needs early addresses.
+        if (spec.earlyAddresses !== undefined) this.d1.db.prepare('UPDATE apps SET early_addresses = ? WHERE id = ?').run(spec.earlyAddresses ? 1 : 0, existing.id);
+        return { appId: existing.id, pk: spec.publishableKey };
+      }
     }
     this.seq += 1;
     // `app_` and letters or digits only, as real app ids (the sponsorship manifest refuses any other key, D835).

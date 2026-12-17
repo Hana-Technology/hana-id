@@ -1,8 +1,8 @@
 // Migration 0056 (D1141 phase 2, PR 507's review): `evm_sponsor_polls`, the EVM reconciler's receipt reads carried
 // across cron runs. Applied to a database at 0054 holding a send row: the row is untouched, the new table is empty and
 // nothing else in the schema changes; its CHECKs refuse a bad time and a polled list that isn't a JSON array (or is
-// too long); a sweep needs its send row and goes with it. It is followed by 0057 (the API's deploy requires the last one's
-// name, though an API without it would only read afresh each run). Applying the migrations again changes nothing.
+// too long); a sweep needs its send row and goes with it. Followed by 0057 (D1144) and 0059 (D1162), the last migration, which the API's deploy requires; 0056
+// was the last until then (an API without it would only read afresh each run). Applying the migrations again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -41,7 +41,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  expect(at).toBe(migrations.length - 3);
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   await addSend(SEND);
   await addSend(OTHER);
@@ -77,10 +77,11 @@ describe('migration 0056_evm_sponsor_polls', () => {
   });
 
   it('applying the migrations again changes nothing', async () => {
+    // Up to this file again (the later files have their own tests).
+    const upTo = env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1);
     const before = await schema();
     const kept = (await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results;
-    // Up to this file: a later one (0057) adds its own table.
-    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
+    await applyD1Migrations(db, upTo);
     expect(await schema()).toEqual(before);
     expect((await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results).toEqual(kept);
   });

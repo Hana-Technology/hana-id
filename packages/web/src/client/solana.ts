@@ -20,13 +20,18 @@
 //   window (4100, `data.reason` says why): bytes that aren't readable text, text that holds the address's raw public
 //   key or could be read as a transaction, a message others must also sign. Resolves `{ signature, signedMessage,
 //   publicKey }` as bytes (Wallet Standard's `solana:signMessage` shape); `signedMessage` is always exactly the bytes
-//   sent. A "Sign In With Solana" message shows the site it signs in to.
+//   sent. A "Sign In With Solana" message shows the site it signs in to. A message that is a blind hash (its text, or
+//   an off-chain message's body, is 32 bytes, only a 32-byte hash in hex, or 32 bytes in base58, a bare address
+//   included) follows the raw-signing rule: a test app's
+//   is 4100 `hash_message_not_allowed_for_test_apps` here, before any window; a live app's needs its raw signing on
+//   (else 4100 `hash_message_off`, from the vault).
 // - offchainMessage(text): the version 1 off-chain message of `text` for `address` alone, for signMessage.
 //
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click
 // (client.ts). Inputs are checked here only for shape; the vault decides.
 import type { ApprovalTicket } from './approval-window.ts';
 import {
+  ErrorCode,
   type PortMethod,
   type PortParamsMap,
   type PortResultMap,
@@ -37,7 +42,9 @@ import {
   base64Decode,
   base64Encode,
   buildSolanaTokenSend,
+  TEST_APP_HASH_RULE,
   encodeSolanaOffchainMessageV1,
+  isSolanaHashMessage,
   parseSolanaAddress,
 } from '@hana-id/core';
 import { base58 } from '@scure/base';
@@ -49,6 +56,8 @@ export interface SolanaHost {
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** Quiet sign-in (as for NEAR): null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
+  /** A pk_test_ app: a message that is a blind hash is refused before any window opens (the vault refuses it too). */
+  testApp?: boolean;
 }
 
 /** Bytes, or their standard base64 (as Solana RPCs and wallets print a transaction). */
@@ -135,6 +144,19 @@ function messageBytes(v: unknown): Uint8Array {
   return bytes;
 }
 
+/**
+ * A test app's message that is a blind hash (the text it shows is 32 bytes, or only a 32-byte hash in hex) is refused
+ * before any window opens, as raw signing is for a test app: such a hash can authorise a mainnet action. The vault
+ * refuses it too, and its answer is the one that counts (a live app's depends on its raw-signing setting). A message
+ * of the wrong shape is left to the call's own checks.
+ */
+export function hashEarly(testApp: boolean, p: unknown, isHash: (bytes: Uint8Array) => boolean): void {
+  if (!testApp || typeof p !== 'object' || p === null || !('message' in p)) return;
+  const m = (p as { message: unknown }).message;
+  const bytes = m instanceof Uint8Array ? m : typeof m === 'string' && !LONE_SURROGATE.test(m) ? new TextEncoder().encode(m) : null;
+  if (bytes !== null && isHash(bytes)) throw hanaError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
+}
+
 export class HanaSolana {
   readonly #host: SolanaHost;
 
@@ -197,6 +219,8 @@ export class HanaSolana {
    * signer is this address. The bytes are signed exactly as given.
    */
   async signMessage(p: SolanaSignMessageParams): Promise<SolanaSignMessageResult> {
+    // Before any window opens (the waiting one included): a test app's blind hash is refused here too.
+    hashEarly(this.#host.testApp === true, p, isSolanaHashMessage);
     return this.#afterWallet(async () => {
       this.#ready();
       if (typeof p !== 'object' || p === null || !('message' in p)) throw invalid('signMessage takes { message }');

@@ -23,6 +23,12 @@ shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing 
 name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
 clicks the demo's "Use a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
 
+The demo's early address in its pill (D1148): `tests/demo-usable-while-loading.spec.ts` (Chromium) switches the env's
+instant sign-in and the demo app's early addresses on (`POST /__e2e/apps` with the demo's key returns its one app and
+sets its `early_addresses` when `earlyAddresses` is given; the test sets it back off), signs the same Google wallet in
+three times on the demo (the first writes its records, the second confirms them) and, with the third's POST /v1/login
+held, sees the pill show `0x…… · loading` and the list three early chains; let go, the confirmed address.
+
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only
 `e2e_near_activate` / `e2e_guestbook_add` the mocked relayer routes call, `src/near-relay.ts`, shared with the hand

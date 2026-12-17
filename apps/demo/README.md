@@ -38,7 +38,10 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   shows the *Signed in* button and *Sign out*, and the sign-in buttons, *Cancel sign-in* and the progress line are
   gone; nothing is disabled, busy or says loading (built with SDK 0.7.0, Journear's card shows nothing either). What needs no key works at once: the NEAR guestbook is read and
   its form takes text. The header button opens the list of addresses; only that list says "Almost ready…" while the
-  wallet loads. A Sign button or the guestbook write clicked meanwhile calls `hana.prepareApproval()` in the click
+  wallet loads. A returning wallet's early addresses (`unconfirmedAddresses: 'read-only'`, with the app switched on,
+  D1088) show at once, for every login method: the pill shows the EVM one short and marked, `0x3Ab7…a5fd · loading`,
+  and the list every early chain, each marked "(still loading)"; the confirmed address replaces them (and wins if
+  they differ, D1148). A Sign button or the guestbook write clicked meanwhile calls `hana.prepareApproval()` in the click
   (Journear's window opens and says "Almost ready…"), shows "Almost ready…" on itself, awaits `hana.walletReady()`
   and goes on; meanwhile the other actions wait their turn (one request at a time), but *Sign out* stays clickable
   (D1025): `hana.logout()` ends the wait (Journear's window closes) and the sign-in (D1026), the action ends with no
@@ -137,7 +140,8 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   Google login and, for email, the email step's address, code request, code wait and verify (each listed under the
   row, D260); other stages are listed after; plus the unlock time when a page load restored the session;
 - **Copy diagnostics**: a JSON report for bug reports, also shown on the page. It holds the env, the app key's
-  first 12 characters, the page and vault origins, the SDK version, status, persistence, expiry, addresses, timings,
+  first 12 characters, the page and vault origins, the SDK version, status, persistence, expiry, addresses, timings
+  (each login's `earlyShownMs`: ms from the click to the page getting early addresses, or null, D1148),
   the user agent and the errors seen (code, `data.reason`, e.g. a `vault_unavailable`'s `no_answer` or `frame_timeout`, the API request ID
   an error came from (`data.requestId`, D405), and the message with anything shaped like a token, key,
   signature or relay id removed), plus `requestIds`, the latest five distinct request IDs, for Hana's Support ID lookup. It never holds tokens, keys, signatures or relay ids: the page never sees the
@@ -157,7 +161,7 @@ The page follows the Journear Passport design system (`packages/brand`, D765): t
 components, light and dark by the system setting, laid out for desktop and phone (`src/style.css`, tokens only):
 
 - a top bar with the Journear lockup, the environment badge and, signed in, the **wallet pill** (the EVM address
-  short; it links to the addresses);
+  short, or an early one marked `· loading` while the wallet loads, D1148; it links to the addresses);
 - one primary button per view (*Sign in with email* signed out; *Write to the guestbook* signed in), secondary for the
   others, ghost for inline ones (*Copy*, *Refresh*, *Cancel sign-in*);
 - addresses as mono key/value rows with a **chain badge** (Stellar testnet, the EVM chain, NEAR testnet);

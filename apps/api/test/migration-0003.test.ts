@@ -30,6 +30,7 @@ beforeAll(async () => {
       '0056_evm_sponsor_polls.sql',
       '0057_app_activity_days.sql',
       '0058_app_usage_pilot.sql',
+      '0059_passkey_removals.sql',
   ]);
   await applyD1Migrations(db, migrations.slice(0, 2));
   await db.prepare("INSERT INTO apps (id, name, scope_id, publishable_key) VALUES ('old', 'Old', 's1', 'pk_test_old')").run();

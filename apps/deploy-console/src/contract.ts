@@ -4,7 +4,7 @@
 // and where an upgrade stands with the next command (the one contract:prepare would print).
 import type { Manifest } from '@hana-id/env';
 import { contractState } from '@hana-id/scripts/lib/deploy-all.ts';
-import { type ChainState, EXECUTE_MARGIN_MS, type UpgradeRecord, type UpgradeRpc, type VerifiedRecord, chainProblems, envProblem, nextStep, readChain, recordFile, recordProblem, verifiedFile } from '@hana-id/scripts/lib/contract-upgrade.ts';
+import { type ChainState, EXECUTE_MARGIN_MS, type UpgradeRecord, type UpgradeRpc, type VerifiedRecord, chainProblems, envProblem, nextStep, readChain, recordFile, recordProblem, verifiedFile, verifiedProblem } from '@hana-id/scripts/lib/contract-upgrade.ts';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { NearRpc } from '@hana-id/scripts/lib/near.ts';
 import { redact } from '@hana-id/scripts/lib/run-record.ts';
@@ -50,7 +50,7 @@ export interface ContractView {
    * deploy:all's contract line for the next deploy: contractState at origin/develop (what deploy:all deploys; HEAD
    * when there is no such ref): unchanged since the tag below it, or changed and verified, or blocked.
    */
-  source: { line: string; blocked: boolean; at: 'origin/develop' | 'HEAD' } | null;
+  source: { line: string; blocked: boolean; /** Why it would refuse (deploy:all's refusal, redacted), or null. */ why: string | null; /** A test-only question the panel leaves to the deploy's cargo check (NEEDS_CARGO). */ needsCargo: boolean; at: 'origin/develop' | 'HEAD' } | null;
 }
 
 export interface ContractDeps {
@@ -146,6 +146,9 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   const record = tryRead(() => readRecord(recordFile(m.name)));
   const prepared = recordProblem(record, { env: m.name, now: now() }) === null ? (record as UpgradeRecord) : null;
   const verified = tryRead(() => readRecord(verifiedFile(m.name))) as Partial<VerifiedRecord> | undefined;
+  // The hint below trusts a noted pass only as deploy:all would: its format, this env's signer and network (PR 530's
+  // re-check, L6). A v1 pass, or one for another signer or network, counts as none: verify is next.
+  const noted = verified && typeof verified === 'object' && verifiedProblem(verified, { env: m.name, source: typeof verified.source === 'string' ? verified.source : '', signer: m.signer, chainId: m.network }) === null ? verified : null;
 
   // The build an upgrade is under way for: the one waiting on the contract, else the newest open upgrade proposal,
   // else the one contract:prepare built (not proposed yet); a prepared build the signer already runs whose
@@ -155,7 +158,7 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   if (pending) build = { codeHash: pending.codeHash, from: 'pending' };
   else if (proposed?.upgradeTo) build = { codeHash: proposed.upgradeTo, from: 'proposal' };
   else if (prepared && prepared.wasm.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'prepared' };
-  else if (prepared && prepared.wasm.codeHash === live.codeHash && verified?.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'executed' };
+  else if (prepared && prepared.wasm.codeHash === live.codeHash && noted?.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'executed' };
   const next = build && m.council ? nextStep(m, s, build.codeHash).map(redact) : [];
 
   let source: ContractView['source'] = null;
@@ -163,8 +166,14 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   const head = develop.status === 0 ? develop : deps.git(['rev-parse', '--verify', 'HEAD']);
   if (head.status === 0) {
     try {
-      const st = await contractState({ git: deps.git, env: m.name, head: head.stdout.trim(), verified, contractAfter: false, liveCodeHash: async () => live.codeHash, signer: m.signer });
-      source = { line: redact(st.line), blocked: st.blocked !== null, at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
+      // Never a cargo check here (PR 530's review, M2): a test-only question says NEEDS_CARGO, and deploy:all answers it.
+      // The live hash is the gate's only from the manifest's network, as deploy:all's own read (L2).
+      const liveHash = async () => {
+        if (s.chainId !== m.network) throw new Error(`${m.rpc} says it is "${s.chainId}", not ${m.network}`);
+        return live.codeHash;
+      };
+      const st = await contractState({ git: deps.git, env: m.name, head: head.stdout.trim(), verified, contractAfter: false, liveCodeHash: liveHash, signer: m.signer, chainId: m.network, cargo: false });
+      source = { line: redact(st.line), blocked: st.blocked !== null, why: st.blocked === null ? null : redact(st.blocked), needsCargo: st.needsCargo === true, at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
     } catch {
       source = null;
     }

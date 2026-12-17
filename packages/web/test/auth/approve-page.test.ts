@@ -829,16 +829,67 @@ describe('/approve', () => {
     });
   });
 
-  it('Reject answers approved: false; closing with a request on screen also rejects', () => {
+  it('Reject answers approved: false', () => {
     const r = evmRequest();
     send(r);
     click(secondary());
     expect(results()[0]).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: false });
-    const r2 = evmRequest();
-    send(r2);
+    expect(results()[0]?.digest).toEqual(approvalDigest(digestInput(r)));
+  });
+
+  // D1155: `pagehide` fires for a reload as for a close; a Reject here ended a request the person only reloaded (in
+  // WebKit, which delivers it). The vault rejects a closed window's request itself (its `closed` poll).
+  it('the page going away with a request on screen answers nothing (a reload must not reject it)', () => {
+    send(evmRequest());
+    expect(primary()).toBeTruthy();
     win.dispatch('pagehide');
-    expect(results()[1]).toMatchObject({ t: 'hana:approve-result', id: r2.id, approved: false });
-    expect(results()[1]?.digest).toEqual(approvalDigest(digestInput(r2)));
+    expect(results()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    // What stays drawn (a page kept in the back/forward cache) can't be approved: Approve stays off.
+    arm();
+    click(primary());
+    expect(primary()?.disabled).toBe(true);
+    expect(results()).toEqual([]);
+  });
+
+  it('a guard armed before the page goes away approves nothing after it (the guard is cleared at pagehide)', () => {
+    send(evmRequest());
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    // The press starts (its pointerdown reaches the page), then the page goes away before the click lands.
+    win.dispatch('pointerdown', { pointerType: 'mouse' });
+    win.dispatch('pagehide');
+    bareClick(primary());
+    expect(results()).toEqual([]);
+    expect(primary()?.disabled).toBe(true);
+  });
+
+  // No test engine here (jsdom, nor Playwright's three browsers for a popup with an opener) produces a `pageshow` with
+  // `persisted: true`, so the back/forward cache's return is checked with the fake window only.
+  it('a page shown again from the back/forward cache reloads, once, so it says hello again', () => {
+    send(evmRequest());
+    win.dispatch('pagehide', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    expect(results()).toEqual([]);
+  });
+
+  it('a pageshow that is not from the back/forward cache, or before any pagehide, reloads nothing', () => {
+    send(evmRequest());
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pagehide');
+    win.dispatch('pageshow', { persisted: false });
+    expect(win.location.reloads).toBe(0);
+  });
+
+  it('the page going away with a consent screen on show answers nothing either', () => {
+    send(consentRequest());
+    win.dispatch('pagehide');
+    expect(results()).toEqual([]);
   });
 
   it('waits up to 15 s for a follow-up request, shows it without another launcher click, then says bye and closes', () => {
@@ -2208,11 +2259,13 @@ describe('/approve after an answer (D471)', () => {
     expect(byes()).toEqual([]);
   });
 
-  it('closing with a request still on screen leaves no countdown running', () => {
+  it('closing with a request still on screen answers nothing and leaves no countdown running (D1155)', () => {
     send(evmRequest());
     win.dispatch('pagehide');
-    expect(results()[0]).toMatchObject({ approved: false });
+    expect(results()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(KEEP_OPEN_MS);
+    expect(byes()).toEqual([]);
   });
 
   it('Close now says bye and closes, once, on the same path as the timer', () => {
@@ -3489,6 +3542,8 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
         XLM: { usdMicros: '155400', source: 'live' },
         USDC: { usdMicros: '1048950', source: 'live' },
         EURC: { usdMicros: '1165500', source: 'live' },
+        SOL: { usdMicros: '56112000', source: 'live' },
+        SUI: { usdMicros: '1617000', source: 'live' },
       },
     };
     // 0.0005 ETH, 3 USDC, no EURC: the same wallet as above, at the market.

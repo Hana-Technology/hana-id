@@ -29,6 +29,7 @@ import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, 
 import type { ApprovalSubject } from '../src/approval.ts';
 import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
 import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
 import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
@@ -523,7 +524,7 @@ describe('with the entries signed: someone else’s money is red', () => {
       }
     }
     expect(summary(swap).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
-    expect(sodaxOwnAddresses(swap, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    expect(sodaxOwnAddresses(swap, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toBeNull();
     const stellar = (dstChain: bigint) => stellarSubject([stellarSwapWith(STELLAR_SWAP, to(dstChain))]);
     expect(reading(stellar(relay))).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
     expect(reading(stellar(relay))).toEqual(reading(stellar(146n)));
@@ -536,7 +537,7 @@ describe('with the entries signed: someone else’s money is red', () => {
     for (const b of bridges) {
       const s = subjectOf(b);
       for (const own of [WALLETS, null]) expect(reading(s, own), b.name).toBeNull();
-      expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW }), b.name).toBeNull();
+      expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW }), b.name).toBeNull();
       // The generic red line: Journear can't check what this does.
       for (const own of [WALLETS, null]) expect(summary(s, own).warnings.map((w) => w.code), b.name).toEqual(['cannot_explain']);
     }
@@ -736,14 +737,14 @@ describe('with the swap entries signed and their review covering the fee: the "F
   it('someone else’s money is still red with a fee: W8 from the bytes, and the vault sends nothing for another receiver', () => {
     const hub = evmSubject(baseDepositTo(BASE_FEE, '0xe72338645575223efA8c6063246e07D952F2514C'));
     expect(feeReading(hub)).toMatchObject({ kind: 'red', line: 'someone_else' });
-    expect(sodaxOwnAddresses(subjectOf(BASE_FEE), { evm: EVM_USER, stellar: OTHER }, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    expect(sodaxOwnAddresses(subjectOf(BASE_FEE), { evm: EVM_USER, stellar: OTHER }, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toBeNull();
     expect(feeReading(subjectOf(BASE_FEE), { evm: EVM_USER, stellar: OTHER })).toMatchObject({ kind: 'red', line: 'someone_else', address: USER });
   });
 
   it('the vault sends ownAddresses beside a fee swap, and the window then shows the card with the fee', () => {
     for (const c of FEE_SWAPS) {
       const s = subjectOf(c);
-      const own = sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW });
+      const own = sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW });
       expect(own, c.name).toEqual(WALLETS);
       expect(feeReading(s, own)?.kind).toBe('card');
       expect(feeReading(s, null)).toBeNull();
@@ -783,7 +784,7 @@ describe('with the swap entries signed and their review covering the fee: the "F
 });
 
 describe('what the vault sends decides what can show (the vault’s sodaxOwnAddresses, then the window)', () => {
-  const vaultSends = (s: ApprovalSubject, wallets: { evm: string; stellar: string }, nowMs = NOW) => sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs });
+  const vaultSends = (s: ApprovalSubject, wallets: { evm: string; stellar: string }, nowMs = NOW) => sodaxOwnAddresses(s, wallets, { listing: REVIEWED_SODAX_LISTING, nowMs });
 
   it('a swap paying another account: the vault sends no ownAddresses, so the window shows today’s red, not W8', () => {
     // The session's wallets are EVM_USER and OTHER; the swap pays USER, someone else's account for this session.
@@ -833,7 +834,7 @@ describe('the sample partner’s own unsigned requests (its buildSwap and buildB
 
   it.each(all.map((c) => [c.name, c] as const))('%s: the vault sends ownAddresses; unsigned, today’s window; signed, the card', (name, c) => {
     const s = subjectOf(c);
-    expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toEqual(WALLETS);
+    expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toEqual(WALLETS);
     expect(reading(s, WALLETS, REVIEWED_PROGRAMS)).toBeNull();
     expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
     const r = reading(s);
@@ -906,7 +907,7 @@ describe('the bridge, one field at a time: each change reads red or today’s, n
       expect(r).toMatchObject({ kind: 'red', line: 'someone_else' });
       // The vault sends no ownAddresses for these. The hub wallet's W8 comes from the bytes alone, so it still shows;
       // the recipient's needs them, so in the real flow that one is today's red.
-      const sent = sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW });
+      const sent = sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW });
       expect(sent).toBeNull();
       expect(reading(s, sent)?.kind ?? 'today').toBe(_n.includes('another account') ? 'today' : 'red');
     }
@@ -1003,7 +1004,7 @@ describe('the hub-asset table', () => {
       ['stellar', 'native', MAINNET_DEMO.stellar.native.sodaxHubAsset],
       ...Object.entries(MAINNET_DEMO.stellar.assets).map(([t, a]) => ['stellar', t, a.sodaxHubAsset]),
     ].map(([c, t, h]) => [c, t, (h as string).toLowerCase()]);
-    // Arbitrum's, read 2026-12-16 UTC on both Sonic providers (`assetInfo` gives relay 23 and the token): not in the demo.
+    // Arbitrum's, read 2026-12-16 UTC on both Sonic providers (`assetInfo` gives relay 23 and the token).
     const arbitrum = [
       ['arbitrum', 'native', '0xdcd9578b51ef55239b6e68629d822a8d97c95b86'],
       ['arbitrum', '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xdb7bda65c3a1c51d64dc4444e418684677334109'],
@@ -1025,6 +1026,26 @@ describe('the hub-asset table', () => {
     // No USDT anywhere (D1131 point 6), and BNB Chain's Binance-Peg USDC isn't listed (point 3).
     expect(SODAX_HUB_ASSETS.some((h) => h.symbol === 'USDT')).toBe(false);
     expect(SODAX_HUB_ASSETS.filter((h) => h.network === 'bnb').map((h) => h.symbol)).toEqual(['BNB']);
+  });
+
+  it('holds every asset the mainnet demo can ever read, Arbitrum’s included, with the same hub asset, symbol and decimals (the vault reads ownAddresses with it, a superset of the demo’s)', () => {
+    const same = (a: { symbol: string; decimals: number; sodaxHubAsset?: string }, b: { symbol: string; decimals: number; sodaxHubAsset?: string } | undefined, what: string) => {
+      expect(b, what).toBeDefined();
+      expect([b!.symbol, b!.decimals, b!.sodaxHubAsset?.toLowerCase()], what).toEqual([a.symbol, a.decimals, a.sodaxHubAsset?.toLowerCase()]);
+    };
+    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
+    for (const [chainId, chain] of Object.entries(MAINNET_DEMO.evm)) {
+      const listed = REVIEWED_SODAX_LISTING.evm[Number(chainId)];
+      expect(listed, chainId).toBeDefined();
+      same(chain.native, listed!.native, `${chainId} native`);
+      for (const [token, a] of Object.entries(chain.tokens)) same(a, listed!.tokens[token], `${chainId} ${token}`);
+    }
+    same(MAINNET_DEMO.stellar.native, REVIEWED_SODAX_LISTING.stellar.native, 'stellar native');
+    expect(REVIEWED_SODAX_LISTING.stellar.native.assetContract).toBe(MAINNET_DEMO.stellar.native.assetContract);
+    for (const [code, a] of Object.entries(MAINNET_DEMO.stellar.assets)) {
+      same(a, REVIEWED_SODAX_LISTING.stellar.assets[code], code);
+      expect(REVIEWED_SODAX_LISTING.stellar.assets[code]!.assetContract).toBe(a.assetContract);
+    }
   });
 
   it('takes every symbol and decimals from Journear’s token list (or the chain’s coin), never its own', () => {
@@ -1081,19 +1102,19 @@ describe('Arbitrum (piece F2): the SDK’s own requests from and to Arbitrum', (
     for (const c of ALL.filter((x) => x.chain === 'arbitrum')) expect((c.tx as EvmTx).to).toBe(SODAX_NETWORKS.find((n) => n.id === 'arbitrum')!.assetManager);
   });
 
-  it.each(ALL.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('%s: unsigned, today’s window; the vault sends ownAddresses only with the reviewed listing, never the demo’s', (_n, c) => {
+  it.each(ALL.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('%s: unsigned, today’s window; the vault sends ownAddresses (the reviewed listing; the demo’s reads Arbitrum too)', (_n, c) => {
     const s = subjectOf(c);
     expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: NOW })).toBeNull();
     expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
     expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toEqual(WALLETS);
-    // The mainnet demo lists Base and Stellar only (F3 widens it): an Arbitrum request, or a payout on Arbitrum, isn't read.
-    expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    // The mainnet demo signs on Arbitrum as on Base (F3, D1143): its listing reads every Arbitrum route too.
+    expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toEqual(WALLETS);
   });
 
-  it('the demo’s listing reads neither direction: from Arbitrum not listed; to Arbitrum a chain or a vault member it doesn’t list', () => {
+  it('the demo’s listing before Arbitrum (Base and Stellar) reads neither direction: from Arbitrum not listed; to Arbitrum a chain or a vault member it doesn’t list', () => {
     const read = (c: Captured) => {
       const s = subjectOf(c);
-      return readSodaxDeposit(decode(s), s.address, { listing: MAINNET_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW });
+      return readSodaxDeposit(decode(s), s.address, { listing: BASE_AND_STELLAR_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW });
     };
     for (const c of ALL.filter((x) => x.chain === 'arbitrum')) expect(read(c), c.name).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit on a chain Journear doesn’t list' });
     for (const c of ARB_NO_FEE.filter((x) => x.chain !== 'arbitrum')) expect(read(c), c.name).toEqual({ kind: 'unread', reason: 'wrong_destination', why: 'a swap to a chain the demo doesn’t list' });

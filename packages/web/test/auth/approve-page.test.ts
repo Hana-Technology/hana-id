@@ -1188,7 +1188,7 @@ describe('/approve', () => {
     const note = () => document.querySelector('p.note.test-app')?.textContent;
     const folded = () => document.querySelector('details p.test-app-details')?.textContent;
     expect(TEST_APP_DEMO_NOTE).toBe(
-      'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
+      'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base, Arbitrum and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     );
     // The consent window: the demo's note in view, as before (the test-app badge changes request windows only).
     send(consentRequest({ testApp: true, mainnetDemo: true }));
@@ -1334,7 +1334,7 @@ describe('/approve', () => {
     const OLD_NOTES = Object.freeze({
       plain: 'Test app: test money only. Don’t keep real money in this account.',
       notOnlyTest: 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.',
-      demo: 'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
+      demo: 'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base, Arbitrum and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     });
     const oldNoteInView = (demoOn: boolean, oldKind: 'plain' | 'not_only_test' | 'here'): string | null => {
       if (demoOn) return OLD_NOTES.demo;
@@ -1430,7 +1430,7 @@ describe('/approve', () => {
         },
       });
       expect(TEST_APP_DEMO_DETAILS).toBe(
-        'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
+        'Test app with Journear’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
       );
       // After the security review of PR 232 (the Tech Lead's ok, 2026-12-08): true with the demo on (the account may hold small real amounts).
       expect(TEST_APP_DEMO_NOT_ONLY_TEST_NOTE).toBe('Test app, but this signature isn’t limited to test money. Keep only small amounts in this account.');
@@ -3379,6 +3379,17 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     arm();
     click(primary());
     expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
+  });
+
+  it('an Arbitrum request (piece F3, D1143) gets the banner, the value and the cap as on Base, the balance read only from Arbitrum’s pinned endpoint', async () => {
+    startDemo(async () => rpcAnswer('0x0'));
+    const arbitrum = { ...BASE_TX, chainId: '0xa4b1' };
+    send(evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest(arbitrum)), context: { chainId: 42161 }, testApp: true, mainnetDemo: true }));
+    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
+    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
+    await settle();
+    expect(pageText()).toContain('This account holds about $0.00.');
+    expect(new Set(calls)).toEqual(new Set(['https://arb1.arbitrum.io/rpc']));
   });
 
   it('the test-app badge (2026-12-08) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {

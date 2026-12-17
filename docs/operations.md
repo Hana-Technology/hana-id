@@ -4719,7 +4719,9 @@ the environment is switched on (with the demo's app switched on too):
 1. **Chrome on the Mac.** Open the deployed demo, sign in once and sign out (so the wallet is a returning one).
    **Reload the demo before each timed sign-in** (the browser keeps only about 250 timing entries per page, and a
    reload also starts the marks afresh). Open DevTools, **Performance**, press record, then **Sign in** and pick the
-   account. Stop once the addresses show. **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
+   account. Stop once the addresses show. From the third sign-in of the same wallet the *Signed in* pill shows the
+   short EVM address marked `· loading` at once (D1148); *Copy diagnostics* then gives each login's `earlyShownMs`
+   (click to the page getting the early addresses; null when none came). **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
    five times: sign out, reload, record, sign in.
 2. **Read the numbers** in each profile. In the **Timings** track, the vault frame's marks:
    - `hana-early:start`: the early check began and Journear's lookup was sent (just after the token's signature was

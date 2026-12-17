@@ -3693,7 +3693,8 @@ Neon.** The request format, the checks in order and the common codes are "Platfo
 this report**: the monthly statement is what is billed (D31, D1132 item 2); the two can differ while a period is open.
 Each row also carries **`approvals`** (phase 3, D1144): the vault frame's own count of its approval windows, reported by
 the browser (`POST /v1/vault/activity` below), always marked `reportedByBrowser: true`: **an estimate, never
-billing-grade**.
+billing-grade**. And **`pilotSignatures`** (phase 4, D1158): the real-money pilot's signatures (D428's staff mainnet
+demo), **counted by chain, no amounts**, also the vault's word and marked the same way.
 
 | Route | Query (each at most once; anything else `400`) | Answer | Codes beyond the common ones | Cost |
 |---|---|---|---|---|
@@ -3724,11 +3725,12 @@ the table later never appears until it is added there):
               "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
               "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } },
               "approvals": { "reportedByBrowser": true,
-                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] } } ],
+                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] },
+              "pilotSignatures": { "reportedByBrowser": true, "rows": [ { "chain": "evm", "n": 2 } ] } } ],
   "nextCursor": null, "requestId": "…" }
 ```
 
-- `rows`: one per app and period with activity (the ledger's, or browser-counted approvals), ordered by app id then period, **500 a page**; `nextCursor` (else
+- `rows`: one per app and period with activity (the ledger's, pilot signatures, or browser-counted approvals), ordered by app id then period, **500 a page**; `nextCursor` (else
   null) is the last row's `<appId>_<period>`: pass it as `cursor` with the same `from`, `to` and `by`. A period with no
   activity has no row (never a zero row); a day the roll-up never read is missing too.
 - `period`: a UTC day `YYYY-MM-DD` (`by=day`) or month `YYYY-MM` (`by=month`). `final`: its period ended 3 days ago
@@ -3751,8 +3753,18 @@ the table later never appears until it is added there):
   counts up to that endpoint's caps (or fill them, so that later reports that day are refused), and a report lost on
   the way (a closed tab, a refusal) is never sent again: an estimate of use, never billed on. A period with approvals and no ledger row has a row too, with 0 for every ledger
   figure and `final` by the same rule (a day from D + 3, a month from the 4th).
+- `pilotSignatures` (phase 4, D1158, D1132 item 10; console-core `platformUsagePilotSignatures`, strict):
+  `reportedByBrowser: true` always, and `rows`, one per chain with at least one signature, `{ "chain", "n" }` only:
+  `chain` is `evm` or `stellar` (every chain a real-money pilot signature can carry today; `evm` covers Base and
+  Arbitrum, with no network named), `n` the number of signatures, in that order. `rows: []`: none. A month's is its own
+  count. **Counts only**: never the amount, the value in USD, the address, the user, the network or the transaction.
+  Counted from the vault's own reports of the staff mainnet demo's signatures (`POST /v1/mainnet-demo/events`, the
+  `mainnet_signature` rows of `user_events`), copied hourly by the roll-up into the same rows; never billed on. A
+  period with pilot signatures and no ledger row has a row too, with 0 for every ledger figure. Kept as long as its row
+  (25 months; it stays in a final row when the person is later erased). Rows that were already final when this phase
+  was installed (hot-DB migration 0058) read `rows: []`; open ones are filled within the hour.
 - **Nothing across apps** (D1132 item 4): no distinct users of several apps, no overlap, no total, no ranking. No uid,
-  User ID, Support ID, address, email, token, scope or money.
+  User ID, Support ID, address, email, token, scope, amount or money.
 - `asOf`: when the roll-up last ran well (ms; null before its first good run): the figures are up to about an hour old.
   `stale: true`: no good roll-up run for 6 hours (since the last good one, or since the roll-up was installed when none
   was); the figures may be behind, and staff are told (`usage_rollup_stale`, playbook `usage-rollup-stale`).
@@ -3773,13 +3785,15 @@ rows read a page, where filtering every app's range first took 4 170 to 5 888 on
 second walk of the periods with browser-counted approvals and no ledger row (`app_activity_days`, one row per app and
 period, down its primary key), bounded by the first: when the ledger's walk fills the page, the second stops at its
 last key, so it passes at most a page of the ledger's periods and a page of its own. The two are merged and cut to the
-page, and each row's approvals are its period's one row (measured at 40 apps with twelve chain-and-kind approvals on
+page, and each row's approvals are its period's one row (phase 4 adds no read: the pilot signatures are a column of the
+ledger's row, `pilot_json`; measured at 40 apps with twelve chain-and-kind approvals on
 every period: 945 to 6 866 rows read a page, about 8 to 14 a row sent; the walk once read every approval row of the
 range). So one key's day of report calls (100) reads at most about 0.7 M rows, near the 0.8 M before phase 3 at 300
 calls, against D1's free 5 M (D417); that is why the report's daily window is 100 (D1149). **Answer size**: a full page
 measured 0.63 MB with twelve approval rows on each of its 500 rows; at most about 2 MB (every row with 32 approval
-rows, the table's cap, and 31 failure codes). Not capped by bytes: the row count bounds it. Tests: `apps/api/test/platform-usage.test.ts`, console-core
-`platform-usage.test.ts`.
+rows, the table's cap, 31 failure codes and both pilot chains). Not capped by bytes: the row count bounds it. Tests: `apps/api/test/platform-usage.test.ts`, console-core
+`platform-usage.test.ts`; phase 4 also `apps/api/test/usage-rollup.test.ts`, `migration-0058.test.ts` and
+`scripts/test/admin-usage-rollup.test.ts`.
 
 ## Platform screens (`src/platform/activity.ts`; D930) · P5
 

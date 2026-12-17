@@ -846,7 +846,8 @@ by day and 25 months by month; anything else is `400 bad_request`.
               "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
               "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } },
               "approvals": { "reportedByBrowser": true,
-                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] } } ],
+                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] },
+              "pilotSignatures": { "reportedByBrowser": true, "rows": [ { "chain": "evm", "n": 2 } ] } } ],
   "nextCursor": null, "requestId": "…" }
 ```
 
@@ -861,6 +862,7 @@ by day and 25 months by month; anything else is `400 bad_request`.
 | `identityTokens` | Identity tokens your partner's app was given |
 | `failed` | Requests refused (`rejected`) or failed on our side (`error`), and by error code (the 30 most common, the rest as `other`) |
 | `approvals` | Approval windows, counted by the user's browser (`reportedByBrowser` is always `true`). One row per chain and kind of request (for example `evm` `evm_tx`): `shown` (windows that showed one), `approved` (approved and signed), `rejected` (rejected, or the window was closed; this includes requests waiting in line that were dismissed before they were shown, so it can be more than `shown`), `auto` (signed by an auto-approve rule the user accepted, no window). Signatures are `approved + auto`. A month's are the sum of its days. **An estimate, never billed**: the browser sends these counts, so a user of any app on the same scope can raise an app's counts (within limits), a flood can fill an app's daily limit so that later counts that day are lost, and a closed tab can lose some. **Up to 5 minutes late**: a browser sends its counts every 5 minutes, or when the page closes. **A daily ceiling**: about 45 to 125 active users a day per app (people approving over about half an hour each); past that, the day's later counts are lost. A day with approvals and no other activity has a row too, with 0 for the other figures |
+| `pilotSignatures` | Real-money pilot signatures (Journear's mainnet demo), counted by chain: `evm` or `stellar`, and `n`, how many. No amounts. Reported by the user's browser (`reportedByBrowser` is always `true`), never billed. `rows: []`: none |
 | `asOf` | When the figures were last brought up to date (unix ms; `null` before the first time). They are up to about an hour old |
 | `stale` | `true`: they haven't been brought up to date for 6 hours. Journear is told; the figures catch up once it is fixed |
 | `available` | `false`: this environment records no usage, so there are never rows |

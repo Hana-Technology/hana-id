@@ -1257,6 +1257,25 @@ never retried. The vault holds at most 64 keys and sends every 5 minutes, at mos
 delete; the admin Worker's monthly retention purges them through `AdminRpc.purgeUsageDays`). Counts only grow (a
 trigger refuses a smaller `n`) and a row's keys never change.
 
+### The real-money pilot signature counts (D1158, the usage report's phase 4; console-core `usage-rollup.ts` `pilotUsageDaysSql`, `platform-usage.ts`, hot-DB migration 0058; tests `apps/api/test/usage-rollup.test.ts`, `platform-usage.test.ts`, `migration-0058.test.ts`, console-core `platform-usage.test.ts`, `scripts/test/admin-usage-rollup.test.ts`; built, deployed nowhere yet)
+
+**Counts by chain, nothing else leaves.** A `mainnet_signature` row of `user_events` names a user, an address, a
+network and a value in USD; staff alone see those (D430). The roll-up's statement reads only an event's app, chain and
+time (tested: the statement text names no other column), and writes `{"evm": n, "stellar": n}` to the app's own row;
+the table's CHECK refuses any member but those two chains and any value but an integer from 1 to 10^12, so an amount or
+an address can't be stored there by mistake, and the report's strict schema names only `chain` and `n` (a member the
+reader doesn't name makes the answer `500`, never sent: tested with an amount injected into the read). Mutations that
+count the value instead of the rows, or read another org's row, fail the tests. **The reach is the report's**: the
+counts ride the ledger's row, read in the same statement under the same two filters (the key's org on the app and on
+the row), so another org's app, a deleted app (at once), a staff-made app or an unnamed scope's never appear; the
+roll-up writes only the run's own live platform-made apps of orgs whose switch is on. **The vault's word**: the demo's
+report is signed by the session and the address's own wallet proof, single use and capped at 120 an app an hour, but
+the API never sees the signature, so the block says `reportedByBrowser: true` and nothing is billed on it. A person with
+their own session can file reports for their own account, up to 120 an hour per app, so an app's count can be
+inflated within its org (D428's design); the rows are marked `reportedByBrowser` for that reason. **Erasure**:
+`uid-erase` deletes the person's `user_events`; an open row recounted afterwards drops them, a final row keeps a count
+that names no one (as the ledger's own final rows do).
+
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
 Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one

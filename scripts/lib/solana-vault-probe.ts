@@ -12,6 +12,13 @@ import { SOLANA_MAX_SLOT_GAP, SolanaRpcUnavailable, SolanaView } from '../../pac
 import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';
 import { corsCheck } from './evm-preview-probe.ts';
 
+/**
+ * The generic client name on every request this check sends (no account, key, user or machine name goes to a
+ * provider). M2c's `scripts/lib/probe-fetch.ts` names the same one (PROBE_USER_AGENT); once it is on `next`, this
+ * file uses its probeFetch instead.
+ */
+export const VAULT_PROBE_USER_AGENT = 'chain-provider-probe';
+
 /** How many checks in a row the probe runs on the fresh blockhash. */
 export const SOLANA_VAULT_PROBE_RUNS = 10;
 
@@ -35,7 +42,17 @@ export interface SolanaVaultProbeOptions {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Runs the vault's check; reports through `log` and `fail`. */
-export async function solanaVaultProbe(o: SolanaVaultProbeOptions): Promise<void> {
+export async function solanaVaultProbe(options: SolanaVaultProbeOptions): Promise<void> {
+  const raw = options.fetchImpl;
+  const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((v, k) => {
+      headers[k] = v;
+    });
+    headers['user-agent'] = VAULT_PROBE_USER_AGENT;
+    return raw(input, { ...init, headers });
+  }) as typeof fetch;
+  const o = { ...options, fetchImpl };
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const pause = () => sleep(o.pauseMs ?? SOLANA_PROVIDER_SPACING_MS);
   const other: SolanaCheckNetwork = o.network === 'mainnet' ? 'devnet' : 'mainnet';

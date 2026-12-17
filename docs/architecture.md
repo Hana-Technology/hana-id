@@ -1686,10 +1686,12 @@ referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB
 provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` (`checkSolanaNetwork(views, message,
 network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
-can name yet, the view needs exactly two providers on two origins, both proving mainnet's genesis hash each time,
+can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
+trailing-dot host, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+both proving mainnet's genesis hash each time,
 both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
 exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
-two "no" are refused at once. Mainnet refusals name "Solana mainnet" and carry `network: 'mainnet'`; devnet's words
+two "no" are refused at once. The slots are each provider's own word: the gap stops honest lag, not a liar. Mainnet refusals name "Solana mainnet" and carry `network: 'mainnet'`; devnet's words
 and data are as above. The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer

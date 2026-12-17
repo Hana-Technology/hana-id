@@ -4,7 +4,7 @@
 // readable text or an off-chain message for the user alone, refused before any popup otherwise), and the export's
 // context.
 import { ed25519 } from '@noble/curves/ed25519';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   SOLANA_MESSAGE_REFUSALS,
   SOLANA_REFUSALS,
@@ -480,6 +480,20 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     await login(t, g).catch(() => undefined);
     expect(mainnetView(t)).toBeNull();
     expect(mainnetCalls(t)).toEqual([]);
+  });
+
+  it('H a pair the view refuses (one host twice): the vault still starts, mainnet stays off (null), a warning, devnet still signs', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session({ env: Object.freeze({ ...SOLANA_ENV, solanaMainnet: { rpc: SOLANA_MAINNET_RPC, rpcFallback: `${SOLANA_MAINNET_RPC}:8443` } }) });
+      expect(mainnetView(s.t)).toBeNull();
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('Solana mainnet is off: its providers were refused (Solana mainnet: the two providers must be on two hosts)'))).toBe(true);
+      const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+      expect(reply.error).toBeUndefined();
+      expect(mainnetCalls(s.t)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('H a field without the solana block: no mainnet view (the sub-block lives inside it)', async () => {

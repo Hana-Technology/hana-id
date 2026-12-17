@@ -1220,7 +1220,16 @@ export class Vault {
     const sol = this.env.solana;
     this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
     const solMainnet = this.env.solanaMainnet;
-    this.solanaMainnet = sol && solMainnet && this.demoBuild ? new SolanaView([solMainnet.rpc, solMainnet.rpcFallback], fetchFn, undefined, { network: 'mainnet' }) : null;
+    this.solanaMainnet = null;
+    if (sol && solMainnet && this.demoBuild) {
+      // A pair the view refuses (D1166: two https hosts) leaves mainnet off, not the vault: a mainnet request then gets
+      // 4200, still fail closed.
+      try {
+        this.solanaMainnet = new SolanaView([solMainnet.rpc, solMainnet.rpcFallback], fetchFn, undefined, { network: 'mainnet' });
+      } catch (e) {
+        console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
+      }
+    }
     const sui = this.env.sui;
     this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;

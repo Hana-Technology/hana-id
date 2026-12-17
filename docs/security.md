@@ -4322,9 +4322,12 @@ handshake removes the frame and closes its port, as `destroy()` does.
   "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
   both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
   requiring both). The vault's half is built (M2d, D1166) and has no caller yet: a mainnet `SolanaView` takes
-  exactly two providers on two origins (else it throws), asks each its genesis hash every time before anything else,
+  exactly two https providers on two hosts (else it throws, and the vault leaves mainnet off: 4200; the schema's
+  two-registrable-domain rule needs the Public Suffix List, which the vault page doesn't carry, so it holds at build
+  time only), asks each its genesis hash every time before anything else,
   needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
-  slots apart, and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
+  slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
+  defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
   is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no request
   reaches it. A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
   provider check, with the port's network names, is Solana's network gate (D1163 point 5). The address reaches only an SDK of

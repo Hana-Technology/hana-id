@@ -91,6 +91,8 @@ describe('solana vault probe: two honest mainnet providers', () => {
     expect(r.lines.filter((l) => /^ {2}run \d+ of 10, the fresh blockhash: valid \(slot gap 2\)$/u.test(l))).toHaveLength(SOLANA_VAULT_PROBE_RUNS);
     // Every call carries the vault's origin; nothing but reads.
     for (const c of r.calls) expect(c.headers.origin).toBe(VAULT);
+    // One generic client name on every request, the CORS checks included.
+    for (const c of r.calls) expect(c.headers['user-agent']).toBe('chain-provider-probe');
     for (const m of new Set(r.calls.map((c) => c.method))) expect(['OPTIONS', 'getGenesisHash', 'getLatestBlockhash', 'isBlockhashValid']).toContain(m);
     expect(r.calls.filter((c) => c.method === 'getLatestBlockhash').map((c) => c.origin)).toEqual([A]);
     // The not-valid hash is devnet's genesis hash, asked of both.

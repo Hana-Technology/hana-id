@@ -114,17 +114,25 @@ export class SolanaView {
     const network: unknown = options.network === undefined ? 'devnet' : options.network;
     if (!isSolanaCheckNetwork(network)) throw new Error('Solana: the network is devnet or mainnet');
     if (endpoints.length === 0) throw new Error('Solana: no provider');
-    // Mainnet (D1166): exactly two providers on two origins, every time. The manifest schema already says so (D1164);
-    // the view checks again, so a mainnet answer can never rest on one provider, or on one provider named twice.
+    // Mainnet (D1166): exactly two https providers on two hosts. The manifest schema already asks for more (D1164: two
+    // registrable domains, no shared hosting suffix, which needs the Public Suffix List this page doesn't carry); the
+    // view checks again what it can without it, so a mainnet answer can never rest on one host asked twice (the same
+    // URL, another path, another port, or a trailing-dot spelling of the same name).
     if (network === 'mainnet') {
       if (endpoints.length !== 2) throw new Error('Solana mainnet: exactly two providers');
-      let origins: string[];
-      try {
-        origins = endpoints.map((u) => new URL(u).origin);
-      } catch {
-        throw new Error('Solana mainnet: a provider is not a URL');
-      }
-      if (origins[0] === origins[1]) throw new Error('Solana mainnet: the two providers must be on two origins');
+      const hosts = endpoints.map((u) => {
+        let url: URL;
+        try {
+          url = new URL(u);
+        } catch {
+          throw new Error('Solana mainnet: a provider is not a URL');
+        }
+        if (url.protocol !== 'https:') throw new Error('Solana mainnet: a provider is not https');
+        if (url.username !== '' || url.password !== '') throw new Error('Solana mainnet: a provider URL carries credentials');
+        if (url.hostname === '' || url.hostname.endsWith('.')) throw new Error('Solana mainnet: a provider host ends in a dot');
+        return url.hostname;
+      });
+      if (hosts[0] === hosts[1]) throw new Error('Solana mainnet: the two providers must be on two hosts');
     }
     this.network = network;
     this.genesisHash = SOLANA_GENESIS_HASH_OF[network];
@@ -220,7 +228,11 @@ export class SolanaView {
     return again.every((a) => a.valid) ? 'valid' : 'not_valid';
   }
 
-  /** Both mainnet providers' answers, refused (unavailable) when their slots are more than SOLANA_MAX_SLOT_GAP apart. */
+  /**
+   * Both mainnet providers' answers, refused (unavailable) when their slots are more than SOLANA_MAX_SLOT_GAP apart.
+   * Each slot is the provider's own word: the gap stops an honest node that lags, not a lying one (a liar can give any
+   * slot); the defence against a liar is that both must prove mainnet and vouch.
+   */
   private async mainnetAnswers(blockhash: string): Promise<[ProviderAnswer, ProviderAnswer]> {
     const [a, b] = (await this.answers(blockhash)) as [ProviderAnswer, ProviderAnswer];
     if (Math.abs((a.slot as number) - (b.slot as number)) > SOLANA_MAX_SLOT_GAP) throw new SolanaRpcUnavailable('Solana RPC: the two providers are too many slots apart');

@@ -343,14 +343,30 @@ describe('SolanaView.currentBlockhash on mainnet', () => {
     await expect(view({ [A]: mainnet({ valid: true }), [B]: bad }).v.currentBlockhash(HASH)).rejects.toThrow(/no slot/u);
   });
 
-  it.each<[string, readonly string[]]>([
-    ['one endpoint', [A]],
-    ['three endpoints', [A, B, 'https://c.example']],
-    ['the same origin twice', [`${A}/one`, `${A}/two`]],
-    ['the same URL twice', [A, A]],
-    ['a URL that doesn’t parse', [A, 'not a url']],
-  ])('H a mainnet view with %s: the constructor throws', (_, endpoints) => {
-    expect(() => new SolanaView(endpoints, fake({}).fetchFn, undefined, { network: 'mainnet' })).toThrow();
+  it.each<[string, readonly string[], RegExp]>([
+    ['one endpoint', [A], /exactly two providers/u],
+    ['three endpoints', [A, B, 'https://c.example'], /exactly two providers/u],
+    ['the same origin twice', [`${A}/one`, `${A}/two`], /two hosts/u],
+    ['the same URL twice', [A, A], /two hosts/u],
+    ['the same host on another port', [A, `${A}:8443`], /two hosts/u],
+    ['the same host in capitals', [A, A.toUpperCase()], /two hosts/u],
+    ['a trailing-dot host (the same name)', [A, 'https://solana-a.example.'.replace('solana-a', 'a')], /ends in a dot/u],
+    ['a trailing-dot host (another name)', [A, 'https://c.example.'], /ends in a dot/u],
+    ['plain http', [A, 'http://c.example'], /not https/u],
+    ['plain http on the loopback', ['http://127.0.0.1:8899', 'http://localhost:8900'], /not https/u],
+    ['another scheme', [A, 'wss://c.example'], /not https/u],
+    ['credentials in the URL', [A, 'https://user:pw@c.example'], /credentials/u],
+    ['a URL that doesn’t parse', [A, 'not a url'], /not a URL/u],
+  ])('H a mainnet view with %s: the constructor throws, saying why', (_, endpoints, why) => {
+    expect(() => new SolanaView(endpoints, fake({}).fetchFn, undefined, { network: 'mainnet' })).toThrow(why);
+  });
+
+  it('two https hosts, paths and ports as given: built', () => {
+    expect(() => new SolanaView([`${A}/rpc`, `${B}:8443/x`], fake({}).fetchFn, undefined, { network: 'mainnet' })).not.toThrow();
+  });
+
+  it('devnet keeps phase 1’s endpoint rule (any count, no host check)', () => {
+    expect(() => new SolanaView(['http://127.0.0.1:8899', 'http://127.0.0.1:8900'], fake({}).fetchFn)).not.toThrow();
   });
 
   it.each(['testnet', 'mainnet-beta', 'Mainnet', '', null])('H an unknown network (%s): the constructor throws', (network) => {

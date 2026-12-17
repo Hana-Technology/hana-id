@@ -1599,14 +1599,18 @@ nothing else in the pre-flight writes.
   deploy tags of go-live 1.3); it prints the commit and why it qualifies;
 - `CLOUDFLARE_ENV` or `WRANGLER_CI_OVERRIDE_NAME` set (they change what wrangler deploys; the commands also run
   without them);
-- one of wrangler's endpoint settings set, in the shell or in a `.env*` file in an app's folder (D1159):
+- one of wrangler's endpoint settings set, in the shell or in an app folder's `.env` or `.env.local` (D1159):
   `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`,
   `WRANGLER_API_ENVIRONMENT` (staging) and `CLOUDFLARE_COMPLIANCE_REGION`. These send wrangler's API calls, or the login
   and its token, to another host. The refusal names the setting and where it is set, never its value ("<NAME> is set
-  (in apps/api/.env): it sends wrangler's API calls or login elsewhere; unset it and run again."). A `.env` file that
-  can't be read is refused too, because it could set one. The same refusal comes from the stamped deploy, from every
-  secret uploader and wrangler read before it writes anything, and from every wrangler child process (with that
-  folder's `.env*` files);
+  (in apps/api/.env): it sends wrangler's API calls or login elsewhere; unset it and run again."). Only `.env` and
+  `.env.local` count: they are the files wrangler loads from the folder it runs in (it adds `.env.<env>` only with
+  `--env`, which no script passes), so a tracked `.env.example` that names a setting refuses nothing. One of those two
+  that can't be read (no permission, a folder, a broken link) is refused too, because it could set one. The same
+  refusal comes from the stamped deploy, from the demo's and the stamps' gens (their deploy is a plain `wrangler
+  deploy` after the gen), from every secret uploader and wrangler read before it writes anything, and from every
+  wrangler child process (with that folder's `.env` and `.env.local`). Files are named repo-relative, never by their
+  absolute path;
 - no recorded `pnpm verify --full` pass on this tree (below); the plan lists the steps that run skipped (a missing
   Foundry or anvil, say), from the record;
 - for the stamps step, a manifest with `near.demoStamps` but no `near.demoStampsPublishableKey`, or
@@ -10069,6 +10073,10 @@ corepack pnpm --filter @hana-id/demo run build && corepack pnpm --filter @hana-i
   && corepack pnpm --filter @hana-id/demo exec wrangler deploy --dry-run   # check without deploying
 ```
 
+The demo deploys with a plain `wrangler deploy`, outside deploy:env's pre-flight, so its gen checks for itself: it
+refuses wrangler's endpoint settings (D1159) in the shell or in `apps/demo/.env` or `.env.local` before anything is
+written or deployed. Both commands above run the gen first; never run `wrangler deploy` in `apps/demo` without it.
+
 - The Worker sets the page's CSP (`frame-src` exactly `vaultOrigin`, `connect-src` exactly the EVM RPC, the env's
   NEAR `rpc` and `rpcFallback` and its `apiUrl` (for `hana.near.relay` and `activate`), no inline code,
   `frame-ancestors 'none'`, Trusted Types) and `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, COOP
@@ -10206,7 +10214,8 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
 
    To check without deploying: `… run build`, `… run gen`, then `corepack pnpm --filter @hana-id/stamps exec wrangler
    deploy --dry-run` (each with the variable). Like the hosted demo it deploys with plain `wrangler deploy` (not one of
-   an env's Workers, so not in `deploy-check`). Redeploy after a change to `envs/<env>.json` or `@hana-id/web`.
+   an env's Workers, so not in `deploy-check`), and its gen refuses wrangler's endpoint settings (D1159) in the shell
+   or in `apps/stamps/.env` or `.env.local` first, so always run the gen before `wrangler deploy`. Redeploy after a change to `envs/<env>.json` or `@hana-id/web`.
 8. **The hand check** (below), every stamp once.
 9. **Lock the contract** once the hand check passed (deletes every key on the account: its code and passports are then
    final; it can still be topped up), then delete the key file:
@@ -11694,6 +11703,8 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
     HANA_DEMO_ORIGIN=<new demo origin> corepack pnpm --filter @hana-id/demo run deploy
     ```
 
+    (`run deploy` runs the demo's gen first, which refuses wrangler's endpoint settings, D1159.)
+
 12. **Smoke test:** `apps/smoke` and the demo against the new origins: a Google login and an email login (a code by
     mail), a reload unlock, a signature, an export, `admin $ENV app:list --remote`. The two test users' addresses must
     equal the ones recorded before the move; if one differs, stop: the provider or a key file is wrong (never "fix"
@@ -13052,7 +13063,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | the same commands: "couldn't check that Worker <name> is on account <id> (login or network, or an account id this login can't open …)" | `wrangler secret list` failed for another reason (not logged in, the network, Cloudflare's API, or an id the login can't open: "Authentication error [code: 10000]"): its last lines are shown | `wrangler whoami` (is the id among its accounts?), log in again or wait, then run it again (not with `--new-worker`) |
 | the same commands: "<app>/wrangler.jsonc deploys to <old id>, not cloudflare.accountId <id>: run its gen again" | the manifest's account changed but the app's config was generated before | run that app's `gen <env>` again, then the command |
 | `deploy:env`, `deploy:prepare`: "… watchdog.cloudflare.accountId …: name cloudflare.accountId in envs/<env>.json" | the shell has `CLOUDFLARE_ACCOUNT_ID`, the manifest names no API account and the watchdog has its own: one shell value can't serve both | add `cloudflare.accountId` to `envs/<env>.json`, `unset CLOUDFLARE_ACCOUNT_ID`, run its gens and the command again |
-| any deploy, secret upload, `--remote` or wrangler-running script: "<NAME> is set (in the shell / in apps/<app>/.env): it sends wrangler's API calls or login elsewhere; unset it and run again." | one of wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`, `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT`, `CLOUDFLARE_COMPLIANCE_REGION`) is set; they send the login's token or API calls to another host (D1159) | `unset <NAME>`, or remove its line from the `.env` file named, then run it again |
+| any deploy (the demo's and the stamps' gens too), secret upload, `--remote` or wrangler-running script: "<NAME> is set (in the shell / in apps/<app>/.env): it sends wrangler's API calls or login elsewhere; unset it and run again." Or "<file> can't be read, so it can't be checked for wrangler's endpoint settings" | one of wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`, `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT`, `CLOUDFLARE_COMPLIANCE_REGION`) is set; they send the login's token or API calls to another host (D1159). Only `.env` and `.env.local` count | `unset <NAME>`, or remove its line from the `.env` file named (or make that file readable, or remove it), then run it again |
 | `usage-setup hyperdrive`: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell is not a Cloudflare account id" | with no `--account-id` and no manifest account, the plan takes the shell's account id, which must be 32 lowercase hex characters; the value is never shown | fix or `unset` it, or pass `--account-id <id>` |
 | any deploy, `gen` or `--remote` script: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell names another Cloudflare account than … cloudflare.accountId (<id>)" | that shell variable isn't the manifest's account (left over from another env or an account move); the message never shows its value | `unset` the variable it names (the scripts name the account themselves), then run it again |
 | `admin user:* --remote`: "Cloudflare … failed (HTTP 401/403)" | the token lacks D1 access on that account | `wrangler whoami`; a token with D1 read on the issuer's account |

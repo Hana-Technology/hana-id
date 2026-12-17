@@ -4115,6 +4115,23 @@ It ends with `result: both endpoints support the Solana test run` (exit 0) or na
 <address> --to <address>` probes a send between two accounts of your choice instead; `--record <dir>` writes every
 request and answer (public data only). Its tests (`scripts/test/solana-provider-probe.test.ts`) use a scripted fetch.
 
+`--vault-origin <the env's vaultOrigin>` (M2d, D1166) runs the vault's own network check too, through the vault's
+reader (`packages/web/src/vault/solana.ts` `SolanaView`, the code that gates signing), with that `Origin`: a CORS
+preflight and POST per endpoint, then (after a pause of the spacing, so the probe's own calls don't count against
+the vault's) the check on a fresh blockhash from the first endpoint (must be `valid`), on the other network's genesis
+hash (must be `not_valid`), and 10 times in a row as the vault asks, each line with any 429 and the two endpoints'
+slot gap. It checks devnet until the probe takes `--network` (M2c); on mainnet the view itself refuses a gap over 32
+slots and re-asks once on a split. Its tests are `scripts/test/solana-vault-probe.test.ts`.
+
+**2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
+PublicNode `https://solana-rpc.publicnode.com` and Tatum `https://solana-mainnet.gateway.tatum.io`: CORS ok on both;
+a fresh hash `valid` (slots 1 apart), devnet's genesis hash `not_valid` (slots 0 apart). **Tatum's keyless gateway
+allows 5 requests a minute** ("You have exceeded your limit of 5 requests per minute", `retry-after: 60`), and the
+vault's check is 2 calls per provider (4 with the re-ask), so about two checks a minute per IP, and the 10 in a row
+fail from the third on: a fact for the Tech Lead's provider choice (D1137 point 2) before the pair goes into a
+manifest. Devnet, the Foundation and OnFinality: OnFinality refused most of the vault's checks with 429 (its one
+request a second; the vault's two calls go back to back), 1 of 10 passed.
+
 **2026-12-16 (Claude, read-only):** the Solana Foundation's `https://api.devnet.solana.com` and OnFinality's
 `https://solana-devnet.api.onfinality.io/public`, origin sandbox-dev's `authOrigin`: both devnet, CORS ok for both,
 each alone simulated the 1-lamport send correctly (sender −5,001 lamports, recipient +1; OnFinality returns the

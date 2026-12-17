@@ -4321,7 +4321,16 @@ handshake removes the frame and closes its port, as `destroy()` does.
   for a mainnet send, gets the user a mainnet signature of a send they saw and approved in the window (the window shows
   "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
   both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
-  requiring both). The address reaches only an SDK of
+  requiring both). The vault's half is built (M2d, D1166) and has no caller yet: a mainnet `SolanaView` takes
+  exactly two https providers on two hosts (else it throws, and the vault leaves mainnet off: 4200; the schema's
+  two-registrable-domain rule needs the Public Suffix List, which the vault page doesn't carry, so it holds at build
+  time only), asks each its genesis hash every time before anything else,
+  needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
+  slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
+  defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
+  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no request
+  reaches it. A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
+  provider check, with the port's network names, is Solana's network gate (D1163 point 5). The address reaches only an SDK of
   0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the

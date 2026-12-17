@@ -950,6 +950,10 @@ function form(fields, label, action, opts = {}) {
 /** USD micros as `$9.99` (rounded up to the cent, as the vault shows it). */
 const usdMicros = (n) => `$${(Math.ceil(n / 10_000) / 100).toFixed(2)}`;
 
+/** A mainnet demo signature's network, by its chain: an EVM chain ID, Stellar's `pubnet`, Solana's or Sui's `mainnet`. */
+const demoNetworkLabel = (e) =>
+  e.chain === 'solana' ? `Solana ${e.network}` : e.chain === 'sui' ? `Sui ${e.network}` : e.network === 'pubnet' ? 'Stellar public network' : `EVM chain ${e.network}`;
+
 /**
  * The user's key exports and mainnet demo signatures (D428, D430; StaffUser.events), newest first; nothing when the
  * answer carries no `events` (a list row, or an older API).
@@ -971,7 +975,7 @@ function userEventsBlock(u) {
             ? e.appId === null
               ? `${BRAND.home} signed in again and derived the key (one sign-in opens every chain); the user may have shown or copied it.`
               : 'The export window signed in again and derived the key; the user may have shown or copied it.'
-            : h('span', {}, `${e.network === 'pubnet' ? 'Stellar public network' : `EVM chain ${e.network}`}, about ${usdMicros(e.usdMicros || 0)} from `, h('code', {}, e.address), h('span', { class: 'sub' }, ' reported by the vault')),
+            : h('span', {}, `${demoNetworkLabel(e)}, about ${usdMicros(e.usdMicros || 0)} from `, h('code', {}, e.address), h('span', { class: 'sub' }, ' reported by the vault')),
         ),
       ),
       { empty: 'No key export and no mainnet demo signature in the last 24 months.' },
@@ -4265,7 +4269,7 @@ const OPENED_MAX = 50;
 /** Labels shared with the partner console's Users screen (apps/console/web/src/pages/Users.tsx). */
 const KIND = { google: 'Google', email: 'Email', apple: 'Apple' };
 const kindLabel = (k) => KIND[k] || k;
-const chainLabel = (c) => (c === 'stellar' ? 'Stellar' : c === 'evm' ? 'EVM' : c === 'near' ? 'NEAR' : c);
+const chainLabel = (c) => (c === 'stellar' ? 'Stellar' : c === 'evm' ? 'EVM' : c === 'near' ? 'NEAR' : c === 'solana' ? 'Solana' : c === 'sui' ? 'Sui' : c);
 /** The help text of every support-reference field (the same rule for the console's and the issuer's audits). */
 const TICKET_HELP = 'Your ticket or case number, e.g. ZD-4127: letters, digits and . _ # : - only. It is recorded in the audit with your name.';
 /** What a support reference that breaks its rule is told (on leaving the field, and on submit). */

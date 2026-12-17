@@ -8,8 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { consoleRpc, hana, member, orgApp, system } from './rpc-helpers.ts';
 import { STAFF_USER_EVENTS_MAX } from '@hana-id/console-core';
-import { identityMessage, mainnetDemoEventPayload } from '@hana-id/core/identity';
-import { MAINNET_DEMO_EVENTS_PER_HOUR, toMainnetDemoEvent, toMainnetDemoReport } from '../src/mainnet-demo.ts';
+import { ed25519 } from '@noble/curves/ed25519';
+import { blake2b } from '@noble/hashes/blake2b';
+import { type ProofChain, SUI_PROOF_BYTES, identityMessage, mainnetDemoEventPayload, signWalletProof, verifyWalletProof, walletProofMessage } from '@hana-id/core/identity';
+import { MAINNET_DEMO_EVENTS_PER_HOUR, MAINNET_DEMO_EVENT_MAX_BODY, toMainnetDemoEvent, toMainnetDemoReport } from '../src/mainnet-demo.ts';
 import { appHeaders, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
 import { randomPrk, walletProofs } from './identity-helpers.ts';
 import { spentSession, vaultSetup } from './vault-helpers.ts';
@@ -20,16 +22,57 @@ const newAud = (): string => `${uid()}.apps.googleusercontent.com`;
 const setDemo = (appId: string, on: boolean) => env.DB.prepare('UPDATE apps SET mainnet_demo = ?2 WHERE id = ?1').bind(appId, on ? 1 : 0).run();
 const EVM = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
 
+const SOLANA_EVENT = { chain: 'solana', network: 'mainnet', kind: 'solana_tx', usdMicros: '2400000' };
+const SUI_EVENT = { chain: 'sui', network: 'mainnet', kind: 'sui_tx', usdMicros: '1250000' };
+/** Both new chains' wallets on, as an env whose manifest has the `solana` and `sui` blocks. */
+const BOTH_ON = { SOLANA_WALLETS: 'on', SUI_WALLETS: 'on' } as const;
+
+// The two addresses as their chains define them (an independent spelling of core's addresses.ts, which the API's
+// Worker types can't import whole): Solana's is the key in base58; Sui's "0x" and BLAKE2b-256(0x00 ‖ key) in hex.
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function solanaAddress(pk: Uint8Array): string {
+  let n = 0n;
+  for (const b of pk) n = (n << 8n) | BigInt(b);
+  let out = '';
+  while (n > 0n) {
+    out = BASE58[Number(n % 58n)]! + out;
+    n /= 58n;
+  }
+  for (const b of pk) {
+    if (b !== 0) break;
+    out = `1${out}`;
+  }
+  return out;
+}
+const suiAddress = (pk: Uint8Array): string => `0x${[...blake2b(Uint8Array.of(0, ...pk), { dkLen: 32 })].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+
+/** A Solana or Sui wallet proof by a fresh Ed25519 seed (as the vault's derived key signs it), for `ctx`. */
+function ed25519Proof(chain: 'solana' | 'sui', ctx: { signer: string; appId: string; sessionPublicKey: Uint8Array }, seed = ed25519.utils.randomPrivateKey()): { address: string; signature: number[] } {
+  const pk = ed25519.getPublicKey(seed);
+  const address = chain === 'solana' ? solanaAddress(pk) : suiAddress(pk);
+  return { address, signature: [...signWalletProof(chain, seed, walletProofMessage(ctx, chain, address))] };
+}
+
 /** A report as the vault signs it: the session key over the event, with the session's wallet proof of the address. */
 async function reportBody(
   app: { id: string },
   spk: number[],
-  o: { event?: Record<string, string>; signWith?: number[]; proofSpk?: number[]; proofApp?: string; issuedAtMs?: number; mutate?: (b: Record<string, unknown>) => void } = {},
+  o: {
+    event?: Record<string, string>;
+    signWith?: number[];
+    proofSpk?: number[];
+    proofApp?: string;
+    issuedAtMs?: number;
+    /** Changes the wallet proof before the session signs (a proof the session key vouches for, yet a bad one). */
+    mutateProof?: (p: { address: string; signature: number[] }) => void;
+    mutate?: (b: Record<string, unknown>) => void;
+  } = {},
 ): Promise<{ body: Record<string, unknown>; address: string }> {
   const prk = randomPrk();
-  const proofs = walletProofs(prk, { signer: env.SIGNER_ACCOUNT, appId: o.proofApp ?? app.id, sessionPublicKey: Uint8Array.from(o.proofSpk ?? spk) });
-  const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001', ...o.event } as { chain: 'evm' | 'stellar'; network: string; kind: string; usdMicros: string };
-  const proof = proofs[ev.chain];
+  const ctx = { signer: env.SIGNER_ACCOUNT, appId: o.proofApp ?? app.id, sessionPublicKey: Uint8Array.from(o.proofSpk ?? spk) };
+  const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001', ...o.event } as { chain: 'evm' | 'stellar' | 'solana' | 'sui'; network: string; kind: string; usdMicros: string };
+  const proof = ev.chain === 'solana' || ev.chain === 'sui' ? ed25519Proof(ev.chain, ctx) : walletProofs(prk, ctx)[ev.chain];
+  o.mutateProof?.(proof);
   const nonce = crypto.getRandomValues(new Uint8Array(16));
   const issuedAtMs = o.issuedAtMs ?? Date.now();
   const payload = mainnetDemoEventPayload({ ...ev, walletProof: { address: proof.address, signature: Uint8Array.from(proof.signature) } });
@@ -195,6 +238,189 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
       expect(toMainnetDemoReport(b)).toBeNull();
     }
     expect(MAINNET_DEMO_EVENTS_PER_HOUR).toBe(120);
+  });
+});
+
+describe('POST /v1/mainnet-demo/events: Solana and Sui mainnet (M3b)', () => {
+  /** Ed25519's group order: S + L is the same point's other, non-canonical, encoding. */
+  const L = 2n ** 252n + 27742317777372353535851937790883648493n;
+  const nonCanonical = (sig: number[], at: number): void => {
+    let s = 0n;
+    for (let i = 31; i >= 0; i--) s = (s << 8n) | BigInt(sig[at + i]!);
+    s += L;
+    for (let i = 0; i < 32; i++) sig[at + i] = Number((s >> BigInt(8 * i)) & 0xffn);
+  };
+  const codeOf = async (res: Response) => [res.status, (await body(res)).code];
+
+  it('records a Solana and a Sui report with chain, mainnet, the canonical address and the value; staff see both', async () => {
+    const { app, aud } = await demoApp();
+    const near = withCombinedCall(chain({ [aud]: app.scope }));
+    // A login first, so the user is in the directory for the staff view (as the staff view test above).
+    expect((await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: await loginBody(app.scope, aud, {}, { sub: 'solsui-1' }) })).status).toBe(200);
+    const spk = spentSession(near, app.scope, { sub: 'solsui-1' });
+    const sol = await reportBody(app, spk, { event: SOLANA_EVENT });
+    const sui = await reportBody(app, spk, { event: SUI_EVENT });
+    expect(sol.address.length).toBeGreaterThanOrEqual(32);
+    expect(sui.address).toMatch(/^0x[0-9a-f]{64}$/u);
+    for (const r of [sol, sui]) {
+      const res = await report(app, r.body, hanaHeaders(app), BOTH_ON);
+      expect([res.status, (await body(res)).recorded]).toEqual([200, true]);
+    }
+    // The export window's login recorded its own key_exported row (an older window's: no chain).
+    const stored = ((await rows(app.id)) as Record<string, unknown>[]).filter((r) => r.kind === 'mainnet_signature');
+    expect(stored).toEqual([
+      { kind: 'mainnet_signature', app_id: app.id, scope_id: app.scope, user_id: expect.stringMatching(/^hu_/u), chain: 'solana', network: 'mainnet', address: sol.address, usd_micros: 2400000 },
+      { kind: 'mainnet_signature', app_id: app.id, scope_id: app.scope, user_id: stored[0]!.user_id, chain: 'sui', network: 'mainnet', address: sui.address, usd_micros: 1250000 },
+    ]);
+    const got = (await new AdminRpc(createExecutionContext(), env).getUser({ ...hana(), internalId: stored[0]!.user_id as string })) as unknown as { ok: true; user: { events: Record<string, unknown>[] } };
+    expect(got.user.events).toEqual([
+      { kind: 'mainnet_signature', appId: app.id, chain: 'sui', network: 'mainnet', address: sui.address, usdMicros: 1250000, at: expect.any(Number) },
+      { kind: 'mainnet_signature', appId: app.id, chain: 'solana', network: 'mainnet', address: sol.address, usdMicros: 2400000, at: expect.any(Number) },
+      expect.objectContaining({ kind: 'key_exported' }),
+    ]);
+  });
+
+  it('is refused with the chain’s wallet switch off (every checked-in env), each switch opening only its own chain, and with the demo off', async () => {
+    expect([env.SOLANA_WALLETS, env.SUI_WALLETS]).toEqual([undefined, undefined]);
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SOLANA_EVENT })).body))).toEqual([409, 'mainnet_demo_off']);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SUI_EVENT })).body))).toEqual([409, 'mainnet_demo_off']);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SOLANA_EVENT })).body, hanaHeaders(app), { SUI_WALLETS: 'on' }))).toEqual([409, 'mainnet_demo_off']);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SUI_EVENT })).body, hanaHeaders(app), { SOLANA_WALLETS: 'on' }))).toEqual([409, 'mainnet_demo_off']);
+    // A value other than "on" is off.
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SOLANA_EVENT })).body, hanaHeaders(app), { SOLANA_WALLETS: 'true' }))).toEqual([409, 'mainnet_demo_off']);
+    await setDemo(app.id, false);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SOLANA_EVENT })).body, hanaHeaders(app), BOTH_ON))).toEqual([409, 'mainnet_demo_off']);
+    expect(await codeOf(await report(app, (await reportBody(app, spk, { event: SUI_EVENT })).body, hanaHeaders(app), { ...BOTH_ON, ENV_NAME: 'production' }))).toEqual([409, 'mainnet_demo_off']);
+    expect(await rows(app.id)).toEqual([]);
+  });
+
+  it('refuses a test network, another chain’s kind, a value one above the cap, an address too long, and a proof of the wrong length', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const bad = async (o: Parameters<typeof reportBody>[2]) => codeOf(await report(app, (await reportBody(app, spk, o)).body, hanaHeaders(app), BOTH_ON));
+    for (const event of [
+      { ...SOLANA_EVENT, network: 'devnet' },
+      { ...SOLANA_EVENT, network: 'testnet' },
+      { ...SOLANA_EVENT, network: 'Mainnet' },
+      { ...SUI_EVENT, network: 'testnet' },
+      { ...SUI_EVENT, network: 'devnet' },
+      { ...SOLANA_EVENT, kind: 'evm_tx' },
+      { ...SOLANA_EVENT, kind: 'sui_tx' },
+      { ...SUI_EVENT, kind: 'solana_tx' },
+      { ...SUI_EVENT, kind: 'stellar_tx' },
+      { ...SOLANA_EVENT, usdMicros: '9990001' },
+      { ...SUI_EVENT, usdMicros: '9990001' },
+    ]) expect(await bad({ event }), JSON.stringify(event)).toEqual([400, 'bad_request']);
+    // The cap itself is within it.
+    expect((await bad({ event: { ...SUI_EVENT, usdMicros: '9990000' } }))[0]).toBe(200);
+    // A Solana proof 65 bytes long (an EVM proof's length) or 63; a Sui proof one byte short or long, or of 64 bytes.
+    for (const [event, len] of [[SOLANA_EVENT, 65], [SOLANA_EVENT, 63], [SUI_EVENT, SUI_PROOF_BYTES - 1], [SUI_EVENT, SUI_PROOF_BYTES + 1], [SUI_EVENT, 64]] as const) {
+      const fit = (p: { signature: number[] }) => (p.signature = len > p.signature.length ? [...p.signature, ...Array<number>(len - p.signature.length).fill(0)] : p.signature.slice(0, len));
+      expect(await bad({ event, mutateProof: fit }), `${event.chain} ${len}`).toEqual([400, 'bad_request']);
+    }
+    // A 67-character address (one past a Sui address) never reaches the proof check.
+    expect(await bad({ event: SUI_EVENT, mutateProof: (p) => (p.address = `${p.address}0`) })).toEqual([400, 'bad_request']);
+    expect((await rows(app.id)).length).toBe(1);
+  });
+
+  it('refuses a proof that is not the address’s own: another key’s public key in a Sui proof, a wrong flag byte, a non-canonical signature', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const ctx = { signer: env.SIGNER_ACCOUNT, appId: app.id, sessionPublicKey: Uint8Array.from(spk) };
+    const bad = async (event: Record<string, string>, mutateProof: (p: { address: string; signature: number[] }) => void) =>
+      codeOf(await report(app, (await reportBody(app, spk, { event, mutateProof })).body, hanaHeaders(app), BOTH_ON));
+    // Sui: the signature and the address stay, the key appended is another's (its address is not the reported one).
+    const other = ed25519.getPublicKey(ed25519.utils.randomPrivateKey());
+    expect(await bad(SUI_EVENT, (p) => p.signature.splice(65, 32, ...other))).toEqual([400, 'bad_wallet_proof']);
+    // Sui: another key's whole proof (its own valid signature and key) for the reported address.
+    expect(await bad(SUI_EVENT, (p) => (p.signature = ed25519Proof('sui', ctx).signature))).toEqual([400, 'bad_wallet_proof']);
+    // Sui: a flag byte other than Ed25519's (0x01 is secp256k1, 0x02 secp256r1).
+    for (const flag of [1, 2, 5]) expect(await bad(SUI_EVENT, (p) => (p.signature[0] = flag)), `flag ${flag}`).toEqual([400, 'bad_wallet_proof']);
+    // Non-canonical S (S + L): a lax verifier takes it, strict RFC 8032 (zip215: false) does not.
+    expect(await bad(SOLANA_EVENT, (p) => nonCanonical(p.signature, 32))).toEqual([400, 'bad_wallet_proof']);
+    expect(await bad(SUI_EVENT, (p) => nonCanonical(p.signature, 33))).toEqual([400, 'bad_wallet_proof']);
+    // A Solana address in another spelling is not its canonical form (a lowercase base58 is another address, or none).
+    expect(await bad(SOLANA_EVENT, (p) => (p.address = p.address.toLowerCase()))).toEqual([400, 'bad_wallet_proof']);
+    // A Sui address in upper case is not canonical.
+    expect(await bad(SUI_EVENT, (p) => (p.address = `0x${p.address.slice(2).toUpperCase()}`))).toEqual([400, 'bad_wallet_proof']);
+    expect(await rows(app.id)).toEqual([]);
+    // The unmutated proofs verify (so each refusal above is the mutation's).
+    for (const chain of ['solana', 'sui'] as const satisfies readonly ProofChain[]) {
+      const p = ed25519Proof(chain, ctx);
+      expect(verifyWalletProof(ctx, chain, { address: p.address, signature: Uint8Array.from(p.signature) })).toBe(p.address);
+    }
+  });
+
+  it('refuses a proof made for another session key or another app, and a replayed proof', async () => {
+    const { app, near } = await demoSession();
+    const mine = spentSession(near, app.scope, { sub: 'solsui-attacker' });
+    const victim = spentSession(near, app.scope, { sub: 'solsui-victim' });
+    const otherApp = await seedApp({ scope: app.scope });
+    for (const event of [SOLANA_EVENT, SUI_EVENT]) {
+      expect(await codeOf(await report(app, (await reportBody(app, mine, { event, proofSpk: victim })).body, hanaHeaders(app), BOTH_ON))).toEqual([400, 'bad_wallet_proof']);
+      expect(await codeOf(await report(app, (await reportBody(app, mine, { event, proofApp: otherApp.id })).body, hanaHeaders(app), BOTH_ON))).toEqual([400, 'bad_wallet_proof']);
+      const once = (await reportBody(app, mine, { event })).body;
+      expect((await report(app, once, hanaHeaders(app), BOTH_ON)).status).toBe(200);
+      expect(await codeOf(await report(app, once, hanaHeaders(app), BOTH_ON))).toEqual([409, 'proof_replayed']);
+    }
+    expect((await rows(app.id)).map((r) => (r as { chain: string }).chain)).toEqual(['solana', 'sui']);
+  });
+
+  it('the largest valid body fits the limit: a Sui report with every byte at 255 and the longest fields', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const { body: b } = await reportBody(app, spk, { event: SUI_EVENT });
+    expect((await report(app, b, hanaHeaders(app), BOTH_ON)).status).toBe(200);
+    const widest = (v: unknown): unknown => (Array.isArray(v) ? v.map(() => 255) : v);
+    const largest = {
+      ...b,
+      sessionPublicKey: widest(b.sessionPublicKey),
+      nonce: widest(b.nonce),
+      signature: widest(b.signature),
+      issuedAtMs: Number.MAX_SAFE_INTEGER,
+      usdMicros: '999999999',
+      walletProof: { address: `0x${'f'.repeat(64)}`, signature: widest((b.walletProof as { signature: number[] }).signature) },
+    };
+    const size = new TextEncoder().encode(JSON.stringify(largest)).length;
+    expect(size).toBeLessThanOrEqual(MAINNET_DEMO_EVENT_MAX_BODY);
+    expect(MAINNET_DEMO_EVENT_MAX_BODY).toBe(2048);
+  });
+
+  it('checks each field of a Solana and a Sui event exactly', () => {
+    expect(toMainnetDemoEvent(SOLANA_EVENT)).toEqual({ chain: 'solana', network: 'mainnet', kind: 'solana_tx', usdMicros: 2400000 });
+    expect(toMainnetDemoEvent(SUI_EVENT)).toEqual({ chain: 'sui', network: 'mainnet', kind: 'sui_tx', usdMicros: 1250000 });
+    for (const bad of [{ ...SOLANA_EVENT, network: 'mainnet-beta' }, { ...SOLANA_EVENT, network: '' }, { ...SUI_EVENT, network: 'pubnet' }, { ...SUI_EVENT, kind: 'sui' }, { ...SOLANA_EVENT, chain: 'near', kind: 'near_tx' }, { ...SOLANA_EVENT, chain: 'aptos' }]) {
+      expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('before migration 0061 a Solana or Sui report answers 503 event_unavailable and records nothing; an EVM report still records', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const section = (file: string) => {
+      const queries = env.TEST_MIGRATIONS.find((m) => m.name === file)!.queries;
+      return queries.slice(queries.findIndex((q) => q.includes('CREATE TABLE user_events_new')));
+    };
+    // The table as every deployed env has it before 0061: 0053's rebuild (no later migration touches it).
+    const old = section('0053_sui_wallets.sql');
+    expect(old.some((q) => q.includes("chain NOT IN ('near', 'solana', 'sui')"))).toBe(true);
+    // The Solana and Sui signatures earlier tests in this file recorded: rows the old table can't hold.
+    await env.DB.prepare("DELETE FROM user_events WHERE kind = 'mainnet_signature' AND chain IN ('solana', 'sui')").run();
+    await env.DB.batch(old.map((q) => env.DB.prepare(q)));
+    try {
+      for (const event of [SOLANA_EVENT, SUI_EVENT]) {
+        expect(await codeOf(await report(app, (await reportBody(app, spk, { event })).body, hanaHeaders(app), BOTH_ON)), event.chain).toEqual([503, 'event_unavailable']);
+      }
+      expect((await report(app, (await reportBody(app, spk)).body, hanaHeaders(app), BOTH_ON)).status).toBe(200);
+      expect((await rows(app.id)).map((r) => (r as { chain: string }).chain)).toEqual(['evm']);
+    } finally {
+      // 0061's own statements put the table back as the rest of this file finds it.
+      await env.DB.batch(section('0061_solana_sui_mainnet_signatures.sql').map((q) => env.DB.prepare(q)));
+    }
+    expect((await report(app, (await reportBody(app, spk, { event: SOLANA_EVENT })).body, hanaHeaders(app), BOTH_ON)).status).toBe(200);
+    expect((await rows(app.id)).map((r) => (r as { chain: string }).chain)).toEqual(['evm', 'solana']);
   });
 });
 
@@ -435,31 +661,27 @@ describe('key_exported (D430)', () => {
     expect(logs.mock.calls.map((c) => String(c[0])).some((l) => l.includes('key_export_chain_dropped') && l.includes('sui_chain_unsupported'))).toBe(true);
   });
 
-  it('the database refuses sui on a mainnet demo signature', async () => {
+  const insertSignature = (app: { id: string; scope: string }, chain: string, address: string) =>
+    env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, ?4, 'mainnet', ?5, 1, 'r', 1)")
+      .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, chain, address)
+      .run();
+
+  it('the database takes a Sui mainnet demo signature of exactly 66 characters (migration 0061), and no other length', async () => {
     const { app } = await demoApp(false);
-    await expect(
-      env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, 'sui', 'mainnet', ?4, 1, 'r', 1)")
-        .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, EVM)
-        .run(),
-    ).rejects.toThrow(/CHECK/u);
+    await expect(insertSignature(app, 'sui', `0x${'5e'.repeat(32)}`)).resolves.toBeTruthy();
+    for (const address of [`0x${'5e'.repeat(32)}`.slice(0, 65), `0x${'5e'.repeat(32)}0`, EVM]) await expect(insertSignature(app, 'sui', address), address).rejects.toThrow(/CHECK/u);
   });
 
-  it('the database refuses solana on a mainnet demo signature', async () => {
+  it('the database takes a Solana mainnet demo signature of 32 to 44 characters (migration 0061), and no other length', async () => {
     const { app } = await demoApp(false);
-    await expect(
-      env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, 'solana', 'mainnet', ?4, 1, 'r', 1)")
-        .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, EVM)
-        .run(),
-    ).rejects.toThrow(/CHECK/u);
+    for (const address of ['1'.repeat(32), '6iEafX7KU6j48kRGchA5AqvbFNHstqHfniMLCFnbkCFa']) await expect(insertSignature(app, 'solana', address), address).resolves.toBeTruthy();
+    for (const address of ['1'.repeat(31), 'x'.repeat(45)]) await expect(insertSignature(app, 'solana', address), address).rejects.toThrow(/CHECK/u);
   });
 
-  it('the database refuses near on a mainnet demo signature (the demo is Stellar and EVM only)', async () => {
+  it('the database refuses near on a mainnet demo signature (D726: the demo never signs on NEAR)', async () => {
     const { app } = await demoApp(false);
-    await expect(
-      env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, 'near', 'mainnet', ?4, 1, 'r', 1)")
-        .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, EVM)
-        .run(),
-    ).rejects.toThrow(/CHECK/u);
+    await expect(insertSignature(app, 'near', 'ab'.repeat(32))).rejects.toThrow(/CHECK/u);
+    await expect(insertSignature(app, 'near', EVM)).rejects.toThrow(/CHECK/u);
   });
 
   it('an older export window without the label still records the event, with no chain', async () => {

@@ -14,8 +14,11 @@ import {
   approvalContent,
   bytesEqual,
   from0xHex,
+  HASH_MESSAGE_OFF_RULE,
+  TEST_APP_HASH_RULE,
   TEST_APP_NETWORK_RULE,
   TEST_APP_RAW_RULE,
+  isBlindHashRequest,
   hashTypedData,
   mainnetOfRequest,
   normalizeTypedData,
@@ -83,7 +86,7 @@ const ACCOUNT = 0;
 const sameEvm = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 export interface SubjectRules {
-  /** The app's raw-signing setting in force (the vault re-reads it before a raw request). */
+  /** The app's raw-signing setting in force (the vault re-reads it before a raw request or a blind hash message). */
   rawSign: 'off' | 'approval';
   /** A pk_test_ app: mainnet chains are refused (docs/decisions.md D39, @hana-id/core networks.ts). */
   testApp: boolean;
@@ -134,8 +137,9 @@ function refuseReservedRaw(request: SignRequest, rules: SubjectRules): void {
 
 /**
  * The approval subject of a sign request for this vault's addresses. Throws VaultError 4100 when the request names
- * another address, when raw signing is off, when a test app asks for a mainnet (reason `mainnet_not_allowed`) or for a
- * raw signature (reason `raw_not_allowed_for_test_apps`), or when
+ * another address, when raw signing is off (for a raw request, or a message that is a blind hash: reason
+ * `hash_message_off`), when a test app asks for a mainnet (reason `mainnet_not_allowed`), for a raw signature (reason
+ * `raw_not_allowed_for_test_apps`) or for a blind hash message (reason `hash_message_not_allowed_for_test_apps`), or when
  * the request can't be signed as given (malformed typed data, non-canonical XDR, an envelope that doesn't parse for its
  * network).
  */
@@ -160,6 +164,12 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   // A test app never signs raw (D39): a raw digest can be a mainnet transaction's hash. Before the app's setting.
   if (request.method === 'hana_signRaw' && rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_RAW_RULE, { reason: 'raw_not_allowed_for_test_apps' });
   if (request.method === 'hana_signRaw' && rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, 'Raw signing is off for this app', { reason: 'raw_sign_off' });
+  // A message that is a blind hash (32 bytes, or text that is only a 32-byte hash in hex) follows the same rule: it can
+  // authorise anything its verifier ties to it, a mainnet action included, and the window can't say what.
+  if (isBlindHashRequest(request)) {
+    if (rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
+    if (rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, HASH_MESSAGE_OFF_RULE, { reason: 'hash_message_off' });
+  }
   refuseReservedRaw(request, rules);
   const chain = approvalChain(request);
   if (chain === 'near' && !isNearImplicitAccountId(addresses.near)) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no NEAR account');

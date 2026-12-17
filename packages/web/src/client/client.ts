@@ -435,7 +435,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.authOrigin = deps.origins.authOrigin;
 
     this.stellar = new HanaStellarSigner(
-      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p) },
+      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p), testApp: this.#testApp },
       stellar,
     );
     this.evm = new HanaEvm({

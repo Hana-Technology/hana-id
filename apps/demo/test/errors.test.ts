@@ -60,9 +60,22 @@ describe('plainMessage', () => {
   });
 
   it('explains signing and device outcomes', () => {
-    expect(plainMessage(new ProviderRpcError(4001, 'x'), 'sign')).toBe('Rejected in the Journear Passport window: nothing was signed.');
+    expect(plainMessage(new ProviderRpcError(4001, 'x'), 'sign')).toBe('Not signed: rejected or window closed.');
     expect(plainMessage(new HanaError(4100, 'x', { reason: 'share_not_fresh' }), 'revoke')).toMatch(/within 5 minutes/u);
     expect(plainMessage(new HanaError('rate_limited', 'x'), 'export')).toMatch(/exports/u);
+  });
+
+  it('D1156: every signing 4001 reads "Not signed: rejected or window closed.", whatever its data.reason (or none)', () => {
+    const LINE = 'Not signed: rejected or window closed.';
+    for (const data of [undefined, { reason: 'rejected' }, { reason: 'window_closed' }, { reason: 'timed_out' }, { reason: 'something_new' }]) {
+      for (const action of ['sign', 'near'] as const) {
+        expect(plainMessage(new HanaError(4001, 'x', data), action)).toBe(LINE);
+        expect(plainMessage(new ProviderRpcError(4001, 'x', data), action)).toBe(LINE);
+      }
+      // A sign-in's and an export's 4001 keep their own words.
+      expect(plainMessage(new HanaError(4001, 'x', data), 'login')).toBe('Sign-in did not complete (the window was closed or timed out).');
+      expect(plainMessage(new HanaError(4001, 'x', data), 'export')).toBe('Export cancelled.');
+    }
   });
 
   it('D695: a 4900 with reason signed_out is a sign-out (log in again, no reload); a 4900 without it is a lost vault', () => {
@@ -128,7 +141,7 @@ describe('plainMessage', () => {
     // D889: no answer at all in the write (the SDK's fetch failed): the relay may have gone out, so check first.
     expect(plainMessage(new HanaError('api_unavailable', 'x'), 'near')).toBe('Couldn’t reach Journear, so this may or may not have been sent. Check your connection, then check the guestbook list for your message before you try again.');
     expect(plainMessage(new HanaError('api_unavailable', 'x'), 'sign')).toBe('Could not reach Journear’s service. Check your connection and try again.');
-    expect(plainMessage(new HanaError(4001, 'x'), 'near')).toBe('Rejected in the Journear Passport window: nothing was signed.');
+    expect(plainMessage(new HanaError(4001, 'x'), 'near')).toBe('Not signed: rejected or window closed.');
     // The same reason outside the card is not the relayer's.
     expect(plainMessage(relayer(4100, 403, 'receiver_not_allowed'), 'sign')).toBe('Not allowed: you may have been signed out. Sign in and try again.');
   });

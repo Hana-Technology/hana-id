@@ -6769,7 +6769,13 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
     imitation can't post as `authOrigin`, so the vault never takes an answer from it. A malicious page could already
     open its own fake popup at any time; holding this handle adds nothing to that. The request in the vault waits
     until the window closes or 5 min pass (4001), as when a user walks away;
-  - close it: the vault sees the window closed and rejects the request on show (4001), as when the user closes it;
+  - close it: the vault sees the window closed and rejects the request on show (4001), as when the user closes it
+    (the vault's 0.5 s poll of the window's `closed`; the window itself answers nothing as it goes, D1155);
+  - reload it, or navigate it to `/approve` again: as a user's reload, the new page says hello and the vault shows the
+    same request again, its guard started over. That can only delay an approval: the answer still needs a guarded
+    Approve in that window, and a result counts once, by id and digest. The going page sends nothing at `pagehide`
+    (D1155: before it, its Reject there reached the vault in WebKit only, so in Safari a reload ended the request),
+    and clears its guard, so a page the browser keeps in its back/forward cache comes back with Approve off;
   - focus or blur it: each focus and blur resets the Approve guard (D36), so this can only delay an approval;
   - post messages to it: the popup takes none (below).
 - **The popup accepts nothing from the partner page.** It accepts requests, consent screens and `hana:approve-close`

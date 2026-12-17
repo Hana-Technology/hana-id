@@ -28,6 +28,9 @@
 // digest), so the vault never waits on an id the user can no longer answer; the new one needs its own guarded Approve.
 // The same id sent again (the vault re-sending what is on show) is rendered again, which also resets the guard.
 //
+// D1155: the page going away (`pagehide`, a close or a reload alike) answers nothing. The vault rejects a request whose
+// window it sees closed (4001) and sends a reloaded window, on its hello, the request it had on show.
+//
 // D411, D442: a request with `emailShared` shows "Email shared with {App} · Stop sharing" on the account line (the
 // popup's account view, until Hana Home): the click posts `hana:email-revoke`, and the vault's `hana:email-revoked`
 // says whether it worked. It changes nothing about the request on screen.
@@ -762,10 +765,18 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     post({ t: 'hana:approve-waiting' });
   }
 
-  /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */
+  /**
+   * The page going away only stops it: it answers nothing (D1155). `pagehide` fires for a reload as for a close, and
+   * the page can't tell them apart, so a Reject here would end a request the person only reloaded (WebKit delivers a
+   * message posted now; Chromium and Firefox drop it). A closed window still rejects what it shows: the vault sees its
+   * handle closed (a 0.5 s poll) and settles it 4001. A reloaded window says hello and is sent the request again.
+   * What is on screen can't be approved any more (the guard cleared, its line's timer with it): a page the browser
+   * keeps in its back/forward cache comes back with Approve off for good, never armed by a page that no longer listens.
+   */
   function onPageHide(): void {
-    if (current) answer(false);
     stop();
+    guard.cleared();
+    quietly(() => hint.cleared());
   }
 
   /**

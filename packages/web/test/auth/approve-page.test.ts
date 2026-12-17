@@ -829,16 +829,33 @@ describe('/approve', () => {
     });
   });
 
-  it('Reject answers approved: false; closing with a request on screen also rejects', () => {
+  it('Reject answers approved: false', () => {
     const r = evmRequest();
     send(r);
     click(secondary());
     expect(results()[0]).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: false });
-    const r2 = evmRequest();
-    send(r2);
+    expect(results()[0]?.digest).toEqual(approvalDigest(digestInput(r)));
+  });
+
+  // D1155: `pagehide` fires for a reload as for a close; a Reject here ended a request the person only reloaded (in
+  // WebKit, which delivers it). The vault rejects a closed window's request itself (its `closed` poll).
+  it('the page going away with a request on screen answers nothing (a reload must not reject it)', () => {
+    send(evmRequest());
+    expect(primary()).toBeTruthy();
     win.dispatch('pagehide');
-    expect(results()[1]).toMatchObject({ t: 'hana:approve-result', id: r2.id, approved: false });
-    expect(results()[1]?.digest).toEqual(approvalDigest(digestInput(r2)));
+    expect(results()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    // What stays drawn (a page kept in the back/forward cache) can't be approved: Approve stays off.
+    arm();
+    click(primary());
+    expect(primary()?.disabled).toBe(true);
+    expect(results()).toEqual([]);
+  });
+
+  it('the page going away with a consent screen on show answers nothing either', () => {
+    send(consentRequest());
+    win.dispatch('pagehide');
+    expect(results()).toEqual([]);
   });
 
   it('waits up to 15 s for a follow-up request, shows it without another launcher click, then says bye and closes', () => {
@@ -2208,11 +2225,13 @@ describe('/approve after an answer (D471)', () => {
     expect(byes()).toEqual([]);
   });
 
-  it('closing with a request still on screen leaves no countdown running', () => {
+  it('closing with a request still on screen answers nothing and leaves no countdown running (D1155)', () => {
     send(evmRequest());
     win.dispatch('pagehide');
-    expect(results()[0]).toMatchObject({ approved: false });
+    expect(results()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(KEEP_OPEN_MS);
+    expect(byes()).toEqual([]);
   });
 
   it('Close now says bye and closes, once, on the same path as the timer', () => {

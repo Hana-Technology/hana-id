@@ -1,14 +1,14 @@
-// Migration 0057 (D1162 part B): `vault_shares.session_checked_at` and `session_check_counter`, when (and by which
+// Migration 0060 (D1162 part B): `vault_shares.session_checked_at` and `session_check_counter`, when (and by which
 // counter move) an unlock or wake last claimed the background read of the share's session (vault/session-check.ts).
-// Applied to a database at 0056 holding shares of every state: the two columns are added, NULL on every row that was there (no backfill: NULL counts `created_at` as the last check), and
-// nothing else of the table, its rows or the schema changes. It is the last migration (the API's deploy requires its
-// name, package.json `deploy`).
+// Applied to a database at the migration before it holding shares of every state: the two columns are added, NULL on every row that was there (no backfill: NULL counts `created_at` as the last check), and
+// nothing else of the table, its rows or the schema changes. The API's deploy requires its name (package.json `deploy`);
+// 0057 to 0059 come from other branches, so its place is checked by name, not as the last.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const db = env.FRESH_DB;
-const FILE = '0057_share_session_checked.sql';
+const FILE = '0060_share_session_checked.sql';
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -22,7 +22,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  expect(at).toBe(migrations.length - 1);
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES ('s1', 'org_legacy', 'test', 1, 1, 1)").run();
@@ -47,7 +48,7 @@ beforeAll(async () => {
   await applyD1Migrations(db, migrations.slice(0, at + 1));
 });
 
-describe('migration 0057_share_session_checked', () => {
+describe('migration 0060_share_session_checked', () => {
   it('vault_shares gains session_checked_at and session_check_counter, NULL on every row that was there; every other value is unchanged', async () => {
     expect(await shares()).toEqual(sharesBefore.map((r) => ({ ...r, session_checked_at: null, session_check_counter: null })));
     const was = before.get('vault_shares')!.sql!;
@@ -65,7 +66,7 @@ describe('migration 0057_share_session_checked', () => {
   it('applying the migrations again changes nothing', async () => {
     const at = await schema();
     const rows = await shares();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(at);
     expect(await shares()).toEqual(rows);
   });

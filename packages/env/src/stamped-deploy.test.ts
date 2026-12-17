@@ -77,8 +77,8 @@ describe('the shared deploy wrapper', () => {
     }
     // D931 (after PR 159's review, L2): the API and the console check their database has the migrations first.
     expect(scriptsOf('console').deploy).toBe(`vite build && ${RUN} --require-migrations CONSOLE_DB:0007_origin_confirm_step_up.sql`);
-    // The latest migration (each one that the API of its build needs moves this: D972's 0039, D982's 0040, D1060's 0049, D1077's 0050, D1097's 0051, D1099's 0052, Sui's 0053, D1132's 0054 and its index 0055, D1141's 0056, D1162's 0057).
-    expect(scriptsOf('api').deploy).toBe(`${RUN} --require-migrations DB:0057_share_session_checked.sql`);
+    // The latest migration (each one that the API of its build needs moves this: D972's 0039, D982's 0040, D1060's 0049, D1077's 0050, D1097's 0051, D1099's 0052, Sui's 0053, D1132's 0054 and its index 0055, D1141's 0056, D1162's 0060).
+    expect(scriptsOf('api').deploy).toBe(`${RUN} --require-migrations DB:0060_share_session_checked.sql`);
     expect(scriptsOf('api')['deploy:pages']).toBe(`pnpm --filter @hana-id/web build && ${RUN} -c wrangler.vault.jsonc && ${RUN} -c wrangler.auth.jsonc`);
     // deploy:env --strict runs the pages' strict twin (pnpm would pass an appended --strict to the last deploy only):
     // exactly deploy:pages with --strict on each of its two deploys, and no other strict script.

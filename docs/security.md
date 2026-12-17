@@ -3893,7 +3893,7 @@ What still limits a person at an unlocked browser:
     days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
     sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
     `apps/api/scripts/test/floor-sources.test.ts`.
-- **A share follows its session on the chain** (D1162 part B; `apps/api/src/vault/session-check.ts`, migration 0057).
+- **A share follows its session on the chain** (D1162 part B; `apps/api/src/vault/session-check.ts`, migration 0060).
   The contract's `get_session` answers `null` for a session that can no longer derive: revoked, opened before the
   owner's floor, or cut off per wallet (contract layout v7: opened before a passkey's removal took force, or at or
   before an unlink on that wallet). After an unlock or wake has answered, the API reads `get_session` for the share's
@@ -3923,7 +3923,7 @@ What still limits a person at an unlocked browser:
     relayed, a passkey's removal taking force (part A, D1162, ends those shares at once from the cron; this is its
     back-stop), and any future contract rule that makes `get_session` answer `null`. **Not covered**: a tab that
     already holds the key ends at its next API contact (`share-status`); a share whose browser never unlocks again
-    ends at its own limits, as before. Tests: `apps/api/test/share-session-check.test.ts`, `migration-0057.test.ts`.
+    ends at its own limits, as before. Tests: `apps/api/test/share-session-check.test.ts`, `migration-0060.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour

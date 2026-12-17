@@ -13,7 +13,8 @@
 -- of this file; rolling the API back stops the background check, nothing else. No other table, index, trigger or row
 -- changes; no ledger row is touched.
 --
--- Order: before the API of this build (its `deploy` requires this file's name in `d1_migrations`). Applied by a person
+-- Numbered after 0057 (app_activity_days), 0058 (app_usage_pilot) and 0059 (passkey_removals, D1162 part A), which
+-- other branches add; it depends on none of them. Order: before the API of this build (its `deploy` requires this file's name in `d1_migrations`). Applied by a person
 -- on a deployed env (`deploy:migrate`). Running it twice fails on the ADD COLUMN ("duplicate column name"), which
 -- `d1_migrations` prevents.
 ALTER TABLE vault_shares ADD COLUMN session_checked_at INTEGER;

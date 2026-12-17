@@ -14,7 +14,7 @@
 // owner's "end every session" floor (`sessions_floor`, vault/floor.ts). A share the floor cuts off (floor-sql.ts) is
 // never slid or woken: `advanceShare` carries the condition, and `getShare` reads the stored floor in its own statement.
 //
-// D1162 part B: `session_checked_at` (migration 0057, the API's clock; NULL: never, `created_at` stands for it) is when
+// D1162 part B: `session_checked_at` (migration 0060, the API's clock; NULL: never, `created_at` stands for it) is when
 // an unlock or wake last claimed the background read of the share's session (session-check.ts), and
 // `session_check_counter` the counter of the move that claimed it. The claim is a SET of the counter move itself
 // (`advanceShare`, `sessionCheck`), so it costs no statement of its own.

@@ -2665,7 +2665,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0057** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0060** now, which comes after it: next
 section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2715,7 +2715,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
   0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
-  since D1162 part B it requires 0057 ("A share follows its session on the chain").
+  since D1162 part B it requires 0060 ("A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -5206,7 +5206,7 @@ raise of `sessions_valid_from_ms` is within the longest session of any app (23 h
 if one is, don't roll back below this build. Migration 0050 stays (rows from it are harmless to an older API, and
 shares made by the older API meanwhile have no open time, so this build judges them by the safe rule again).
 
-## A share follows its session on the chain (hot-DB migration 0057, D1162 part B)
+## A share follows its session on the chain (hot-DB migration 0060, D1162 part B)
 
 **Built 2026-12-17 (`feat/cutoff-background-check`); deployed nowhere yet.** After an unlock or wake has answered, the
 API reads the share's session on the chain (`get_session` for its session key, at `final`) behind the answer, at most
@@ -5222,10 +5222,12 @@ D1162, ends the shares of a removal taking force from the cron). `apps/api/src/v
 time, never on the answer's path; no D1 statement of its own (the claim rides the unlock's counter move), one D1 write
 only when it ends a share. Not a cron job: it takes nothing from the cron's call budget (D1141).
 
-**Deploy.** Migration 0057 adds `vault_shares.session_checked_at` and `session_check_counter` (nullable, no backfill:
-a share never checked counts from its creation). `pnpm deploy:prepare <env>` lists it after 0056; `pnpm
-deploy:migrate <env>` applies it before the API (the API's deploy requires it: `--require-migrations
-DB:0057_share_session_checked.sql`). Additive: an older API runs on top unchanged. Nothing to configure (no binding,
+**Deploy.** Migration 0060 adds `vault_shares.session_checked_at` and `session_check_counter` (nullable, no backfill:
+a share never checked counts from its creation). Migration order: 0057 (`app_activity_days`, PR 515) → 0058
+(`app_usage_pilot`, PR 529) → 0059 (`passkey_removals`, D1162 part A, PR 538) → 0060 (this); the numbers are taken
+in that order whichever merges first. `pnpm deploy:prepare <env>` lists the ones not applied; `pnpm
+deploy:migrate <env>` applies them in order, 0060 before the API (the API's deploy requires it: `--require-migrations
+DB:0060_share_session_checked.sql`). Additive: an older API runs on top unchanged. Nothing to configure (no binding,
 var, secret or trigger). Existing shares are first read at their first unlock or wake from 15 minutes after their
 creation, so the hour after the deploy reads about one view per active share.
 

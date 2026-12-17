@@ -407,7 +407,7 @@ describe('demo page', () => {
     click('copy-diagnostics');
     await flush();
     const d = JSON.parse(copied.at(-1)!) as { logins: unknown[] };
-    expect(d.logins).toEqual([{ at: '2026-10-29T12:00:00.000Z', method: 'email', totalMs: 39000, stages }]);
+    expect(d.logins).toEqual([{ at: '2026-10-29T12:00:00.000Z', method: 'email', totalMs: 39000, earlyShownMs: null, stages }]);
   });
 
   it('copies addresses', async () => {
@@ -462,7 +462,7 @@ describe('demo page', () => {
     reject(Object.assign(new Error('User rejected'), { code: 4001 }));
     await flush();
     expect($('error').hidden).toBe(false);
-    expect($('error').textContent).toBe('Rejected in the Journear Passport window: nothing was signed.');
+    expect($('error').textContent).toBe('Not signed: rejected or window closed.');
     expect(($('sign-stellar') as HTMLButtonElement).disabled).toBe(false);
     expect($('results').textContent).toContain('EVM personal_sign: not signed');
   });
@@ -619,7 +619,7 @@ describe('demo page', () => {
     expect($('diagnostics').textContent).toBe(text);
     const d = JSON.parse(text) as Record<string, unknown>;
     expect(d).toMatchObject({ environment: 'sandbox-dev', appKey: 'pk_test_LDdt…', status: 'logged_in', addresses: ADDRESSES, supportId: 'HANA-2750-G5HM', pageOrigin: 'https://hana-id-demo-sandbox-dev.tingtc.workers.dev' });
-    expect(d.logins).toEqual([{ at: '2026-10-29T12:00:00.000Z', method: 'google', totalMs: 7000, stages: TIMINGS }]);
+    expect(d.logins).toEqual([{ at: '2026-10-29T12:00:00.000Z', method: 'google', totalMs: 7000, earlyShownMs: null, stages: TIMINGS }]);
     expect(d.errors).toEqual([{ at: '2026-10-29T12:00:00.000Z', action: 'sign', code: -32603, reason: null, message: 'relay [redacted] failed', requestId: null }]);
     expect(d.requestIds).toEqual([]);
     expect(text).not.toContain(CONFIG.publishableKey);
@@ -1300,7 +1300,7 @@ describe('the NEAR card', () => {
   it.each([
     ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /^Your NEAR account is still being set up, so nothing was signed\. /u],
     ['the vault refuses an expired action', 'signDelegateAction', hanaError(4100, { reason: 'near_delegate_expiry' }), /ran out of time before it was approved.*nothing was signed/u],
-    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Rejected in the Journear Passport window: nothing was signed\.$/u],
+    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Not signed: rejected or window closed\.$/u],
     ['the relayer refuses the receiver', 'relay', hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), /^Journear isn’t set up to pay for this guestbook, so it refused this request\. Nothing was sent\./u],
     ['the relayer refuses with a code the demo doesn’t know', 'relay', hanaError(4100, { status: 400, reason: 'brand_new_code' }), /^Journear refused this request \(brand_new_code\)/u],
     ['the relayer is down', 'relay', hanaError('api_unavailable', { status: 503, reason: 'relayer_unavailable' }), /can’t tell whether it went through\. Check the guestbook list/u],
@@ -1408,7 +1408,7 @@ describe('the NEAR card', () => {
   });
 
   it.each([
-    ['the person rejects', (): void => void fake.near.signTransaction.mockRejectedValueOnce(hanaError(4001)), 'Rejected in the Journear Passport window: nothing was signed.'],
+    ['the person rejects', (): void => void fake.near.signTransaction.mockRejectedValueOnce(hanaError(4001)), 'Not signed: rejected or window closed.'],
     ['the read fails before the window', (): void => {
       wall += 61_000;
       rpc.down = true;
@@ -1891,17 +1891,138 @@ describe('usable while the wallet loads', () => {
     expect($('wallet-menu').hidden).toBe(true);
   });
 
-  it('addresses sent before the key confirms them are shown only in that list, under "Almost ready…", shortened and marked', async () => {
+  it('addresses sent before the key confirms them: in that list, under "Almost ready…", shortened and marked; the pill shows the EVM one marked " · loading" (D1148)', async () => {
     await loading();
     const early = (chain: 'stellar' | 'evm', display: string) => ({ chain, display, toString: () => display });
     fake.unconfirmedAddresses = { attempt: 'a1', stellar: early('stellar', 'GAEQSC…SH7S'), evm: early('evm', '0x8ba1…BA72') } as unknown as UnconfirmedAddresses;
     fake.emit('unconfirmedAddresses', {});
     expect(visible('unconfirmed')).toBe(false);
     expect($('wallet-menu').contains($('unconfirmed'))).toBe(true);
+    expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72 · loading');
     click('wallet-pill');
     expect(visible('unconfirmed')).toBe(true);
     expect($('unconfirmed').textContent).toBe('Stellar GAEQSC…SH7S (still loading)Ethereum-style 0x8ba1…BA72 (still loading)');
     expect(mainWords()).not.toMatch(/loading/iu);
+  });
+
+  describe('the early address in the pill (D1148), for every login method', () => {
+    const OTHER_EVM = '0x3Ab7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5fd';
+    /** An early address as the SDK hands it: only the shortened form is shown; the whole one is never on the page. */
+    const earlyOf = (chain: 'stellar' | 'evm' | 'near', full: string) => {
+      const display = chain === 'stellar' ? `${full.slice(0, 5)}…${full.slice(-4)}` : chain === 'evm' ? `${full.slice(0, 6)}…${full.slice(-4)}` : `${full.slice(0, 4)}…${full.slice(-4)}`;
+      return Object.freeze({ chain, status: 'unconfirmed', display, readOnlyAddress: full, toString: () => display, toJSON: () => ({ chain, status: 'unconfirmed', display }) });
+    };
+    const allEarly = (evm = ADDRESSES.evm) =>
+      ({ stellar: earlyOf('stellar', ADDRESSES.stellar), evm: earlyOf('evm', evm), near: earlyOf('near', NEAR_ACCOUNT) }) as unknown as UnconfirmedAddresses;
+    const BUTTON = { google: 'login', email: 'login-email', passkey: 'login-passkey' } as const;
+
+    async function signingIn(method: keyof typeof BUTTON): Promise<void> {
+      boot({ ...CONFIG, passkey: true });
+      fake.readyWith(null);
+      await settle();
+      t = 1000;
+      click(BUTTON[method]);
+      t = 3000;
+      fake.startLoading();
+      await settle();
+    }
+    async function diagnosticsLogins(): Promise<{ method: string; earlyShownMs: unknown }[]> {
+      click('copy-diagnostics');
+      await settle();
+      return (JSON.parse(copied.at(-1)!) as { logins: { method: string; earlyShownMs: unknown }[] }).logins;
+    }
+
+    for (const method of ['google', 'email', 'passkey'] as const) {
+      it(`${method}: early → the pill shows "0x8ba1…BA72 · loading" at once, the menu lists every chain early; the confirmed address replaces it; diagnostics say when`, async () => {
+        await signingIn(method);
+        expect($('wallet-pill-address').textContent).toBe('');
+        t = 3500;
+        fake.unconfirmedAddresses = allEarly();
+        fake.emit('unconfirmedAddresses', { attempt: 'a'.repeat(32), addresses: fake.unconfirmedAddresses });
+        expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72 · loading');
+        expect($('wallet-pill').classList.contains('early')).toBe(true);
+        expect($('wallet-pill').classList.contains('no-address')).toBe(false);
+        expect($('wallet-pill').getAttribute('aria-label')).toBe('Signed in as 0x8ba1…BA72 · loading: show your addresses');
+        // Never the whole address, and nothing to copy on the pill.
+        expect($('wallet-pill').outerHTML).not.toContain(ADDRESSES.evm);
+        expect($('evm-address').textContent).toBe('');
+        expect([...$('unconfirmed').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+          `Stellar ${ADDRESSES.stellar.slice(0, 5)}…${ADDRESSES.stellar.slice(-4)} (still loading)`,
+          'Ethereum-style 0x8ba1…BA72 (still loading)',
+          `NEAR ${NEAR_ACCOUNT.slice(0, 4)}…${NEAR_ACCOUNT.slice(-4)} (still loading)`,
+        ]);
+        // Confirmed: the mark goes; the confirmed address shows.
+        t = 9000;
+        fake.unconfirmedAddresses = null;
+        fake.emit('unconfirmedAddressesEnd', { attempt: 'a'.repeat(32), outcome: 'confirmed' });
+        fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+        await settle();
+        expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+        expect($('wallet-pill').classList.contains('early')).toBe(false);
+        expect($('wallet-pill').getAttribute('aria-label')).toBe('Signed in as 0x8ba1…BA72: show your addresses');
+        expect(visible('unconfirmed')).toBe(false);
+        const logins = await diagnosticsLogins();
+        expect(logins.map((l) => [l.method, l.earlyShownMs])).toEqual([[method, 2500]]);
+        expect(copied.at(-1)).not.toContain('· loading');
+      });
+
+      it(`${method}: no early addresses → the pill stays "Signed in" with no address until the wallet comes; earlyShownMs null`, async () => {
+        await signingIn(method);
+        expect($('wallet-pill-address').textContent).toBe('');
+        expect($('wallet-pill').classList.contains('no-address')).toBe(true);
+        expect($('wallet-pill').getAttribute('aria-label')).toBe('Signed in: show your addresses');
+        t = 9000;
+        fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+        await settle();
+        expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+        expect((await diagnosticsLogins()).map((l) => [l.method, l.earlyShownMs])).toEqual([[method, null]]);
+      });
+    }
+
+    it('early then a different confirmed address: the confirmed one wins, the early one is gone', async () => {
+      await signingIn('google');
+      fake.unconfirmedAddresses = allEarly(OTHER_EVM);
+      fake.emit('unconfirmedAddresses', { attempt: 'b'.repeat(32), addresses: fake.unconfirmedAddresses });
+      expect($('wallet-pill-address').textContent).toBe('0x3Ab7…a5fd · loading');
+      // The SDK says `discard` and the login brings the key's own addresses.
+      fake.unconfirmedAddresses = null;
+      fake.emit('unconfirmedAddressesEnd', { attempt: 'b'.repeat(32), outcome: 'discard' });
+      expect($('wallet-pill-address').textContent).toBe('');
+      expect($('wallet-pill').classList.contains('early')).toBe(false);
+      fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+      await settle();
+      expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+      expect(document.body.textContent).not.toContain('0x3Ab7');
+    });
+
+    it('confirmed addresses win even while the early ones are still held', async () => {
+      await signingIn('passkey');
+      fake.unconfirmedAddresses = allEarly(OTHER_EVM);
+      fake.emit('unconfirmedAddresses', { attempt: 'c'.repeat(32), addresses: fake.unconfirmedAddresses });
+      fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+      await settle();
+      expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+    });
+
+    it('early addresses with no EVM one: the pill keeps "Signed in" (it shows the EVM chain only); the menu lists the rest', async () => {
+      await signingIn('email');
+      fake.unconfirmedAddresses = { stellar: earlyOf('stellar', ADDRESSES.stellar) } as unknown as UnconfirmedAddresses;
+      fake.emit('unconfirmedAddresses', { attempt: 'd'.repeat(32), addresses: fake.unconfirmedAddresses });
+      expect($('wallet-pill-address').textContent).toBe('');
+      expect($('unconfirmed').textContent).toContain('Stellar');
+    });
+
+    it('a sign-in that fails after early addresses: the pill goes with the signed-in look', async () => {
+      await signingIn('google');
+      fake.unconfirmedAddresses = allEarly();
+      fake.emit('unconfirmedAddresses', { attempt: 'e'.repeat(32), addresses: fake.unconfirmedAddresses });
+      fake.unconfirmedAddresses = null;
+      fake.emit('unconfirmedAddressesEnd', { attempt: 'e'.repeat(32), outcome: 'discard' });
+      fake.finishLogin!(hanaError('wallet_check_failed'));
+      await settle();
+      expect(visible('wallet-pill')).toBe(false);
+      expect($('wallet-pill-address').textContent).toBe('');
+    });
   });
 
   it('a signing button clicked while the wallet loads: Journear’s window opens in the click, the button says "Almost ready…", nothing is asked to be signed; with the wallet the request goes on and the button is itself again', async () => {

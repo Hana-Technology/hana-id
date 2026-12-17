@@ -1,4 +1,4 @@
-// The mainnet demo's live prices (D436, amending D429's table): CoinGecko's price for the demo's four assets, turned
+// The mainnet demo's live prices (D436, amending D429's table): CoinGecko's price for the demo's six assets, turned
 // into a price book for GET /v1/app. Only a request about an app with the demo on, in a dev testnet env, gets here;
 // nothing else in the API calls CoinGecko.
 //
@@ -15,6 +15,10 @@
 // the header can't be carried anywhere else. It is never in a URL, a cache key, a log line or an answer, and CoinGecko's
 // error text isn't logged in case it echoes what it was sent. The price book is trusted only within the band in
 // core's mainnet-demo-prices.ts, which the vault checks again.
+//
+// SOL and SUI (M3a, D1167) are asked for in the same one call. Each asset falls back to the fixed table on its own, so a
+// missing or odd `solana` or `sui` row leaves the other five live; and an API or vault on either side of this change
+// refuses the other's book whole and uses the fixed table, the strictest values. A price signs nothing by itself.
 import {
   MAINNET_DEMO_ASSETS,
   MAINNET_DEMO_LIVE_FRESH_MS,
@@ -30,8 +34,8 @@ import type { Env } from './env.ts';
 import { log } from './log.ts';
 import { mainnetDemoEnv } from './mainnet-demo-setting.ts';
 
-const COINGECKO_IDS: Readonly<Record<MainnetDemoAsset, string>> = Object.freeze({ ETH: 'ethereum', XLM: 'stellar', USDC: 'usd-coin', EURC: 'euro-coin' });
-const QUERY = `/api/v3/simple/price?ids=${Object.values(COINGECKO_IDS).join(',')}&vs_currencies=usd&include_last_updated_at=true&precision=full`;
+const COINGECKO_IDS: Readonly<Record<MainnetDemoAsset, string>> = Object.freeze({ ETH: 'ethereum', XLM: 'stellar', USDC: 'usd-coin', EURC: 'euro-coin', SOL: 'solana', SUI: 'sui' });
+const QUERY = `/api/v3/simple/price?ids=${MAINNET_DEMO_ASSETS.map((a) => COINGECKO_IDS[a]).join(',')}&vs_currencies=usd&include_last_updated_at=true&precision=full`;
 export const COINGECKO_PRO_URL = `https://pro-api.coingecko.com${QUERY}`;
 export const COINGECKO_PUBLIC_URL = `https://api.coingecko.com${QUERY}`;
 
@@ -43,8 +47,11 @@ export const COLD_WAIT_MS = 1_200;
 export const REFRESH_GATE_MS = 60_000;
 const MAX_BODY_CHARS = 16_384;
 const CACHE_TTL_S = MAINNET_DEMO_LIVE_MAX_AGE_MS / 1000;
-/** A fixed name: never derived from the key or anything else. */
-const CACHE_KEY_URL = 'https://mainnet-demo-prices.hana-id.invalid/v1';
+/**
+ * A fixed name: never derived from the key or anything else. `v2` since the book has six assets, so an entry the
+ * four-asset build cached is never read (it would be refused anyway).
+ */
+export const CACHE_KEY_URL = 'https://mainnet-demo-prices.hana-id.invalid/v2';
 
 /** What this module tells the log about a source. Never a URL or a key. */
 type PriceSource = 'pro' | 'demo' | 'public';

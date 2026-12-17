@@ -54,6 +54,8 @@ body {
 .wallet-menu-list code { font-family: var(--jp-font-mono); color: var(--jp-fg-muted); }
 .jp-wallet-pill:focus-visible { outline: 2px solid var(--jp-focus); outline-offset: 2px; }
 .jp-wallet-pill .jp-avatar .ic { width: 14px; height: 14px; }
+/* D1148: an early address, not yet confirmed (" · loading" after it). */
+.jp-wallet-pill.early #wallet-pill-address { color: var(--jp-fg-muted); }
 
 /* ---- page ---- */
 main { max-width: 820px; margin: 0 auto; padding: var(--jp-space-8) var(--jp-space-4) var(--jp-space-12); }

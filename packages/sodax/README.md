@@ -14,7 +14,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together:
 
 ```sh
-npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz ./hana-id-sodax-0.8.0.tgz @sodax/types@2.4.0
+npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0
 ```
 
 Peer dependency: `@sodax/types` `^2.4.0` (tested with 2.4.0; releases up to 0.8.0 took `^2.2.0`). Install the version

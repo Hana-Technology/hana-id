@@ -13,10 +13,14 @@ import {
   APPROVE_REQUEST_MAX_BYTES,
   APPROVAL_POPUP_METHODS,
   ErrorCode,
+  REJECT_REASON_SDK_MIN,
+  USER_REJECTED_REASONS,
+  isUserRejectedReason,
   MESSAGE_MAX_BYTES,
   PORT_METHODS,
   type PortRequest,
   SIGN_MESSAGE_MAX_BYTES,
+  SIGN_METHODS,
   type WindowMessageType,
   approvalChain,
   approvalContent,
@@ -279,6 +283,21 @@ describe('port replies', () => {
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 'nope', message: 'x' } }, 'hana_login')).toBeNull();
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 4001 } }, 'hana_login')).toBeNull();
     expect(parsePortReply({ v: 1, id: 'a', result: null, error: { code: 4001, message: '' } }, 'hana_logout')).toBeNull();
+  });
+
+  it('D1156: a 4001 carries data.reason on every sign method (rejected, window_closed, timed_out), and goes without one as before', () => {
+    expect(USER_REJECTED_REASONS).toEqual(['rejected', 'window_closed', 'timed_out']);
+    expect(REJECT_REASON_SDK_MIN).toBe('0.9.0');
+    for (const r of USER_REJECTED_REASONS) expect(isUserRejectedReason(r)).toBe(true);
+    for (const r of ['Rejected', 'cancelled', 'unmatched', 'popup_closed', '', null, undefined, 1, ['rejected']]) expect(isUserRejectedReason(r)).toBe(false);
+    for (const method of SIGN_METHODS) {
+      for (const reason of USER_REJECTED_REASONS) {
+        const error = { code: 4001, message: 'The user rejected the request', data: { reason } };
+        expect(parsePortReply({ v: 1, id: 'a', error }, method), `${method} ${reason}`).toEqual({ v: 1, id: 'a', error });
+      }
+      // From an older vault: no data, read as before.
+      expect(parsePortReply({ v: 1, id: 'a', error: { code: 4001, message: 'The user rejected the request' } }, method)).toEqual({ v: 1, id: 'a', error: { code: 4001, message: 'The user rejected the request' } });
+    }
   });
 });
 

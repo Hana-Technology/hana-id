@@ -35,6 +35,10 @@
 // tags (suiTypeText prints them as Sui does), and refuses a module, function or type name that isn't a Move identifier.
 // token.ts suiTransaction picks the rule a transaction is read by, and is what the vault, the window and the signer
 // call. The sender, sponsor, gas and network rules both shapes meet are suiGasRule.
+//
+// Groundwork for reading a Sodax deposit from Sui (M5a; nothing calls it yet, and no rule reads it): a shared-object
+// input keeps its initial shared version and whether it is passed mutable, so a reader can pin an object exactly; and
+// suiPureBytes reads a pure input as exactly one BCS `vector<u8>`, by the same strict length rule as the decoder.
 import { blake2b } from '@noble/hashes/blake2';
 import { base58 } from '@scure/base';
 import { isSuiAddress } from '../addresses.ts';
@@ -45,7 +49,7 @@ import { fail } from '../decode/errors.ts';
  * Sui testnet's chain identifier: base58 of its genesis checkpoint's digest (`4c78adac…`, whose first four bytes are
  * the `4c78adac` Sui's older JSON-RPC `sui_getChainIdentifier` answers). The vault signs only when every provider it
  * asks names exactly this, so no manifest or provider can make "testnet" another network. Mainnet's is
- * 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S (`35834a8a…`).
+ * SUI_MAINNET_CHAIN_IDENTIFIER.
  */
 export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
@@ -55,8 +59,19 @@ export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
-/** Sui mainnet's chain identifier (only to name a mainnet coin reservation as another network). */
-const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/**
+ * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
+ * Naming it lets a check ask for mainnet, and names a mainnet coin reservation or expiry as another network; it
+ * doesn't let anything sign there (the port still takes only `testnet`, and a mainnet reservation or expiry is
+ * refused).
+ */
+export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/** A network a provider check can ask for: `testnet` or `mainnet`. */
+export type SuiCheckNetwork = 'testnet' | 'mainnet';
+/** Each network's chain identifier, the identity every provider must answer for it (frozen). */
+export const SUI_CHAIN_IDENTIFIER_OF: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({ testnet: SUI_TESTNET_CHAIN_IDENTIFIER, mainnet: SUI_MAINNET_CHAIN_IDENTIFIER });
+/** Whether `v` is a network a provider check can ask for (an own key of SUI_CHAIN_IDENTIFIER_OF, nothing else). */
+export const isSuiCheckNetwork = (v: unknown): v is SuiCheckNetwork => typeof v === 'string' && Object.hasOwn(SUI_CHAIN_IDENTIFIER_OF, v);
 /** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
 export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
 
@@ -82,7 +97,12 @@ export type SuiArgument =
 export type SuiCallArg =
   | { readonly kind: 'Pure'; readonly bytes: Bytes }
   | { readonly kind: 'ImmOrOwnedObject'; readonly ref: SuiObjectRef }
-  | { readonly kind: 'SharedObject'; readonly objectId: string }
+  /**
+   * A shared object: its id, the version it was first shared at (the pair names one object: an id with another initial
+   * shared version is not that object) and whether it is passed for writing. `mutable` is true only for Sui's
+   * `Mutable` access; `Immutable` and `NonExclusiveWrite` (tag 2, which only system transactions use) are not.
+   */
+  | { readonly kind: 'SharedObject'; readonly objectId: string; readonly initialSharedVersion: bigint; readonly mutable: boolean }
   | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }
   | { readonly kind: 'FundsWithdrawal' };
 
@@ -295,9 +315,10 @@ function callArg(r: Reader): SuiCallArg {
     if (object === 0) return { kind: 'ImmOrOwnedObject', ref: r.objectRef() };
     if (object === 1) {
       const objectId = r.address();
-      r.u64(); // initial shared version
-      if (r.uleb() > 2) fail('unsupported', 'Journear doesn’t know this Sui shared object access'); // Immutable, Mutable, NonExclusiveWrite
-      return { kind: 'SharedObject', objectId };
+      const initialSharedVersion = r.u64();
+      const access = r.uleb(); // 0 Immutable, 1 Mutable, 2 NonExclusiveWrite
+      if (access > 2) fail('unsupported', 'Journear doesn’t know this Sui shared object access');
+      return { kind: 'SharedObject', objectId, initialSharedVersion, mutable: access === 1 };
     }
     if (object === 2) return { kind: 'Receiving', ref: r.objectRef() };
     return fail('unsupported', 'Journear doesn’t know this Sui object input');
@@ -401,6 +422,39 @@ export function decodeSuiTransactionData(bytes: Uint8Array): SuiTransactionData 
   // The network refuses a gas coin listed twice; so does this decoder.
   if (new Set(payment.map((p) => p.objectId)).size !== payment.length) fail('malformed', 'A Sui gas coin is listed twice');
   return { sender, gas: { payment, owner, price, budget }, expiration: exp, inputs, commands };
+}
+
+/** Why a pure input isn't one BCS `vector<u8>` (suiPureBytes). */
+export type SuiPureBytesRefusal = 'length_not_canonical' | 'length_past_end' | 'bytes_after_end';
+
+export type SuiPureBytesResult = { readonly ok: true; readonly bytes: Bytes } | { readonly ok: false; readonly reason: SuiPureBytesRefusal };
+
+/**
+ * A pure input's bytes read as exactly one BCS `vector<u8>` (what a Move `vector<u8>` argument is): a ULEB128 length in
+ * its shortest form, at most 2^31 − 1 and at most 5 bytes (the decoder's own rule), then exactly that many bytes and
+ * nothing after. Anything else is a refusal, never a guess: a length that isn't canonical (`0x94 0x00` for 20), one
+ * past the end, or a byte after the vector. Never throws for bytes; the returned bytes are a copy.
+ */
+export function suiPureBytes(bytes: Uint8Array): SuiPureBytesResult {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('suiPureBytes takes bytes');
+  let n = 0;
+  let at = 0;
+  for (;;) {
+    if (at === 5) return { ok: false, reason: 'length_not_canonical' };
+    if (at >= bytes.length) return { ok: false, reason: 'length_past_end' };
+    const byte = bytes[at] as number;
+    n += (byte & 0x7f) * 2 ** (7 * at);
+    at++;
+    if ((byte & 0x80) === 0) {
+      if (at > 1 && byte === 0) return { ok: false, reason: 'length_not_canonical' };
+      break;
+    }
+  }
+  if (n > MAX_ULEB) return { ok: false, reason: 'length_not_canonical' };
+  const left = bytes.length - at;
+  if (n > left) return { ok: false, reason: 'length_past_end' };
+  if (n < left) return { ok: false, reason: 'bytes_after_end' };
+  return { ok: true, bytes: toBytes(bytes.subarray(at)) };
 }
 
 /** The transaction's digest (its id on Sui, base58): BLAKE2b-256 of "TransactionData::" ‖ bcs. */

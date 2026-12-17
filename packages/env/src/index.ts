@@ -43,8 +43,8 @@ export {
   type EvmPreview,
   type EvmPreviewProblem,
 } from './evm-preview.ts';
-export { SUI_GRAPHQL_PATH, suiDevEnvProblem, suiEndpoints, suiGraphqlUrlProblem, suiOrigins, suiPreviewOrigins, suiPreviewSchema, suiPreviewUrlProblem, suiProblems, suiRules, suiSchema, type SuiBlock, type SuiPreview, type SuiProblem } from './sui.ts';
-export { solanaDevEnvProblem, solanaEndpoints, solanaOrigins, solanaPreviewOrigins, solanaPreviewSchema, solanaPreviewUrlProblem, solanaProblems, solanaRules, solanaSchema, type SolanaBlock, type SolanaPreview, type SolanaProblem } from './solana.ts';
+export { SUI_GRAPHQL_PATH, suiDevEnvProblem, suiEndpoints, suiGraphqlUrlProblem, suiMainnetEndpoints, suiMainnetSchema, suiOrigins, suiPreviewOrigins, suiPreviewSchema, suiPreviewUrlProblem, suiProblems, suiRules, suiSchema, type SuiBlock, type SuiMainnet, type SuiPreview, type SuiProblem } from './sui.ts';
+export { solanaDevEnvProblem, solanaEndpoints, solanaMainnetEndpoints, solanaMainnetSchema, solanaOrigins, solanaPreviewOrigins, solanaPreviewSchema, solanaPreviewUrlProblem, solanaProblems, solanaRules, solanaSchema, type SolanaBlock, type SolanaMainnet, type SolanaPreview, type SolanaProblem } from './solana.ts';
 export {
   accessSessionDurationOf,
   accessSessionDurationProblem,
@@ -81,7 +81,7 @@ export {
 } from './email-issuer.ts';
 export { IDENTITY_SECRET_FILES, identitySealKeyId, KMS_KEY_ARN_RE, KMS_KEY_ROLES, identityIssuerFor, identityPublicKeySchema, identityTokenSchema, kmsArnParts, p256Thumbprint, type AwsKmsSignerConfig, type IdentityPublicKey, type IdentityTokenConfig, type KmsKeyRole } from './identity.ts';
 export { accountIdEnv, accountIdFields, CLOUDFLARE_ACCOUNT_ID_RE, customDomainPlacement } from './cloudflare.ts';
-export { dnsNameProblem, ENV_ALERT_LABELS, type EnvAlertLabel, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, LOCALHOST_WILDCARD, partnerOriginProblem, siteOf } from './origins.ts';
+export { dnsNameProblem, ENV_ALERT_LABELS, type EnvAlertLabel, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, LOCALHOST_WILDCARD, partnerOriginProblem, privateSuffixOf, siteOf } from './origins.ts';
 export {
   type DelayValues,
   governanceDelayProblems,

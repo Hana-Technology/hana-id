@@ -414,7 +414,7 @@ impl HanaSigner {
 
     /// `null` if there is no session for this key, it was revoked, or it was opened before `sessions_valid_from_ms`.
     pub fn get_session(&self, session_public_key: Vec<u8>) -> Option<Session> {
-        let now = env::block_timestamp_ms(); // The API ends a vault share when this answers `null` (D1162 part B): keep `null` for "can't derive".
+        let now = env::block_timestamp_ms();
         self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && !self.session_cut_off(s, now)).map(StoredSession::view)
     }
 

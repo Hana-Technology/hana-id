@@ -1044,8 +1044,9 @@ share's consents read it as revoked; a live session changes nothing; a failed or
 keeps its claim. One `get_session` view per share per 15 minutes at most, behind unlocks and wakes only. Logs:
 `share_session_ended` (warn), `share_session_check_failed` (warn; `code` the transport's reason, `rpc_error`, `internal`, `malformed`,
 `old_block`, `block_before_share`, `no_block_time` or `block_<reason>`; `error` with `storage_unavailable`). The claim is
-made only when the request has an execution context to hand the read to. The contract's `get_session` carries a
-one-line comment that the API ends shares on its `null` (`sessions.rs`; the wasm hash is unchanged).
+made only when the request has an execution context to hand the read to. Keep `get_session`'s
+`null` meaning "can't derive": the API ends a vault share on it (no comment in the contract's source, since any
+`contracts/hana-signer/src` change makes `deploy:all` ask for an upgrade).
 
 `/v1/vault/touch` follows the same settings rules and slides `idle_until` without returning `K_s` (the vault sends it
 at most every 10 min after an approved signature, `TOUCH_EVERY_MS`). The hourly cron deletes shares past

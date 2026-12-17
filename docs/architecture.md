@@ -1950,7 +1950,7 @@ raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-c
 only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
 through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
-(docs/operations.md "Solana test run") checks a pair of endpoints by hand.
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair.
 
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 
@@ -2000,7 +2000,8 @@ disagree the amber "didn't agree" line; unavailable nothing. The window's side i
 hidden until there is a line, the run has 8 s, a red line raises the buttons to red (D1049) and restarts the Approve
 guard. Approve's re-check, only after a run older than `RECHECK_AFTER_MS` (10 s), simulates once more per provider
 within 3 s; only both now failing stops the press, and the next press goes through. The digest and what is signed are
-never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand.
+never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand;
+with `--network mainnet` (M2c), a mainnet pair.
 
 ### Solana token-send check (phase 3b, D1113; built, switched off in every env)
 
@@ -2121,7 +2122,9 @@ The test runs' sources take the network to prove: `solanaTestRunSource({network}
 default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
 is built. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
 runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
-and no window passes a network yet (M2f).
+and no window passes a network yet (M2f). The two provider probes do (M2c): `solana-provider-probe --network
+mainnet` and `sui-provider-probe --network mainnet` build their sources with it and check each endpoint's identity
+against the same maps first, stopping on a mismatch (docs/operations.md "The probe on mainnet", under each test run).
 
 For the vault's Sui mainnet check (M2e), `sui-preview/messages.ts` has `LedgerService/BatchGetObjects`:
 `batchGetObjectsRequest(refs)` asks 1 to `SUI_MAX_BATCH_OBJECTS` (64, every coin a token send may name) distinct

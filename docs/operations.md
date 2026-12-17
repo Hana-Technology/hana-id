@@ -4152,7 +4152,10 @@ reads: `getGenesisHash` (must be devnet's), a CORS preflight and POST from the e
 `getMultipleAccounts` of the two, and `simulateTransaction` of an unsigned plain send of 1 lamport built locally
 (`sigVerify: false`). It also sends one preflight and POST back to back, as a browser does, and reports what each
 endpoint does with it (not a failure). Then it runs the window's own engine on both together and Approve's re-check.
-Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent.
+Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent. Every request
+carries the generic User-Agent `chain-provider-probe` and no user data; a provider's first rate-limit refusal (429) is
+printed with its limit headers (`Retry-After`, `X-RateLimit-*`), once per provider: a later 429 from the same provider,
+at another step, is not printed again. `--network devnet` is the default; `--network mainnet` is below.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
@@ -4174,6 +4177,45 @@ the window's first call there each 10 minutes uses its one retry. OnFinality's k
 CORS preflight counted; two calls at once get 429) and **1,000 a day per IP**. A window uses about 5 or 6 of them, so
 about 170 approvals a day per user's IP before the test run goes quiet (unavailable: the window then shows nothing).
 The person's own run is still owed before the block goes into sandbox-dev's manifest.
+
+### The probe on mainnet (`--network mainnet`, M2c, D1163; by hand, read-only, nothing signed or sent)
+
+For the mainnet sub-block's `solana.mainnet.preview` pair (M2; switched off everywhere, nothing can ask for a mainnet
+Solana signature until M3). The same checks as above against mainnet-beta's genesis hash
+(`SOLANA_GENESIS_HASH_OF.mainnet`, `5eykt4Us…`); the window's engine runs with `network: 'mainnet'`. An endpoint
+that answers another genesis hash fails (`…, not mainnet's …: stopping`); the other endpoint's genesis hash is still
+asked, then the probe stops (exit 1) before any other call. The 1-lamport send is still a simulation between two
+delinquent mainnet validators' identities (public System accounts; read 10 at a time, PublicNode's keyless limit for
+`getMultipleAccounts`, through as many as it takes to find two), or `--from` / `--to` (any two
+mainnet addresses, only the addresses: never a key). `--token-from` is refused on mainnet for now: the token run's
+mints, frozen account and token list are devnet's, and mainnet's token list comes with M3.
+
+The Tech Lead's step (the M2 plan's step 2, test-run part):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe --network mainnet \
+  --rpc https://solana-rpc.publicnode.com --rpc https://solana-mainnet.gateway.tatum.io \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/solana-mainnet-probe
+```
+
+A pass: both lines `…: mainnet (genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d)`; `CORS ok` for both; each
+`… alone: ok: …, the sender −5001 (the amount and the 5000-lamport fee), the recipient +1`; `both together: the run,
+agreed at slot …`; `Approve’s re-check: ok`; no `refused for its rate limit` line; and the last line `result: both
+endpoints support the Solana mainnet test run` (exit 0). **Any `refused for its rate limit` line means no pass, even
+at exit 0** (the M2 plan's "no 429"): the window would hit that limit too. Write the line down (it carries the
+provider's own limit headers and words). The vault's own check from the vault's origin (`--vault-origin`, the
+plan's step 2 in full) comes with M2d.
+
+**2026-12-17 (Claude, read-only, origin `https://auth.example`):** PublicNode (`https://solana-rpc.publicnode.com`)
+and Tatum (`https://solana-mainnet.gateway.tatum.io`) both mainnet, CORS ok for both (preflight 204, cached 172,800 s
+and 86,400 s), each alone simulated the send correctly (sender −5,001, recipient +1; about 2.3 s and 1.2 s). **The
+pair fails on Tatum's keyless limit**: `refused for its rate limit (HTTP 429; retry-after: 60): "… You have exceeded
+your limit of 5 requests per minute …"` on the probe's sixth POST within the minute (the preflights seemed not to
+count), so `both together: unavailable (refused)` and the re-check `cannot`. A window run asks each provider 3 POSTs
+(genesis, accounts, simulation) and the re-check 3 more, so 5 a minute per IP carries about one approval a minute, and
+the vault's check (2 calls) shares it. Per the M2 plan's step 2 that is a stop: no keyless spare Solana mainnet provider
+is planned. PublicNode refuses a `getMultipleAccounts` of more than 10 addresses (HTTP 403, "A maximum of 10 accounts
+is allowed"); the window names at most 6.
 
 ### The probe's token run (Solana phase 3b, D1113; by hand, read-only, simulation only)
 
@@ -4243,7 +4285,10 @@ it on each endpoint alone, then runs the window's own engine on both together an
 that both say a send with a stale coin (its digest changed) fails, and a send of the whole coin fails for want of
 funds, and prints how each endpoint answers those (a gRPC refusal, and whether the window knows its words, or a failed
 execution). A refusal in words the window doesn't know fails the check: add the text to core's `SUI_OBJECT_REFUSALS`
-only if it means a stale or missing object. Nothing is signed or sent.
+only if it means a stale or missing object. Nothing is signed or sent. Every request carries the generic User-Agent
+`chain-provider-probe` and no user data; a provider's first rate-limit refusal (429) is printed with its limit headers,
+once per provider (a later 429 from it, at another step, is not printed again). `--network testnet` is the default;
+`--network mainnet` is below.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
@@ -4257,6 +4302,40 @@ SUI; only its address is needed, never a key), `--to <address>` names another re
 request and answer (public data only). Its tests (`scripts/test/sui-provider-probe.test.ts`) use a scripted fetch.
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
+
+### The probe on mainnet (`--network mainnet`, M2c, D1163; by hand, read-only, nothing signed or sent)
+
+For the mainnet sub-block's `sui.mainnet.preview` pair (M2: gRPC-web on both, Mysten and Suiscan; switched off
+everywhere, nothing can ask for a mainnet Sui signature until M3). The same checks as above against mainnet's chain
+identifier (`SUI_CHAIN_IDENTIFIER_OF.mainnet`, `4btiuiMP…`); the window's engine runs with `network: 'mainnet'`. An
+endpoint that names another chain fails (`…, not mainnet's …: stopping`); the other endpoint's chain is still asked,
+then the probe stops (exit 1) before the CORS checks. The 1-MIST send is still a simulation, its fee from an active mainnet validator's SUI coin (public data), or
+from `--from`'s (any mainnet address holding at least 0.05 SUI; only the address). `--token-from` is refused on
+mainnet for now: the token run's coin type, faucet and expiry are testnet's, and mainnet's token list comes with M3.
+
+The Tech Lead's step (the M2 plan's step 3, test-run part):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe --network mainnet \
+  --grpc https://fullnode.mainnet.sui.io --grpc https://rpc-mainnet.suiscan.xyz \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/sui-mainnet-probe
+```
+
+A pass: both lines `…: mainnet (chain 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S), checkpoint …, epoch …, sui-node/…`
+(write down each node's version); `CORS ok` for both; each `… alone: ok: exactly the send`; `both together: the run,
+agreed in epoch …`; `Approve’s re-check: ok`; for the stale coin, each endpoint `refused before running, gRPC status 3:
+… (a stale or missing object: the window counts it as "fails")` and `both together, a stale coin: would fail, as it
+should`; for the whole coin, `both together, a send of the whole coin: would fail, for want of funds, as it should`;
+no `refused for its rate limit` line; and the last line `result: both endpoints support the Sui mainnet test run`
+(exit 0). **Any `refused for its rate limit` line means no pass, even at exit 0** (the M2 plan's "no 429"). The vault's
+own check from the vault's origin (`--vault-origin`: the batch read, a changed digest, an old version, another owner) comes with M2e.
+
+**2026-12-17 (Claude, read-only, origin `https://auth.example`):** Mysten (`https://fullnode.mainnet.sui.io`,
+`sui-node/1.86.1`) and Suiscan (`https://rpc-mainnet.suiscan.xyz`, `sui-node/1.85.3`, one release behind) both mainnet,
+checkpoints 2 apart, CORS ok for both (`grpc-status` and `grpc-message` exposed); each alone simulated the send exactly
+(fee 1,088,099 MIST), both together agreed (about 0.55 s), the re-check was ok; the stale coin was refused by both
+with `Invalid Object digest for object …` (words the window knows), and the whole coin failed in execution for want of
+funds on both. The pass line was printed. The Tech Lead's own run from sandbox-dev's `authOrigin` is still owed.
 
 ### Sui token sends (phase 3, D1122; built, switched off in every env)
 

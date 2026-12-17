@@ -2147,8 +2147,8 @@ provider name can't contain `#`.
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
     `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
     owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
-    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is not deployed
-    yet, and the deploy is the Tech Lead's). A partner's console member can still raise their own app's length
+    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is live since the
+    `sandbox-dev-2026-12-15c` deploy). A partner's console member can still raise their own app's length
     (audited, `apps/api/src/rpc/console.ts`), and the idle limit can go as high as the session length. Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
@@ -2862,7 +2862,44 @@ Known limits: the removal's notice is not shown when the follow-up channel has n
 follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
-contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off. What reaches
+the browser instead is its vault share ending:
+
+- **A change the API relays** (a removal request or cancel, an unlink, a link cancel) ends every share of the wallet
+  at once (`links.ts` `revokeAccountShares`), best effort.
+- **A removal taking force (D1162 part A; not merged, not deployed).** The request ends every share, but the passkey
+  keeps working through the 7-day wait, so a device signed in during the wait held a share whose session the contract
+  cuts off the moment the removal takes force, and nothing reached the API then. Now the API writes the removal's due
+  time when it relays a `retire_root` that succeeded (migration 0059, `passkey_removals`; the root's provider and
+  `sub` as the wallet directory holds them, never logged), and the minute's cron (`removal-cutoff.ts`) reads
+  `get_account` at `final` once it is due. In force (recorded or not, as the contract's `removal_at`): the wallet's
+  shares opened before the moment it took force end, wrapped keys blanked (`revokeAccountShares` with `openedBefore`:
+  `session_opened_at <` that moment, the contract's own boundary; with no open time, made before it plus 7 days 2
+  minutes, D1077's safe rule). A backup's sign-in after it keeps its share. **A pause across the due time** (PR 538's
+  review, M1): a removal in force but not yet recorded on chain can go back to waiting when an unpause raises the
+  unlock floor (`retire.rs` `removal_at`, `governance.rs`), and the passkey then signs in again. So on `recorded:
+  false` the shares end but the row stays waiting, read again hourly until the chain records it, goes back to waiting
+  (read again at its new time) or 14 days pass; each later in-force read ends the shares opened before its own moment,
+  so a sign-in made after the unpause ends when the removal takes force again. A moment past the API's clock + 2
+  minutes is no answer, and no row's next read is put off more than a day (a provider's far-off time). Every row write
+  is conditional on the `recorded_at` the run read, so a re-request relayed during the read is never closed by it.
+  Still waiting, no removal (cancelled,
+  voided, or an account of another root) or no answer: nothing ends, so a wallet whose removal was cancelled is never
+  signed out here; a failed read tries again a minute on (14 days past due the row gives up: every share it could end
+  has run out). The device's next unlock is `410 share_revoked` ("signed out"), within 3 minutes of the removal taking
+  force (the job skips the quarter hours, the minute after each, and :05), plus a run per 2 removals due at once. Tests:
+  `removal-cutoff.test.ts`, `retire.test.ts` "D1162", `migration-0059.test.ts`, `cron-budget.test.ts`.
+- **Not covered by part A**: an unlink or removal sent straight to the contract, and a revoke that failed after a
+  change the API relayed (or a removal request whose relay outcome was unknown, so no due time was written). Those
+  shares end at their own limit (23 h 50 min, or 7 days on a raised app), until part B (the background check after an
+  unlock, D1162) lands. Also left: a removal still unrecorded 14 days past its time, whose row then closes, and that a
+  later unpause sends back to waiting (no share it could end is left by then; a new sign-in after it is part B's). A
+  pause across the due time, followed by an unpause, is covered (above).
+
+A lying RPC provider can make the job sign one wallet's devices out once (they sign in again; D1082's class), or say
+"no removal" and leave those shares to their own end, which is how it was before. Whoever already unlocked on a
+device they control has the wallet key: this binds a profile that has not unlocked since (a stolen profile, a device
+picked up later).
 
 **A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
 as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active
@@ -3719,7 +3756,13 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com` (then the email issuer, the sponsored chains' providers and, with the `solana` switch,
   the Solana devnet providers from `SOLANA_RPC_ORIGINS`, and with the `sui` switch the Sui testnet GraphQL providers
-  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none; with a
+  `solana.mainnet` or `sui.mainnet` sub-block, M2b, D1164, the same vars also carry its two mainnet providers' origins,
+  which the schema keeps off the test-network ones' hosts, so 4 is the most a manifest can give; `gen-wrangler`
+  refuses more and the page logs `chain_origins_truncated` if a hand-set var has more; no env has one. The schema
+  asks the two mainnet providers for two registrable domains, neither under a shared hosting suffix (the Public
+  Suffix List's private section), but it can't see who runs them: that they are independent operators is the Tech
+  Lead's check before a pair goes into a manifest); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.
@@ -3750,7 +3793,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   changes the hash in both policies, which deploy together (one Worker serves the page and its header). `/approve`'s `connect-src` is the mainnet demo's two balance
   origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
   2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
-  unless it is a sorted, unique list of https origins); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,
+  unless it is a sorted, unique list of https origins; the Solana and Sui test runs' providers join it, and with a
+  `mainnet.preview` sub-block, M2b, D1164, its two mainnet providers too, none in any env); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,
   `/login/email`, `/approve`, `/export`) `img-src` also names the files origin, in place and in both policies (a test
   holds the header and the meta policy to the same directives); the page shows a logo only from that origin, with
   `alt=""` and `no-referrer`, and drops any other value (D305). No partner-hosted image ever (D74). Since D974's

@@ -122,4 +122,29 @@ export interface HanaEnv {
    * CSP `connect-src` names exactly their origins. Absent: no test run, no fetch, and the window's CSP is as without it.
    */
   readonly suiPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
+  /**
+   * Solana mainnet (the env manifest's `solana.mainnet`): the two public mainnet providers, run by different
+   * companies, the vault will ask whether a transaction's recent blockhash is mainnet's (both must answer, and agree;
+   * never one). A build constant: no page, vault message or partner can change it. Nothing reads it yet: the port
+   * still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
+   */
+  readonly solanaMainnet?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
+  /**
+   * Sui mainnet (the env manifest's `sui.mainnet`): the two public mainnet gRPC-web providers, run by
+   * different companies, the vault will ask about a transaction's coins (both must answer, and agree; never one). A
+   * build constant. Nothing reads it yet: the port still takes only `testnet`. Absent: no mainnet check, no fetch.
+   */
+  readonly suiMainnet?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
+  /**
+   * The approval window's mainnet test run of a Solana send (the env manifest's `solana.mainnet.preview`): two
+   * public mainnet providers, two companies. It never gates signing. `/approve`'s CSP `connect-src` names their origins.
+   * Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
+   */
+  readonly solanaMainnetPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
+  /**
+   * The approval window's mainnet test run of a Sui send (the env manifest's `sui.mainnet.preview`): two public
+   * mainnet gRPC-web providers, two companies. It never gates signing. `/approve`'s CSP `connect-src` names their
+   * origins. Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
+   */
+  readonly suiMainnetPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
 }

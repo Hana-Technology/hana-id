@@ -332,6 +332,8 @@ export class FakeBackend {
   readonly solanaBlockhashes = new Map<string, Set<string>>();
   readonly solanaGenesis = new Map<string, string>();
   readonly solanaDown = new Set<string>();
+  /** M2g: the finalized block time (unix seconds) each Solana provider answers; default the API's clock less 13 s. */
+  readonly solanaBlockTime = new Map<string, number>();
   readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
   /**
    * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
@@ -861,7 +863,9 @@ export class FakeBackend {
       this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
       if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
       if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? genesisDefault });
-      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 1 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 100 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      if (b.method === 'getSlot') return json(200, { jsonrpc: '2.0', id: b.id, result: 68 });
+      if (b.method === 'getBlockTime') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaBlockTime.get(url.origin) ?? Math.floor(this.serverNow() / 1000) - 13 });
       return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
     }
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {

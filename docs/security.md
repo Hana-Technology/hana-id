@@ -4414,14 +4414,39 @@ handshake removes the frame and closes its port, as `destroy()` does.
   "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
   both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
   requiring both). The vault's half is built (M2d, D1166) and has no caller yet: a mainnet `SolanaView` takes
-  exactly two https providers on two hosts, neither an IP literal nor `localhost` (else it throws, and the vault leaves mainnet off: 4200; the schema's
+  exactly two https providers on two hosts, neither an IP literal nor `localhost` (else it throws, and the vault leaves mainnet off: 4200, and devnet requests fail closed, below; the schema's
   two-registrable-domain rule needs the Public Suffix List, which the vault page doesn't carry, so it holds at build
   time only), asks each its genesis hash every time before anything else,
   needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
   slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
   defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
-  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no request
-  reaches it. A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
+  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no mainnet
+  request reaches it. **The test-send check (M2g) narrows the one-lying-provider gap in a demo build to a timing
+  race:** with that view built, every devnet request is also asked of mainnet's view about the same recent blockhash,
+  at the same time as the devnet providers, and refused before any popup if any mainnet provider calls it current (4100
+  `solana_is_mainnet`) or if the view can't answer (down, out of time, out of shape, not on mainnet, a "no" not proved
+  fresh, two "no" more than 32 slots apart: `api_unavailable` `solana_mainnet_check_unavailable`, fail closed); only
+  every mainnet provider answering "no" passes (`SolanaView.blockhashOnAny`: the genesis hash first every time, one
+  round, never re-asked). **A "no" counts only when the provider's state is fresh:** its finalized slot, no later than
+  the slot its answer was read at, must have a block time within 30 s of the vault's server-corrected clock
+  (`SOLANA_MAINNET_MAX_STATE_AGE_MS`), so a node stuck behind, which answers "no" to everything, is unavailable, and so
+  is a load-balanced endpoint whose answering node lags its own finalized slot. **The same question is asked again
+  just before signing** (`recheckSolanaMainnet`, after Approve, right before the key is used), with the same refusals,
+  and a refusal then signs nothing. Each provider asks up to four calls in turn (8 s each); the 20 s budget for the
+  whole check is what bounds them. If the provider answers `getBlockTime` of its latest finalized slot with a JSON-RPC
+  error (a load-balanced node without that block yet, or a skipped slot), it is asked once about the slot 4 before,
+  under the same 30 s rule; any other failure is unavailable. In a demo build whose manifest names `solana.mainnet` but
+  whose providers the view refused at start-up, every devnet request is refused (`solana_mainnet_check_unavailable`),
+  never let through unchecked. Solana never auto-signs: `tryAutoSign` refuses a Solana request outright, so no
+  signature skips the ask before signing. Both refusals say "The request could not be signed", the reason in the data. A
+  devnet refusal stops the mainnet calls and is the answer unchanged; without the view nothing changes. A durable
+  nonce (whose "blockhash" is a stored nonce, current on no network, so this check could never catch it) is refused by
+  the signing rule before any provider is asked, in both shapes. **Left, with one provider or two:** a timing race. A
+  mainnet blockhash stays valid for 60-90 s; a provider up to roughly 15-20 s behind the tip (fresh by the rule: its finalized block under 30 s old) can answer "no"
+  for one made just before, at both asks if the attacker times it, and a refusal can be retried freely. The ask before
+  signing shrinks the window to the moment before the key is used: when there is a popup, seconds have passed and a
+  real mainnet blockhash is visible to a fresh provider by then. A user's clock is not used (the vault's clock follows
+  the API's). A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
   provider check, with the port's network names, is Solana's network gate (D1163 point 5). The address reaches only an SDK of
   0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
@@ -4574,7 +4599,8 @@ into one). Off,
   different companies, both required to agree.** The vault's half is built (M2e, D1166's Sui note) and has no caller
   yet: a mainnet `SuiGrpcView` (gRPC-web) takes exactly two https origins on two hosts, neither an IP literal nor
   `localhost` (else it throws, and the vault
-  leaves mainnet off: 4200; the schema's two-registrable-domain rule needs the Public Suffix List, which the vault page
+  leaves mainnet off: 4200, and testnet requests with a coin fail closed as `sui_mainnet_check_unavailable`, since the
+  test-send check can't run; the schema's two-registrable-domain rule needs the Public Suffix List, which the vault page
   doesn't carry, so it holds at build time only), asks each its chain identifier every time before anything else,
   needs both to hold every gas and token coin at its version and digest as the sender's (owner kind address, exactly;
   only per-object statuses 5 and 11 mean "not there", any other is unavailable), refuses (unavailable) two checkpoint
@@ -7993,9 +8019,13 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   and 548), so the staff demo runs on PublicNode alone (above) and live apps wait for a second independent provider.
 - **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
   `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
-- **Accepted on the test networks (D1137 point 3).** A demo build keeps one provider for Solana devnet and Sui
-  testnet. Before D1165 the real bound was the wallet's mainnet balance (D1170 corrected D1137 point 3); the cap M3 will
-  add is not built, and no Solana or Sui valuer exists yet.
+- **Accepted on the test networks (D1137 point 3), narrowed in a demo build by the test-send check (M2g).** A demo
+  build keeps one provider for Solana devnet and Sui testnet, but every test-network request is also asked of the
+  mainnet view and refused if it is mainnet's or the view can't answer ("Solana, phase 1", "Sui, phase 1"). For
+  Solana what is left is a timing race, with one provider or two: a mainnet blockhash fresh enough that a provider up to
+  roughly 15-20 s behind the tip (its finalized block under 30 s old) hasn't seen it; the ask again just before signing shrinks it. For Sui the check is a point in time.
+  Before this check, the real bound was the wallet's mainnet balance; the cap M3 will add is not built, and no Solana
+  or Sui valuer exists yet.
 
 What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
 schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`

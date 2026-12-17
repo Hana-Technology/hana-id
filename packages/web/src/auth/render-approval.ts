@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1830,6 +1830,21 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       };
     case 'stellar_message':
     case 'personal_sign':
+      // A blind hash (32 bytes, or text that is only a 32-byte hash in hex), classed from these very bytes: shown as raw
+      // signing is (the summary's red line, raw signing's note), never as text, its bytes only in the details.
+      if (isHashDecodedMessage(decoded.message)) {
+        return {
+          alerts: NO_ALERTS,
+          network: null,
+          visible: [noNetworkNote(d, 'raw', near)],
+          details: [
+            d.h('h3', {}, decoded.kind === 'personal_sign' ? 'Sign a message' : 'Sign a Stellar message'),
+            facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]),
+            d.h('p', {}, 'The message’s bytes:'),
+            mono(d, decoded.message.hex),
+          ],
+        };
+      }
       return {
         alerts: NO_ALERTS,
         network: null,

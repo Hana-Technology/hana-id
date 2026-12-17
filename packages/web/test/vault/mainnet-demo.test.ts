@@ -6,7 +6,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { STELLAR_MAINNET_PASSPHRASE, TEST_APP_NETWORK_RULE, identityMessage, mainnetDemoEventPayload } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
 import { Asset, Operation } from '@stellar/stellar-base';
-import { APP_ID, Browser, ENV, type Google, HOUR, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { parseSolanaAddress, parseSuiAddress } from '@hana-id/core';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { APP_ID, Browser, ENV, type Google, HOUR, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
@@ -36,7 +38,7 @@ const NETWORKS = [
   ['Arbitrum', 42161, '0xa4b1', SODAX_USDC.arbitrum.usdc],
 ] as const;
 
-async function session(o: { demo?: boolean; env?: typeof ENV; policy?: Record<string, unknown>; sdk?: string } = {}) {
+async function session(o: { demo?: boolean; env?: HanaEnv; policy?: Record<string, unknown>; sdk?: string } = {}) {
   const browser = new Browser();
   browser.backend.serverNow = () => NOW;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
@@ -44,9 +46,17 @@ async function session(o: { demo?: boolean; env?: typeof ENV; policy?: Record<st
   tabs.push(t);
   const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
-  const a = (reply.result as { addresses: { stellar: string; evm: string } }).addresses;
+  const a = (reply.result as { addresses: { stellar: string; evm: string; solana?: string; sui?: string } }).addresses;
   return { t, ...a };
 }
+
+/** A dev testnet build with the Solana and Sui switches on (devnet and testnet): the session has both addresses. */
+const SOLSUI_ENV: HanaEnv = Object.freeze({
+  ...ENV,
+  solana: { network: 'devnet' as const, rpc: SOLANA_RPC, rpcFallback: SOLANA_RPC_FALLBACK },
+  sui: { network: 'testnet' as const, graphql: SUI_GRAPHQL, graphqlFallback: SUI_GRAPHQL_FALLBACK },
+});
+const bytesHex = (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`;
 
 const approvePopups = (t: Tab) => t.opened.filter((w) => w.url.endsWith('/approve'));
 const demoEvents = (t: Tab) => t.browser.backend.calls.filter((c) => c.path === '/v1/mainnet-demo/events');
@@ -206,6 +216,75 @@ describe('the mainnet demo in the vault', () => {
       const reply = await s.t.request('eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: data(s) }) });
       expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
       expect(s.t.launcher.history).toContain(WRONG_FLASH);
+      await sleepReal(20);
+      expect(approvePopups(s.t)).toHaveLength(0);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+  });
+
+  // Stage A1 of Solana and Sui mainnet: a swap or bridge from Base or Arbitrum may pay out on Solana or Sui, to the
+  // session's own address there. The session has it only in a build with that switch on, for an SDK that takes it.
+  describe('a Sodax swap paying out on Solana or Sui', () => {
+    const payout = (s: { evm: string }, to: 'solana' | 'sui', recipient: string, from: 'base' | 'arbitrum' = 'base') =>
+      send({ ...(from === 'arbitrum' ? { chainId: '0xa4b1' } : {}), to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit(from, to, s.evm, recipient) });
+    const own = (s: { solana?: string; sui?: string }, to: 'solana' | 'sui') => bytesHex(to === 'solana' ? parseSolanaAddress(s.solana!) : parseSuiAddress(s.sui!));
+    const WRONG_FLASH = 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
+
+    it.each([
+      ['Base', 'solana', 'base', 8453],
+      ['Base', 'sui', 'base', 8453],
+      ['Arbitrum', 'solana', 'arbitrum', 42161],
+      ['Arbitrum', 'sui', 'arbitrum', 42161],
+    ] as const)('%s USDC to %s, the session’s own address: through the popup, signed and reported', async (_n, to, from, chainId) => {
+      const s = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      expect(typeof s.solana === 'string' && typeof s.sui === 'string').toBe(true);
+      const tx = payout(s, to, own(s, to), from);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m).toMatchObject({ context: { chainId }, mainnetDemo: true });
+      // A partner app's card has no Solana or Sui entry: the vault sends no own addresses for this one.
+      expect(m.ownAddresses).toBeUndefined();
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+      // The event is reported: the vault reads it again with the same addresses the signing check used.
+      await s.t.waitUntil(() => demoEvents(s.t).length > 0, 'the demo event');
+      expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: String(chainId), kind: 'evm_tx' });
+    });
+
+    it.each([
+      ['another user’s Solana address', 'solana', bytesHex(new Uint8Array(32).fill(3))],
+      ['another user’s Sui address', 'sui', bytesHex(new Uint8Array(32).fill(3))],
+      ['the user’s Sui address on Solana', 'solana', 'sui'],
+      ['the user’s Solana address on Sui', 'sui', 'solana'],
+      ['the user’s EVM address on Solana', 'solana', 'evm'],
+    ] as const)('to %s: refused before any popup, with the right flash', async (_n, to, recipient) => {
+      const s = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      const r = recipient === 'evm' ? s.evm : recipient === 'solana' || recipient === 'sui' ? own(s, recipient) : recipient;
+      const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, r) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
+      expect(s.t.launcher.history).toContain(WRONG_FLASH);
+      await sleepReal(20);
+      expect(approvePopups(s.t)).toHaveLength(0);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+
+    it.each([
+      ['an SDK older than Solana’s and Sui’s (0.8.0)', { env: SOLSUI_ENV, sdk: '0.8.0' }],
+      ['a build with both switches off', { env: ENV, sdk: '0.9.0' }],
+    ] as const)('with %s: no such address in the session, so refused before any popup, exactly as before', async (_n, o) => {
+      const s = await session(o);
+      expect(s.solana).toBeUndefined();
+      expect(s.sui).toBeUndefined();
+      // The addresses the request names: what a Solana and Sui build gives this user.
+      const full = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      expect(full.evm).toBe(s.evm);
+      for (const to of ['solana', 'sui'] as const) {
+        const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, own(full, to)) });
+        expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
+        expect(reply.error?.message).toBe('This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it');
+      }
       await sleepReal(20);
       expect(approvePopups(s.t)).toHaveLength(0);
       expect(demoEvents(s.t)).toHaveLength(0);

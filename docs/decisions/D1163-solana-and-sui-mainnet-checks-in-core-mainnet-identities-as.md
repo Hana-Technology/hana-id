@@ -38,3 +38,18 @@
   owns that rule, with the sender it knows).
 - Address impact: **none**. No derivation path, key, domain string or address call changes; the derivation vector
   tests pass untouched.
+- **Piece M2c as built** (`feat/solsui-mainnet-m2c-probes`, engineering choices for the Tech Lead's review): the two
+  provider probes take `--network` (`devnet|mainnet` for Solana, `testnet|mainnet` for Sui; the test network by
+  default, so the devnet and testnet commands, output and tests stay as they were; anything else is refused) and pass
+  it to `solanaTestRunSource` / `suiTestRunSource`; each endpoint's identity is checked against
+  `SOLANA_GENESIS_HASH_OF` / `SUI_CHAIN_IDENTIFIER_OF` first and a mismatch stops the probe. Three choices: (1)
+  `--token-from` is refused on mainnet until M3, because the token runs are built on devnet's and testnet's mints,
+  coin type, frozen account, faucet and expiry, and the mainnet token lists are still empty (M3 reads Circle's page
+  again); this moves the plan's "the token run on mainnet needs a USDC holder" line to M3. (2) Every probe request
+  carries one generic User-Agent, `chain-provider-probe` (`scripts/lib/probe-fetch.ts`), and a provider's first 429
+  is printed once with its limit headers, so the Tech Lead can write the limit down as the plan's step 2 asks. (3)
+  The Solana probe reads the delinquent validators' identities 10 at a time: PublicNode's keyless mainnet endpoint
+  refuses a `getMultipleAccounts` of more than 10 addresses (HTTP 403, seen 2026-12-17). Found while testing
+  (read-only, 2026-12-17): Tatum's keyless Solana mainnet endpoint allows **5 requests a minute** (`retry-after: 60`),
+  so the pair fails the probe; per the plan's step 2 that is the Tech Lead's stop-and-decide. Sui's pair passed.
+  Address impact: none.

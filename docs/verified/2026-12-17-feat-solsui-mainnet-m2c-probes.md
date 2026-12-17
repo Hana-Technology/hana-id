@@ -1,0 +1,4 @@
+# Verified on 2026-12-17: `feat/solsui-mainnet-m2c-probes`
+
+- `docs/operations.md`: the Solana and Sui "The provider probe" sections (the generic User-Agent, the 429 line, `--network`'s default) and the two new "The probe on mainnet (`--network mainnet`, M2c)" sections (the Tech Lead's commands, what a pass prints, `--token-from` refused on mainnet until M3, `--vault-origin` left to M2d and M2e) checked against `scripts/lib/solana-provider-probe.ts`, `scripts/lib/sui-provider-probe.ts` and `scripts/lib/probe-fetch.ts` on this branch and against Claude's read-only mainnet runs of both probes on 2026-12-17 (Sui passed; Solana failed on Tatum's 5-a-minute keyless limit; PublicNode's 10-address `getMultipleAccounts` limit); not merged, not deployed
+- `docs/architecture.md`: the Solana and Sui test-run sections' probe lines and the M2a groundwork section's note that the probes pass `--network` to the sources, checked against the same files; not merged, not deployed

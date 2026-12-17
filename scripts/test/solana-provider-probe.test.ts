@@ -4,10 +4,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, solanaPlainTransfer } from '@hana-id/core';
+import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, decodeSolanaMessage, solanaAddress, solanaPlainTransfer } from '@hana-id/core';
 import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';
 import { CliError } from '../lib/cli.ts';
-import { PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
+import { PROBE_USER_AGENT } from '../lib/probe-fetch.ts';
+import { MAX_ACCOUNTS_PER_CALL, PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
 
 const A = 'https://api.devnet.solana.example';
 const B = 'https://solana-devnet.other.example/public';
@@ -28,11 +29,17 @@ interface Opts {
   limitAfter?: number;
   /** One request a second, as OnFinality: a request less than 1 s after the one before is 429 (a preflight's without CORS headers). */
   perSecond?: boolean;
+  /** getVoteAccounts' delinquent identities (else TO, FROM and BUSY). */
+  delinquent?: string[];
+  /** Refuse a getMultipleAccounts of more addresses than this with HTTP 403, as PublicNode's keyless mainnet does (10). */
+  maxAccounts?: number;
+  /** A Retry-After header on every 429. */
+  retryAfter?: string;
 }
 
 /** A fetch that plays two devnet endpoints; records every request with the clock's time. */
 function fakeFetch(per: Record<string, Opts>, now: () => number) {
-  const calls: { origin: string; method: string; params: unknown[]; at: number; kind: 'OPTIONS' | 'POST' }[] = [];
+  const calls: { origin: string; method: string; params: unknown[]; at: number; kind: 'OPTIONS' | 'POST'; headers: Record<string, string> }[] = [];
   const counts: Record<string, number> = {};
   const lastAt: Record<string, number> = {};
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -41,21 +48,24 @@ function fakeFetch(per: Record<string, Opts>, now: () => number) {
     const cors: Record<string, string> = o.cors === false ? {} : { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
     const tooSoon = o.perSecond === true && lastAt[url.origin] !== undefined && now() - (lastAt[url.origin] as number) < 1000;
     lastAt[url.origin] = now();
+    const headers = (init?.headers ?? {}) as Record<string, string>;
     if (init?.method === 'OPTIONS') {
-      calls.push({ origin: url.origin, method: 'OPTIONS', params: [], at: now(), kind: 'OPTIONS' });
+      calls.push({ origin: url.origin, method: 'OPTIONS', params: [], at: now(), kind: 'OPTIONS', headers });
       if (tooSoon) return new Response(null, { status: 429 });
       return new Response(null, { status: 200, headers: cors });
     }
     const body = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
-    calls.push({ origin: url.origin, method: body.method, params: body.params, at: now(), kind: 'POST' });
+    calls.push({ origin: url.origin, method: body.method, params: body.params, at: now(), kind: 'POST', headers });
     counts[url.origin] = (counts[url.origin] ?? 0) + 1;
-    if (tooSoon || (o.limitAfter !== undefined && (counts[url.origin] as number) > o.limitAfter)) return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32029, message: 'Too Many Requests' } }), { status: 429, headers: cors });
+    if (tooSoon || (o.limitAfter !== undefined && (counts[url.origin] as number) > o.limitAfter)) return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32029, message: 'Too Many Requests' } }), { status: 429, headers: { ...cors, ...(o.retryAfter ? { 'retry-after': o.retryAfter } : {}) } });
+    if (body.method === 'getMultipleAccounts' && o.maxAccounts !== undefined && (body.params[0] as string[]).length > o.maxAccounts)
+      return new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32602, message: `A maximum of ${o.maxAccounts} accounts is allowed.` } }), { status: 403, headers: cors });
     const result = (() => {
       switch (body.method) {
         case 'getGenesisHash':
           return o.genesis ?? SOLANA_DEVNET_GENESIS_HASH;
         case 'getVoteAccounts':
-          return { current: [{ nodePubkey: BUSY, activatedStake: 9 }], delinquent: [{ nodePubkey: TO }, { nodePubkey: FROM }, { nodePubkey: BUSY }] };
+          return { current: [{ nodePubkey: BUSY, activatedStake: 9 }], delinquent: (o.delinquent ?? [TO, FROM, BUSY]).map((nodePubkey) => ({ nodePubkey })) };
         case 'getLatestBlockhash':
           return { context: { slot: 100 }, value: { blockhash: BLOCKHASH, lastValidBlockHeight: 1 } };
         case 'getMultipleAccounts': {
@@ -222,5 +232,66 @@ describe('describeRead', () => {
     expect(describeRead({ kind: 'read', beforeSlot: 1, slot: 2, before: [a(10_000n), a(0n)], simulation: { ok: true, after: [a(4_999n), a(1n)], pre: null, fee: null } }, t).ok).toBe(true);
     expect(describeRead({ kind: 'read', beforeSlot: 1, slot: 2, before: [a(10_000n), a(0n)], simulation: { ok: true, after: [a(4_998n), a(1n)], pre: null, fee: null } }, t).line).toMatch(/fell by 5002/u);
     expect(describeRead({ kind: 'unavailable', why: 'refused' }, t)).toEqual({ ok: false, line: 'unavailable (refused)' });
+  });
+});
+
+describe('solana-provider-probe: --network mainnet', () => {
+  const mainnet = { [A]: { genesis: SOLANA_MAINNET_GENESIS_HASH }, 'https://solana-devnet.other.example': { genesis: SOLANA_MAINNET_GENESIS_HASH } };
+
+  it('two mainnet endpoints: the same checks against mainnet’s genesis hash, the engine on mainnet, exit 0', async () => {
+    const h = harness(mainnet);
+    expect(await solanaProviderProbe({ ...h.opts, network: 'mainnet' }), h.lines.join('\n')).toBe(0);
+    expect(h.lines).toContain(`${A}: mainnet (genesis ${SOLANA_MAINNET_GENESIS_HASH})`);
+    expect(h.lines.some((l) => l.includes("two delinquent mainnet validators' identities"))).toBe(true);
+    expect(h.lines.some((l) => l.startsWith('both together: the run'))).toBe(true);
+    expect(h.lines).toContain('Approve’s re-check: ok (both ran it again; neither says it fails)');
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Solana mainnet test run');
+    // The engine asked each endpoint's genesis hash again (it proves the network on every run), and nothing changes state.
+    expect(h.f.calls.filter((c) => c.method === 'getGenesisHash').length).toBeGreaterThan(4);
+    for (const m of new Set(h.f.calls.map((c) => c.method))) expect(['OPTIONS', 'getGenesisHash', 'getVoteAccounts', 'getMultipleAccounts', 'getLatestBlockhash', 'simulateTransaction']).toContain(m);
+    for (const c of h.f.calls.filter((x) => x.method === 'simulateTransaction')) expect(c.params[1]).toMatchObject({ sigVerify: false, replaceRecentBlockhash: false });
+  });
+
+  it('a devnet endpoint under --network mainnet: stops after the identity check, exit 1', async () => {
+    const h = harness({ [A]: { genesis: SOLANA_MAINNET_GENESIS_HASH } });
+    expect(await solanaProviderProbe({ ...h.opts, network: 'mainnet' })).toBe(1);
+    expect(h.lines.some((l) => l.startsWith('https://solana-devnet.other.example') && l.endsWith(`: genesis hash "${SOLANA_DEVNET_GENESIS_HASH}", not mainnet's ${SOLANA_MAINNET_GENESIS_HASH}: stopping`)), h.lines.join('\n')).toBe(true);
+    expect(h.f.calls.map((c) => c.method)).toEqual(['getGenesisHash', 'getGenesisHash']);
+  });
+
+  it('the CLI: --network devnet or mainnet only; the token run stays devnet only; --network reaches the probe', async () => {
+    const log = () => undefined;
+    for (const bad of ['testnet', 'mainnet-beta', 'Mainnet', '']) await expect(solanaProviderProbeCli(['--network', bad, '--rpc', A, '--rpc', B, '--origin', ORIGIN], log)).rejects.toThrow(/--network .*devnet or mainnet/u);
+    await expect(solanaProviderProbeCli(['--network', 'mainnet', '--rpc', A, '--rpc', B, '--origin', ORIGIN, '--token-from', FROM], log)).rejects.toThrow(/--token-from is devnet only/u);
+    await expect(solanaProviderProbe({ ...harness().opts, network: 'testnet' as never })).rejects.toThrow(CliError);
+  });
+});
+
+describe('solana-provider-probe: what it sends a provider', () => {
+  it('every request names only the generic client: no user, account or machine', async () => {
+    const h = harness();
+    expect(await solanaProviderProbe(h.opts)).toBe(0);
+    for (const c of h.f.calls) {
+      expect(c.headers['user-agent']).toBe(PROBE_USER_AGENT);
+      expect(Object.keys(c.headers).every((k) => ['content-type', 'user-agent', 'origin', 'access-control-request-method', 'access-control-request-headers'].includes(k)), JSON.stringify(c.headers)).toBe(true);
+    }
+  });
+
+  it('the quiet accounts are read 10 at a time (PublicNode’s keyless limit), stopping once two are found', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => solanaAddress(new Uint8Array(32).fill(i + 1)));
+    // Only FROM and TO are funded System accounts; they sit in the third call's batch.
+    const h = harness({ [A]: { delinquent: [...many, FROM, TO], maxAccounts: MAX_ACCOUNTS_PER_CALL } });
+    expect(await solanaProviderProbe(h.opts), h.lines.join('\n')).toBe(0);
+    const reads = h.f.calls.filter((c) => c.origin === A && c.method === 'getMultipleAccounts' && (c.params[0] as string[]).length !== 2);
+    expect(reads.length).toBeGreaterThan(1);
+    for (const c of reads) expect((c.params[0] as string[]).length).toBeLessThanOrEqual(MAX_ACCOUNTS_PER_CALL);
+  });
+
+  it('a provider’s rate-limit refusal is described once, with its Retry-After', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { limitAfter: 2, retryAfter: '60' } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    const said = h.lines.filter((l) => l.includes('refused for its rate limit'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^https:\/\/solana-devnet\.other\.example: refused for its rate limit \(HTTP 429; retry-after: 60\): ".*Too Many Requests.*"$/u);
   });
 });

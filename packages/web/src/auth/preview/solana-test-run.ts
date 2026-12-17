@@ -26,18 +26,35 @@ import { type PreviewFetch, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, type WindowPre
  */
 export const SOLANA_TEST_RUN_TIMEOUT_MS = 10_000;
 
+/** What the window's Solana sources read of the build: the providers, and (D1173) whether it is a demo build. */
+export type SolanaWindowEnv = Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'> & Partial<Pick<HanaEnv, 'devEnv' | 'network'>>;
+
+/**
+ * Whether a request's window is the demo build's (D1173): a dev env on testnet, from the build's own constants, and the
+ * request from a test app (the vault's `testApp: true`, its `pk_test_` check), as the vault's `demoBuild` reads them
+ * (a test app in a dev testnet env). Only there may the mainnet test run rest on one provider.
+ */
+export const solanaWindowDemoBuild = (env: Partial<Pick<HanaEnv, 'devEnv' | 'network'>>, testApp: boolean): boolean => env.devEnv === true && env.network === 'testnet' && testApp === true;
+
 /**
  * The build's source for `network` (M2f): devnet's from `env.solanaPreview` (manifest `solana.preview`), mainnet's from
  * `env.solanaMainnetPreview` (manifest `solana.mainnet.preview`), each over `fetchImpl` and told the network, so each
  * provider must prove it is on that network (its genesis hash, core solana-preview source.ts). Null when that
  * network's providers are absent, for any other network name, or when the transport refuses a URL: then nothing runs.
+ * D1173: mainnet's may name one provider (`rpcFallback` absent) only for a test app's request in a demo build
+ * (solanaWindowDemoBuild, `o.testApp`); one provider anywhere else is null, as is a devnet pair missing its second (the
+ * manifest refuses both).
  */
-export function solanaWindowSource(env: Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'>, fetchImpl: PreviewFetch, network: SolanaCheckNetwork = 'devnet'): SolanaTestRunSource | null {
+export function solanaWindowSource(env: SolanaWindowEnv, fetchImpl: PreviewFetch, network: SolanaCheckNetwork = 'devnet', o: { readonly testApp?: boolean } = {}): SolanaTestRunSource | null {
   const p = network === 'devnet' ? env.solanaPreview : network === 'mainnet' ? env.solanaMainnetPreview : undefined;
   if (!p) return null;
+  const second: unknown = (p as { rpcFallback?: unknown }).rpcFallback;
+  if (second === undefined && !(network === 'mainnet' && solanaWindowDemoBuild(env, o.testApp === true))) return null;
   try {
     const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
-    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(p.rpcFallback, f)], network });
+    if (second === undefined) return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f)], network, oneProvider: true });
+    if (typeof second !== 'string') return null;
+    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(second, f)], network });
   } catch {
     return null;
   }
@@ -45,8 +62,11 @@ export function solanaWindowSource(env: Pick<HanaEnv, 'solanaPreview' | 'solanaM
 
 /** The window's Solana sources, one per network, each built once (M2f). */
 export interface SolanaWindowSources {
-  /** The source for a request's network: devnet's or mainnet's, or null (absent, or any other name: fail closed). */
-  forNetwork(network: string): SolanaTestRunSource | null;
+  /**
+   * The source for a request's network: devnet's or mainnet's, or null (absent, or any other name: fail closed).
+   * `testApp`: the request's own mark (the vault's `testApp: true`); mainnet's one-provider source (D1173) is only for it.
+   */
+  forNetwork(network: string, o?: { readonly testApp?: boolean }): SolanaTestRunSource | null;
 }
 
 /**
@@ -56,19 +76,33 @@ export interface SolanaWindowSources {
  * providers: without them the network has no source, whatever is given.
  */
 // A null result is memoised for the window's life, on purpose, so it fails closed.
-export function solanaWindowSources(env: Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'>, fetchImpl: PreviewFetch, given: { readonly devnet?: SolanaTestRunSource | null; readonly mainnet?: SolanaTestRunSource | null } = {}): SolanaWindowSources {
-  const build = (network: SolanaCheckNetwork): SolanaTestRunSource | null => {
+export function solanaWindowSources(env: SolanaWindowEnv, fetchImpl: PreviewFetch, given: { readonly devnet?: SolanaTestRunSource | null; readonly mainnet?: SolanaTestRunSource | null } = {}): SolanaWindowSources {
+  /** Whether that network's providers are one (`rpcFallback` absent: D1173), two, or a shape that builds nothing. */
+  const shape = (network: SolanaCheckNetwork): 'none' | 'one' | 'two' => {
     const has = network === 'devnet' ? env.solanaPreview : env.solanaMainnetPreview;
-    if (!has) return null;
-    const g = given[network];
-    return g !== undefined ? g : solanaWindowSource(env, fetchImpl, network);
+    if (!has) return 'none';
+    const second: unknown = (has as { rpcFallback?: unknown }).rpcFallback;
+    if (second === undefined) return 'one';
+    return typeof second === 'string' ? 'two' : 'none';
   };
-  const devnet = build('devnet');
+  // `testApp` reaches the build only once its gate passed (one provider: a test app's request in a demo build).
+  const build = (network: SolanaCheckNetwork): SolanaTestRunSource | null => {
+    const g = given[network];
+    return g !== undefined ? g : solanaWindowSource(env, fetchImpl, network, { testApp: true });
+  };
+  const devShape = shape('devnet');
+  // Devnet never runs on one provider (the manifest's pair rule), a given source included.
+  const devnet = devShape === 'two' ? build('devnet') : null;
   let mainnet: { readonly source: SolanaTestRunSource | null } | null = null;
   return {
-    forNetwork(network: string) {
+    forNetwork(network: string, o: { readonly testApp?: boolean } = {}) {
       if (network === 'devnet') return devnet;
       if (network !== 'mainnet') return null;
+      const s = shape('mainnet');
+      if (s === 'none') return null;
+      // D1173: one provider only for a test app's request in a demo build (checked on every request, a given source
+      // included); a refusal is not memoised, so a later test app's request still gets the source.
+      if (s === 'one' && !solanaWindowDemoBuild(env, o.testApp === true)) return null;
       if (!mainnet) mainnet = { source: build('mainnet') };
       return mainnet.source;
     },

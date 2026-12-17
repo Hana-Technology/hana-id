@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadEnv, manifestPath, manifestSchema, repoRoot, solanaDevEnvProblem, solanaEndpoints, solanaMainnetEndpoints, solanaOrigins, solanaPreviewOrigins, solanaPreviewUrlProblem, solanaProblems, type SolanaBlock } from './index.ts';
+import { isSolanaMainnetDemoEnv, loadEnv, manifestPath, manifestSchema, repoRoot, solanaDevEnvProblem, solanaEndpoints, solanaMainnetEndpoints, solanaOrigins, solanaPreviewOrigins, solanaPreviewUrlProblem, solanaProblems, type SolanaBlock } from './index.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const messages = (m: unknown): string[] => {
@@ -170,7 +170,7 @@ describe('solana.preview: the test run’s two providers', () => {
 });
 
 // M2b (D1164, D1137): the optional `mainnet` sub-block. Off in every checked-in manifest; every case here adds it to a copy.
-describe('solana.mainnet: two mainnet providers, never one', () => {
+describe('solana.mainnet: two mainnet providers (one only in the staff demo, D1173)', () => {
   const MAINNET = {
     rpc: 'https://solana-rpc.publicnode.com',
     rpcFallback: 'https://solana-mainnet.gateway.tatum.io',
@@ -183,7 +183,7 @@ describe('solana.mainnet: two mainnet providers, never one', () => {
     for (const n of names) expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"mainnet":{');
   });
 
-  it('the plan’s example parses in sandbox-dev; loopback pairs parse in local-e2e', () => {
+  it('a two-provider block parses in sandbox-dev; loopback pairs parse in local-e2e', () => {
     expect(messages({ ...raw(), solana: withMainnet(MAINNET, TWO) })).toEqual([]);
     expect(messages({ ...raw(), solana: withMainnet({ rpc: MAINNET.rpc, rpcFallback: MAINNET.rpcFallback }) })).toEqual([]);
     const local: SolanaBlock = { network: 'devnet', rpc: 'http://127.0.0.1:8899' };
@@ -216,12 +216,11 @@ describe('solana.mainnet: two mainnet providers, never one', () => {
     expect(messages({ ...raw(), solana: { mainnet: MAINNET } }).join('\n')).toMatch(/solana\.(network|rpc)/u);
   });
 
-  it('both endpoints are required, and nothing else (one-provider shapes and unknown keys refused)', () => {
-    expect(messages({ ...raw(), solana: withMainnet({ rpc: MAINNET.rpc }) }).join('\n')).toMatch(/solana\.mainnet\.rpcFallback/u);
+  it('rpc is required, and nothing else (unknown keys refused); rpcFallback alone is no block', () => {
     expect(messages({ ...raw(), solana: withMainnet({ rpcFallback: MAINNET.rpcFallback }) }).join('\n')).toMatch(/solana\.mainnet\.rpc/u);
+    expect(messages({ ...raw(), solana: withMainnet({ rpcFallback: MAINNET.rpcFallback, preview: { rpcFallback: MAINNET.rpcFallback } }) }).join('\n')).toMatch(/solana\.mainnet\.preview\.rpc/u);
     expect(messages({ ...raw(), solana: withMainnet({ ...MAINNET, network: 'mainnet-beta' }) }).join('\n')).toMatch(/solana\.mainnet/u);
     expect(messages({ ...raw(), solana: withMainnet({ ...MAINNET, genesisHash: 'x' }) }).join('\n')).toMatch(/solana\.mainnet/u);
-    expect(messages({ ...raw(), solana: withMainnet({ ...MAINNET, preview: { rpc: MAINNET.rpc } }) }).join('\n')).toMatch(/solana\.mainnet\.preview\.rpcFallback/u);
     expect(messages({ ...raw(), solana: withMainnet({ ...MAINNET, preview: { ...MAINNET.preview, key: 'x' } }) }).join('\n')).toMatch(/solana\.mainnet\.preview/u);
   });
 
@@ -303,5 +302,94 @@ describe('solana.mainnet: two mainnet providers, never one', () => {
     expect(solanaOrigins(TWO)).toEqual(['https://api.devnet.solana.com', 'https://solana-devnet.gateway.tatum.io']);
     expect(solanaOrigins(ONE)).toEqual(['https://api.devnet.solana.com']);
     expect(solanaPreviewOrigins(TWO)).toEqual([]);
+  });
+});
+
+// D1173: the staff mainnet demo runs Solana mainnet on one provider (PublicNode). The manifest takes one only where
+// the env's mainnet use is the staff demo (a testnet local*/sandbox* env), never in a live or production env; two given,
+// every pair rule above still applies. Hostile cases are marked H.
+describe('solana.mainnet: one provider in the staff mainnet demo only (D1173)', () => {
+  const PN = 'https://solana-rpc.publicnode.com';
+  const SECOND = 'https://api.mainnet-beta.solana.com';
+  const RULE = (path: string) => `${path}.rpcFallback is required outside the staff mainnet demo (a testnet local*/sandbox* env): one provider is the demo's accepted risk only, never a live or production env's (D1173; docs/mainnet-readiness.md row 7.31)`;
+  const ONE_PROVIDER = { rpc: PN, preview: { rpc: PN } };
+  const withMainnet = (mainnet: unknown, base: SolanaBlock = ONE): SolanaBlock => ({ ...base, mainnet }) as SolanaBlock;
+
+  it('the demo mark is a testnet local*/sandbox* env, as the vault’s and the window’s demo build', () => {
+    for (const name of ['sandbox-dev', 'sandbox-x', 'local', 'local-e2e']) expect(isSolanaMainnetDemoEnv({ name, network: 'testnet' }), name).toBe(true);
+    for (const [name, network] of [['production', 'mainnet'], ['staging', 'testnet'], ['testnet', 'testnet'], ['sandbox-dev', 'mainnet'], ['prod-sandbox', 'testnet'], ['', 'testnet']] as const) {
+      expect(isSolanaMainnetDemoEnv({ name, network }), `${name} ${network}`).toBe(false);
+    }
+  });
+
+  it('one provider for the vault and one for the window parse in sandbox-dev, and in local-e2e on a loopback port', () => {
+    expect(messages({ ...raw(), solana: withMainnet(ONE_PROVIDER) })).toEqual([]);
+    expect(messages({ ...raw(), solana: withMainnet({ rpc: PN }) })).toEqual([]);
+    expect(problems(withMainnet(ONE_PROVIDER))).toEqual([]);
+    expect(problems(withMainnet({ rpc: 'http://127.0.0.1:8901', preview: { rpc: 'http://127.0.0.1:8903/public' } }, { network: 'devnet', rpc: 'http://127.0.0.1:8899' }), 'local-e2e')).toEqual([]);
+    // One for the vault, two for the window, or the other way round: each pair on its own.
+    expect(problems(withMainnet({ rpc: PN, preview: { rpc: PN, rpcFallback: SECOND } }))).toEqual([]);
+    expect(problems(withMainnet({ rpc: PN, rpcFallback: SECOND, preview: { rpc: PN } }))).toEqual([]);
+  });
+
+  it('H one provider outside the staff demo: refused with its own message, besides the block’s own refusal', () => {
+    for (const [name, network] of [['staging', 'testnet'], ['production', 'mainnet'], ['sandbox-dev', 'mainnet'], ['testnet', 'testnet']] as const) {
+      const p = problems(withMainnet(ONE_PROVIDER), name, network);
+      expect(p, `${name} ${network}`).toContain(RULE('solana.mainnet'));
+      expect(p, `${name} ${network}`).toContain(RULE('solana.mainnet.preview'));
+      // The paths point at the missing field.
+      const paths = solanaProblems({ name, network, solana: withMainnet(ONE_PROVIDER) }).map((x) => x.path.join('.'));
+      expect(paths).toEqual(expect.arrayContaining(['solana.mainnet.rpcFallback', 'solana.mainnet.preview.rpcFallback']));
+    }
+    expect(messages({ ...raw(), name: 'staging', solana: withMainnet(ONE_PROVIDER) })).toEqual(expect.arrayContaining([`solana.mainnet.rpcFallback: ${RULE('solana.mainnet')}`, `solana.mainnet.preview.rpcFallback: ${RULE('solana.mainnet.preview')}`]));
+    // Two providers outside the demo: no D1173 message (the block's own refusal still stands).
+    expect(problems(withMainnet({ rpc: PN, rpcFallback: SECOND }), 'staging').join('\n')).not.toMatch(/D1173/u);
+  });
+
+  it('H the one provider meets every single-endpoint rule: https, no credentials, path, query or fragment; not on a devnet host; no shared hosting suffix', () => {
+    for (const [url, why] of [
+      ['http://solana-rpc.publicnode.com', /https/u],
+      ['https://user:pw@solana-rpc.publicnode.com', /credentials/u],
+      ['https://solana-rpc.publicnode.com/abc123', /no path/u],
+      ['https://solana-rpc.publicnode.com/?api-key=x', /query/u],
+      ['https://127.0.0.1', /loopback|IP/u],
+      ['https://[::1]', /loopback|IP|DNS/u],
+      ['https://localhost', /loopback|DNS/u],
+    ] as const) {
+      expect(problems(withMainnet({ rpc: url })).join('\n'), url).toMatch(why);
+      expect(problems(withMainnet({ rpc: PN, preview: { rpc: url } })).join('\n'), url).toMatch(why);
+    }
+    expect(problems(withMainnet({ rpc: ONE.rpc }))).toEqual(["solana.mainnet.rpc must not be on a host the block's devnet endpoints use (api.devnet.solana.com, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ rpc: 'https://api.devnet.solana.com:8443' }))[0]).toMatch(/^solana\.mainnet\.rpc must not be on a host/u);
+    expect(problems(withMainnet({ rpc: PN, preview: { rpc: 'https://api.devnet.solana.com/public' } }))[0]).toMatch(/^solana\.mainnet\.preview\.rpc must not be on a host/u);
+    expect(problems(withMainnet({ rpc: 'https://rpc.workers.dev' }))).toEqual(["solana.mainnet.rpc is under the shared hosting suffix workers.dev: two tenants there are not two companies; name each provider's own domain"]);
+    expect(problems(withMainnet({ rpc: 'http://127.0.0.1:8901' })).join('\n')).toMatch(/https|loopback/u);
+  });
+
+  it('H two given in the demo: every pair rule still applies (same origin, same company)', () => {
+    expect(problems(withMainnet({ rpc: PN, rpcFallback: PN }))).toEqual(['solana.mainnet.rpcFallback must be another endpoint (origin) than rpc: the vault asks both and compares their answers']);
+    expect(problems(withMainnet({ rpc: PN, rpcFallback: 'https://other.publicnode.com' }))[0]).toMatch(/another provider \(registrable domain\)/u);
+    expect(problems(withMainnet({ rpc: PN, preview: { rpc: PN, rpcFallback: PN } }))).toEqual(['solana.mainnet.preview.rpcFallback must be another endpoint (origin) than rpc: the window asks both and compares their answers']);
+  });
+
+  it('H shapes: an empty or null rpcFallback is no "left out"; unknown keys refused', () => {
+    expect(messages({ ...raw(), solana: withMainnet({ rpc: PN, rpcFallback: '' }) }).join('\n')).toMatch(/solana\.mainnet\.rpcFallback/u);
+    expect(messages({ ...raw(), solana: withMainnet({ rpc: PN, rpcFallback: null }) }).join('\n')).toMatch(/solana\.mainnet\.rpcFallback/u);
+    expect(messages({ ...raw(), solana: withMainnet({ rpc: PN, preview: { rpc: PN, rpcFallback: null } }) }).join('\n')).toMatch(/solana\.mainnet\.preview\.rpcFallback/u);
+    expect(messages({ ...raw(), solana: withMainnet({ rpc: PN, oneProvider: true }) }).join('\n')).toMatch(/solana\.mainnet/u);
+    expect(messages({ ...raw(), solana: withMainnet({}) }).join('\n')).toMatch(/solana\.mainnet\.rpc/u);
+  });
+
+  it('the CSP lists name the one provider once; the devnet preview keeps both of its providers required', () => {
+    const block = withMainnet(ONE_PROVIDER, TWO);
+    expect(solanaMainnetEndpoints(block)).toEqual([PN]);
+    expect(solanaOrigins(block)).toEqual(['https://api.devnet.solana.com', 'https://solana-devnet.gateway.tatum.io', PN]);
+    expect(solanaPreviewOrigins(block)).toEqual([PN]);
+    expect(messages({ ...raw(), solana: { ...ONE, preview: { rpc: 'https://api.devnet.solana.com' } } }).join('\n')).toMatch(/solana\.preview\.rpcFallback/u);
+  });
+
+  it('Sui is unchanged: sui.mainnet still needs two providers in the demo', () => {
+    const sui = { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql', mainnet: { grpc: 'https://fullnode.mainnet.sui.io' } };
+    expect(messages({ ...raw(), sui }).join('\n')).toMatch(/sui\.mainnet\.grpcFallback/u);
   });
 });

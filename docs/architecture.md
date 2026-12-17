@@ -1982,6 +1982,13 @@ through. The digest and what is signed are never touched. Any page in the browse
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
 (docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair.
 
+**By network (M2f).** The window keeps one source per network (`solanaWindowSources`): devnet's from
+`solanaPreview`, built when the window opens, as before; mainnet's only from `solanaMainnetPreview` (manifest
+`solana.mainnet.preview`), told `mainnet` (so both providers must answer mainnet-beta's genesis hash), built when a
+mainnet request first asks and then kept. The request's decoded network picks it, for the plain send's run and the
+token send's check alike. No mainnet pair, or any other name: no source (the plain send runs nothing, the token check
+holds Approve). Only devnet reaches the window today (the port), so the mainnet source is never built.
+
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 
 The approval window can test-run a plain SUI send with two providers and say only when something is wrong (the
@@ -2032,6 +2039,11 @@ guard. Approve's re-check, only after a run older than `RECHECK_AFTER_MS` (10 s)
 within 3 s; only both now failing stops the press, and the next press goes through. The digest and what is signed are
 never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand;
 with `--network mainnet` (M2c), a mainnet pair.
+
+**By network (M2f).** As Solana's (`suiWindowSources`): testnet's from `suiPreview`, built when the window opens;
+mainnet's only from `suiMainnetPreview` (manifest `sui.mainnet.preview`), told `mainnet` (both must name mainnet's
+chain identifier), built when a mainnet request first asks. No mainnet pair, or any other name: no source. Only testnet
+reaches the window today.
 
 ### Solana token-send check (phase 3b, D1113; built, switched off in every env)
 

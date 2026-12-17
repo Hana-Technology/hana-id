@@ -61,6 +61,7 @@ import {
   tagMessage,
   terminalRunner,
   NOTED_VARIABLES,
+  NO_DOTENV_SCAN,
   defaultDotEnvScan,
   dotEnvScanOf,
   notedNames,
@@ -70,6 +71,10 @@ import { dotEnvAssigned } from '@hana-id/env/local-build';
 import { redact } from '../lib/run-record.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
+
+// This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -206,7 +211,7 @@ interface Harness {
   events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: () => string[] } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: (() => string[]) | 'files' } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const events: RunEvent[] = [];
   const ran: string[] = [];
@@ -224,7 +229,8 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
-    ...(o.dotEnv ? { dotEnv: o.dotEnv } : {}),
+    // The test's scan, or none (`null`, the only opt-out; dotEnvScanOf); 'files': the real scan (on dotenv-fs.ts's fakes).
+    ...(o.dotEnv === 'files' ? {} : { dotEnv: o.dotEnv ?? null }),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       fetched.push({ url, method: init?.method ?? 'GET', headers: { ...(init?.headers as Record<string, string>) }, redirect: init?.redirect });
@@ -1395,13 +1401,47 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     }
   });
 
-  it('notedNames: the shell first, in NOTED_VARIABLES order, then the files; an injected environment reads no file', () => {
+  it('notedNames: the shell first, in NOTED_VARIABLES order, then the files', () => {
     expect(notedNames({ NODE_ENV: 'x', CLOUDFLARE_API_TOKEN: 'y', OTHER: 'z' }, () => ['apps/api/.env:CF_EMAIL'])).toEqual(['CLOUDFLARE_API_TOKEN', 'NODE_ENV', 'apps/api/.env:CF_EMAIL']);
     expect(shellLine([], ENV)).toBeNull();
-    expect(dotEnvScanOf({ env: {} })()).toEqual([]);
+  });
+
+  // PR 528's review: an injected environment alone no longer turns the scan off; only `dotEnv: null` does.
+  it('dotEnvScanOf: the given scan; none only for dotEnv: null; otherwise the files, an injected env or not', () => {
     const given = () => ['x'];
-    expect(dotEnvScanOf({ env: {}, dotEnv: given })).toBe(given);
+    const injected: DeployEnvDeps[] = [{ env: {} }, { env: { PATH: '/bin' } }, { env: {}, readManifestText: () => null }];
+    const givenWithEnv: DeployEnvDeps = { env: {}, dotEnv: given };
+    const noneWithEnv: DeployEnvDeps = { env: {}, dotEnv: null };
+    expect(dotEnvScanOf({ dotEnv: given })).toBe(given);
+    expect(dotEnvScanOf(givenWithEnv)).toBe(given);
     expect(dotEnvScanOf({})).toBe(defaultDotEnvScan);
+    for (const deps of injected) expect(dotEnvScanOf(deps)).toBe(defaultDotEnvScan);
+    expect(dotEnvScanOf({ dotEnv: null })).toBe(NO_DOTENV_SCAN);
+    expect(dotEnvScanOf(noneWithEnv)).toBe(NO_DOTENV_SCAN);
+    expect(NO_DOTENV_SCAN()).toEqual([]);
+  });
+
+  it('deploy:env with an injected env but no dotEnv still reads the .env files, names only', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=someone-secret@example.com\nOTHER=1\n' });
+    try {
+      const h = await harness([ENV, '--dry-run'], { env: { PATH: '/bin' }, dotEnv: 'files' });
+      expect(h.out).toContain(`${SHELL}apps/api/.env:CF_EMAIL\n`);
+      expect(h.out).not.toContain('someone-secret');
+      expect(dotEnvFiles.read).toEqual(['apps/api/.env']);
+    } finally {
+      fakeDotEnv();
+    }
+  });
+
+  it('deploy:env with dotEnv: null reads no .env file', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=x@example.com\n' });
+    try {
+      const h = await harness([ENV, '--dry-run'], { env: { PATH: '/bin' } });
+      expect(h.out).not.toContain('apps/api/.env');
+      expect(dotEnvFiles.read).toEqual([]);
+    } finally {
+      fakeDotEnv();
+    }
   });
 
   it('dotEnvAssigned: the noted names each .env file sets, never a value; an unreadable file is named', () => {

@@ -850,8 +850,11 @@ export interface RunOptions {
 }
 
 export interface DeployEnvDeps {
-  /** The noted names `.env` files set (default: the files, unless `env` is given: see dotEnvScanOf). */
-  dotEnv?: DotEnvScan;
+  /**
+   * The noted names `.env` files set (default: the files, even when `env` is given; `null` reads none, for tests that
+   * must not see this checkout's files): see dotEnvScanOf.
+   */
+  dotEnv?: DotEnvScan | null;
   /** envs/<env>.json's text, or null when there is none. */
   readManifestText?: (env: string) => string | null;
   /** Tests only: the pinned Permit2 code hashes the pre-flight checks an `evm.preview` block against (default core's). */
@@ -1094,8 +1097,15 @@ export const defaultDotEnvScan: DotEnvScan = () => {
   return dotEnvAssigned(NOTED_VARIABLES, dirs, (d) => readdirSync(d), (f) => readFileSync(f, 'utf8')).map((a) => `${relative(repoRoot, a.file)}:${a.name ?? '(unreadable)'}`);
 };
 
-/** The scan a command uses: `dotEnv` when given; otherwise the files, unless the environment is injected (a test's). */
-export const dotEnvScanOf = (deps: { env?: unknown; dotEnv?: DotEnvScan }): DotEnvScan => deps.dotEnv ?? (deps.env === undefined ? defaultDotEnvScan : () => []);
+/** The scan that reads no file: what `dotEnv: null` means (a test's explicit opt-out). */
+export const NO_DOTENV_SCAN: DotEnvScan = () => [];
+
+/**
+ * The scan a command uses: `dotEnv` when given; none when it is `null` (the only way to skip it); otherwise the files.
+ * An injected `env` alone doesn't skip the scan (PR 528's review): a `.env` file wrangler loads acts whatever the
+ * shell holds, so a caller that passes its own environment still has the files read.
+ */
+export const dotEnvScanOf = (deps: { dotEnv?: DotEnvScan | null }): DotEnvScan => (deps.dotEnv === null ? NO_DOTENV_SCAN : (deps.dotEnv ?? defaultDotEnvScan));
 
 /** The noted names that are set: the shell's (NOTED_VARIABLES order), then the `.env` files' (`file:NAME`). */
 export function notedNames(processEnv: NodeJS.ProcessEnv, scan: DotEnvScan): string[] {

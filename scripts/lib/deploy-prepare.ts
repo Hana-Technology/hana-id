@@ -107,8 +107,8 @@ interface CommonDeps {
   git?: GitRun;
   readStamp?: (tree: string) => Stamp | null;
   env?: NodeJS.ProcessEnv;
-  /** The noted names `.env` files set (default: the files, unless `env` is given: deploy-env.ts dotEnvScanOf). */
-  dotEnv?: DotEnvScan;
+  /** The noted names `.env` files set (default: the files, even when `env` is given; `null` reads none: deploy-env.ts dotEnvScanOf). */
+  dotEnv?: DotEnvScan | null;
   run?: Runner;
   log?: (line: string) => void;
   now?: () => number;

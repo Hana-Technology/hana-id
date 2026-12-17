@@ -1646,6 +1646,8 @@ nothing else in the pre-flight writes.
 The plan names any of these that are set in the shell or in a `.env`/`.env.*` file in an app's folder (wrangler loads
 `.env` and `.env.local` from the folder it runs in into its own environment; such a name shows as
 `apps/api/.env:NAME`, PR 528's security review). Names only, never values, and never a value read from those files.
+The files are read whatever environment the command is given: only a caller that passes `dotEnv: null` (the tests)
+skips them, so a caller with its own `env` still has them read (`deploy-env.ts` `dotEnvScanOf`, PR 528's review).
 deploy:prepare, deploy:migrate and deploy:all name them too, and deploy:all's confirmation code covers the names set,
 so a variable set after the summary refuses its code. The line ends with the names (`… values not shown; check they
 are meant for <env>: A, B`), so the run record's redaction keeps it whole. Every command gets them, and they change
@@ -11803,7 +11805,8 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
   (Workers Scripts, D1, Workers Routes/Zone DNS for the Custom Domains, Hyperdrive, R2 and Access as needed), kept in
   the shell only as `HANA_FROM_CLOUDFLARE_API_TOKEN` / `HANA_TO_CLOUDFLARE_API_TOKEN` for `d1-move` and as
   `CLOUDFLARE_API_TOKEN` for the other commands. Revoke both tokens after the move. Every `gen` refuses a shell
-  `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`, wrangler's old name) that isn't the manifest's account for that Worker,
+  `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`, wrangler's old name) that isn't the manifest's account for that Worker
+  (the message names the variable and the manifest's account, never the shell's value, as the deploy scripts' do),
   so set it per step:
 
   ```sh
@@ -13352,7 +13355,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | the same commands: "couldn't check that Worker <name> is on account <id> (login or network, or an account id this login can't open …)" | `wrangler secret list` failed for another reason (not logged in, the network, Cloudflare's API, or an id the login can't open: "Authentication error [code: 10000]"): its last lines are shown | `wrangler whoami` (is the id among its accounts?), log in again or wait, then run it again (not with `--new-worker`) |
 | the same commands: "<app>/wrangler.jsonc deploys to <old id>, not cloudflare.accountId <id>: run its gen again" | the manifest's account changed but the app's config was generated before | run that app's `gen <env>` again, then the command |
 | `deploy:env`, `deploy:prepare`: "… watchdog.cloudflare.accountId …: name cloudflare.accountId in envs/<env>.json" | the shell has `CLOUDFLARE_ACCOUNT_ID`, the manifest names no API account and the watchdog has its own: one shell value can't serve both | add `cloudflare.accountId` to `envs/<env>.json`, `unset CLOUDFLARE_ACCOUNT_ID`, run its gens and the command again |
-| any deploy or `--remote` script: "CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/<env>.json cloudflare.accountId" | the shell's `CLOUDFLARE_ACCOUNT_ID` isn't the manifest's account (left over from another env or an account move) | `unset CLOUDFLARE_ACCOUNT_ID` (the scripts name the account themselves), then run it again |
+| any deploy, `gen` or `--remote` script: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell names another Cloudflare account than … cloudflare.accountId (<id>)" | that shell variable isn't the manifest's account (left over from another env or an account move); the message never shows its value | `unset` the variable it names (the scripts name the account themselves), then run it again |
 | `admin user:* --remote`: "Cloudflare … failed (HTTP 401/403)" | the token lacks D1 access on that account | `wrangler whoami`; a token with D1 read on the issuer's account |
 | `admin user:* --remote`: "No D1 database named …" | another account, or the issuer's D1 not created | check `CLOUDFLARE_ACCOUNT_ID` and `wrangler d1 list` |
 | `admin user:*`: "D1 error: no such table: user_emails" | migration 0002 not applied | "Applying migration 0002" in "User directory (D269)" |

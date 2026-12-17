@@ -264,7 +264,7 @@ describe('env-secrets --yes', () => {
     expect(() => run(['--worker', 'api', '--yes'])).toThrow(/no apps\/api\/wrangler.jsonc: run its gen first/u);
     config('apps/api', m.cloudflare.workerName, ACCOUNT);
     // The watchdog's account in the shell while uploading the main account's Workers.
-    expect(() => run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/CLOUDFLARE_ACCOUNT_ID is fedcba.* but cloudflare.accountId/u);
+    expect(() => run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/^(?!.*fedcba)CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare\.accountId \(0123/u);
     expect(spawned).toEqual([]);
     expect(configProblem(workerTargets(m)[0]!, root)).toBeNull();
   });

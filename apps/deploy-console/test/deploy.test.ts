@@ -578,6 +578,8 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
     git: fakeGit(o.shown ? { shown: o.shown } : {}),
     readStamp: () => ({ commit: HEAD, tree: TREE, finishedAt: new Date(t - 3_600_000).toISOString(), ms: 1, skipped: [], runs: 1, oldestPassAt: new Date(t - 3_600_000).toISOString(), flaky: [], earlierFailures: [] }),
     env: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+    // This checkout's .env files are never read (dotEnvScanOf: `null` is the only opt-out).
+    dotEnv: null,
     now: () => (t += 1000),
     secretsEnvDir: () => join(root, '.secrets', ENV),
     run: async (c) => {

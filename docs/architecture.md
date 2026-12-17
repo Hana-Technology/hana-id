@@ -4773,7 +4773,9 @@ page already has, e.g. "Continue signing in", which has no `login()` answer); sh
 `EARLY_CONFIRM_BACKSTOP_MS` (2 s, on `HanaClientDeps.timers`) after `loginProgress: done`. The SDK sends `discard` itself when `login()` settles
 without an end, on a new `login()`, on `destroy()` (before `destroyed`) and when the vault connection is lost (before
 `disconnect`). Nothing goes into the address state, `accountsChanged` or the adapters. React: `useHana().unconfirmedAddresses`.
-The demo app asks for them and shows the shortened lines only.
+The demo app asks for them and shows the shortened lines only: at once in its *Signed in* pill (the EVM one,
+`0x3Ab7…a5fd · loading`) and in the list under it (every early chain), for every login method, until the confirmed
+addresses replace them (D1148); its *Copy diagnostics* says when, after the click, they came (`earlyShownMs`).
 
 ### Instant sign-in step 1: the window leaves at the chain step; Journear's card (D990; live on sandbox-dev since 2026-12-10)
 

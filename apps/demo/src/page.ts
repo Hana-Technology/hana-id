@@ -120,6 +120,8 @@ export function signInMs(stages: Readonly<Record<string, number>>): number | und
  * action waits for the wallet. Journear's own words for it (the card and the approval window say the same).
  */
 export const ALMOST_READY = 'Almost ready…';
+/** D1148: the pill's mark on an early (not yet confirmed) address: `0x3Ab7…a5fd · loading`. */
+export const EARLY_MARK = ' · loading';
 /** A sign-in that failed after its window closed: Journear's card's own words. */
 export const SIGNIN_FAILED = 'Sign-in didn’t finish.';
 
@@ -323,6 +325,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   /** The app offers passkey sign-in (`offersPasskey`); false until it says so. */
   let passkeyOffered = false;
   const logins: LoginTiming[] = [];
+  /** D1148: the running sign-in's click (monotonic ms), and when after it this page first got early addresses. */
+  let loginStart: number | null = null;
+  let earlyShownMs: number | null = null;
   const errors: ErrorRecord[] = [];
 
   // ---- messages: inline alerts (errors, and notices that last while their state does), toasts (transient results) ----
@@ -387,17 +392,30 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     evmLink.hidden = !a || config.evm.explorer === null;
     if (a && config.stellar.explorer) stellarLink.href = `${config.stellar.explorer}/account/${encodeURIComponent(a.stellar)}`;
     if (a && config.evm.explorer) evmLink.href = `${config.evm.explorer}/address/${encodeURIComponent(a.evm)}`;
-    // The wallet pill in the top bar: signed in at once (no "loading" on it), with the EVM address short once it is
-    // there. A click opens the addresses list; only that list says a loading wallet is "Almost ready…".
+    // The wallet pill in the top bar: signed in at once, with the EVM address short once it is there. D1148: while the
+    // wallet loads, a returning wallet's early EVM address (only its shortened form, `display`) shows at once, marked
+    // `· loading`; the confirmed address replaces it (and wins if they differ). A click opens the addresses list.
     show('wallet-pill', usable);
-    el('wallet-pill-address').textContent = a ? shorten(a.evm, 6, 4) : '';
-    el('wallet-pill').classList.toggle('no-address', a === null);
-    el('wallet-pill').setAttribute('aria-label', a ? `Signed in as ${shorten(a.evm, 6, 4)}: show your addresses` : 'Signed in: show your addresses');
+    const pillAddress = pillText(a, usable);
+    el('wallet-pill-address').textContent = pillAddress ?? '';
+    el('wallet-pill').classList.toggle('no-address', pillAddress === null);
+    el('wallet-pill').classList.toggle('early', a === null && pillAddress !== null);
+    el('wallet-pill').setAttribute('aria-label', pillAddress !== null ? `Signed in as ${pillAddress}: show your addresses` : 'Signed in: show your addresses');
     if (!usable) openMenu(false);
     show('wallet-menu-loading', usable && a === null);
     const rows: [string, string][] = a ? [[STELLAR_NETWORK_LABEL, shorten(a.stellar, 6, 4)], [evmNetworkLabel, shorten(a.evm, 6, 4)], ...(a.near ? [['NEAR test network', shorten(a.near, 6, 4)] as [string, string]] : [])] : [];
     el('wallet-menu-list').replaceChildren(...rows.map(([chain, address]) => h('li', {}, h('span', {}, chain), h('code', {}, address))));
     show('wallet-menu-list', rows.length > 0);
+  }
+
+  /**
+   * The pill's short address: the confirmed EVM address, or (D1148) while the wallet loads the early one's shortened
+   * form with ` · loading` (EARLY_MARK), or null. The early address is never shown whole.
+   */
+  function pillText(a: HanaAddresses | null, usable: boolean): string | null {
+    if (a) return shorten(a.evm, 6, 4);
+    const early = usable ? (client?.unconfirmedAddresses?.evm ?? null) : null;
+    return early ? `${early.display}${EARLY_MARK}` : null;
   }
 
   /** Opens or closes the addresses list under the pill. */
@@ -564,6 +582,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     const lines = u ? (['stellar', 'evm', 'near'] as const).flatMap((chain) => (u[chain] ? [u[chain]] : [])) : [];
     list.replaceChildren(...lines.map((a) => h('li', {}, `${UNCONFIRMED_CHAIN[a.chain]} `, h('span', { class: 'mono' }, String(a)), ' ', h('span', { class: 'mark' }, '(still loading)'))));
     list.hidden = lines.length === 0;
+    // D1148: when, after the click, this page first got them (the diagnostics' `earlyShownMs`).
+    if (u && loginStart !== null && earlyShownMs === null) earlyShownMs = now() - loginStart;
+    // The pill shows the early EVM address at once, and drops it at their end.
+    render();
   };
   c.on('unconfirmedAddresses', renderUnconfirmed);
   c.on('unconfirmedAddressesEnd', renderUnconfirmed);
@@ -626,6 +648,11 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     loaded = false;
     const before = c.lastLogin;
     const start = now();
+    // A click that joins a running sign-in keeps that sign-in's early time.
+    if (c.status !== 'logging_in' || loginStart === null) {
+      loginStart = start;
+      earlyShownMs = null;
+    }
     const p = c.login({ method });
     clearError();
     notice(null);
@@ -635,7 +662,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
         const result = c.lastLogin;
         if (result && result !== before && result !== timed) {
           timed = result;
-          logins.push({ at: new Date(clock()).toISOString(), method, totalMs: now() - start, stages: result.timings ? { ...result.timings } : null });
+          logins.push({ at: new Date(clock()).toISOString(), method, totalMs: now() - start, earlyShownMs, stages: result.timings ? { ...result.timings } : null });
           renderTimings();
         }
         notice(null);

@@ -1669,7 +1669,10 @@ solana.ts`: `network: 'devnet'`, `rpc`, optional `rpcFallback`; only a testnet `
 and no checked-in manifest does). The build turns it into `HanaEnv.solana` (`gen-envs.ts`) and the API's
 `SOLANA_RPC_ORIGINS` var (`gen-wrangler.ts`), which the vault page's CSP `connect-src` adds (`apps/api/src/vault/
 page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no address is derived or reported, every
-Solana request and export is refused (4200), no provider is asked.
+Solana request and export is refused (4200), no provider is asked. The block may also carry a `mainnet` sub-block
+(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, both required, which become
+`HanaEnv.solanaMainnet` (and `solanaMainnetPreview` for the window's test run) and join `SOLANA_RPC_ORIGINS` (and
+`EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only `devnet` (M3 opens mainnet).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1783,7 +1786,11 @@ path is exactly `/graphql`; only a testnet `local*`/`sandbox*` env may have it, 
 build turns it into `HanaEnv.sui` (`gen-envs.ts`) and the API's `SUI_GRAPHQL_ORIGINS` and `SUI_WALLETS` vars
 (`gen-wrangler.ts` `suiVars`); the vault page's CSP `connect-src` adds the origins (`page.ts` `suiGraphqlOrigins`).
 Without the block nothing changes anywhere: no address is derived or reported, every Sui request and export is refused
-(4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`).
+(4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`). The
+block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/README.md "sui.mainnet"): two mainnet
+gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
+run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only
+`testnet` (M3).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1801,7 +1808,11 @@ takes it only as canonical base64 of 32 bytes whose Sui address is the `sui` bes
 codec is `packages/core/src/sui/codec.ts`, our own minimal BCS reader on `@noble/hashes` and `@scure/base` (no Sui SDK
 in the vault): strict (minimal ULEB128, no trailing bytes, V1 and programmable transactions only, every enum variant
 known or refused, never skipped), tested byte for byte against `@mysten/sui` (`bcs.TransactionData.parse`, the digest
-against `TransactionDataBuilder.getDigestFromBytes`). One shape is signed (`suiPlainSend`, the same function in the
+against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keeps its id, initial shared version and
+whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
+`suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
+`length_not_canonical`, `length_past_end` or `bytes_after_end`): groundwork for reading a Sodax deposit from Sui, which
+no rule reads and nothing calls yet. One shape is signed (`suiPlainSend`, the same function in the
 vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
@@ -1926,7 +1937,8 @@ auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM preview's (`pages-wrangler.ts
 (above) gates signing, and the test run never holds Approve.
 
 The engine is `@hana-id/core/solana-preview` (workspace only, not published): `solanaTestRunSource` asks each
-provider devnet's genesis hash (once per window page), `getMultipleAccounts([from, to])` and `simulateTransaction` of
+provider devnet's genesis hash (on every run, not again on the agreement's retry within it; a provider not proved on
+the latest run gets no re-check, D1163), `getMultipleAccounts([from, to])` and `simulateTransaction` of
 the unsigned transaction (the window's own bytes, re-decoded and checked against the transfer; `sigVerify: false`,
 `replaceRecentBlockhash: false`, both accounts asked back, `minContextSlot` the read's slot, commitment `confirmed`),
 each call to one provider at least `SOLANA_PROVIDER_SPACING_MS` (1.2 s) after the one before and never overlapping
@@ -1956,7 +1968,7 @@ raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-c
 only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
 through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
-(docs/operations.md "Solana test run") checks a pair of endpoints by hand.
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair.
 
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 
@@ -2006,7 +2018,8 @@ disagree the amber "didn't agree" line; unavailable nothing. The window's side i
 hidden until there is a line, the run has 8 s, a red line raises the buttons to red (D1049) and restarts the Approve
 guard. Approve's re-check, only after a run older than `RECHECK_AFTER_MS` (10 s), simulates once more per provider
 within 3 s; only both now failing stops the press, and the next press goes through. The digest and what is signed are
-never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand.
+never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand;
+with `--network mainnet` (M2c), a mainnet pair.
 
 ### Solana token-send check (phase 3b, D1113; built, switched off in every env)
 
@@ -2106,6 +2119,44 @@ the buttons to red (D1049). Approve's re-check after 10 s runs the whole check a
 only when it is exact again (a coin spent in another tab meanwhile turns it amber and holds that press). No new string.
 A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
 docs/operations.md) checks it on testnet by hand.
+
+### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163; nothing uses it yet)
+
+Core names both mainnets so later pieces can check that a provider is on one; nothing can ask for, approve or sign a
+mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
+`SUI_MAINNET_CHAIN_IDENTIFIER` (`4btiuiMP…`, exported now) sit beside the test networks' in frozen maps,
+`SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
+`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
+`isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
+request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
+(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
+mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
+`signSolanaTransfer`'s `'devnet'` only picks the token list (a mint devnet doesn't list signs as unlisted): Solana's
+network gates are the port and the vault's provider check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour,
+and the signers' rule lines as a tripwire.
+
+The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` by default, or
+`mainnet`) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})` (`testnet` by
+default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
+is built. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
+runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
+and no window passes a network yet (M2f). The two provider probes do (M2c): `solana-provider-probe --network
+mainnet` and `sui-provider-probe --network mainnet` build their sources with it and check each endpoint's identity
+against the same maps first, stopping on a mismatch (docs/operations.md "The probe on mainnet", under each test run).
+
+For the vault's Sui mainnet check (M2e), `sui-preview/messages.ts` has `LedgerService/BatchGetObjects`:
+`batchGetObjectsRequest(refs)` asks 1 to `SUI_MAX_BATCH_OBJECTS` (64, every coin a token send may name) distinct
+objects, each at its version, with the read mask `SUI_COIN_REF_READ_MASK` (`object_id, version, digest, owner`), byte
+for byte what `@mysten/sui`'s encoder writes and what went to both mainnet providers
+(`test/sui-preview/recordings-batch-mainnet.json`, recorded 2026-12-17). `parseBatchGetObjects(bytes, refs)` gives,
+per object in the order asked, `{there: true, version, digest, ownerKind, ownerAddress}` or `{there: false, code}`
+(the per-object gRPC status); an object at another version than asked is `SuiAnswerError`. A node answers `NOT_FOUND` (5) for a version past the object's latest and `OUT_OF_RANGE`
+(11, now in `GRPC`) for one below what it holds and for an id that was never an object (and, seen once while
+recording, for a version just past one the object had moved on from), so both mean "not there"; the caller decides. More or fewer results, another order, another id, an
+id twice, a result that is both an object and an error or neither, a missing version, digest or owner, a digest that
+isn't base58 of 32 bytes, or an error code outside 1 to 16 is `SuiAnswerError`. The vault's check (M2e) must still
+need, per coin, the digest of the transaction's reference, `ownerKind` exactly 1 (an address) and `ownerAddress` the
+sender; 5 and 11 mean "not there"; any other code is that provider failing (`SuiBatchObject`'s comment, D1163).
 
 ### EVM sponsored actions: core module (D833, D846)
 
@@ -2309,7 +2360,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Pro key → Demo key → no key → fixed table; cached 5 minutes, used up to 15). The vault re-checks every book against
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
-   port event, then `hana.mainnetDemo.prices`).
+   port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
+   since M3a, D1167, which value nothing yet); the port event carries its four-asset view (`mainnetDemoPagePrices`),
+   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly SOL's or SUI's) when
+   one of the four is live; a change to SOL or SUI alone sends nothing unless it moves that time.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
    `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
@@ -2339,8 +2393,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
    (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
    no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
-   there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; no price, since the deposit on the source
-   chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
+   M3a, which nothing reads yet: the deposit on the source chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others

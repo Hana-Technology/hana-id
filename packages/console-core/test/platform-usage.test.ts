@@ -73,9 +73,11 @@ describe('platformUsageRowOf', () => {
     rejected: 8,
     errors: 9,
     failures_json: '{"rate_limited":8,"internal":9}',
+    approvals_json: null as string | null,
   };
+  const NOW = Date.parse('2026-12-17T12:00:00Z');
   it('names every field; anything else the read gives never appears', () => {
-    expect(platformUsageRowOf({ ...sql, ...({ org_id: 'org_x', scope_id: 's1', uid: 'u1_x' } as object) })).toEqual({
+    expect(platformUsageRowOf({ ...sql, ...({ org_id: 'org_x', scope_id: 's1', uid: 'u1_x' } as object) }, NOW)).toEqual({
       appId: 'app_abc',
       environment: 'test',
       period: '2026-11-01',
@@ -88,12 +90,53 @@ describe('platformUsageRowOf', () => {
       activeUsers: 6,
       identityTokens: 7,
       failed: { rejected: 8, error: 9, byCode: { rate_limited: 8, internal: 9 } },
+      approvals: { reportedByBrowser: true, rows: [] },
     });
   });
   it('throws on a row out of shape (a negative or fractional count, a code that isn’t one, another environment)', () => {
     for (const bad of [{ sign_ins: -1 }, { unlocks: 1.5 }, { failures_json: '{"Bad Code":1}' }, { failures_json: '[]' }, { environment: 'mainnet' }, { app_id: 'org_x' }]) {
-      expect(() => platformUsageRowOf({ ...sql, ...bad } as typeof sql), JSON.stringify(bad)).toThrow();
+      expect(() => platformUsageRowOf({ ...sql, ...bad } as typeof sql, NOW), JSON.stringify(bad)).toThrow();
     }
+  });
+  it('phase 3: the approvals block from the stored object, always marked reportedByBrowser, by chain then kind whatever the stored order, each row named field by field', () => {
+    // Stored out of order; a count past the four is never read.
+    const approvals = { 'stellar:stellar_tx': [0, 0, 0, 4], 'evm:evm_tx': [3, 2, 1, 0] };
+    const row = platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(approvals) }, NOW);
+    expect(row.approvals).toEqual({
+      reportedByBrowser: true,
+      rows: [
+        { chain: 'evm', kind: 'evm_tx', shown: 3, approved: 2, rejected: 1, auto: 0 },
+        { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4 },
+      ],
+    });
+    expect(platformUsageRowOf({ ...sql, approvals_json: '{}' }, NOW).approvals).toEqual({ reportedByBrowser: true, rows: [] });
+  });
+  it('phase 3: an approvals entry out of shape throws (another chain, a kind not of the form, no colon, a negative or fractional count, a count missing or extra, not an object)', () => {
+    const bad: Record<string, unknown>[] = [
+      { 'bitcoin:btc_tx': [1, 0, 0, 0] },
+      { 'evm:Evm Tx': [1, 0, 0, 0] },
+      { 'evm:1x': [1, 0, 0, 0] },
+      { [`evm:${'k'.repeat(33)}`]: [1, 0, 0, 0] },
+      { evm_tx: [1, 0, 0, 0] },
+      { 'evm:evm_tx': [-1, 0, 0, 0] },
+      { 'evm:evm_tx': [0.5, 0, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0, 0, 0] },
+      { 'evm:evm_tx': ['1', 0, 0, 0] },
+      { 'evm:evm_tx': { shown: 1 } },
+    ];
+    for (const b of bad) expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(b) }, NOW), JSON.stringify(b)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: '[{"chain":"evm","kind":"evm_tx","shown":1,"approved":0,"rejected":0,"auto":0}]' }, NOW)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`evm:k${i}`, [1, 0, 0, 0]]))) }, NOW)).toThrow();
+  });
+  it('phase 3: a period with approvals and no ledger row: zeros for the ledger’s counts, final by the roll-up’s 3 open days', () => {
+    const none = { ...sql, final: null, sign_ins: null, wallet_opens: null, unlocks: null, sign_outs: null, new_users: null, active_users: null, identity_tokens: null, rejected: null, errors: null, failures_json: null };
+    const at = (period: string) => platformUsageRowOf({ ...none, period }, NOW);
+    expect(at('2026-12-13')).toMatchObject({ final: true, signIns: 0, walletOpens: 0, unlocks: 0, signOuts: 0, newUsers: 0, activeUsers: 0, identityTokens: 0, failed: { rejected: 0, error: 0, byCode: {} } });
+    expect(at('2026-12-14').final).toBe(true);
+    expect(at('2026-12-15').final).toBe(false);
+    expect(at('2026-11').final).toBe(true);
+    expect(at('2026-12').final).toBe(false);
   });
 });
 

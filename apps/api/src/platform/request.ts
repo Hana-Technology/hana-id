@@ -37,7 +37,7 @@
 //      a second use is 409 request_replayed, past the cap 429.
 //   8. A valid self-revoke: only its own window (10 a minute on the key's object, N3). Anything else: the key's own
 //      windows (`platform:key:<keyId>`, pinned: 60 a minute, 2 000 a UTC day; a kill switch past them, its own reserve
-//      of 10 a minute and 100 a UTC day, D935; a usage report call, also the report's 10 a minute and 300 a UTC day in
+//      of 10 a minute and 100 a UTC day, D935; a usage report call, also the report's 10 a minute and 100 a UTC day in
 //      the same hit, D1132) and the platform's
 //      admission on the `console-rpc` object (rate-limiter.ts `platformAdmit`): an ordinary call, the org's bucket and
 //      the platform's global bucket, never any of the console's (D938); a kill switch, its org's kill bucket only
@@ -119,7 +119,7 @@ export const PLATFORM_WINDOWS = {
     { name: 'req:day', windowMs: DAY, max: L.perKeyPerDay },
   ],
   /**
-   * D1132: the usage report's own windows per key (10 a minute, 300 a UTC day), counted in the same hit as `key` (all
+   * D1132: the usage report's own windows per key (10 a minute, 100 a UTC day), counted in the same hit as `key` (all
    * or none), so a report call past them is refused without spending the key's ordinary windows, and app operations
    * still work while they are full.
    */

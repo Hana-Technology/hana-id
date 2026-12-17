@@ -44,6 +44,8 @@ export * from './sui/index.ts';
 // The decoders and the auto-approve policy code live at `@hana-id/core/decode` and `@hana-id/core/policy`, so this
 // entry, which the partner client imports, never pulls in @stellar/stellar-base (test/index.test.ts checks).
 export * from './approval.ts';
+// The vault frame's browser-counted approvals report (the per-app usage report's `approvals`).
+export * from './activity.ts';
 export * from './typed-data.ts';
 export * from './demo-check-in.ts';
 export * from './verified-contracts.ts';

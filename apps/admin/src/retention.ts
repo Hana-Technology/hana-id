@@ -249,13 +249,16 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
   });
   await step('usage_days', async () => {
     for (;;) {
-      const r = await rpc<{ expired: number; deletedApps: number }>('usage_days', () =>
+      const r = await rpc<{ expired: number; deletedApps: number; activityExpired?: number; activityDeletedApps?: number }>('usage_days', () =>
         api.purgeUsageDays({ ...systemCtx(), before: usageDaysCutoff(d.now), deletedBefore: deletedAppCutoff(d.now), limit: RETENTION_BATCH }),
       );
       if (!r) return;
       add('usageDaysExpired', r.expired);
       add('usageDaysDeletedApps', r.deletedApps);
-      if (r.expired < RETENTION_BATCH && r.deletedApps < RETENTION_BATCH) return;
+      // D1144: the browser-counted approvals go in the same call (an API without them answers none).
+      add('activityDaysExpired', r.activityExpired ?? 0);
+      add('activityDaysDeletedApps', r.activityDeletedApps ?? 0);
+      if ([r.expired, r.deletedApps, r.activityExpired ?? 0, r.activityDeletedApps ?? 0].every((n) => n < RETENTION_BATCH)) return;
     }
   });
   await step('api_audit', async () => {

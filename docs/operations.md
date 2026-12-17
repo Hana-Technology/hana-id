@@ -1208,7 +1208,8 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
-**Watching it: the deploy console** (D1086, phase 1; it shows status and starts nothing). In a second terminal, from the same checkout:
+**Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below). In a
+second terminal, from the same checkout:
 
 ```sh
 corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
@@ -1226,7 +1227,10 @@ It shows, per testnet env, with a verdict first and details one click away:
   closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
   second Ctrl-C (or any second stop signal) ends the console at once, after a SIGKILL to the group. Under `pnpm
   deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it always takes that path:
-  the read gets SIGKILL with no grace (safe: it only reads) and the console exits 130. Any exit node sees (its stop, a
+  the read gets SIGKILL with no grace (safe: it only reads) and the console exits 130. **While the console deploys**,
+  a second signal within 1 s of the first is taken as that copy: the deploy stops before its next step (the step's
+  own command got the terminal's Ctrl-C too), records its end, and the console exits; Ctrl-C again after that second
+  quits at once. Any exit node sees (its stop, a
   crash) also sends the SIGKILL first. One it doesn't see (SIGKILL, SIGQUIT, an abort, an out-of-memory kill) leaves a
   running read to end by itself: the 180 s limit is the console's own timer and goes with it.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
@@ -1250,8 +1254,68 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
   (the shared record, D1051), newest first.
 
-It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
-above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
+It has no deploy logic of its own: every read is the function the commands use (the one write above is wrangler's
+own, the same as `deploy-check --d1`'s), and the Deploy button runs `deploy:all`'s own functions.
+
+**Deploying from the console** (D1094, phase 2). The **Deploy** box runs the same steps as `pnpm deploy:all <env>`
+through the same `deployAll`, with three differences: its question is asked on the page, its text goes to the page
+(and the record, as in the terminal), and its Workers leg is `deploy:env <env> --strict` (above): every command runs
+without a terminal (stdin closed), so **the console never answers wrangler**. A Worker wrangler would ask about stops
+before its upload, and nothing after it runs. The box:
+
+- **Deploy**: `deploy:all <env>` with strict Workers. The plan (with the `!!! --strict` lines) is shown, then "Read
+  the plan below, then type `<code>` or `<env>` to deploy." with **Deploy** (on only once the answer fits) and
+  **Stop** (answers nothing: the run stops, nothing changed). A sandbox env whose manifest says `deployConfirmations:
+  "two"` asks twice, each with its own code, as in the terminal (other envs are refused by `--strict`). A `deploy:all`
+  question without its plan's code is never put to the page: the run stops. The database leg is `deploy:all`'s own:
+  its `wrangler d1 migrations apply` runs with `CI=1` and so confirms by itself, as it does in the terminal (the
+  question that counts is the plan's). The run's record is `deploy:all`'s, flagged `console`.
+- **Resume from `<step>`**: after a deploy that failed at a step (not a strict stop), `deploy:env <env> --strict
+  --from <step>`, its question "Type `<env>` to go on." The server takes only the step the env's latest record
+  offers, so no resume can be started after a strict stop, from the page or not.
+- **Run the checks again**: after any deploy, `deploy:env <env> --only check,check-watchdog,check-near-reviewed`.
+- A **strict stop** (wrangler's, or a pre-check's) shows under Last deploy what was found and "Finish in your
+  terminal, where wrangler asks:" with `corepack pnpm deploy:env <env> --from <step>`; there is no Resume or Overwrite
+  button for it. A custom-domain refusal names the terminal command too (`corepack pnpm deploy:all <env>`).
+- While a deploy runs in a terminal on this machine (any of the env's records shows `deploy:all`, `deploy:env`,
+  `deploy:prepare` or `deploy:migrate` started, not ended, its process alive; not only the newest record), the
+  buttons are off: "A deploy is running in a terminal." The check is one-way (D1094 point 4): a deploy started in a
+  terminal while the console runs one is **not** blocked, so don't start one.
+- What it can't do from the page: `--contract-after`, `--only` and `--skip-verify-check` (use the terminal), an env
+  that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
+  console's terminal does that).
+
+How it is kept safe (`apps/deploy-console/src/server.ts`, `src/deploy.ts`): the three actions (`POST
+/api/deploy/start`, `/answer`, `/stop`) need the session cookie, an `Origin` of the console's own address and a
+`Sec-Fetch-Site` of `same-origin` (when sent; never `none`, so not from a link or a typed address), an `Origin`
+exactly `http://<the Host it was sent to>`, `content-type:
+application/json` (a form can't send it), a body of at most 4 KiB, and a token in the `x-deploy-console-token` header
+that only the page can read from `GET /api/deploy`: the action token (new after each start) to start, and the run's own
+token to answer or stop (the token is checked before anything else about the run). An answer names the run, the question and **the plan's code it was typed against**: one for
+an older question or another plan's code is refused ("the plan changed since you read it: read the new one") and never
+reaches `deployAll`, which itself checks the code and reads the plan again after the answer (a stale plan is refused
+there too). A question left 30 minutes is answered with nothing (the run stops). **One run at a time**: one in the
+console (any env), none while any of the env's records shows a deploy running (above), and a lock file
+`.secrets/<env>/deploy-console.lock` against a second console: 0600, holding the console's pid and a nonce made at its
+start, written to a private temp file and linked into place (so it is never seen half-written), removed when the run
+ends. Another console's lock is refused ("another deploy console is deploying this env (its lock:
+.secrets/<env>/deploy-console.lock)"); it is taken over when its process is dead or is this one (a reused pid, or a
+lock left behind), or when it names no owner and is more than 5 s old. A takeover happens under a second lock
+(`deploy-console.lock.break`) and reads the lock again first, so of two consoles racing for a dead lock one takes it.
+If a lock outlives its console and is refused anyway, delete the file.
+**No command injection**: the env must be one of the console's env list, the action one of three, the step one of
+`deploy:env`'s steps; the commands are argv arrays built by the same code as the terminal's (no shell). **No secret
+reaches the page**: the page gets only the run's own text lines (each redacted, at most 400 characters, the newest
+2,000), never a command's output (that goes to the console's terminal and the step logs, as in a terminal run), and
+the state and record carry no env value. The rollout reads' output goes to neither: their step log keeps only the
+`versions` (id and share), not the deployment's author email; other output is kept with email addresses masked. Tests:
+`apps/deploy-console/test/server.test.ts` (forged cross-origin, no Origin, other ports, form posts, missing or wrong
+token, oversized body, GET on an action), `test/deploy.test.ts` (tokens, stale answers, the lock, concurrent runs, bad
+input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
+rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
+terminal path unchanged).
+
+**Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
 hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
@@ -1285,17 +1349,21 @@ next; delete the folder when done. A mistyped env name writes nothing.
 
 **The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
 answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
-another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405). The link it prints carries a random
+another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405), except the Deploy box's three POSTs
+(above). The link it prints carries a random
 token made at each start, good once: the first visit swaps it for an HttpOnly, SameSite=Strict cookie with a new
 random value and drops it from the address bar; the link is then refused ("used already": restart the console for a
 new one). Without the cookie every path is 401. The cookie's name carries the port (`hana_deploy_console_<port>`)
 because browsers don't keep cookies apart by port: every page on 127.0.0.1, whatever its port, is sent it, so run no
 other local server you don't trust while the console runs; a console started again makes a new value, so an old
-cookie opens nothing. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
+cookie opens nothing. **Accepted risk** (PR 514's review, L5): another local program serving any port on 127.0.0.1
+gets the cookie when the browser visits it. Alone it can't deploy (a POST also needs the page's token and this
+origin), and it matters only on a machine shared with people or programs you don't trust: run the console only on
+your own. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
 D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
-either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
-decision (D1086).
+either). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
+(D1086, D1094).
 
 **The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
 `--dry-run`) writes `.secrets/<env>/runs/<run id>.jsonl` too, through the same recorder (the same redaction, 0600 in a
@@ -1335,7 +1403,7 @@ corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
 
-**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+**`deploy:env <env> --strict`** (opt-in; what the deploy console's Deploy button runs, below; D1094): every Worker step's `wrangler deploy` gets
 wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
 wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
 Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
@@ -1349,17 +1417,43 @@ command: the deploy wrapper, which passes it on and first prints `Strict deploy 
 stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
 `--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
 `wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
-wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
-replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
---strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
-security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
-and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
-`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
-Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
-terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
-commands.
+wrangler's questions have no strict stop and would be answered yes without a terminal: a gradual rollout in progress
+is replaced, and a custom domain or DNS record held by another Worker is taken over. `--strict` checks both first
+(D1094 point 3; the plan's `!!! --strict` lines say so):
+
+- **Gradual rollouts**: before each Worker step's upload, `wrangler deployments status --json` for each Worker it
+  deploys (the pages step: the vault and the sign-in Worker; demo and stamps by `--name hana-id-demo-<env>` /
+  `hana-id-stamps-<env>`, as their configs are generated inside their own step; the watchdog on its own account). It
+  goes on only with **one version at 100%**. Two or more versions (`a gradual rollout is in progress: 2 versions
+  share its traffic (60%, 40%). Finish it or roll it back in the dashboard first`), one below 100%, or a read that
+  fails or prints something unexpected (a Worker never deployed, the wrangler login) stop the step before its upload
+  as a strict stop: `the check before the upload stopped this step (strict mode). Nothing was uploaded for <worker>.`
+  The step's log keeps only each read's `versions` (not the author email wrangler prints); the terminal shows only the
+  command. A strict deploy step without a read is a bug and stops the plan (`strictReads`).
+- **Custom domains**: before anything runs, each Worker's web address and name in `envs/<env>.json` (`apiUrl`,
+  `vaultOrigin`, `authOrigin`, the email issuer's, the console's and console-auth's, the files', the admin's and the
+  watchdog's, each with its `workerName`) is compared with the same file at the env's last deploy tag (`git show
+  <tag>:envs/<env>.json`). Any change (`a Worker's web address or name changed since <tag> (<before> → <now>,
+  <field>)`), no earlier tag, or a file that can't be read there **refuses** the run, with the terminal command to
+  use instead (`deploy from your terminal, where wrangler asks: …`).
+
+And, as before (PR 452's security review), `--strict` is **refused** for an env that isn't `sandbox*`, with
+`HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell, and when any address the Worker steps deploy to (`apiUrl`,
+`vaultOrigin`, `authOrigin`, `emailIssuer.url`, `console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`,
+`watchdog.url`) is off `workers.dev`: then no Worker has a custom domain, so the takeover can't happen. A strict stop
+resumes without `--strict` (`deploy:env <env> --from <step>`), on a terminal, where wrangler shows what it found and
+asks. Without `--strict` nothing changes (the same commands, run on the terminal, no pre-check;
+`scripts/test/deploy-env.test.ts`). The terminal's `deploy:all` has no `--strict` and is unchanged; the deploy console
+runs `deploy:all`'s steps with its Workers leg as `deploy:env <env> --strict` (`strictWorkers`, below).
 
 #### Strict rehearsal (D1094)
+
+**Result (2026-12-17)**: the Tech Lead deployed sandbox-dev (`dc5f521f`, tag `sandbox-dev-2026-12-17`) with
+`deploy:env sandbox-dev --strict`. All 30 steps passed with no strict stop; all 11 Workers showed one version at 100%
+beforehand, and `HANA_DEMO_ORIGIN` and `HANA_STAMPS_ORIGIN` were unset. So our own tools (`env-secrets` included) leave
+no Worker in a state that stops every strict deploy, and phase 2 (the deploy console's Deploy button) was ready to
+build; it is built ("Deploying from the console" under "Simpler deploy"). The two checks of step 3 below now run
+inside `--strict` itself. The steps as run, for the record:
 
 Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
 own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"

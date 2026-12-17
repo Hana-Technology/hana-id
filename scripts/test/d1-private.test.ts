@@ -262,12 +262,11 @@ describe('issuerD1Execute, remote: D1’s REST API, not wrangler --remote', () =
     await expect(issuerD1Execute(M, STATEMENT, { remote: true }, html.d)).rejects.toThrow('failed (HTTP 502)');
   });
 
-  it('the API base: CLOUDFLARE_API_BASE_URL as wrangler reads it; FedRAMP and staging need it', async () => {
+  it("the API base: always the public API; wrangler's endpoint settings are refused, never followed (D1159)", async () => {
     expect(cloudflareApiBase({})).toBe('https://api.cloudflare.com/client/v4');
-    expect(cloudflareApiBase({ CLOUDFLARE_API_BASE_URL: 'https://api.fed.cloudflare.com/client/v4/' })).toBe('https://api.fed.cloudflare.com/client/v4');
-    expect(() => cloudflareApiBase({ CLOUDFLARE_API_BASE_URL: 'http://x' })).toThrow('must be an https URL');
-    expect(() => cloudflareApiBase({ CLOUDFLARE_COMPLIANCE_REGION: 'fedramp_high' })).toThrow('Set CLOUDFLARE_API_BASE_URL');
-    expect(() => cloudflareApiBase({ WRANGLER_API_ENVIRONMENT: 'staging' })).toThrow('Set CLOUDFLARE_API_BASE_URL');
+    for (const name of ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION']) {
+      expect(() => cloudflareApiBase({ [name]: 'https://api.base-secret-9.example/client/v4' })).toThrow(`${name} is set (in the shell): it sends wrangler's API calls or login elsewhere; unset it and run again.`);
+    }
   });
 });
 

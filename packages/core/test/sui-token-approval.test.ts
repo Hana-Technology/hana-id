@@ -128,7 +128,8 @@ describe('the summary and the card (existing words)', () => {
     for (const t of [UNLISTED, `${pkg}::usdcx::Coin`, `${pkg}::token::X_USDC`]) expect((await summary({ coinType: t })).warnings, t).toEqual([]);
     expect(suiImitatedSymbol('testnet', 'USDC')).toBeNull();
     expect(suiImitatedSymbol('testnet', `${pkg}::_::__`)).toBeNull();
-    expect(suiImitatedSymbol('mainnet', `${pkg}::USDC::Coin`)).toBeNull();
+    // Mainnet lists Circle's USDC since piece M5b, so a mainnet copy of its name is one too.
+    expect(suiImitatedSymbol('mainnet', `${pkg}::USDC::Coin`)).toBe('USDC');
   });
 
   it('knownSuiToken: testnet only, exactly', () => {

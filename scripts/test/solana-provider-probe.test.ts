@@ -8,7 +8,7 @@ import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, decodeSolanaMe
 import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';
 import { CliError } from '../lib/cli.ts';
 import { PROBE_USER_AGENT } from '../lib/probe-fetch.ts';
-import { MAX_ACCOUNTS_PER_CALL, PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
+import { MAX_ACCOUNTS_PER_CALL, ONE_PROVIDER_NOTE, PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
 
 const A = 'https://api.devnet.solana.example';
 const B = 'https://solana-devnet.other.example/public';
@@ -68,6 +68,8 @@ function fakeFetch(per: Record<string, Opts>, now: () => number) {
           return { current: [{ nodePubkey: BUSY, activatedStake: 9 }], delinquent: (o.delinquent ?? [TO, FROM, BUSY]).map((nodePubkey) => ({ nodePubkey })) };
         case 'getLatestBlockhash':
           return { context: { slot: 100 }, value: { blockhash: BLOCKHASH, lastValidBlockHeight: 1 } };
+        case 'isBlockhashValid':
+          return { context: { slot: 100 }, value: body.params[0] === BLOCKHASH };
         case 'getMultipleAccounts': {
           const keys = body.params[0] as string[];
           return { context: { slot: 100 }, value: keys.map((k) => (k === FROM ? acct(1_000_000_000) : k === TO ? acct(2_000_000_000) : acct(5))) };
@@ -264,6 +266,73 @@ describe('solana-provider-probe: --network mainnet', () => {
     for (const bad of ['testnet', 'mainnet-beta', 'Mainnet', '']) await expect(solanaProviderProbeCli(['--network', bad, '--rpc', A, '--rpc', B, '--origin', ORIGIN], log)).rejects.toThrow(/--network .*devnet or mainnet/u);
     await expect(solanaProviderProbeCli(['--network', 'mainnet', '--rpc', A, '--rpc', B, '--origin', ORIGIN, '--token-from', FROM], log)).rejects.toThrow(/--token-from is devnet only/u);
     await expect(solanaProviderProbe({ ...harness().opts, network: 'testnet' as never })).rejects.toThrow(CliError);
+  });
+});
+
+// D1173: --rpc once with --network mainnet, the staff mainnet demo's one-provider mode, said on the first and last lines.
+describe('solana-provider-probe: one provider with --network mainnet (D1173)', () => {
+  const one = (per: Record<string, Opts> = { [A]: { genesis: SOLANA_MAINNET_GENESIS_HASH } }) => {
+    const h = harness(per);
+    return { ...h, opts: { ...h.opts, rpcs: [A] as [string], network: 'mainnet' as const } };
+  };
+
+  it('the same checks on the one endpoint, the window’s engine on it alone, the note first and last, exit 0', async () => {
+    const h = one();
+    expect(await solanaProviderProbe(h.opts), h.lines.join('\n')).toBe(0);
+    expect(h.lines[0]).toBe(ONE_PROVIDER_NOTE);
+    expect(h.lines.at(-1)).toBe(ONE_PROVIDER_NOTE);
+    expect(ONE_PROVIDER_NOTE).toMatch(/one-provider mode \(D1173\)/u);
+    expect(ONE_PROVIDER_NOTE).toMatch(/row 7\.31/u);
+    expect(h.lines).toContain(`${A}: mainnet (genesis ${SOLANA_MAINNET_GENESIS_HASH})`);
+    expect(h.lines.some((l) => l.startsWith('the window’s engine on the one provider: the run, read at slot'))).toBe(true);
+    expect(h.lines).toContain('Approve’s re-check: ok (the one provider ran it again; it doesn’t say it fails)');
+    expect(h.lines.at(-2)).toBe('result: the one endpoint supports the Solana mainnet test run in the one-provider mode (D1173: the staff demo only)');
+    expect(new Set(h.f.calls.map((c) => c.origin))).toEqual(new Set([A]));
+  });
+
+  it('H the one endpoint on devnet under --network mainnet: stops, exit 1', async () => {
+    const h = one({});
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.some((l) => l.endsWith(`not mainnet's ${SOLANA_MAINNET_GENESIS_HASH}: stopping`))).toBe(true);
+  });
+
+  it('H a run that fails on it: exit 1 (one provider is not a free pass)', async () => {
+    const h = one({ [A]: { genesis: SOLANA_MAINNET_GENESIS_HASH, simErr: 'AccountNotFound' } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.at(-2)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
+    expect(h.lines.at(-1)).toBe(ONE_PROVIDER_NOTE);
+  });
+
+  it('with --vault-origin: the vault’s reader built as a demo build’s, on the one provider, no slot gap to compare', async () => {
+    const h = one();
+    expect(await solanaProviderProbe({ ...h.opts, vaultOrigin: 'https://vault.example' }), h.lines.join('\n')).toBe(0);
+    expect(h.lines).toContain("the vault's check (mainnet, one provider: the staff demo’s mode, D1173, from https://vault.example):");
+    expect(h.lines.some((l) => l.includes('no second to compare'))).toBe(true);
+    expect(h.lines.at(-2)).toBe('result: the one endpoint supports the Solana mainnet test run and the vault’s network check in the one-provider mode (D1173: the staff demo only)');
+  });
+
+  it('H one --rpc without --network mainnet, three, or none: refused with the rule', async () => {
+    const log = () => undefined;
+    await expect(solanaProviderProbeCli(['--rpc', A, '--origin', ORIGIN], log)).rejects.toThrow(/one only with --network mainnet/u);
+    await expect(solanaProviderProbeCli(['--network', 'devnet', '--rpc', A, '--origin', ORIGIN], log)).rejects.toThrow(/exactly two/u);
+    await expect(solanaProviderProbeCli(['--network', 'mainnet', '--origin', ORIGIN], log)).rejects.toThrow(/exactly two/u);
+    await expect(solanaProviderProbeCli(['--network', 'mainnet', '--rpc', A, '--rpc', B, '--rpc', 'https://c.example', '--origin', ORIGIN], log)).rejects.toThrow(/exactly two/u);
+    await expect(solanaProviderProbe({ ...harness().opts, rpcs: [A] })).rejects.toThrow(CliError);
+    await expect(solanaProviderProbeCli(['--network', 'mainnet', '--rpc', 'http://a.example', '--origin', ORIGIN], log)).rejects.toThrow(/https/u);
+  });
+
+  it('the CLI takes one --rpc with --network mainnet', async () => {
+    const h = one();
+    const lines: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = h.opts.fetchImpl;
+    try {
+      expect(await solanaProviderProbeCli(['--network', 'mainnet', '--rpc', A, '--origin', ORIGIN, '--spacing-ms', '0'], (l) => lines.push(l))).toBe(0);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(lines[0]).toBe(ONE_PROVIDER_NOTE);
+    expect(lines.at(-1)).toBe(ONE_PROVIDER_NOTE);
   });
 });
 

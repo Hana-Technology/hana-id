@@ -17,6 +17,7 @@ import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
+import { wranglerSecretEnv } from '@hana-id/env/wrangler-env';
 
 export const VAULT_KEK_USAGE = `Usage: vault-kek.ts <env> <init | put | rotate> [--yes] [--new-worker]
   init     generate VAULT_KEK (key id 1), write .secrets/<env>/vault-kek (0600) and set the Worker secret
@@ -70,7 +71,7 @@ export function defaultVaultKekDeps(): VaultKekDeps {
   return {
     putSecret: (m, name, value, account) => {
       // stdin carries the value; wrangler's own output never contains it. On the manifest's account when it names one.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account, apiDir) });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

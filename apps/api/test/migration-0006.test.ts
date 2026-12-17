@@ -359,7 +359,13 @@ describe('0006 on a sandbox-dev-shaped database (0001–0005 and 0008 applied, t
     await db.prepare('ALTER TABLE app_origins DROP COLUMN frame_only').run();
     await applyD1Migrations(db, ALL);
     const { results } = await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>();
-    expect(results.map((r) => r.name).slice(-49)).toEqual(['0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql', '0047_empty_revoked_shares.sql', '0048_passkey_login_method.sql',
+    // To 0056 by name; after it only the name order and 0057 (D1144), 0058 (D1158), D1162's 0059 and part B's 0060,
+    // in any merge order.
+    const applied = results.map((r) => r.name);
+    const through0056 = applied.indexOf('0056_evm_sponsor_polls.sql') + 1;
+    expect(applied.slice(through0056)).toEqual([...applied.slice(through0056)].sort());
+    expect(applied.slice(through0056)).toEqual(expect.arrayContaining(['0057_app_activity_days.sql', '0058_app_usage_pilot.sql', '0059_passkey_removals.sql', '0060_share_session_checked.sql']));
+    expect(applied.slice(applied.indexOf('0010_login_methods.sql'), through0056)).toEqual(['0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql', '0047_empty_revoked_shares.sql', '0048_passkey_login_method.sql',
         // D1060's migration, on a line of its own (gitleaks' generic rule reads a name after `…key…sql', ` as a key).
         '0049_removal_burst_alarm.sql',
         '0050_sessions_floor.sql',
@@ -369,9 +375,6 @@ describe('0006 on a sandbox-dev-shaped database (0001–0005 and 0008 applied, t
         '0054_app_usage_days.sql',
         '0055_platform_apps_index.sql',
         '0056_evm_sponsor_polls.sql',
-        '0057_app_activity_days.sql',
-        '0058_app_usage_pilot.sql',
-        '0059_passkey_removals.sql',
     ]);
     const sharing = await db.prepare('SELECT DISTINCT identity_email FROM apps').all<{ identity_email: string }>();
     expect(sharing.results.map((r) => r.identity_email)).toEqual(['off']);
@@ -411,7 +414,11 @@ describe('0006 on an empty database, in order', () => {
     accepted(db, 'INSERT INTO apps (id, name, scope_id, org_id, publishable_key) VALUES (?1, ?1, ?2, ?3, ?4)', id, scopeId, org, key);
 
   beforeAll(async () => {
-    expect(ALL.map((m) => m.name)).toEqual(['0001_init.sql', '0002_issuer_key_missing.sql', '0003_vault.sql', '0004_issuer_key_observations.sql', '0005_issuer_key_sync.sql', '0006_dashboard_expand.sql', '0008_identity_token.sql', '0009_session_markers.sql', '0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql', '0047_empty_revoked_shares.sql', '0048_passkey_login_method.sql',
+    const allNames = ALL.map((m) => m.name);
+    const allThrough0056 = allNames.indexOf('0056_evm_sponsor_polls.sql') + 1;
+    expect(allNames.slice(allThrough0056)).toEqual([...allNames.slice(allThrough0056)].sort());
+    expect(allNames.slice(allThrough0056)).toEqual(expect.arrayContaining(['0057_app_activity_days.sql', '0058_app_usage_pilot.sql', '0059_passkey_removals.sql', '0060_share_session_checked.sql']));
+    expect(allNames.slice(0, allThrough0056)).toEqual(['0001_init.sql', '0002_issuer_key_missing.sql', '0003_vault.sql', '0004_issuer_key_observations.sql', '0005_issuer_key_sync.sql', '0006_dashboard_expand.sql', '0008_identity_token.sql', '0009_session_markers.sql', '0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql', '0047_empty_revoked_shares.sql', '0048_passkey_login_method.sql',
         // D1060's migration, on a line of its own (gitleaks' generic rule reads a name after `…key…sql', ` as a key).
         '0049_removal_burst_alarm.sql',
         '0050_sessions_floor.sql',
@@ -421,9 +428,6 @@ describe('0006 on an empty database, in order', () => {
         '0054_app_usage_days.sql',
         '0055_platform_apps_index.sql',
         '0056_evm_sponsor_polls.sql',
-        '0057_app_activity_days.sql',
-        '0058_app_usage_pilot.sql',
-        '0059_passkey_removals.sql',
     ]);
     await applyD1Migrations(db, ALL);
     await scope('sa', 'test');

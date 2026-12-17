@@ -74,6 +74,7 @@ import { ALREADY_RELAYED } from './relayer-config.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
 import { countRemoval } from './removal-alarm.ts';
+import { recordRemovalDue } from './removal-cutoff.ts';
 import { identityKey, linkChangeNonce } from './session-crypto.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import { MAX_BODY, isToken } from './validate.ts';
@@ -514,6 +515,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     await inBackground(exec, () => tellIssuer(env, scopeId, root.sub, { requestId, endpoint: ctx.endpoint, ...(app ? { appId: app.id } : {}) }));
     const at = result.result;
     if (!Number.isSafeInteger(at)) return done(ctx, 502, { error: 'The contract returned no removal time', code: 'bad_contract_result', nearTx: result.nearTx });
+    // D1162 part A: when the removal takes force the cron ends the shares opened during the wait (removal-cutoff.ts).
+    // Best effort, as the revoke above: a failure is logged and the answer is the same.
+    await recordRemovalDue(env, { scopeId, rootIk, root, dueAt: at as number }, { requestId, endpoint: ctx.endpoint, ...(app ? { appId: app.id } : {}) });
     return done(ctx, 200, { result: { effectiveAtMs: at }, nearTx: result.nearTx, ...(r.home ? { sharesRevoked } : {}) });
   }
   return done(ctx, 200, { result: null, nearTx: result.nearTx, ...(r.home ? { sharesRevoked } : {}) });

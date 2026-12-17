@@ -36,8 +36,11 @@ export class GrpcStatusError extends Error {
   }
 }
 
-/** gRPC's status codes the test run tells apart. */
-export const GRPC = Object.freeze({ OK: 0, INVALID_ARGUMENT: 3, NOT_FOUND: 5, RESOURCE_EXHAUSTED: 8, FAILED_PRECONDITION: 9, UNIMPLEMENTED: 12, UNAVAILABLE: 14 });
+/**
+ * gRPC's status codes the test run and the network checks tell apart. OUT_OF_RANGE is what a node answers for an
+ * object version it no longer holds ("requested data below earliest available"), in a batch as a per-object status.
+ */
+export const GRPC = Object.freeze({ OK: 0, INVALID_ARGUMENT: 3, NOT_FOUND: 5, RESOURCE_EXHAUSTED: 8, FAILED_PRECONDITION: 9, OUT_OF_RANGE: 11, UNIMPLEMENTED: 12, UNAVAILABLE: 14 });
 
 /** One unary gRPC-web endpoint (a provider's origin). */
 export interface SuiGrpcTransport {

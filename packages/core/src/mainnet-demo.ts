@@ -52,7 +52,21 @@ import { MAINNET_DEMO_ARBITRUM_SDK_MIN } from './demo-config.ts';
 import { sdkAtLeast } from './support-id.ts';
 import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from './mainnet-demo-prices.ts';
 
-export { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, fixedMainnetDemoPrices, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
+export {
+  MAINNET_DEMO_ASSETS,
+  MAINNET_DEMO_PAGE_ASSETS,
+  MAINNET_DEMO_PRICE_BOUNDS,
+  type MainnetDemoAsset,
+  type MainnetDemoPageAsset,
+  type MainnetDemoPagePriceBook,
+  type MainnetDemoPriceBook,
+  type MainnetDemoPriceEntry,
+  type MainnetDemoPriceSource,
+  fixedMainnetDemoPrices,
+  mainnetDemoPagePrices,
+  parseMainnetDemoPagePrices,
+  parseMainnetDemoPrices,
+} from './mainnet-demo-prices.ts';
 export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
 export { REVIEWED_SODAX_LISTING } from './sodax-hub-assets.ts';
@@ -102,16 +116,23 @@ export interface DemoStellar {
 }
 
 /**
- * What a swap may pay out on Solana or Sui (SodaxPayoutListing): never valued, since nothing is deposited there. Each
- * asset's hub asset is the one @sodax/types 2.4.0 lists for that token, which the hub's `assetInfo` names back.
+ * What a swap may pay out on Solana or Sui (a SodaxPayoutListing, with the fixed table's price on each asset). A payout
+ * is never valued, since nothing is deposited there; the prices are for Solana and Sui sends a later release values,
+ * and nothing here reads them yet. Each asset's hub asset is the one @sodax/types 2.4.0 lists for that token,
+ * which the hub's `assetInfo` names back.
  */
-export type DemoPayoutListing = SodaxPayoutListing;
+type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros };
+export interface DemoPayoutListing extends SodaxPayoutListing {
+  readonly native: PricedListedAsset;
+  readonly tokens: Readonly<Record<string, PricedListedAsset>>;
+}
 
 /**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
  * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, and not yet
  * checked against Circle's page by a person, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
- * prices re-checked against the market 2026-12-14). The fixed prices are above the market on purpose. The fixed table
+ * prices re-checked against the market 2026-12-14; SOL and SUI priced 2026-12-17 at their bands' ceilings, looked at
+ * against the market 2026-12-16, under the same review date and expiry). The fixed prices are above the market on purpose. The fixed table
  * is what is used when no live price can be. `evm` is every EVM network the demo signs on.
  */
 export const MAINNET_DEMO = Object.freeze({
@@ -191,18 +212,19 @@ export const MAINNET_DEMO = Object.freeze({
     horizon: MAINNET_DEMO_BALANCE_ENDPOINTS.stellar,
   }) as DemoStellar,
   // Payout only (stage A1): SOL and USDC (by mint) on Solana; SUI and USDC (by coin type) on Sui. The USDC identifiers
-  // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. No
-  // price: what the demo values is the deposit on the source chain.
+  // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. Each has
+  // the fixed table's price (M3a), which nothing reads yet: what the demo values is the deposit on the source chain,
+  // and nothing is signed on Solana or Sui mainnet.
   solana: Object.freeze({
-    native: Object.freeze({ symbol: 'SOL', decimals: 9, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
+    native: Object.freeze({ symbol: 'SOL', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SOL.ceilingUsdMicros, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
     tokens: Object.freeze({
-      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', decimals: 6, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
     }),
   }) as DemoPayoutListing,
   sui: Object.freeze({
-    native: Object.freeze({ symbol: 'SUI', decimals: 9, sodaxHubAsset: '0x4676b2a551b25c04e235553c1c81019337384673' }),
+    native: Object.freeze({ symbol: 'SUI', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SUI.ceilingUsdMicros, sodaxHubAsset: '0x4676b2a551b25c04e235553c1c81019337384673' }),
     tokens: Object.freeze({
-      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ symbol: 'USDC', decimals: 6, sodaxHubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' }),
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' }),
     }),
   }) as DemoPayoutListing,
 });

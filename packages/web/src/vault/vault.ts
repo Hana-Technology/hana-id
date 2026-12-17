@@ -70,6 +70,7 @@ import {
   mainnetOfRequest,
   type LoginResult,
   NEVER_AUTO_APPROVED_KINDS,
+  isBlindHashRequest,
   type DisconnectReason,
   type PortEventMap,
   type PortEventName,
@@ -1877,8 +1878,9 @@ export class Vault {
   }
 
   /**
-   * The raw-signing setting a raw request may use: 'approval' only when GET /v1/app confirmed it within POLICY_FRESH_MS
-   * (re-read first when older). A re-read that fails refuses the request (raw signing fails closed).
+   * The raw-signing setting a raw request, or a blind hash message, may use: 'approval' only when GET /v1/app
+   * confirmed it within POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (raw
+   * signing fails closed).
    */
   private async freshRawSign(): Promise<RawSign> {
     if (this.rawSign !== 'approval') return 'off';
@@ -3305,7 +3307,8 @@ export class Vault {
   /**
    * The refusals a key request gets before it may unlock a dormant session or count as activity (sweep VAUL-1, D112):
    * checks that need no key. A sign request is checked as approvalSubject would with raw signing allowed (another
-   * address, a malformed request, a mainnet for a test app, a raw request from a test app); a second export is busy;
+   * address, a malformed request, a mainnet for a test app, a raw request or a blind hash message from a test app); a
+   * second export is busy;
    * revoke-other-devices on a share that isn't fresh (an unlocked share never is) is share_not_fresh. Logged out, it
    * does nothing: the handler answers.
    */
@@ -4769,9 +4772,10 @@ export class Vault {
   private async sign(request: SignRequest): Promise<unknown> {
     const s = this.live();
     if (!s) throw notLoggedIn();
-    // Raw signing is re-read before every raw request (setting it to 'off' takes effect in open tabs).
-    // A test app's raw request is refused outright (approvalSubject), with no API read.
-    const rawSign: RawSign = request.method === 'hana_signRaw' && !this.testApp ? await this.freshRawSign() : 'off';
+    // Raw signing is re-read before every raw request and every message that is a blind hash, which follows the same
+    // rule (setting it to 'off' takes effect in open tabs). A test app's is refused outright (approvalSubject), with no
+    // API read.
+    const rawSign: RawSign = (request.method === 'hana_signRaw' || isBlindHashRequest(request)) && !this.testApp ? await this.freshRawSign() : 'off';
     if (this.live() !== s) throw sessionEnded(s);
     // A test app's mainnet request (D39) is signed only under the mainnet demo (D428), confirmed fresh.
     const demo = this.testApp && Vault.namesMainnet(request);
@@ -5088,7 +5092,9 @@ export class Vault {
     // The mainnet demo covers Stellar and EVM only (never NEAR, D726).
     const chain = subject.chain;
     if (chain !== 'stellar' && chain !== 'evm') return;
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: { stellar: s.addresses.stellar, evm: s.addresses.evm } });
+    // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
+    // Sui address is read the same way here, so it is reported.
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) });
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
     const proof = s.walletProofs?.[chain];

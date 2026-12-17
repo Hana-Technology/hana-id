@@ -300,7 +300,10 @@ still lists the apps that use a wallet. The line must be live before the partner
   environment is a development environment on testnet (`local…` or `sandbox…`; sandbox-dev is one) and the app is a
   test app (the database refuses it for a live scope);
 - the API serves it only in such an environment, and our vault honours it only when its own build is one;
-- Base (8453), Arbitrum (42161, the same as Base) and Stellar's public network only; at most $9.99 per transaction, fee included, valued from live
+- Base (8453), Arbitrum (42161, the same as Base) and Stellar's public network only; a swap or the USDC bridge from
+  them may pay out on Solana or Sui (SOL, SUI and Circle's USDC), to the user's own address there, which needs that
+  chain switched on in the environment and SDK 0.9.0 or later (stage A1, D1137; nothing is signed on Solana or Sui);
+  at most $9.99 per transaction, fee included, valued from live
   prices kept within a band that ends at the reviewed table (D436); anything it can't value is refused; no daily limit; never auto-approved; every signature reported to staff;
 - partners never see or set it.
 
@@ -336,11 +339,15 @@ shown for them:
 
 - *Signing on Monad.* The window doesn't name it ("A network Journear doesn't know (no. 143)", the coin "this
   network's coin"). A test app's transaction or typed data for chain 143 is refused, as on any chain off the test list.
-  **Not refused:** Monad is an MPC-relay chain in 2.4.0, and Sodax has the wallet authorise a hub-wallet action paid out
-  there (a withdrawal, a borrow) with `personal_sign` over a 32-byte hash. A message names no network, so a test app's
-  `personal_sign` is not refused, whatever it authorises, and the window shows it as a message. Our Sodax EVM adapter
-  has no `signMessage`, so Sodax refuses that path before signing through the adapter; a partner calling
-  `hana.ethereum` directly is not stopped. Whether to warn on it is open with the Tech Lead.
+  Monad is an MPC-relay chain in 2.4.0, and Sodax has the wallet authorise a hub-wallet action paid out there (a
+  withdrawal, a borrow) with `personal_sign` over a 32-byte hash. Such a message follows the raw-signing rule (D1145):
+  a test app's is refused before any window (4100 `hash_message_not_allowed_for_test_apps`), a live app's is refused
+  unless its raw signing is on (4100 `hash_message_off`), and with it on the user sees raw signing's red window. A
+  message names no network, so the rule is the same whatever chain it authorises. Our Sodax EVM adapter has no
+  `signMessage`, so Sodax refuses that path before signing through the adapter; the rule covers a partner calling
+  `hana.ethereum` directly. Planned next step, parked until a partner asks for Monad or another relay chain: a
+  reviewed entry that reads the withdrawal Sodax hashed (it needs Sodax to pass the hashed fields to the wallet), checked
+  before this refusal.
 - *A swap paying out on any of the six.* The reader takes only Base's and Stellar's relay ids (30, 27): the swap is not
   read (`wrong_destination`), and the window shows the red "can't check who gets paid" line, as for an unknown relay
   id. A payout on Arbitrum (relay id 23) or on Optimism, Polygon, BNB Chain, Avalanche or Ethereum (24, 5, 4, 6, 2) is

@@ -1118,13 +1118,31 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
 | Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `sui_signPersonalMessage` (D1112); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
-| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
+| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`). A `personal_sign` or `stellar_signMessage` whose message is a blind hash follows the same setting and the same re-read (below): `'off'` → 4100 `hash_message_off`; `'approval'` → raw signing's red window |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
 policy, a Stellar transaction or auth entry for the public network's passphrase, an EVM transaction on a chain outside
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
-`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash. NEAR
+`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+
+Blind hash messages (D1145, design D1139): a `personal_sign` or `stellar_signMessage` whose message is a blind hash
+follows the raw-signing rule. `isHashMessage` (`packages/core/src/decode/message.ts`) says a message is one when it is
+exactly 32 bytes, whatever they read as, or readable text that, trimmed, is only a 32-byte hash in hex
+(`(0x|0X)?` and 64 hex digits, any case). That is the form on-chain EIP-191 checks take (`toEthSignedMessageHash`:
+Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad withdrawals and borrows). Every other message, readable or
+not, keeps its window (other unreadable bytes the amber one). A test app's blind hash is refused before any popup and
+with no API read, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`);
+a live app's needs its `raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault
+re-reads the setting as for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in
+`vault/signing.ts`). With it on, the approval window classes the message again from its own bytes and shows it
+exactly as raw signing (its title, red box and note; the bytes only in the details; never as text); it is never
+auto-approved, and the signature is unchanged (`personal_sign`'s or SEP-53's of the bytes). `mainnetOfRequest` still
+answers null for it: a hash names no network. The partner client refuses a test app's blind hash itself before any
+window opens (`client/ethereum.ts`, `client/stellar.ts`); the vault's answer is the one that counts. NEAR (NEP-413),
+Solana and Sui messages are not covered yet (an open point): a 32-byte hash written as readable text, or its hex as
+text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
+Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or
@@ -2288,7 +2306,16 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    transaction's `gas × maxFeePerGas`: on Arbitrum that already includes the L1 data cost (Nitro charges it as gas
    within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
    network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
-   Journear doesn't list") and a swap or bridge to one is refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
+   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
+   no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; no price, since the deposit on the source
+   chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
+   in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
+   0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
+   ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
+   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window

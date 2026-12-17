@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type LoginResult, decodeNearDelegateAction, decodeNearTransaction, utf8 } from '@hana-id/core';
+import { type LoginResult, decodeNearDelegateAction, decodeNearTransaction, from0xHex, isHashMessage, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
@@ -14,6 +14,7 @@ import { demoConfigFromVars } from '../src/config.ts';
 import { ALMOST_READY, type DemoClient, appOffersPasskey, SEND_WAIT_MS, SIGNIN_FAILED, mayHaveGoneThrough, startDemo, statusText, untilText } from '../src/page.ts';
 import type { Timers } from '../src/toast.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
+import { NEAR_TEST_MESSAGE } from '../src/near-card.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
 import { BLOCK_HASH, FakeNearRpc, TX_HASH, fakeNear } from './near-fakes.ts';
 
@@ -426,6 +427,9 @@ describe('demo page', () => {
     click('sign-personal');
     await flush();
     expect(fake.ethereum.request).toHaveBeenLastCalledWith({ method: 'personal_sign', params: [utf8Hex(TEST_MESSAGE), ADDRESSES.evm] });
+    // Never a blind hash (32 bytes, or a hash's hex as text): a test app's would be refused before any window.
+    expect(isHashMessage(from0xHex(utf8Hex(TEST_MESSAGE)))).toBe(false);
+    expect(isHashMessage(utf8(NEAR_TEST_MESSAGE))).toBe(false);
     click('sign-stellar');
     await flush();
     expect(fake.stellar.signMessage).toHaveBeenLastCalledWith(TEST_MESSAGE, { address: ADDRESSES.stellar });

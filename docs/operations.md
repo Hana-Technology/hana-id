@@ -12481,6 +12481,32 @@ removals and backups).
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
 
+## Upgrading the signer to the standard allocator (v7 → v7, D1150)
+
+**Built 2026-12-17, not run on any env.** hana-signer's wasm drops wee_alloc (unmaintained, RUSTSEC-2022-0054;
+Dependabot alert #10) for Rust's standard allocator: `default-features = false` on near-sdk in
+`contracts/hana-signer/Cargo.toml`, no source change. Figures (size, code hash, gas before and after) are in
+`contract-interface.md` "Changed in the removal upgrade". Testnet only, never mainnet.
+
+- **It is an ordinary upgrade**: "Upgrading the contract" above, the five commands, nothing else. The layout stays 7,
+  so `migrate` changes no byte (`state_migrated` 7 → 7), `contract:verify` expects layout 7, and the migration flag
+  doesn't move. No method is added or removed, so the session pool's relay keys stay as they are (nothing to
+  replace, unlike the v7 upgrade). No env setting, API or site change goes with it, and no address changes.
+- **The code hash changes** (on the dev Mac `HFWuVq9J…` → `FU7KVxU2…`, 724,329 → 730,648 bytes; another machine may
+  build other bytes, so trust `contract:prepare`'s figure). `execute_upgrade` burnt about 119 Tgas of its 300 in the
+  sandbox, 1 Tgas more than before (a bigger wasm). The balance check needs about 0.08 NEAR more than the code
+  already locks.
+- **`deploy:all` after this merges**: the contract's `Cargo.toml` and `Cargo.lock` changed, so this is a contract
+  change (not a test-only one), and `deploy:all` goes ahead only with a `contract:verify` pass for this source, or
+  with `--contract-after` ("Upgrading the contract", D1051). Run the upgrade first, or pass `--contract-after` when
+  the release's other parts must go out before it.
+- **When it is live on sandbox-dev**: update "What sandbox-dev runs" and `contract-interface.md`, then close
+  Dependabot alert #10 (the other contracts' wee_alloc alerts stay: guestbook, stamps, mock-mpc and webauthn-probe
+  keep it). `pnpm deps:audit` never listed wee_alloc (it ignores cargo-audit's unmaintained warnings,
+  `scripts/dep-audit.mjs`), so its allow list has nothing to remove.
+- **Rollback**: the old build goes back the same way (propose, wait, execute); the sandbox test does it and finds no
+  byte changed (`contracts/integration-tests/tests/allocator.rs`).
+
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,

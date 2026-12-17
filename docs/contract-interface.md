@@ -2142,6 +2142,40 @@ with `cargo near build non-reproducible-wasm --no-abi` (Rust 1.95.0, cargo-near 
 carries (`operations.md` "Upgrading the signer to v7"), and the one sandbox-dev runs since 2026-12-14
 (`contract:prepare` built the same hash there); a later commit to the contract's source gives another hash.
 
+**The v7 build on Rust's standard allocator** (2026-12-17, D1150; built, not deployed): the same v7 source with
+`default-features = false` on near-sdk 5.30.2 in `contracts/hana-signer/Cargo.toml`, which drops near-sdk's only
+default feature, `wee_alloc` (unmaintained, RUSTSEC-2022-0054). The wasm then uses Rust's standard allocator
+(dlmalloc). wee_alloc and the 5 crates only it pulled in (`memory_units`, `cfg-if` 0.1, `winapi` and its two target
+crates) leave the crate's `Cargo.lock`. No method, event, view, state byte, path or derivation changes, so **no
+address changes**; `STATE_VERSION` stays 7 and the upgrade's `migrate` is a 7 → 7 no-op. Built with `cargo near build
+non-reproducible-wasm --no-abi` (Rust 1.95.0, cargo-near 0.22.0, macOS arm64): 730,648 bytes (+6,319; 17.4% of the
+4 MiB limit, 46.8% of what one `execute_upgrade` transaction carries), sha256
+`d6f57194c62c6be08f38b130adac97c11d85247b1f1cee794bb9a74474c5438b`, code hash
+`FU7KVxU2WYjL3SwvMCtweNjsPtArcnfNMp5hvzSEJEgA`. With the ABI: 745,514 bytes. Gas, the same calls on two sandbox
+deployments that differ only in this (`contracts/integration-tests/tests/allocator.rs`, held to at most 5% over the
+old build in every call; Tgas burnt in all, wee_alloc → standard):
+
+| call | before | after | change |
+| --- | --- | --- | --- |
+| `create_session_and_derive`, Google, first / later login | 22.719 / 22.700 | 22.694 / 22.653 | −0.1% / −0.2% |
+| `create_session_and_derive`, email, first / later login | 22.841 / 22.735 | 22.789 / 22.681 | −0.2% / −0.2% |
+| `create_session_and_derive`, passkey ES256, sign-up / sign-in | 11.085 / 7.612 | 10.894 / 7.561 | −1.7% / −0.7% |
+| `create_session_and_derive`, passkey RS256, sign-up / sign-in | 23.698 / 23.048 | 23.636 / 22.979 | −0.3% / −0.3% |
+| `create_session` (Google) | 20.441 | 20.406 | −0.2% |
+| `derive_key`, a Google / a passkey session | 5.289 / 5.275 | 5.266 / 5.258 | −0.4% / −0.3% |
+| `revoke_session` | 2.824 | 2.815 | −0.3% |
+| `propose_change` (a NEAR owner) / `execute_change` | 3.733 / 3.040 | 3.707 / 3.027 | −0.7% / −0.4% |
+| `set_passkey_origins` / `execute_issuer_key_change` (email) | 2.499 / 2.643 | 2.494 / 2.636 | −0.2% / −0.2% |
+| `execute_upgrade` (to its own code again, deploy + migrate) | 118.408 | 119.376 | +0.8% |
+
+Every call but the upgrade burns slightly less; the upgrade burns slightly more because it deploys 6,319 more bytes.
+The whole sandbox suite on each build agrees (its 57 gas figures: none rose by more than 1%; `register_scope` with 10
+proofs, the heaviest owner call, 174 → 173 Tgas). The sandbox test
+`the_allocator_upgrade_keeps_every_byte_session_and_path_and_rolls_back` upgrades the wee_alloc build (`V7_COMMIT`,
+which builds sandbox-dev's live hash `HFWuVq9J…` here) to this one through the timelock and back: every storage
+byte and view is the same, the sessions the old build opened (Google, email, passkey) derive the same keys, and fresh
+logins open the same wallets.
+
 ## Changed in the passkey upgrade (v6, D998)
 
 Layout v6, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-09 on branch

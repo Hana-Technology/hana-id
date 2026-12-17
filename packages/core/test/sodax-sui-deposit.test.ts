@@ -50,7 +50,7 @@ const vec = (bytes: Uint8Array): Uint8Array => {
   } while (n > 0);
   return Uint8Array.from([...len, ...bytes]);
 };
-const pure = (bytes: Uint8Array): SuiCallArg => ({ kind: 'Pure', bytes });
+const pure = (bytes: Uint8Array): SuiCallArg => ({ kind: 'Pure', bytes: Uint8Array.from(bytes) });
 const call = (tx: SuiTransactionData) => tx.commands.at(-1) as Extract<SuiTransactionData['commands'][number], { kind: 'MoveCall' }>;
 /** The call's argument `i` as the input it names. */
 const argInput = (tx: SuiTransactionData, i: number): number => (call(tx).arguments[i] as { index: number }).index;

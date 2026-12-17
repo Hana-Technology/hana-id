@@ -11,6 +11,7 @@
 // unresolved (`tx.object(id)`), as a wallet resolves them: the Config and the connection State become the shared objects
 // at their initial shared versions, passed mutable (the function takes both `&mut`; the real deposits pass them so),
 // and the coins owned objects at made-up versions and digests. Gas: one made-up SUI coin, price 1,000, budget 0.05 SUI.
+// A swap's or bridge's intent id is random (the SDK's), so a run rebuilds other ids: the checked-in file is one run's.
 import { bcs } from '@mysten/sui/bcs';
 import { Transaction } from '@mysten/sui/transactions';
 

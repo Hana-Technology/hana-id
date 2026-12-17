@@ -113,7 +113,7 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
     expect(SODAX_PAYOUT_NETWORKS).toEqual([{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }]);
     expect(Object.isFrozen(SODAX_PAYOUT_NETWORKS) && SODAX_PAYOUT_NETWORKS.every((n) => Object.isFrozen(n))).toBe(true);
     // Solana is not a spoke network: nothing signed there is read. Sui is (its reader has no caller yet: piece M5b).
-    expect(SODAX_NETWORKS.some((n) => n.id === 'solana')).toBe(false);
+    expect(SODAX_NETWORKS.some((n) => (n.id as string) === 'solana')).toBe(false);
     expect(SODAX_NETWORKS.find((n) => n.id === 'sui')).toMatchObject({ kind: 'sui', name: 'Sui', relayChainId: 21 });
     expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === 'solana')).toBe(false);
     // The reviewed program calls see neither yet (Sui's entries: piece M5d).

@@ -52,4 +52,55 @@
   (a slow way to the same answer; the user retries); a wider gap such as 150 slots (a node that far behind can't
   vouch for a hash's freshness); adding `network` to devnet's refusal data (a change partners would see, for no use
   in M2); reading devnet's `context.slot` (devnet behaviour stays as it was).
+- **Sui note (M2e, 2026-12-17, `feat/solsui-mainnet-m2e-vault-sui`; engineering choices, for the Tech Lead's review).**
+  The Sui twin follows points 2 to 7, with these differences:
+  1. **`vault/sui-grpc.ts` `SuiGrpcView`, on gRPC-web** (M2 plan section 1.6's second scoping call): testnet's
+     GraphQL `SuiView` is unchanged, word for word. The view takes `options.network` (`testnet` or `mainnet`, nothing
+     else; no default: testnet is the probe's only use) and exactly two https **origins** on two hosts: a port, a path,
+     a query, a fragment, a trailing-dot host or credentials throw, letter case and number spellings of one host count
+     as one (the URL parser normalises them). A pair it refuses leaves `suiMainnet` null with a console warning (4200).
+  2. **Per provider, every time, one call after the other** (the two side by side): `GetServiceInfo` first (the chain
+     identifier must be the network's, else nothing more is asked of it), then one `BatchGetObjects` of every gas and
+     token coin (each id once, at the version first named; one named again at another version or digest can't stand).
+     A coin stands only with the transaction's digest, owner kind address (1) exactly and the sender as owner; a
+     per-object `NOT_FOUND` (5) or `OUT_OF_RANGE` (11) is "not there", any other per-object status, or any call
+     failure, is unavailable (`sui_rpc_unavailable`). No coin at all: both must still answer the chain identifier.
+  3. **Checkpoint-gap limit: core's `SUI_MAX_CHECKPOINT_GAP` (60)**, the window's test-run rule, reused rather than a
+     new number: the two `GetServiceInfo` heights, checked before the answers are read. **Self-reported**, as point
+     3's slot: it stops honest lag only.
+  4. **Three answers, so the re-ask rule is stated on them.** The same answer from both is the answer. Exactly one
+     `valid`: both asked again (chain identifier too) after `SUI_MAINNET_REASK_MS` = **1,000 ms** (the test run's
+     retry wait; no keyless spacing is known for Sui); only two `valid` then pass, otherwise the answer is **the
+     strictest of both rounds** (`not_valid` over `coins_not_valid`): a re-ask can never soften a first-round
+     refusal. Two refusals (even two different ones) are the stricter at once, never re-asked.
+  5. **A whole-check budget, `SUI_GRPC_CHECK_BUDGET_MS` = 20 s**: each call's limit is the smaller of 8 s and what is
+     left of it, and a race on the vault's own timer ends a call whose fetch ignores the abort (the body's read
+     included). Without it the worst case is two rounds of two 8 s calls plus the wait, 33 s before the popup. The
+     Solana view has no such budget (its worst case is 33.2 s): for the Tech Lead, whether Solana gets the same.
+  6. **Mainnet words**: "Sui mainnet is off in this Journear Passport environment" (4200), "Journear couldn’t check
+     this transaction on Sui mainnet, try again", "This transaction’s gas coins aren’t on Sui mainnet: build it again
+     from a mainnet RPC", "This transaction’s coins aren’t on Sui mainnet: build it again from a mainnet RPC", each
+     refusal's data with `network: 'mainnet'`; testnet's data gains no field. They go to the Tech Lead with M3's
+     wording. The token coins come from `suiTransaction`, whose rule is testnet's in M2 (a mainnet reservation or
+     expiry is refused before this check): M3 gives the mainnet rule.
+  7. **The probe's `--vault-origin`** (`scripts/lib/sui-vault-probe.ts`) runs `SuiGrpcView` with that `Origin` and the
+     generic User-Agent on the send's coin, the coin with its digest changed, at version - 1 and as another
+     address's, and 10 in a row; testnet until M2c's `--network`. Claude's read-only mainnet run (2026-12-17,
+     Mysten and Suiscan): CORS ok, every expected answer, gap 0 to 2 checkpoints, about 0.5 s a check, no 429 in 7
+     checks (operations.md).
+  8. **After the security review of PR 553** (approved; its fix round): both mainnet views (`SolanaView` too) refuse
+     an IP-literal host (any IPv4 spelling, which the URL parser turns into dotted decimal, or anything in `[...]`)
+     and `localhost` or a name under it, with pinned reasons; each Sui round shares one `AbortController`, so the
+     first provider to fail stops the other's calls (in flight and not yet sent); the budget runs on
+     `performance.now()` (monotonic); a coin core's batch can't ask about is unavailable, not a thrown `TypeError`;
+     and `checkSuiNetwork` refuses a transaction the signing rule refuses (`suiTransaction` `ok: false`), in the
+     rule's words and reason (as `signing.ts` refuses it first on testnet), before any provider is asked, instead of
+     checking it as one without token coins.
+  9. **Lag within the gap after the re-ask reads as "not on mainnet".** A coin one node has and the other hasn't
+     seen yet, still split after 1,000 ms though the heights are within 60, is refused as `sui_gas_unknown` ("aren’t
+     on Sui mainnet"), not as unavailable. M3 should measure how often that happens with the probe before settling
+     the wording or the wait.
+  Rejected: GraphQL plus gRPC (two readers whose answers don't compare field for field); counting a per-object status
+  other than 5 and 11 as "not there" (a node's internal error would read as a refusal, or a refusal as a pass on
+  re-ask); a per-provider re-ask (one provider could tip the answer alone); re-asking on two different refusals.
 - Address impact: **none**. No derivation path, key, domain string or address call changes.

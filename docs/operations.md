@@ -4321,6 +4321,23 @@ request and answer (public data only). Its tests (`scripts/test/sui-provider-pro
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
 
+`--vault-origin <the env's vaultOrigin>` (M2e, D1166's Sui note) runs the vault's own network check too, through the
+vault's reader (`packages/web/src/vault/sui-grpc.ts` `SuiGrpcView`, the code that will gate mainnet signing), with
+that `Origin` and the generic User-Agent `chain-provider-probe`: a gRPC-web CORS preflight and POST per endpoint
+(`grpc-status` and `grpc-message` must be exposed), then the check on the send's coin (must be `valid`), on the same
+coin with its digest changed, at its version - 1 and as another address's (each must be `not_valid`), and 10 times in
+a row as the vault asks; each line prints what each node said of the coin (there, or its per-object gRPC status), its
+checkpoint height, the gap, any 429 and the time. It checks the probe's `--network` (testnet by default); on
+mainnet the view refuses a gap over 60 checkpoints and re-asks once on a split. Its tests are
+`scripts/test/sui-vault-probe.test.ts`.
+
+**2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
+Mysten `https://fullnode.mainnet.sui.io` and Suiscan `https://rpc-mainnet.suiscan.xyz`, on a validator's SUI coin:
+CORS ok on both (preflight, and `grpc-status`/`grpc-message` exposed); the coin `valid`; its digest changed, another
+owner and version - 1 `not_valid` (both nodes answer version - 1 with `OUT_OF_RANGE`, 11); 3 more in a row `valid`;
+checkpoint gap 0 to 2; about 0.5 s a check (two calls per provider); no 429 over the 7 checks. The Tech Lead's run from
+the real vault origin is still owed before a pair goes into a manifest.
+
 ### The probe on mainnet (`--network mainnet`, M2c, D1163; by hand, read-only, nothing signed or sent)
 
 For the mainnet sub-block's `sui.mainnet.preview` pair (M2: gRPC-web on both, Mysten and Suiscan; switched off
@@ -4346,7 +4363,7 @@ agreed in epoch …`; `Approve’s re-check: ok`; for the stale coin, each endpo
 should`; for the whole coin, `both together, a send of the whole coin: would fail, for want of funds, as it should`;
 no `refused for its rate limit` line; and the last line `result: both endpoints support the Sui mainnet test run`
 (exit 0). **Any `refused for its rate limit` line means no pass, even at exit 0** (the M2 plan's "no 429"). The vault's
-own check from the vault's origin (`--vault-origin`: the batch read, a changed digest, an old version, another owner) comes with M2e.
+own check from the vault's origin is `--vault-origin` (M2e, above).
 
 **2026-12-17 (Claude, read-only, origin `https://auth.example`):** Mysten (`https://fullnode.mainnet.sui.io`,
 `sui-node/1.86.1`) and Suiscan (`https://rpc-mainnet.suiscan.xyz`, `sui-node/1.85.3`, one release behind) both mainnet,

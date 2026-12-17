@@ -90,6 +90,13 @@ export const SOLANA_MAINNET_RPC_FALLBACK = 'https://solana-mainnet-b.test';
 /** Sui testnet GraphQL providers of the fake (tests pass `{...ENV, sui: {network: 'testnet', graphql: SUI_GRAPHQL, ...}}`). */
 export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
 export const SUI_GRAPHQL_FALLBACK = 'https://sui-graphql-fallback.test/graphql';
+/**
+ * M2e: Sui mainnet's two gRPC-web providers of the fake (`{...ENV, sui: {...}, suiMainnet: {grpc: SUI_MAINNET_GRPC,
+ * grpcFallback: SUI_MAINNET_GRPC_FALLBACK}}`). No request reaches them in M2: every call is logged into
+ * `suiMainnetCalls` and fails as a network failure, so a test sees any that is made.
+ */
+export const SUI_MAINNET_GRPC = 'https://sui-mainnet-a.test';
+export const SUI_MAINNET_GRPC_FALLBACK = 'https://sui-mainnet-b.test';
 /** Sui testnet's chain identifier (its genesis checkpoint's digest), as the fake answers it by default. */
 const SUI_TESTNET_ID = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
@@ -331,6 +338,8 @@ export class FakeBackend {
   readonly suiChain = new Map<string, string>();
   readonly suiDown = new Set<string>();
   readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] } | undefined; init: RequestInit | undefined }[] = [];
+  /** M2e: every call to a Sui mainnet gRPC-web provider of the fake (none is expected in M2). */
+  readonly suiMainnetCalls: { url: string; init: RequestInit | undefined }[] = [];
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -821,6 +830,10 @@ export class FakeBackend {
       headers[k] = v;
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    if (url.origin === SUI_MAINNET_GRPC || url.origin === SUI_MAINNET_GRPC_FALLBACK) {
+      this.suiMainnetCalls.push({ url: url.href, init });
+      throw new TypeError('Failed to fetch');
+    }
     if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
       const b = body as { query: string; variables?: { keys: { address: string; version: number }[] } };
       this.suiCalls.push({ endpoint: url.href, query: b.query, variables: b.variables, init });

@@ -5272,7 +5272,7 @@ environment.
 
 ## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
 
-**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); live on sandbox-dev since the `sandbox-dev-2026-12-15c` deploy.** The owner's
 `set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
 not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
 end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,
@@ -13365,7 +13365,10 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    (`packages/core/src/protocol.ts`, `0.8.0`) is the first release whose SDK takes a passkey (`login({method:
    'passkey'})`, `passkeyRemoval`, `'passkey'` as a provider); 0.8.0 carries all of it, checked at that release
    (D1050). A version below it is never offered a passkey, so never cut a release at or above it from a commit
-   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Say what changed for partners in the PR. Merge it
+   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
+   first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
+   `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the

@@ -12,11 +12,21 @@ export const CLOUDFLARE_ACCOUNT_ID_RE = /^[0-9a-f]{32}$/u;
 export const ACCOUNT_ID_VARIABLES = ['CLOUDFLARE_ACCOUNT_ID', 'CF_ACCOUNT_ID'] as const;
 
 /**
+ * The refusal of an account-id variable in the shell that names another account than the manifest's (`where`,
+ * `expected`): it names the variable, never its value (the deploy scripts show such variables by name only; PR 528's
+ * review). Shared by accountIdFields and accountIdEnv so the two read alike.
+ */
+function otherAccountMessage(name: string, where: string, expected: string): string {
+  return `${name} in your shell names another Cloudflare account than ${where} (${expected}). The scripts name the manifest's account themselves: unset ${name} (or set it to ${expected}) and run this again.`;
+}
+
+/**
  * The `account_id` a generated wrangler config pins, as an object to spread into the config: `{account_id}` when the
  * manifest names the account (`cloudflare.accountId`, `watchdog.cloudflare.accountId`), else `{}` (wrangler then
  * deploys to `CLOUDFLARE_ACCOUNT_ID`, or to the login's only account, and asks when the login has several).
  *
- * Refuses a `CLOUDFLARE_ACCOUNT_ID` in the environment that is malformed or names another account than the manifest:
+ * Refuses a `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) in the environment that is malformed or names another account
+ * than the manifest (by the variable's name; its value is never printed):
  * during an account move (docs/operations.md "Moving an env to another Cloudflare account") the shell can hold either
  * account's id, and a config deployed with the other one would put a Worker, or a secret, on the wrong account.
  */
@@ -29,9 +39,7 @@ export function accountIdFields(expected: string | undefined, where: string, env
   if (!CLOUDFLARE_ACCOUNT_ID_RE.test(expected)) throw new Error(`${where} ${expected} is not a Cloudflare account id (32 lowercase hex characters)`);
   for (const name of ACCOUNT_ID_VARIABLES) {
     const fromEnv = env[name]?.trim();
-    if (fromEnv && fromEnv !== expected) {
-      throw new Error(`${name} is ${fromEnv} but ${where} is ${expected}: unset it, or set it to the manifest's account, before generating this config`);
-    }
+    if (fromEnv && fromEnv !== expected) throw new Error(otherAccountMessage(name, where, expected));
   }
   return { account_id: expected };
 }
@@ -52,10 +60,7 @@ export function accountIdEnv(expected: string | undefined, where: string, env: R
   if (!CLOUDFLARE_ACCOUNT_ID_RE.test(expected)) throw new Error(`${where} ${expected} is not a Cloudflare account id (32 lowercase hex characters)`);
   for (const name of ACCOUNT_ID_VARIABLES) {
     const fromEnv = env[name]?.trim();
-    if (fromEnv && fromEnv !== expected) {
-      // The shell's value is not printed (the deploy scripts show such variables by name only).
-      throw new Error(`${name} in your shell names another Cloudflare account than ${where} (${expected}). The scripts name the manifest's account themselves: unset ${name} (or set it to ${expected}) and run this again.`);
-    }
+    if (fromEnv && fromEnv !== expected) throw new Error(otherAccountMessage(name, where, expected));
   }
   return { CLOUDFLARE_ACCOUNT_ID: expected };
 }

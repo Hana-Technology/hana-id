@@ -34,6 +34,10 @@ import {
 } from '../lib/deploy-prepare.ts';
 import { type OnEvent, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
+
+// This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 
 const SHELL = 'shell:    set here or in a .env file wrangler loads (file:NAME), passed to every command, values not shown; check they are meant for sandbox-dev: ';
 const ENV = 'sandbox-dev';
@@ -191,7 +195,7 @@ interface Run {
   written: { file: string; value: PrepareRecord }[];
 }
 
-async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; dotEnv?: () => string[]; override?: (s: string) => RunResult | undefined; onEvent?: OnEvent } = {}): Promise<Run> {
+async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; dotEnv?: (() => string[]) | 'files'; override?: (s: string) => RunResult | undefined; onEvent?: OnEvent } = {}): Promise<Run> {
   const w = o.w ?? world();
   const ran: string[] = [];
   const lines: string[] = [];
@@ -202,7 +206,8 @@ async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof f
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
-    ...(o.dotEnv ? { dotEnv: o.dotEnv } : {}),
+    // The test's scan, or none (`null`, the only opt-out; dotEnvScanOf); 'files': the real scan (on dotenv-fs.ts's fakes).
+    ...(o.dotEnv === 'files' ? {} : { dotEnv: o.dotEnv ?? null }),
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -265,6 +270,7 @@ async function migrate(
     git: fakeGit(g),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
+    dotEnv: null,
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -984,7 +990,7 @@ describe('deploy:prepare: the readers', () => {
 
   it('names the shell variables that change the account (never their values)', async () => {
     const lines: string[] = [];
-    await deployMigrate([ENV, '--dry-run'], { readManifestText: () => MANIFEST, git: fakeGit(), readStamp: () => stampOf(), env: { CLOUDFLARE_ACCOUNT_ID: 'abc123secretish' }, log: (l) => lines.push(l), now: () => T0 + 60_000, secretsEnvDir: () => SECRETS, readRecord: () => recordOf() });
+    await deployMigrate([ENV, '--dry-run'], { readManifestText: () => MANIFEST, git: fakeGit(), readStamp: () => stampOf(), env: { CLOUDFLARE_ACCOUNT_ID: 'abc123secretish' }, dotEnv: null, log: (l) => lines.push(l), now: () => T0 + 60_000, secretsEnvDir: () => SECRETS, readRecord: () => recordOf() });
     expect(lines.join('\n')).toContain(`${SHELL}CLOUDFLARE_ACCOUNT_ID`);
     expect(lines.join('\n')).not.toContain('abc123secretish');
   });
@@ -994,6 +1000,22 @@ describe('deploy:prepare: the readers', () => {
     const h = await prepare([ENV], { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-1"}', HTTPS_PROXY: 'http://u:pw-2@proxy', NODE_ENV: 'development' }, dotEnv: () => ['apps/api/.env:WRANGLER_AUTH_URL'] });
     expect(h.out).toContain(`${SHELL}CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, NODE_ENV, HTTPS_PROXY, apps/api/.env:WRANGLER_AUTH_URL\n`);
     for (const v of ['other-login', 'hdr-secret-1', 'pw-2', 'development']) expect(h.out).not.toContain(v);
+  });
+
+  // PR 528's review: an injected env alone doesn't switch the .env scan off (only dotEnv: null does).
+  it('deploy:prepare with an injected env but no dotEnv still reads the .env files, names only', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'WRANGLER_AUTH_URL=https://u:pw-secret-3@auth.example\n' });
+    try {
+      const h = await prepare([ENV], { env: { NODE_ENV: 'x' }, dotEnv: 'files' });
+      expect(h.out).toContain(`${SHELL}NODE_ENV, apps/api/.env:WRANGLER_AUTH_URL\n`);
+      expect(h.out).not.toContain('pw-secret-3');
+      expect(dotEnvFiles.read).toEqual(['apps/api/.env']);
+      fakeDotEnv({ 'apps/api/.env': 'WRANGLER_AUTH_URL=x\n' });
+      expect((await prepare([ENV], { env: { NODE_ENV: 'x' } })).out).not.toContain('apps/api/.env');
+      expect(dotEnvFiles.read).toEqual([]);
+    } finally {
+      fakeDotEnv();
+    }
   });
 
   it('recordProblem accepts a fresh record of this env and commit', () => {

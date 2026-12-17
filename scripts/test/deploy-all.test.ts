@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
 import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, codeInQuestion, confirmCode, contractState, deployAll, nonceProblem, planKey } from '../lib/deploy-all.ts';
@@ -20,6 +20,10 @@ import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts
 import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
+import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
+
+// This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 import { type RunEvent, createRecorder, listRuns, runsDir } from '../lib/run-record.ts';
 
 const ENV = 'sandbox-dev';
@@ -202,7 +206,7 @@ interface RunOpts {
   /** The deploy console's run (strictWorkers). */
   strict?: boolean;
   /** The noted names .env files set (deploy-env.ts DotEnvScan). */
-  dotEnv?: () => string[];
+  dotEnv?: (() => string[]) | 'files';
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
@@ -244,7 +248,8 @@ function session(o: { w?: World; git?: GitState } = {}) {
       git: fakeGit(g),
       readStamp: () => stampOf(),
       env: r.env ?? {},
-      ...(r.dotEnv ? { dotEnv: r.dotEnv } : {}),
+      // The test's scan, or none (`null`, the only opt-out; dotEnvScanOf); 'files': the real scan (on dotenv-fs.ts's fakes).
+      ...(r.dotEnv === 'files' ? {} : { dotEnv: r.dotEnv ?? null }),
       log: (l) => lines.push(l),
       now: () => (clock.t += 1000),
       secretsEnvDir: () => SECRETS,
@@ -355,6 +360,32 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(changes(refused.ran)).toEqual([]);
     const withIt = codeIn((await s.run([ENV], o)).out);
     expect((await s.run([ENV, '--confirm', withIt], o)).code).toBe(0);
+  });
+
+  // PR 528's review: an injected env alone doesn't switch the .env scan off; dotEnv: null does, for deploy:env's leg too.
+  it('an injected env without dotEnv still reads the .env files (the code covers them); dotEnv: null reads none, in any leg', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=someone-secret@example.com\n' });
+    try {
+      const s = session();
+      const plain = codeIn((await s.run([ENV], { env: { PATH: '/bin' } })).out);
+      expect(dotEnvFiles.read).toEqual([]);
+      const first = await s.run([ENV], { env: { PATH: '/bin' }, dotEnv: 'files' });
+      expect(first.out).toContain('apps/api/.env:CF_EMAIL');
+      expect(first.out).not.toContain('someone-secret');
+      expect(dotEnvFiles.read.length).toBeGreaterThan(0);
+      expect(codeIn(first.out)).not.toBe(plain);
+      const read = dotEnvFiles.read.length;
+      // The scan's deploy:env leg too: the full run reads the files again after the confirmation.
+      expect((await s.run([ENV, '--confirm', codeIn(first.out)], { env: { PATH: '/bin' }, dotEnv: 'files' })).code).toBe(0);
+      expect(dotEnvFiles.read.length).toBeGreaterThan(read + 1);
+      // dotEnv: null is passed on to deploy:env (not dropped as falsy): a whole run reads no file.
+      fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=x@example.com\n' });
+      const again = codeIn((await s.run([ENV], { env: { PATH: '/bin' } })).out);
+      expect((await s.run([ENV, '--confirm', again], { env: { PATH: '/bin' } })).code).toBe(0);
+      expect(dotEnvFiles.read).toEqual([]);
+    } finally {
+      fakeDotEnv();
+    }
   });
 
   it('the right code: migrate exactly the record, then deploy:env, its checks and the tag; prepare is not run again', async () => {
@@ -587,6 +618,7 @@ describe('deploy:all: the database step decides whether the Workers go', () => {
       git: fakeGit({}),
       readStamp: () => stampOf(),
       env: {},
+      dotEnv: null,
       log: (l) => lines.push(l),
       now: () => s.clock.t,
       secretsEnvDir: () => SECRETS,
@@ -944,6 +976,7 @@ describe('deploy:all deploys exactly what deploy:env deploys (the same code path
       git: fakeGit({}),
       readStamp: () => stampOf(),
       env: {},
+      dotEnv: null,
       log: () => undefined,
       now: () => (clock.t += 1000),
       interactive: () => true,

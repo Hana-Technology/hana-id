@@ -491,7 +491,8 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
       ...(deps.git ? { git: deps.git } : {}),
       ...(deps.readStamp ? { readStamp: deps.readStamp } : {}),
       ...(deps.env ? { env: deps.env } : {}),
-      ...(deps.dotEnv ? { dotEnv: deps.dotEnv } : {}),
+      // `null` (no scan) is passed on too: a truthiness test would drop it, and deploy:env would read the files.
+      ...(deps.dotEnv !== undefined ? { dotEnv: deps.dotEnv } : {}),
       ...(deps.log ? { log: deps.log } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.interrupted ? { interrupted: deps.interrupted } : {}),

@@ -4144,11 +4144,31 @@ both limits).
   pass. Raw requests are refused for test apps whatever `raw_sign` says (4100 `raw_not_allowed_for_test_apps`): a
   raw digest could be a mainnet transaction's hash. The partner client refuses switching to or sending on such a chain
   too (not a security boundary).
+- A message that is a blind hash follows the raw-signing rule (D1145; design D1139). A `personal_sign` or
+  `stellar_signMessage` of exactly 32 bytes (whatever they read as), or of readable text that, trimmed, is only a
+  32-byte hash in hex, can authorise anything a verifier ties to it (`toEthSignedMessageHash(bytes32)`: a Safe owner's
+  signature, an ERC-4337 account's operation, Sodax's MPC relay withdrawing or borrowing on Monad) and names no
+  network, so the window can't say what it does. The vault refuses it, before any popup or policy and with no API
+  read, for every test app, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a
+  live app unless its `raw_sign` is `'approval'` (4100 `hash_message_off`; re-read before the request when the last
+  check is 10 s old, failing closed, as for a raw request). With it on, the window classes the message again from its
+  own bytes and shows raw signing's red window (never the message as text); never auto-approved. Length decides, not
+  readability: an app picks the hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per
+  try, extrapolated), so a readable 32-byte message is a hash too. Not caught, by design: a hash in base64 or base58 text, one padded
+  to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or in UTF-16;
+  a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which names its
+  recipient), Solana and Sui messages are out of this rule (Solana and Sui sign only readable text already). Code:
+  `isHashMessage` (`packages/core/src/decode/message.ts`), `isBlindHashRequest` (`networks.ts`), `approvalSubject`
+  (`vault/signing.ts`); tests: `packages/core/test/hash-message.test.ts`, `packages/web/test/vault/blind-hash.test.ts`,
+  `packages/web/test/auth/blind-hash-window.test.ts`, `packages/web/test/client/blind-hash.test.ts`, and the e2e
+  `approval.spec.ts` "a message that is a blind hash". The partner client refuses a test app's blind hash too, before
+  any window opens (not a security boundary).
 - PRK leaves memory after the in-memory idle limit (the app's idle limit, at most 2 h) without a request that uses the key (signing, export,
   revoke-other-devices, an auto-approve consent request; D55, `goIdle`). Status, address and auto-approve-status reads
   don't count and don't unlock a dormant session, so a page polling them can't keep the key in memory. Neither do key
   requests refused by a check that needs no key (another address, a malformed request, a mainnet for a test app, a
-  second export, revoke-other-devices on a share that isn't fresh), nor an auto-approve consent request answered from
+  raw request or a blind hash message from a test app, a second export, revoke-other-devices on a share that isn't
+  fresh), nor an auto-approve consent request answered from
   a consent already in force (D112, sweep VAUL-1; `vault.ts` `refuseEarly`). A `'session'` record is unlocked again
   before the next request that uses the key, only for the same share. Residual: a hostile partner page can still
   keep PRK in memory with requests it can get signed (an accepted policy) or by reloading the vault frame, which

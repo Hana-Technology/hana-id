@@ -11,6 +11,7 @@
 //   the request says which network it is for.
 // The partner client applies the same rules to eth_sendTransaction and wallet_switchEthereumChain/addEthereumChain,
 // for a clear error before anything is filled or switched; the vault's check is the one that counts.
+import { isHashMessage } from './decode/message.ts';
 import { type PortRequest, type SignMethod, approvalContent } from './protocol.ts';
 import { normalizeTypedData, typedDataChainId } from './typed-data.ts';
 
@@ -170,6 +171,34 @@ export const TEST_APP_NETWORK_RULE = 'Test apps (pk_test_ keys) can sign only fo
 
 /** Why a test app's raw request is refused (a raw digest names no network, so it could be a mainnet transaction). */
 export const TEST_APP_RAW_RULE = 'Test apps (pk_test_ keys) can’t use raw signing: a raw digest can be a mainnet transaction';
+
+/**
+ * Why a test app's message that is a blind hash (`isHashMessage`) is refused, reason
+ * `hash_message_not_allowed_for_test_apps`: a hash names no network, so it could authorise a mainnet action.
+ */
+export const TEST_APP_HASH_RULE = 'Test apps (pk_test_ keys) can’t sign a hash: it can be a mainnet action';
+
+/** Why a live app's message that is a blind hash is refused while the app's raw signing is off, reason `hash_message_off`. */
+export const HASH_MESSAGE_OFF_RULE = 'Signing a hash is off for this app';
+
+/**
+ * Whether a sign request is a message that is a blind hash (`isHashMessage` of the bytes signed): a `personal_sign`
+ * or a `stellar_signMessage` whose message is exactly 32 bytes, or text that is only a 32-byte hash in hex. Such a
+ * message follows the raw-signing rule: refused for every test app, and for a live app unless its raw signing is
+ * `approval`. False for every other method, and for a message that doesn't parse (refused as malformed elsewhere).
+ */
+export function isBlindHashRequest(request: Extract<PortRequest, { method: SignMethod }>): boolean {
+  if (request.method !== 'personal_sign' && request.method !== 'stellar_signMessage') return false;
+  let bytes: Uint8Array;
+  try {
+    bytes = approvalContent(request).bytes;
+  } catch {
+    return false;
+  }
+  return isHashMessage(bytes);
+}
+
+export { isHashMessage };
 
 /** A mainnet a test app may not sign for, as the request names it. */
 export type MainnetRefusal = { chain: 'stellar'; networkPassphrase: string } | { chain: 'evm'; chainId: number } | { chain: 'near'; network: string };

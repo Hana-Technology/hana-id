@@ -104,13 +104,23 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node | ≥ 22 | `engines` in `package.json` |
+| Node | ≥ 22.12 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
 | Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
 | wrangler | 4.172.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
 | gitleaks | 8.30.1 (CI) | `brew install gitleaks`; commits are blocked without it |
+
+First `deploy:all sandbox-dev` with wrangler 4.172.1 (it refuses Node older than 22.12.0): watch that
+- every Worker step ends with `Current Version ID:`;
+- the API step shows exactly one `schedule: * * * * *`;
+- `deploy-check sandbox-dev --d1` shows one version at 100% per Worker;
+- Ctrl-C shows "interrupted (exit 130)";
+- source maps upload for the Workers with observability and not for demo and stamps;
+- the auth pages' hashed files keep the one-hour `Cache-Control`;
+- new harmless output: secrets labelled `Secret` in the bindings table, and possibly "…retrying for up to 12 seconds";
+- a `--strict` rehearsal still stops with "Aborting the upload operation because of conflicts".
 
 ```sh
 corepack pnpm install          # also sets core.hooksPath=.githooks (gitleaks pre-commit)

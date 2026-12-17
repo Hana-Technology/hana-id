@@ -4,8 +4,9 @@
 // error such as 429, a refusal, a fetch the browser blocked, as when a preflight took the second's one request) is
 // tried once more after the spacing; a malformed or unsupported answer is not. Per provider:
 //
-//   1. getGenesisHash, once per provider per page: it must be the asked network's (`network`, devnet by default:
-//      SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`);
+//   1. getGenesisHash, on every run (not again on the agreement's retry within it): it must be the asked network's
+//      (`network`, devnet by default: SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`) and
+//      Approve's re-check won't run on it until a run proves it again;
 //   2. getMultipleAccounts of the watched accounts (the user, the recipient) at `confirmed`, base64;
 //   3. simulateTransaction of the unsigned send (an all-zero signature): sigVerify false, replaceRecentBlockhash false
 //      (so a blockhash the cluster doesn't know fails the run: a second check of the network, for free), `confirmed`,
@@ -87,7 +88,7 @@ interface Endpoint {
   readonly t: PreviewTransport;
   /** When the last call to it started (null: none yet). */
   lastStart: number | null;
-  /** Its genesis hash was the asked network's (asked once per source). */
+  /** Its genesis hash was the asked network's on the latest run (cleared while asking and on any mismatch). */
   proved: boolean;
   /** The previous call's end: calls to one provider never overlap. */
   tail: Promise<void>;
@@ -209,9 +210,10 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
     },
   ];
 
-  async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaProviderRead> {
+  async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, prove: boolean, signal: AbortSignal): Promise<SolanaProviderRead> {
     try {
-      if (!ep.proved) {
+      if (prove) {
+        ep.proved = false;
         const genesis = await call(ep, 'getGenesisHash', [], signal);
         if (genesis !== genesisHash) return { kind: 'unavailable', why: 'chain' };
         ep.proved = true;
@@ -229,7 +231,10 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   async function tokenRead(ep: Endpoint, wire: string, keys: number, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaTokenProviderRead> {
     try {
       const genesis = await call(ep, 'getGenesisHash', [], signal);
-      if (genesis !== genesisHash) return { kind: 'unavailable', why: 'chain' };
+      if (genesis !== genesisHash) {
+        ep.proved = false;
+        return { kind: 'unavailable', why: 'chain' };
+      }
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const back = watched.slice(0, TOKEN_WATCHED_AFTER);
       const sim = parseTokenSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, back, Math.max(before.slot, minContextSlot ?? 0)), signal), back.length, keys);
@@ -255,12 +260,12 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       const wire = wireOf(req);
       if (wire === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = [req.transfer.from, req.transfer.to];
-      const both = (min: number | null) => Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, signal)));
+      const both = (min: number | null, prove: boolean) => Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, prove, signal)));
       try {
-        const [a, b] = (await both(null)) as [SolanaProviderRead, SolanaProviderRead];
+        const [a, b] = (await both(null, true)) as [SolanaProviderRead, SolanaProviderRead];
         const first = agreeSolanaReads(a, b, false);
         if (first.kind !== 'retry') return first;
-        const [c, d] = (await both(first.minContextSlot)) as [SolanaProviderRead, SolanaProviderRead];
+        const [c, d] = (await both(first.minContextSlot, false)) as [SolanaProviderRead, SolanaProviderRead];
         const second = agreeSolanaReads(c, d, true);
         return second.kind === 'retry' ? { kind: 'disagree' } : second;
       } catch {

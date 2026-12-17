@@ -58,8 +58,8 @@ export const MIST_PER_SUI = 1_000_000_000n;
 /**
  * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
  * Naming it lets a check ask for mainnet, and names a mainnet coin reservation or expiry as another network; it
- * doesn't let anything sign there (the port still takes only `testnet`, approval.ts isSuiNetwork, and suiTransaction
- * refuses mainnet's reservations and expiries).
+ * doesn't let anything sign there (the port still takes only `testnet`, and a mainnet reservation or expiry is
+ * refused).
  */
 export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
 /** A network a provider check can ask for: `testnet` or `mainnet`. */

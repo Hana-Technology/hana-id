@@ -356,11 +356,17 @@ export interface SuiVersionedId {
 }
 
 /**
- * What a provider said about one object a batch asked about, in the order asked. There: the object at that version
- * (its digest and owner as given: the caller compares them with the transaction's reference and the sender). Not there:
- * the per-object gRPC status (1 to 16, never OK), which the caller reads: NOT_FOUND (5) for a version the object never
- * had, OUT_OF_RANGE (11, GRPC.OUT_OF_RANGE) for one below what the node holds, which is also what an id that was never
- * an object gets at any version (recorded 2026-12-17 on both mainnet providers); any other code is the provider failing.
+ * What a provider said about one object a batch asked about, in the order asked. There: the object at exactly the
+ * version asked (an answer at any other version is SuiAnswerError), with its digest and owner as the provider gave
+ * them. Not there: the per-object gRPC status, 1 to 16 (never OK). This is only the answer's shape; the caller (the
+ * vault's Sui mainnet check, M2e) must still, for each coin of the transaction:
+ *   - compare `digest` with the transaction's object reference (another digest: that coin is not there);
+ *   - need `ownerKind === OWNER_ADDRESS` (1) exactly and `ownerAddress` equal to the sender (an object, shared,
+ *     immutable, consensus or unknown owner, or another address: not there);
+ *   - read codes NOT_FOUND (5) and OUT_OF_RANGE (11) alike as "not there": a node gives 5 for a version past the
+ *     object's latest and 11 for one below what it holds and for an id that was never an object (recorded
+ *     2026-12-17 on both mainnet providers);
+ *   - read any other code as that provider failing (unavailable), never as "not there" or "there".
  */
 export type SuiBatchObject =
   | { readonly there: true; readonly version: bigint; readonly digest: string; readonly ownerKind: number; readonly ownerAddress: string | null }
@@ -401,8 +407,10 @@ function isSuiDigest(v: string): boolean {
  * BatchGetObjects' answer to the batch `refs` (the same list its request was made from): one SuiBatchObject per object
  * asked, in that order. Strict, as a check that gates signing must be: more or fewer results than asked, a result that
  * is both an object and an error or neither, an object naming another id (another order included) or an id twice, an
- * object without its version, digest or owner (the read mask asks for them), a digest that isn't one, and an error
- * whose code is OK or not a gRPC code are SuiAnswerError, never a guessed value. Throws TypeError for a bad `refs`.
+ * object without its version, digest or owner (the read mask asks for them), an object at another version than the
+ * one asked, a digest that isn't base58 of 32 bytes, and an error whose code is OK or not a gRPC code (outside 1 to
+ * 16) are SuiAnswerError, never a guessed value. Throws TypeError for a bad `refs`. See SuiBatchObject for what the
+ * caller must still check.
  */
 export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedId[]): readonly SuiBatchObject[] {
   batchRefs(refs);
@@ -430,6 +438,7 @@ export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedI
     const digest = one<string>(o, 4);
     const who = owner(one<Uint8Array>(o, 5));
     if (version === undefined || digest === undefined || who === null) return bad('BatchGetObjects: an object without its version, digest or owner');
+    if (version !== ref.version) return bad('BatchGetObjects: an object at another version than asked');
     if (!isSuiDigest(digest)) return bad('BatchGetObjects: a digest that is not one');
     return { there: true, version, digest, ownerKind: who.kind, ownerAddress: who.address };
   });

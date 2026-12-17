@@ -37,7 +37,7 @@ export const SOLANA_DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWo
 /**
  * Solana mainnet-beta's genesis hash (base58), the same rule for "mainnet": every provider asked must answer exactly
  * this. Naming it lets a check ask for mainnet; it doesn't let anything sign there (the port still takes only
- * `devnet`, approval.ts isSolanaNetwork, and signSolanaTransfer re-checks devnet).
+ * `devnet`).
  */
 export const SOLANA_MAINNET_GENESIS_HASH = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 /** A network a provider check can ask for: `devnet` (the test network) or `mainnet` (mainnet-beta). */

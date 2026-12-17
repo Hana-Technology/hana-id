@@ -1896,7 +1896,8 @@ auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM preview's (`pages-wrangler.ts
 (above) gates signing, and the test run never holds Approve.
 
 The engine is `@hana-id/core/solana-preview` (workspace only, not published): `solanaTestRunSource` asks each
-provider devnet's genesis hash (once per window page), `getMultipleAccounts([from, to])` and `simulateTransaction` of
+provider devnet's genesis hash (on every run, not again on the agreement's retry within it; a provider not proved on
+the latest run gets no re-check, D1163), `getMultipleAccounts([from, to])` and `simulateTransaction` of
 the unsigned transaction (the window's own bytes, re-decoded and checked against the transfer; `sigVerify: false`,
 `replaceRecentBlockhash: false`, both accounts asked back, `minContextSlot` the read's slot, commitment `confirmed`),
 each call to one provider at least `SOLANA_PROVIDER_SPACING_MS` (1.2 s) after the one before and never overlapping
@@ -2085,14 +2086,19 @@ mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's
 `SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
 `isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
 `isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
-request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; `signSolanaTransfer`
-still re-checks against devnet and `suiTransaction` still refuses a mainnet reservation or expiry
-(`test/solsui-mainnet-pins.test.ts` pins each).
+request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
+(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
+mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
+`signSolanaTransfer`'s `'devnet'` only picks the token list (a mint devnet doesn't list signs as unlisted): Solana's
+network gates are the port and the vault's provider check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour,
+and the signers' rule lines as a tripwire.
 
 The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` by default, or
 `mainnet`) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})` (`testnet` by
 default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
-is built. The asking and the agreement rules are unchanged, and no window passes a network yet (M2f).
+is built. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
+runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
+and no window passes a network yet (M2f).
 
 For the vault's Sui mainnet check (M2e), `sui-preview/messages.ts` has `LedgerService/BatchGetObjects`:
 `batchGetObjectsRequest(refs)` asks 1 to `SUI_MAX_BATCH_OBJECTS` (64, every coin a token send may name) distinct
@@ -2100,11 +2106,13 @@ objects, each at its version, with the read mask `SUI_COIN_REF_READ_MASK` (`obje
 for byte what `@mysten/sui`'s encoder writes and what went to both mainnet providers
 (`test/sui-preview/recordings-batch-mainnet.json`, recorded 2026-12-17). `parseBatchGetObjects(bytes, refs)` gives,
 per object in the order asked, `{there: true, version, digest, ownerKind, ownerAddress}` or `{there: false, code}`
-(the per-object gRPC status). A node answers `NOT_FOUND` (5) for a version past the object's latest and `OUT_OF_RANGE`
+(the per-object gRPC status); an object at another version than asked is `SuiAnswerError`. A node answers `NOT_FOUND` (5) for a version past the object's latest and `OUT_OF_RANGE`
 (11, now in `GRPC`) for one below what it holds and for an id that was never an object (and, seen once while
 recording, for a version just past one the object had moved on from), so both mean "not there"; the caller decides. More or fewer results, another order, another id, an
 id twice, a result that is both an object and an error or neither, a missing version, digest or owner, a digest that
-isn't base58 of 32 bytes, or an error code outside 1 to 16 is `SuiAnswerError`.
+isn't base58 of 32 bytes, or an error code outside 1 to 16 is `SuiAnswerError`. The vault's check (M2e) must still
+need, per coin, the digest of the transaction's reference, `ownerKind` exactly 1 (an address) and `ownerAddress` the
+sender; 5 and 11 mean "not there"; any other code is that provider failing (`SuiBatchObject`'s comment, D1163).
 
 ### EVM sponsored actions: core module (D833, D846)
 

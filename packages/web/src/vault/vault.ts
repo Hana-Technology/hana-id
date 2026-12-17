@@ -153,7 +153,7 @@ import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAc
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
-import { checkSolanaNetwork, checkSuiNetwork } from './chain-network.ts';
+import { checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
 import { SuiView } from './sui.ts';
 import { SuiGrpcView } from './sui-grpc.ts';
@@ -1240,9 +1240,10 @@ export class Vault {
     if (sol && solMainnet && this.demoBuild) {
       // A pair the view refuses (D1166: two https hosts) leaves mainnet off, not the vault: a mainnet request then gets
       // 4200, still fail closed. D1173: the staff demo may name one provider (PublicNode); the view takes one only when
-      // told this is a demo build, the gate this branch already stands behind.
+      // told this is a demo build, the gate this branch already stands behind. Its freshness proof (M2g) reads the
+      // vault's server-corrected clock, so a device clock set wrong doesn't make every "no" stale.
       try {
-        this.solanaMainnet = new SolanaView([solMainnet.rpc, ...(solMainnet.rpcFallback !== undefined ? [solMainnet.rpcFallback] : [])], fetchFn, undefined, { network: 'mainnet', demoBuild: this.demoBuild });
+        this.solanaMainnet = new SolanaView([solMainnet.rpc, ...(solMainnet.rpcFallback !== undefined ? [solMainnet.rpcFallback] : [])], fetchFn, undefined, { network: 'mainnet', demoBuild: this.demoBuild, now: () => this.clock.now() });
       } catch (e) {
         console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
       }
@@ -4926,6 +4927,13 @@ export class Vault {
     if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
+    // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
+    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. A refusal here
+    // signs nothing (chain-network.ts recheckSolanaMainnet).
+    if (request.method === 'solana_signTransaction') {
+      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet }, subject.bytes, request.params.network);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
     const result = signRequest(s.prk, request, subject);
     this.maybeTouch();
     if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices);

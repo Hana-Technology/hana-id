@@ -537,10 +537,16 @@ describe('SolanaView on mainnet with one provider: the staff demo only (D1173)',
 // gap); anything else unavailable. One round, no re-ask, the genesis hash first every time, one budget for it all.
 describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
   const SLOT = 300_000_000;
+  /** The vault's clock in these tests; a fresh provider's finalized block is 13 s older. */
+  const NOW = 1_800_000_000_000;
   interface Turn {
     valid?: boolean | 'down' | 'hang' | 'stuck' | 'shape';
     slot?: unknown;
     genesis?: string | 'down';
+    /** getSlot('finalized'): default the answer's slot less 32. */
+    finalized?: unknown;
+    /** getBlockTime of it (unix s): default NOW less 13 s. */
+    time?: unknown;
   }
   const provider = (...turns: Turn[]) => turns;
   function make(per: Record<string, Turn[]>, endpoints: string[], timeoutMs?: number) {
@@ -560,6 +566,11 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
         if (t.genesis === 'down') throw new TypeError('Failed to fetch');
         return ok(b.id, t.genesis ?? SOLANA_MAINNET_GENESIS_HASH);
       }
+      if (b.method === 'getSlot') {
+        if (t.finalized === 'down') return new Response('{}', { status: 503 });
+        return ok(b.id, 'finalized' in t ? t.finalized : (typeof t.slot === 'number' ? t.slot : SLOT) - 32);
+      }
+      if (b.method === 'getBlockTime') return ok(b.id, 'time' in t ? t.time : NOW / 1000 - 13);
       if (t.valid === 'down') return new Response('{}', { status: 503 });
       if (t.valid === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
       if (t.valid === 'stuck') return new Promise<Response>(() => undefined);
@@ -567,7 +578,7 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
       return ok(b.id, { context: 'slot' in t ? { slot: t.slot } : { slot: SLOT }, value: t.valid ?? false });
     }) as typeof fetch;
     const waits: number[] = [];
-    const v = new SolanaView(endpoints, fetchFn, timeoutMs, { network: 'mainnet', demoBuild: endpoints.length === 1, sleep: async (ms) => void waits.push(ms) });
+    const v = new SolanaView(endpoints, fetchFn, timeoutMs, { network: 'mainnet', demoBuild: endpoints.length === 1, sleep: async (ms) => void waits.push(ms), now: () => NOW });
     return { v, calls, aborted, waits };
   }
   const pair = (a: Turn[], b: Turn[], timeoutMs?: number) => make({ [A]: a, [B]: b }, [A, B], timeoutMs);
@@ -601,6 +612,7 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     ['A no, B a negative slot', { valid: false }, { valid: false, slot: -1 }],
     ['both no, 33 slots apart', { valid: false }, { valid: false, slot: SLOT - 33 }],
     ['both down', { valid: 'down' }, { valid: 'down' }],
+    ['A no, B no but stuck behind (its finalized block 2 minutes old)', { valid: false }, { valid: false, time: NOW / 1000 - 120 }],
   ])('H two providers, %s: unavailable (fail closed)', async (_, a, b) => {
     const { v } = pair([a], [b]);
     await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
@@ -610,8 +622,11 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     const { v, calls } = pair([{ valid: false }], [{ valid: false }]);
     expect(await v.blockhashOnAny(HASH)).toBe('not_current');
     expect(await v.blockhashOnAny(HASH)).toBe('not_current');
-    for (const url of [A, B]) expect(methods(calls, url)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getGenesisHash', 'isBlockhashValid']);
+    const round = ['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime'];
+    for (const url of [A, B]) expect(methods(calls, url)).toEqual([...round, ...round]);
     expect(calls.find((c) => c.method === 'isBlockhashValid')!.params).toEqual([HASH, { commitment: 'processed' }]);
+    expect(calls.find((c) => c.method === 'getSlot')!.params).toEqual([{ commitment: 'finalized' }]);
+    expect(calls.find((c) => c.method === 'getBlockTime')!.params).toEqual([SLOT - 32]);
   });
 
   it('H a provider that isn’t mainnet is never asked the blockhash', async () => {
@@ -629,7 +644,17 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
   it.each<[string, Turn, 'current' | 'not_current' | 'unavailable']>([
     ['says yes', { valid: true }, 'current'],
     ['says no', { valid: false }, 'not_current'],
-    ['says no from far behind (no second view to compare: the residual risk)', { valid: false, slot: 1 }, 'not_current'],
+    ['says no a few slots behind, its state fresh (no second view to compare: the residual risk, narrowed by the re-ask before signing)', { valid: false, slot: SLOT - 3 }, 'not_current'],
+    ['H says no, stuck behind (its finalized block 2 minutes old)', { valid: false, time: NOW / 1000 - 120 }, 'unavailable'],
+    ['H says no, its block time 61 s old', { valid: false, time: NOW / 1000 - 61 }, 'unavailable'],
+    ['says no, its block time 59 s old', { valid: false, time: NOW / 1000 - 59 }, 'not_current'],
+    ['H says no, its block time 2 minutes ahead of the vault’s clock', { valid: false, time: NOW / 1000 + 120 }, 'unavailable'],
+    ['H says no, no block time (null)', { valid: false, time: null }, 'unavailable'],
+    ['H says no, a block time that isn’t an integer', { valid: false, time: NOW / 1000 - 13.5 }, 'unavailable'],
+    ['H says no, getSlot down', { valid: false, finalized: 'down' }, 'unavailable'],
+    ['H says no, getSlot out of shape', { valid: false, finalized: '68' }, 'unavailable'],
+    ['H says no, its answer read behind its own finalized slot (a lagging node behind a load balancer)', { valid: false, slot: SLOT, finalized: SLOT + 1 }, 'unavailable'],
+    ['says yes: no freshness asked (a refusal either way)', { valid: true, time: null }, 'current'],
     ['down', { valid: 'down' }, 'unavailable'],
     ['out of shape', { valid: 'shape' }, 'unavailable'],
     ['no slot', { valid: false, slot: 'x' }, 'unavailable'],

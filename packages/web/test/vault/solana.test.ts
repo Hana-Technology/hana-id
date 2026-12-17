@@ -30,6 +30,7 @@ import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_MAINNET_RPC, SOLANA_MA
 import { SolanaView } from '../../src/vault/solana.ts';
 import { checkSolanaNetwork } from '../../src/vault/chain-network.ts';
 import { VaultError } from '../../src/vault/errors.ts';
+import { tokenSendMessage } from './solana-token-message.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -474,7 +475,9 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     expect(mainnetView(s.t)).toBeInstanceOf(SolanaView);
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
-    for (const p of [SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK]) expect(mainnetCalls(s.t).filter((c) => c.endpoint === p).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+    // Asked before the popup and again just before signing (M1), each "no" proved fresh.
+    const round = ['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime'];
+    for (const p of [SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK]) expect(mainnetCalls(s.t).filter((c) => c.endpoint === p).map((c) => c.method)).toEqual([...round, ...round]);
   });
 
   it('without the field: no mainnet view', async () => {
@@ -537,7 +540,9 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     // goes on to the popup.
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
-    expect(mainnetCalls(s.t).filter((c) => c.method === 'isBlockhashValid')).toHaveLength(2);
+    // Exactly: each mainnet provider, before the popup and again just before signing (M1), each "no" proved fresh.
+    const round = ['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime'];
+    for (const p of [SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK]) expect(mainnetCalls(s.t).filter((c) => c.endpoint === p).map((c) => c.method)).toEqual([...round, ...round]);
   });
 });
 
@@ -600,14 +605,12 @@ describe('Solana mainnet on one provider (D1173): a demo build only', () => {
     expect(e.data).toMatchObject({ reason: 'solana_rpc_unavailable' });
   });
 
-  it('a devnet request in the same build is also asked of the one provider (M2g): its genesis hash, the blockhash; passes', async () => {
+  it('a devnet request in the same build is also asked of the one provider (M2g), before the popup and before signing; passes', async () => {
     const s = await session({ env: ONE_MAINNET });
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
-    expect(mainnetCalls(s.t).map((c) => [c.endpoint, c.method])).toEqual([
-      [SOLANA_MAINNET_RPC, 'getGenesisHash'],
-      [SOLANA_MAINNET_RPC, 'isBlockhashValid'],
-    ]);
+    const round = ['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime'];
+    expect(mainnetCalls(s.t).map((c) => [c.endpoint, c.method])).toEqual([...round, ...round].map((m) => [SOLANA_MAINNET_RPC, m]));
   });
 
   const noView = async (t: Tab, from: Uint8Array) => {
@@ -708,15 +711,17 @@ describe('the test-send check (M2g): a devnet request is also asked of mainnet',
     expect((await refused(s, tx(s)))?.data).toEqual({ reason: 'solana_is_mainnet', chain: 'solana' });
   });
 
-  it('a devnet blockhash not on mainnet: passes, signed; each mainnet provider asked once, its genesis hash first', async () => {
+  it('a devnet blockhash not on mainnet: passes, signed; each mainnet provider asked twice (before the popup, before signing), its genesis hash first', async () => {
     const s = await session({ env: PAIR });
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
     expect(typeof (reply.result as { signature: string }).signature).toBe('string');
     for (const p of MAINNET) {
       const mine = mainnetCalls(s.t).filter((c) => c.endpoint === p);
-      expect(mine.map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+      const round = ['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime'];
+      expect(mine.map((c) => c.method)).toEqual([...round, ...round]);
       expect(mine[1]!.params).toEqual([base58.encode(BLOCKHASH), { commitment: 'processed' }]);
+      expect(mine[2]!.params).toEqual([{ commitment: 'finalized' }]);
       for (const c of mine) expect(c.init).toMatchObject({ method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
     }
   });
@@ -737,6 +742,65 @@ describe('the test-send check (M2g): a devnet request is also asked of mainnet',
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
     expect(mainnetCalls(s.t)).toEqual([]);
+  });
+
+  it.each<[string, HanaEnv]>([
+    ['the pair', PAIR],
+    ['one provider (the staff demo)', ONE],
+  ])('H the first check passes, then the blockhash is current on mainnet before signing (%s): refused after Approve, nothing signed', async (_, env) => {
+    const s = await session({ env });
+    const pending = s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    // While the popup is up, the blockhash reaches mainnet's view (the first ask was a slot too early).
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set([base58.encode(BLOCKHASH)]));
+    const sign = vi.spyOn(await import('../../src/vault/signing.ts'), 'signRequest');
+    try {
+      answer(s.t, popup, m, true);
+      const reply = await pending;
+      expect(reply.result).toBeUndefined();
+      expect(reply.error).toEqual({ code: 4100, message: 'The request could not be signed', data: { reason: 'solana_is_mainnet', chain: 'solana' } });
+      expect(sign).not.toHaveBeenCalled();
+    } finally {
+      sign.mockRestore();
+    }
+    // Both asks reached mainnet: before the popup and after Approve.
+    expect(mainnetCalls(s.t).filter((c) => c.endpoint === SOLANA_MAINNET_RPC && c.method === 'getGenesisHash')).toHaveLength(2);
+  });
+
+  it('H the mainnet view down after Approve: refused, unavailable, nothing signed', async () => {
+    const s = await session({ env: ONE });
+    const pending = s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    s.t.browser.backend.solanaDown.add(SOLANA_MAINNET_RPC);
+    answer(s.t, popup, m, true);
+    const reply = await pending;
+    expect(reply.result).toBeUndefined();
+    expect(reply.error).toEqual({ code: 'api_unavailable', message: 'The request could not be signed', data: { reason: 'solana_mainnet_check_unavailable', chain: 'solana' } });
+  });
+
+  it('H a stale single provider (its finalized block 2 minutes old): its "no" doesn’t count, refused before any popup', async () => {
+    const s = await session({ env: ONE });
+    s.t.browser.backend.solanaBlockTime.set(SOLANA_MAINNET_RPC, Math.floor(s.t.browser.backend.serverNow() / 1000) - 120);
+    expect((await refused(s, tx(s)))?.data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+  });
+
+  it('H a durable nonce in the token-send shape (AdvanceNonceAccount first) is refused by the signing rule: no provider asked', async () => {
+    const s = await session({ env: Object.freeze({ ...PAIR, solanaPreview: { rpc: 'https://solana-a.example', rpcFallback: 'https://solana-b.example.net' } }) });
+    const msg = tokenSendMessage(s.addresses.solana, base58.encode(RECIPIENT), sha256(utf8('the stored nonce')), { nonce: base58.encode(sha256(utf8('a nonce account'))) });
+    const error = await refused(s, base64Encode(wire(msg)));
+    expect(error).toMatchObject({ code: 4100, data: { reason: 'solana_not_a_token_send', chain: 'solana' } });
+    expect(s.t.browser.backend.solanaCalls).toEqual([]);
+    // The same send without the nonce step is the token shape (the window's check then runs): only the nonce refuses it.
+    const plain = tokenSendMessage(s.addresses.solana, base58.encode(RECIPIENT), BLOCKHASH);
+    const r = s.t.request('solana_signTransaction', { network: 'devnet', transaction: base64Encode(wire(plain)) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    answer(s.t, popup, await popup.next('hana:approve-request'), false);
+    expect((await r).error?.code).toBe(4001);
   });
 
   it('H a durable nonce (AdvanceNonceAccount first, its "blockhash" the nonce) is refused by the signing rule: no provider asked', async () => {

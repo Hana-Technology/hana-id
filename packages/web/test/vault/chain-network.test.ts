@@ -4,7 +4,7 @@
 import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
+import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
 import { REQUEST_NOT_SIGNED, VaultError } from '../../src/vault/errors.ts';
 import { SOLANA_MAINNET_CHECK_BUDGET_MS, SolanaView } from '../../src/vault/solana.ts';
 import { SUI_COIN_UNKNOWN, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
@@ -27,6 +27,9 @@ interface Provider {
   slot?: number;
   /** Held until this settles (each call), so a test can see what else started meanwhile. */
   gate?: Promise<void>;
+  /** M2g freshness: getSlot('finalized') (default the answer's slot less 32; 'down' fails it) and its block time (unix s, default now less 13 s). */
+  finalized?: number | 'down';
+  blockTime?: number;
 }
 
 function providers(per: Record<string, Provider>) {
@@ -42,6 +45,8 @@ function providers(per: Record<string, Provider>) {
     if (!p) throw new Error(`unexpected fetch to ${url}`);
     if (p.gate) await p.gate;
     if (b.method === 'getGenesisHash') return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: p.genesis }));
+    if (b.method === 'getSlot') return p.finalized === 'down' ? new Response('{}', { status: 503 }) : new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: p.finalized ?? (p.slot ?? 300_000_000) - 32 }));
+    if (b.method === 'getBlockTime') return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: p.blockTime ?? Math.floor(Date.now() / 1000) - 13 }));
     const n = seen.get(url) ?? 0;
     seen.set(url, n + 1);
     const v = p.valid[Math.min(n, p.valid.length - 1)];
@@ -138,7 +143,8 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
   it('a devnet blockhash not on mainnet: passes; each mainnet provider asked its genesis hash, then the blockhash, once', async () => {
     const { views: v, calls } = views(devnetTx);
     await checkSolanaNetwork(v, MESSAGE, 'devnet');
-    for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+    // A "no" is proved fresh: the provider's finalized slot and its block time.
+    for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime']);
     expect(calls.filter((c) => c.url === DEV).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
   });
 
@@ -148,6 +154,8 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
     expect(mainnetCalls(calls).map((c) => [c.url, c.method])).toEqual([
       [MA, 'getGenesisHash'],
       [MA, 'isBlockhashValid'],
+      [MA, 'getSlot'],
+      [MA, 'getBlockTime'],
     ]);
   });
 
@@ -212,10 +220,24 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
     expect(p.aborted).toContain(MB);
   });
 
-  it('H one provider lagging (the staff demo): a very fresh mainnet blockhash it hasn’t seen passes (the residual risk, pinned)', async () => {
-    // Its context slot is far behind and its answer is false: with one provider there is no second view to catch it.
-    const { views: v } = views({ ...devnetTx, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 1 } }, ONE);
+  it('H one provider a slot or so behind (the staff demo): a very fresh mainnet blockhash it hasn’t seen passes here (the residual, pinned; the re-ask before signing narrows it)', async () => {
+    // Its state is fresh (its finalized block 13 s old) and its answer is false: with one provider there is no second view.
+    const { views: v } = views({ ...devnetTx, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 300_000_000 - 2 } }, ONE);
     await checkSolanaNetwork(v, MESSAGE, 'devnet');
+  });
+
+  it.each<[string, Partial<Provider>]>([
+    ['its finalized block 2 minutes old', { blockTime: Math.floor(Date.now() / 1000) - 120 }],
+    ['its answer read behind its own finalized slot', { finalized: 300_000_000 + 1 }],
+    ['getSlot down', { finalized: 'down' }],
+  ])('H a stale single provider (%s): its "no" doesn’t count, unavailable', async (_, over) => {
+    const { views: v } = views({ ...devnetTx, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], ...over } }, ONE);
+    expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+  });
+
+  it('H one of the pair stale, both saying no: unavailable', async () => {
+    const { views: v } = views({ ...devnetTx, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], blockTime: Math.floor(Date.now() / 1000) - 120 } });
+    expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
   });
 
   it('both checks start at once: mainnet is asked while devnet is still answering', async () => {
@@ -247,6 +269,37 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
     const p = providers(devnetTx);
     const v = { devnet: new SolanaView([DEV], p.fetchFn), mainnet: new SolanaView([DEV], p.fetchFn) };
     await expect(checkSolanaNetwork(v, MESSAGE, 'devnet')).rejects.toThrow('Solana: blockhashOnAny asks a mainnet view');
+  });
+
+  describe('recheckSolanaMainnet: asked again just before signing (M1)', () => {
+    it('H the first check passes, then the blockhash is current on mainnet: refused, solana_is_mainnet', async () => {
+      const per = { ...devnetTx, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false, true] as Provider['valid'] } };
+      const { views: v } = views(per, ONE);
+      await checkSolanaNetwork(v, MESSAGE, 'devnet');
+      const e = await refusal(recheckSolanaMainnet(v, MESSAGE, 'devnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'solana_is_mainnet', chain: 'solana' }]);
+    });
+
+    it('H the mainnet view down at the second ask: refused, unavailable', async () => {
+      const { views: v } = views({ ...devnetTx, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false, 'down'] } });
+      await checkSolanaNetwork(v, MESSAGE, 'devnet');
+      expect((await refusal(recheckSolanaMainnet(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+    });
+
+    it('still not current: passes; only mainnet asked, the genesis hash first again; devnet not asked again', async () => {
+      const { views: v, calls } = views(devnetTx);
+      await recheckSolanaMainnet(v, MESSAGE, 'devnet');
+      expect(calls.some((c) => c.url === DEV)).toBe(false);
+      for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime']);
+    });
+
+    it('no mainnet view, or a mainnet request: nothing asked', async () => {
+      const a = views(devnetTx, DEVNET_ONLY);
+      await recheckSolanaMainnet(a.views, MESSAGE, 'devnet');
+      const b = views(honest);
+      await recheckSolanaMainnet(b.views, MESSAGE, 'mainnet');
+      expect([...a.calls, ...b.calls]).toEqual([]);
+    });
   });
 
   it('a mainnet request asks only mainnet, as before (no test-send check)', async () => {

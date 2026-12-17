@@ -32,10 +32,19 @@ export const SOLANA_RPC_MAX_BYTES = 16 * 1024;
  */
 export const SOLANA_MAX_SLOT_GAP = 32;
 /**
- * The test-send check (M2g): the whole of blockhashOnAny's time, every provider's two calls included, as Sui's
- * SUI_GRPC_CHECK_BUDGET_MS (each call still has its own SOLANA_RPC_TIMEOUT_MS); past it, unavailable.
+ * The test-send check (M2g): the whole of blockhashOnAny's time, every provider's calls included, as Sui's
+ * SUI_GRPC_CHECK_BUDGET_MS; past it, unavailable. Each call still has its own SOLANA_RPC_TIMEOUT_MS: a provider asks
+ * two calls (a "current"), or four (a "no", with the freshness proof), one after the other, so four slow calls would
+ * reach 32 s; the budget is what bounds the whole.
  */
 export const SOLANA_MAINNET_CHECK_BUDGET_MS = 20_000;
+/**
+ * The test-send check (M2g, L1): a provider's "no" counts only when its own state is fresh. Its finalized slot (asked
+ * after its answer, and no later than the answer's slot) must have a block time within this of the vault's clock
+ * (either way), so a node stuck behind, which answers "no" to everything, is unavailable. Finalized runs about 13 s
+ * behind the tip. As session-check's SESSION_CHECK_BLOCK_MAX_AGE_MS.
+ */
+export const SOLANA_MAINNET_MAX_STATE_AGE_MS = 60_000;
 /** Mainnet (D1166): the wait before the one re-ask of both providers when exactly one said `false` (the keyless spacing). */
 export const SOLANA_MAINNET_REASK_MS = 1_200;
 
@@ -106,6 +115,8 @@ export interface SolanaViewOptions {
    * keeps mainnet at exactly two.
    */
   readonly demoBuild?: boolean;
+  /** Tests only: the clock blockhashOnAny's freshness proof compares a block time with (default Date.now). */
+  readonly now?: () => number;
 }
 
 /** blockhashOnAny's limits on one call: the check's deadline (performance.now()) and its stop signal. */
@@ -126,6 +137,7 @@ export class SolanaView {
   private readonly network: SolanaCheckNetwork;
   private readonly genesisHash: string;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
   private nextId = 1;
 
   /** The providers, copied at construction: the caller's array can't change what was checked. */
@@ -173,6 +185,7 @@ export class SolanaView {
     this.genesisHash = SOLANA_GENESIS_HASH_OF[network];
     this.fetchFn = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
     this.sleep = options.sleep ?? ((ms) => new Promise<void>((r) => globalThis.setTimeout(r, ms)));
+    this.now = options.now ?? (() => Date.now());
   }
 
   /**
@@ -303,19 +316,35 @@ export class SolanaView {
   }
 
   /**
+   * The freshness proof of one provider's "no" (M2g, L1): its finalized slot (a safe non-negative integer, no later
+   * than `answerSlot`, the slot its "no" was read at: a load-balanced endpoint whose answering node lags is caught
+   * here) and that slot's block time, within SOLANA_MAINNET_MAX_STATE_AGE_MS of the vault's clock. Else unavailable.
+   */
+  private async freshOn(url: string, answerSlot: number, limits: CallLimits): Promise<void> {
+    const finalized = await this.call(url, 'getSlot', [{ commitment: 'finalized' }], limits);
+    if (typeof finalized !== 'number' || !Number.isSafeInteger(finalized) || finalized < 0) throw new SolanaRpcUnavailable('Solana RPC: getSlot answered out of shape');
+    if (finalized > answerSlot) throw new SolanaRpcUnavailable('Solana RPC: the answer was read behind the provider’s own finalized slot');
+    const time = await this.call(url, 'getBlockTime', [finalized], limits);
+    if (typeof time !== 'number' || !Number.isSafeInteger(time)) throw new SolanaRpcUnavailable('Solana RPC: getBlockTime answered no time');
+    if (Math.abs(this.now() - time * 1000) > SOLANA_MAINNET_MAX_STATE_AGE_MS) throw new SolanaRpcUnavailable('Solana RPC: the provider’s state is not fresh');
+  }
+
+  /**
    * The test-send check (M2g; a demo build: a Solana devnet request is also asked of the mainnet view, so a lying
    * devnet provider can't get a mainnet transaction signed as a test one): whether `blockhash` is current on the
    * view's network on any of its providers. The reverse of currentBlockhash, so its agreement is the reverse too:
    * 'current' as soon as any provider proved the network by its genesis hash and called the blockhash current
    * (whatever the other answered, or if it failed: no answer can soften it); 'not_current' only when every provider
    * proved the network and answered `false` (two: within SOLANA_MAX_SLOT_GAP slots of each other, as a provider that
-   * far behind may not have seen a fresh blockhash). One provider (the staff demo, D1173) or two. Each provider's
-   * genesis hash is asked first, every time; one round, never re-asked (a split is already 'current'); the whole check
-   * within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current' means no provider calls it current now, and a
-   * lagging provider may not have seen a very fresh blockhash yet.
+   * far behind may not have seen a fresh blockhash), and each "no" proved fresh (freshOn: the provider's finalized
+   * block no older than SOLANA_MAINNET_MAX_STATE_AGE_MS, so a node stuck behind can't answer "no"). One provider (the
+   * staff demo, D1173) or two. Each provider's genesis hash is asked first, every time; one round, never re-asked (a
+   * split is already 'current'); the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current'
+   * means no provider calls it current now; a provider a slot or so behind may not have seen a very fresh blockhash
+   * yet (the vault asks again just before signing, chain-network.ts).
    *
    * Throws SolanaRpcUnavailable (fail closed) when no provider said 'current' and any failed, timed out, answered out
-   * of shape or is not on the network, or the two are too far apart; also when `signal` aborts (every call in flight
+   * of shape or is not on the network, a "no" isn't proved fresh, or the two are too far apart; also when `signal` aborts (every call in flight
    * stopped; the caller no longer needs the answer). Asked of a devnet view, it throws a plain Error (a caller's
    * mistake, never "can't answer").
    */
@@ -328,7 +357,14 @@ export class SolanaView {
     if (signal?.aborted) stop.abort();
     else signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      const settled = await Promise.allSettled(this.endpoints.map((url) => this.validOn(url, blockhash, { deadline, signal: stop.signal })));
+      const limits = { deadline, signal: stop.signal };
+      const settled = await Promise.allSettled(
+        this.endpoints.map(async (url) => {
+          const a = await this.validOn(url, blockhash, limits);
+          if (!a.valid) await this.freshOn(url, a.slot as number, limits);
+          return a;
+        }),
+      );
       if (stop.signal.aborted) throw new SolanaRpcUnavailable('Solana RPC: the check was stopped');
       if (settled.some((r) => r.status === 'fulfilled' && r.value.valid)) return 'current';
       const answers: ProviderAnswer[] = [];

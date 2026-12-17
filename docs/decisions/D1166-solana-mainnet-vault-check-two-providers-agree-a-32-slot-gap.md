@@ -136,13 +136,18 @@
      path, when the vault has a `solanaMainnet` view, asking `SolanaView.blockhashOnAny` (beside `currentBlockhash`,
      whose "every provider says true" can't express "any says true"): `current` as soon as any mainnet provider proved
      mainnet's genesis hash and called the blockhash current (whatever the other answered, or if it failed);
-     `not_current` only when every provider answered `false` (two: within 32 slots, as one far behind may not have
-     seen a fresh blockhash); anything else unavailable. The genesis hash first every time, one round, no re-ask, a
-     20 s budget for the whole check (Sui's), one provider (the staff demo) or two. Refusals `solana_is_mainnet` /
-     `solana_mainnet_check_unavailable`, the same generic line. A durable nonce (its blockhash a stored nonce,
-     current on no network) never reaches it: the signing rule refuses AdvanceNonceAccount in both shapes. Residual:
-     with one provider a lagging PublicNode can miss a very fresh mainnet blockhash (no second view to catch it); and
-     it is a point in time.
+     `not_current` only when every provider answered `false` (two: within 32 slots) and each "no" is proved fresh
+     (its finalized slot, no later than the answer's, with a block time within 60 s of the vault's server-corrected
+     clock: a stuck node is unavailable); anything else unavailable. The genesis hash first every time, one round, no
+     re-ask, one provider (the staff demo) or two. Asked again just before signing (`recheckSolanaMainnet`, after
+     Approve), the same refusals, nothing signed on one. A 20 s budget for the whole check, the bound on up to four
+     calls a provider (8 s each). Refusals `solana_is_mainnet` / `solana_mainnet_check_unavailable`, the same generic
+     line. A durable nonce (its blockhash a stored nonce, current on no network) never reaches it: the signing rule
+     refuses AdvanceNonceAccount in both shapes. Residual (security review, M1): a timing race, with one provider or
+     two: a mainnet blockhash valid for 60-90 s, made a slot or so ahead of a lagging but fresh provider, can read as
+     "no" at both asks if timed, and a refusal can be retried freely; the ask before signing shrinks it to the moment
+     the key is used. Rejected: a freshness rule on the vault's device clock (a wrong clock would refuse everything;
+     the server-corrected clock is used).
   6. **A point in time** (security review, L1): "not held now". A coin reaching mainnet at that version seconds later,
      or seen by neither provider yet, passes. **Follow-up, not built:** require an expiry naming testnet's chain
      (`ValidDuring`) on every Sui transaction, which binds it offline and removes the timing gap.

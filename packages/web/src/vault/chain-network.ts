@@ -110,14 +110,32 @@ export async function checkSolanaNetwork(views: SolanaViews, messageBytes: Uint8
       });
     }
   };
-  // The test-send check: a devnet request in a build with mainnet's view is also asked of it, about the same
-  // blockhash. Only a definite "no provider calls it current" passes (the reverse agreement, blockhashOnAny).
+  await withMainnetCheck(onNetwork, solanaTestSend(views, blockhash, network));
+}
+
+/**
+ * The Solana test-send check (M2g): a devnet request in a build with mainnet's view is also asked of it, about the same
+ * blockhash. Only a definite "no provider calls it current" passes (the reverse agreement, blockhashOnAny). Null (no
+ * check) for a mainnet request or without the view.
+ */
+function solanaTestSend(views: SolanaViews, blockhash: string, network: SolanaNetworkName): MainnetCheck | null {
   const mainnetView = views.mainnet;
-  const test: MainnetCheck | null =
-    !mainnet && mainnetView
-      ? { chain: 'solana', unavailable: SolanaRpcUnavailable, ask: async (signal) => ((await mainnetView.blockhashOnAny(blockhash, signal)) === 'not_current' ? 'not_on_mainnet' : 'on_mainnet') }
-      : null;
-  await withMainnetCheck(onNetwork, test);
+  if (network !== 'devnet' || !mainnetView) return null;
+  return { chain: 'solana', unavailable: SolanaRpcUnavailable, ask: async (signal) => ((await mainnetView.blockhashOnAny(blockhash, signal)) === 'not_current' ? 'not_on_mainnet' : 'on_mainnet') };
+}
+
+/**
+ * The test-send check asked again just before signing (M2g, M1): after the user approved, right before the key is
+ * used. The first check ran before the popup; a mainnet blockhash stays valid for 60-90 s, so one made a slot or so
+ * ahead of a lagging provider, unseen then, is seen seconds later. The same refusals, from the same view: 4100
+ * `solana_is_mainnet` when any mainnet provider calls the blockhash current, `api_unavailable`
+ * `solana_mainnet_check_unavailable` when the view can't answer. Nothing is asked for a mainnet request or without
+ * the view (then nothing changes). The devnet providers aren't asked again: they vouched before the popup.
+ */
+export async function recheckSolanaMainnet(views: SolanaViews, messageBytes: Uint8Array, network: SolanaNetworkName): Promise<void> {
+  if (network !== 'devnet' || !views.mainnet) return;
+  const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
+  await withMainnetCheck(async () => undefined, solanaTestSend(views, blockhash, network));
 }
 
 /** A network a Sui transaction can be checked for (core's SuiCheckNetwork, by name here). */

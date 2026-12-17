@@ -6,10 +6,22 @@
 // re-checks and values requests with, and what the approval popup shows; each of them runs parseMainnetDemoPrices, so
 // a feed, a cache or an API that says anything outside the band changes nothing. The fixed table is the band's
 // ceiling: the highest price, and so the strictest cap.
+//
+// SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
+// Sui sends later; a price alone enables nothing (no Solana or Sui mainnet request is signed until M3d, M3e and the
+// Tech Lead's switch-on). The SDK's page gets a four-asset view of the book (mainnetDemoPagePrices): a 0.9.0 SDK
+// checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and EURC and drops anything else.
 
 /** The assets the mainnet demo can value, by the symbol the vault's config uses. */
-export const MAINNET_DEMO_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC'] as const);
+export const MAINNET_DEMO_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI'] as const);
 export type MainnetDemoAsset = (typeof MAINNET_DEMO_ASSETS)[number];
+
+/**
+ * The assets the SDK's page is told about (the `mainnetDemoPrices` port event): frozen at the four a 0.9.0 SDK's check
+ * takes, until an SDK that reads more ships behind its own version gate.
+ */
+export const MAINNET_DEMO_PAGE_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC'] as const satisfies readonly MainnetDemoAsset[]);
+export type MainnetDemoPageAsset = (typeof MAINNET_DEMO_PAGE_ASSETS)[number];
 
 /**
  * The USD price a demo asset may be valued at, in micros (millionths of a dollar). The ceiling is the reviewed fixed
@@ -20,6 +32,9 @@ export const MAINNET_DEMO_PRICE_BOUNDS: Readonly<Record<MainnetDemoAsset, { read
   XLM: Object.freeze({ floorUsdMicros: 70_000n, ceilingUsdMicros: 1_000_000n }),
   USDC: Object.freeze({ floorUsdMicros: 950_000n, ceilingUsdMicros: 1_050_000n }),
   EURC: Object.freeze({ floorUsdMicros: 1_000_000n, ceilingUsdMicros: 1_350_000n }),
+  // D1137 point 4: SOL $35 to $300, SUI $0.30 to $3.00.
+  SOL: Object.freeze({ floorUsdMicros: 35_000_000n, ceilingUsdMicros: 300_000_000n }),
+  SUI: Object.freeze({ floorUsdMicros: 300_000n, ceilingUsdMicros: 3_000_000n }),
 });
 
 /** A live price is used at this percentage of the market (above it: the cap errs on the strict side). */
@@ -39,12 +54,21 @@ export interface MainnetDemoPriceEntry {
   readonly source: MainnetDemoPriceSource;
 }
 
-/** The prices in force for every demo asset: what `GET /v1/app` answers as `mainnetDemoPrices`. */
-export interface MainnetDemoPriceBook {
+/** A book over `A`: the time and one entry per asset. */
+interface PriceBookOf<A extends MainnetDemoAsset> {
   /** The oldest live price's time (ms), or null when every asset is on the fixed table. */
   readonly atMs: number | null;
-  readonly assets: Readonly<Record<MainnetDemoAsset, MainnetDemoPriceEntry>>;
+  readonly assets: Readonly<Record<A, MainnetDemoPriceEntry>>;
 }
+
+/** The prices in force for every demo asset: what `GET /v1/app` answers as `mainnetDemoPrices`. */
+export interface MainnetDemoPriceBook extends PriceBookOf<MainnetDemoAsset> {}
+
+/**
+ * The four-asset view of a book the vault sends the SDK's page (the `mainnetDemoPrices` port event): exactly what a
+ * 0.9.0 SDK's check takes. Never used to value anything.
+ */
+export interface MainnetDemoPagePriceBook extends PriceBookOf<MainnetDemoPageAsset> {}
 
 /** The fixed table as a book: what is used when no live price can be, and the strictest valuation. */
 export function fixedMainnetDemoPrices(): MainnetDemoPriceBook {
@@ -104,10 +128,34 @@ const sameKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean 
  * null skips the time checks (the approval popup: its clock is the device's, and the vault re-checks the age).
  */
 export function parseMainnetDemoPrices(raw: unknown, nowMs: number | null): MainnetDemoPriceBook | null {
-  if (!isRecord(raw) || !sameKeys(raw, ['atMs', 'assets']) || !isRecord(raw.assets) || !sameKeys(raw.assets, MAINNET_DEMO_ASSETS)) return null;
+  return parseBook(raw, nowMs, MAINNET_DEMO_ASSETS);
+}
+
+/**
+ * The page's four-asset view, exactly as it may be, or null: parseMainnetDemoPrices' rules over MAINNET_DEMO_PAGE_ASSETS
+ * (so a six-asset book is refused). What the `mainnetDemoPrices` port event's check runs.
+ */
+export function parseMainnetDemoPagePrices(raw: unknown, nowMs: number | null): MainnetDemoPagePriceBook | null {
+  return parseBook(raw, nowMs, MAINNET_DEMO_PAGE_ASSETS);
+}
+
+/**
+ * The page's view of a book: its four entries, and the book's time when any of the four is live, else null (a book
+ * whose only live prices are SOL or SUI carries no time for the page). The book's time is its oldest live price's, so
+ * it may be SOL's or SUI's: never newer than the four's own. Passes parseMainnetDemoPagePrices whenever
+ * `book` passed parseMainnetDemoPrices.
+ */
+export function mainnetDemoPagePrices(book: MainnetDemoPriceBook): MainnetDemoPagePriceBook {
+  const assets = Object.fromEntries(MAINNET_DEMO_PAGE_ASSETS.map((a) => [a, book.assets[a]])) as Record<MainnetDemoPageAsset, MainnetDemoPriceEntry>;
+  const live = MAINNET_DEMO_PAGE_ASSETS.some((a) => book.assets[a].source === 'live');
+  return Object.freeze({ atMs: live ? book.atMs : null, assets: Object.freeze(assets) });
+}
+
+function parseBook<A extends MainnetDemoAsset>(raw: unknown, nowMs: number | null, list: readonly A[]): PriceBookOf<A> | null {
+  if (!isRecord(raw) || !sameKeys(raw, ['atMs', 'assets']) || !isRecord(raw.assets) || !sameKeys(raw.assets, list)) return null;
   let live = 0;
-  const assets = {} as Record<MainnetDemoAsset, MainnetDemoPriceEntry>;
-  for (const asset of MAINNET_DEMO_ASSETS) {
+  const assets = {} as Record<A, MainnetDemoPriceEntry>;
+  for (const asset of list) {
     const e = raw.assets[asset];
     if (!isRecord(e) || !sameKeys(e, ['usdMicros', 'source']) || typeof e.usdMicros !== 'string' || !/^[1-9]\d{0,15}$/u.test(e.usdMicros)) return null;
     const micros = BigInt(e.usdMicros);

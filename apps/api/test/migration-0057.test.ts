@@ -51,7 +51,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  expect(at).toBe(migrations.length - 1);
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   before = await schema();
   await applyD1Migrations(db, migrations.slice(0, at + 1));
@@ -204,7 +204,8 @@ describe('migration 0057_app_activity_days', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = (await db.prepare('SELECT * FROM app_activity_days ORDER BY rowid').all()).results;
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later one (0059) adds its own table.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect((await db.prepare('SELECT * FROM app_activity_days ORDER BY rowid').all()).results).toEqual(kept);
   });

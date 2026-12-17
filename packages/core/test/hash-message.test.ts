@@ -125,6 +125,7 @@ describe('isHashMessage: H2, readable text that, trimmed, is only a 32-byte hash
   });
 
   it('known limits, pinned so a change is a choice: base64 or base58 text, a hash padded to 33 bytes, UTF-16 hex', () => {
+    // Base64 is caught for Stellar only (D1147: isStellarHashMessage); isHashMessage itself stays as it was.
     expect(isHashMessage(utf8(base64Encode(HASH)))).toBe(false);
     expect(isHashMessage(Uint8Array.of(...HASH, 0))).toBe(false);
     const utf16 = new Uint8Array([...`0x${lower}`].flatMap((c) => [c.charCodeAt(0), 0]));
@@ -237,7 +238,7 @@ describe('isBlindHashRequest: which requests the rule reaches, and no way around
     }
   });
 
-  it('other methods are untouched (NEAR, Solana and Sui messages, typed data, raw, transactions)', () => {
+  it('other methods are untouched (NEAR messages, typed data, raw, transactions); Solana and Sui bytes that aren’t text are not hashes', () => {
     const b64 = base64Encode(HASH);
     expect(isBlindHashRequest(req('near_signMessage', { message: ascii(32), recipient: 'app.example', nonce: base64Encode(new Uint8Array(32)) }))).toBe(false);
     expect(isBlindHashRequest(req('near_signMessage', { message: `0x${lower}`, recipient: 'app.example', nonce: base64Encode(new Uint8Array(32)) }))).toBe(false);

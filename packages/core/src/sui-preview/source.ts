@@ -2,7 +2,8 @@
 // another (never overlapping; no spacing is needed: no limit was seen on Mysten's or Triton One's keyless endpoints,
 // probed 2026-12-16). Per provider, per run:
 //
-//   1. GetServiceInfo: its chain identifier must be testnet's (SUI_TESTNET_CHAIN_IDENTIFIER), else that provider is
+//   1. GetServiceInfo: its chain identifier must be the asked network's (`network`, testnet by default:
+//      SUI_CHAIN_IDENTIFIER_OF), else that provider is
 //      unavailable (`chain`); its latest checkpoint is kept for the agreement rule;
 //   2. SimulateTransaction of the unsigned bytes, checks enabled, `do_gas_selection` false (the node must not choose
 //      other coins), asking only for what the run compares (SUI_SIMULATE_READ_MASK). A digest the provider gives must
@@ -22,7 +23,7 @@
 // token-check.ts agreeSuiTokenReads. Approve's re-check is the whole check again. Only the unsigned bytes and the
 // recipient's address leave the browser.
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
-import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
+import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, decodeSuiTransactionData, isSuiCheckNetwork, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
 import { type SuiTokenSend, suiTransaction } from '../sui/token.ts';
 import { agreeSuiRuns } from './agree.ts';
 import { GRPC, GrpcStatusError, GrpcWebError, type SuiGrpcTransport } from './grpc-web.ts';
@@ -65,6 +66,12 @@ export const SUI_RETRY_DELAY_MS = 1_000;
 export interface SuiTestRunSourceOptions {
   /** The two providers (two companies outside `local*` envs: the manifest's rule). */
   readonly endpoints: readonly [SuiGrpcTransport, SuiGrpcTransport];
+  /**
+   * The network both providers must prove they are on (their chain identifier, SUI_CHAIN_IDENTIFIER_OF); default
+   * `testnet`. Anything else throws at once. A check only: what may be signed is the port's and the signer's rule
+   * (suiTransaction still refuses a mainnet reservation or expiry), not this.
+   */
+  readonly network?: SuiCheckNetwork;
   /** Default SUI_RETRY_DELAY_MS. */
   readonly retryDelayMs?: number;
   /** Waits `ms`, or rejects when `signal` aborts (tests inject one). */
@@ -106,13 +113,13 @@ export function suiWhyOf(e: unknown, signal: AbortSignal): SuiUnavailableWhy {
   return 'network';
 }
 
-/** Thrown inside a read: the provider is not on testnet. */
-class NotTestnet extends Error {}
+/** Thrown inside a read: the provider is not on the asked network. */
+class OtherNetwork extends Error {}
 
 interface Endpoint {
   readonly t: SuiGrpcTransport;
-  /** Its chain identifier was testnet's (asked on every run; the re-check needs one run first). */
-  testnet: boolean;
+  /** Its chain identifier was the asked network's (asked on every run; the re-check needs one run first). */
+  proved: boolean;
   /** The previous call's end: calls to one provider never overlap. */
   tail: Promise<void>;
 }
@@ -149,9 +156,12 @@ function tokenChecked(req: SuiTokenCheckRequest): string | null {
 export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   const [ta, tb] = o.endpoints;
   if (ta.name === tb.name) throw new TypeError('sui-preview: the two endpoints must be different');
+  const network = o.network === undefined ? 'testnet' : o.network;
+  if (!isSuiCheckNetwork(network)) throw new TypeError('sui-preview: network must be testnet or mainnet');
+  const chainId = SUI_CHAIN_IDENTIFIER_OF[network];
   const delay = o.retryDelayMs ?? SUI_RETRY_DELAY_MS;
   const sleep = o.sleep ?? defaultSleep;
-  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, testnet: false, tail: Promise.resolve() }));
+  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, proved: false, tail: Promise.resolve() }));
 
   /** One call, after the provider's previous one has ended. */
   async function call(ep: Endpoint, method: string, body: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
@@ -186,14 +196,14 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   async function read(ep: Endpoint, tx: Uint8Array, digest: string, signal: AbortSignal): Promise<SuiProviderRead> {
     try {
       const info = parseServiceInfo(await call(ep, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal));
-      if (info.chainId !== SUI_TESTNET_CHAIN_IDENTIFIER) {
-        ep.testnet = false;
-        throw new NotTestnet();
+      if (info.chainId !== chainId) {
+        ep.proved = false;
+        throw new OtherNetwork();
       }
-      ep.testnet = true;
+      ep.proved = true;
       return { kind: 'read', checkpoint: info.checkpoint, simulation: await simulate(ep, tx, digest, signal) };
     } catch (e) {
-      return { kind: 'unavailable', why: e instanceof NotTestnet ? 'chain' : suiWhyOf(e, signal) };
+      return { kind: 'unavailable', why: e instanceof OtherNetwork ? 'chain' : suiWhyOf(e, signal) };
     }
   }
 
@@ -223,11 +233,11 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   async function tokenRead(ep: Endpoint, req: SuiTokenCheckRequest, digest: string, signal: AbortSignal): Promise<SuiTokenProviderRead> {
     try {
       const info = parseServiceInfo(await call(ep, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal));
-      if (info.chainId !== SUI_TESTNET_CHAIN_IDENTIFIER) {
-        ep.testnet = false;
+      if (info.chainId !== chainId) {
+        ep.proved = false;
         return { kind: 'unavailable', why: 'chain' };
       }
-      ep.testnet = true;
+      ep.proved = true;
       const simulation = await simulate(ep, req.txBytes, digest, signal);
       return { kind: 'read', checkpoint: info.checkpoint, simulation, recipient: await recipient(ep, req.send.to, signal) };
     } catch (e) {
@@ -284,7 +294,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
       try {
         const sims = await Promise.all(
           endpoints.map(async (ep) => {
-            if (!ep.testnet) return null;
+            if (!ep.proved) return null;
             try {
               return await simulate(ep, req.txBytes, digest, signal);
             } catch {

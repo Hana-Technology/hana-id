@@ -1,6 +1,7 @@
 // D1088 (option A of the passkey instant sign-in study): instant sign-in's early part for a passkey sign-in, through the
 // whole vault (fake-backed). The same early part as a token's (early-signin.ts), started once the passkey's answer passed
-// the vault's own check and every notice it led to was answered, from the passkey's own identity and the exact proof
+// the vault's own check and every notice it led to was answered (since D1152 its lookup leaves beside that check, held
+// until it passes, dropped unseen otherwise: the last describe), from the passkey's own identity and the exact proof
 // text /v1/login gets: the lookup signed by this sign-in's session key, the two providers' fingerprint reads, the one
 // rule at `chain`, the key compared (a mismatch the page was sent stops the sign-in), the confirm, and the record written
 // after the key. Off (no `instantSignin: true` in GET /v1/app) a passkey sign-in makes not one extra request. Nothing
@@ -13,7 +14,8 @@ import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText,
 import { LOGIN_TIMING_DETAILS, isTimings } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
-import { APP_ID, Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, google, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
+import type { VaultConfig } from '../../src/vault/config.ts';
+import { APP_ID, Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -156,7 +158,7 @@ function returning(o: { app?: Record<string, unknown> | null; state?: 'on_chain'
  */
 async function tab(
   b: Browser,
-  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false } = {},
+  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false; config?: VaultConfig } = {},
 ): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
@@ -173,6 +175,7 @@ async function tab(
   const t = await readyTab(b, {
     googleJwk: g.jwk,
     env: PK_ENV,
+    ...(o.config ? { config: o.config } : {}),
     sdk: SDK,
     options: {
       earlyObserver: {
@@ -262,8 +265,9 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
     expect(out.error).toBeUndefined();
     expect(addressesOf(out)).toMatchObject({ stellar: r.key.stellar, evm: r.key.evm, near: r.key.near });
     await t.waitUntil(() => outcomes.length === 1, 'the outcome');
-    const lookup = r.sent.find((s) => s.path === '/v1/wallets/lookup')!.body;
     const loginBody = loginBodyOf(r.b);
+    // D1152: a lookup per candidate key may leave beside the check; the one the early part used carries the proof that passed.
+    const lookup = r.sent.find((s) => s.path === '/v1/wallets/lookup' && s.body.jwt === loginBody.jwt)!.body;
     // The same session the sign-in opens; `jwt` is the passkey proof exactly as /v1/login carries it.
     for (const k of ['sessionPublicKey', 'expiresAtMs', 'salt', 'maxUses', 'keyIndex', 'jwt'] as const) expect(lookup[k], k).toEqual(loginBody[k]);
     expect((lookup.jwt as string).startsWith('passkey:')).toBe(true);
@@ -277,11 +281,13 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
     expect(fingerprintReads(r.b).map((c) => c.endpoint).sort()).toEqual([ENV.rpc, RPC_FALLBACK].sort());
     expect(fingerprintReads(r.b).map((c) => (JSON.parse(Buffer.from(c.params.args_base64 as string, 'base64').toString()) as { path: string }).path)).toEqual([r.path, r.path]);
     expect(marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.lookedUp, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
-    // The early part started only after the vault's own check: the lookup left after every passkey view the check reads.
+    // D1152: the lookup leaves beside the vault's own check (so before /v1/login); the early part itself after it.
     const calls = r.b.backend.calls.map((c) => c.path);
     expect(calls.indexOf('/v1/wallets/lookup')).toBeLessThan(calls.indexOf('/v1/login'));
-    // Records already confirmed: nothing more is sent.
-    expect(r.sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup']);
+    // Records already confirmed: nothing more is sent (a candidate whose request had not left when the check passed is never sent).
+    expect(r.sent.filter((s) => s.path !== '/v1/wallets/lookup')).toEqual([]);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1);
+    expect(r.sent.length).toBeLessThanOrEqual(2);
     const timings = timingsOf(out)!;
     expect(isTimings(timings)).toBe(true);
     expect(LOGIN_TIMING_DETAILS).toContain('early');
@@ -397,7 +403,7 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
 describe('decision 4: nothing early while a passkey notice is unanswered (D1088)', { retry: 0 }, () => {
   const waiting = (effectiveAtMs: number) => ({ requested_by: 'ab'.repeat(32), requested_at_ms: effectiveAtMs - 7 * 86_400_000, effective_at_ms: effectiveAtMs, in_force: false, in_force_at_ms: null, recorded: false });
 
-  it('a waiting removal: nothing early while its notice is open, and still nothing after `keep` (the Tech Lead, 2026-12-16): no lookup, no read, no mark, no record write; the key’s addresses as today', async () => {
+  it('a waiting removal: nothing early while its notice is open, and still nothing after `keep` (the Tech Lead, 2026-12-16): the held lookup dropped unseen (D1152), no other request, no read, no mark, no record write; the key’s addresses as today', async () => {
     const results: EarlyResult[] = [];
     const marks: string[] = [];
     const works: Promise<unknown>[] = [];
@@ -405,12 +411,15 @@ describe('decision 4: nothing early while a passkey notice is unanswered (D1088)
     const effectiveAtMs = r.b.timers.now + 86_400_000;
     r.b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(r.d)), waiting(effectiveAtMs));
     r.b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: r.key[chain], state: 'pending', salt: saltHex(chain) })) });
+    // The check held until the lookups (D1152) have left, so both are on the wire.
+    holdCheck(r, { afterMs: 20 });
     const t = await tab(r.b, { results, marks, works, hold: false });
     const { run, pending } = await start(t);
     await relay(t, run, await answer(r.d, run));
     expect(await notice(t, run, 2)).toMatchObject({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
     await new Promise((res) => setTimeout(res, 50));
-    expect(earlyCalls(r.b)).toEqual([]);
+    // D1152: only the held lookup, sent beside the check (one per candidate key), dropped unseen at the notice.
+    expect(earlyCalls(r.b).map((c) => c.path)).toEqual(['/v1/wallets/lookup', '/v1/wallets/lookup']);
     await reply(t, run, 2, { choice: 'keep' });
     const out = await pending;
     expect(out.error).toBeUndefined();
@@ -419,10 +428,12 @@ describe('decision 4: nothing early while a passkey notice is unanswered (D1088)
     await t.waitUntil(() => r.b.backend.count('/v1/wallets/record') === 1, 'the record');
     await idle(works);
     await new Promise((res) => setTimeout(res, 20));
-    expect(earlyCalls(r.b)).toEqual([]);
+    // After `keep`: the held lookup dropped, no early part, so no lookup of its own either.
+    expect(earlyCalls(r.b).map((c) => c.path)).toEqual(['/v1/wallets/lookup', '/v1/wallets/lookup']);
     expect(fingerprintReads(r.b)).toEqual([]);
     expect([results, marks]).toEqual([[], []]);
     expect(timingsOf(out)).not.toHaveProperty('early');
+    expect(timingsOf(out)).not.toHaveProperty('earlyLead');
   });
 
   it('a removal in force: the sign-in is refused at its notice and nothing early is ever sent or read', async () => {
@@ -436,7 +447,8 @@ describe('decision 4: nothing early while a passkey notice is unanswered (D1088)
     expect(await notice(t, run, 2)).toMatchObject({ t: 'passkey_check', result: 'removed' });
     await reply(t, run, 2, { error: 'passkey_removed' });
     expect((await pending).error?.code).toBe('login_cancelled');
-    expect(earlyCalls(r.b)).toEqual([]);
+    // D1152: the held lookup only, dropped unseen.
+    expect(earlyCalls(r.b).every((c) => c.path === '/v1/wallets/lookup')).toBe(true);
     expect(fingerprintReads(r.b)).toEqual([]);
     expect(marks).toEqual([]);
   });
@@ -451,7 +463,288 @@ describe('decision 4: nothing early while a passkey notice is unanswered (D1088)
     expect(await notice(t, run, 2)).toMatchObject({ t: 'passkey_check' });
     await reply(t, run, 2, { error: 'passkey_cancelled' });
     expect((await pending).error).toBeDefined();
-    expect(earlyCalls(r.b)).toEqual([]);
+    // D1152: the held lookup only, dropped unseen.
+    expect(earlyCalls(r.b).every((c) => c.path === '/v1/wallets/lookup')).toBe(true);
+    expect(fingerprintReads(r.b)).toEqual([]);
     expect(marks).toEqual([]);
+  });
+});
+
+// ---- D1152: the lookup leaves beside the vault's own passkey check, and is held until that check passes ----
+
+const LOOKUP = '/v1/wallets/lookup';
+const lookupsOf = (b: Browser) => b.backend.calls.filter((c) => c.path === LOOKUP);
+const jwtOf = (c: { body: unknown }) => (c.body as { jwt: string }).jwt;
+const isPasskeyRead = (body: { params?: Record<string, unknown> }) => body.params?.method_name === 'get_passkey';
+
+/**
+ * Holds the vault's check (its `get_passkey` reads) until a lookup has been sent and `afterMs` more have passed, or
+ * `capMs` in all (so a lookup sent only after the check never hangs the test). `endedAt()`: the lookups sent when the
+ * check ended (the early part's `start` mark comes right after it), and the early routes called by then.
+ */
+function holdCheck(r: Returning, o: { afterMs?: number; capMs?: number } = {}) {
+  let open!: () => void;
+  const opened = new Promise<void>((res) => (open = res));
+  const cap = setTimeout(open, o.capMs ?? 1_500);
+  void opened.then(() => clearTimeout(cap));
+  r.b.backend.rpcGate = (body) => (isPasskeyRead(body) ? opened : undefined);
+  const answer = r.b.backend.overrides.get(LOOKUP)!;
+  r.b.backend.overrides.set(LOOKUP, (call) => {
+    setTimeout(open, o.afterMs ?? 60);
+    return answer(call);
+  });
+  return { open };
+}
+
+/** What the partner's page saw of a sign-in: every message on its port (events and the reply), as JSON. */
+const pageSaw = (t: Tab) => JSON.stringify(t.portMessages);
+
+/** A sign-in the vault's check refuses at its first notice, the window giving up: what the page saw, and the early part's traces. */
+async function refused(app: Record<string, unknown> | null, setup: (r: Returning) => void, giveUp: Parameters<Browser['backend']['writeRelay']>[2]) {
+  const marks: string[] = [];
+  const results: EarlyResult[] = [];
+  const works: Promise<unknown>[] = [];
+  const r = returning({ app });
+  setup(r);
+  // The check held until the lookups have left (instant sign-in on), or 300 ms (off: none leaves), the same in both runs.
+  holdCheck(r, { afterMs: 20, capMs: 300 });
+  const t = await tab(r.b, { marks, results, works, hold: false });
+  const { run, pending } = await start(t);
+  await relay(t, run, await answer(r.d, run));
+  const shown = await notice(t, run, 2);
+  await reply(t, run, 2, giveUp);
+  const out = await pending;
+  await idle(works);
+  await new Promise((res) => setTimeout(res, 20));
+  return { r, t, out, shown, marks, results, saw: pageSaw(t) };
+}
+
+/** The page's view with this run's own ids and clock readings (the `ready` timings) taken out: all that may differ between two runs. */
+function sameShape(saw: string): string {
+  return saw.replace(/"timings":\{[^}]*\}/gu, '"timings":{…}').replace(/"(id|attempt|requestId|supportId)":"[^"]*"/gu, '"$1":"…"');
+}
+
+describe('D1152: the lookup leaves beside the vault’s own passkey check, held until that check passes', { retry: 0 }, () => {
+  it('the lookup leaves before the check ends; the check passing hands the held answer to the early part as its own lookup (no second one); `earlyLead` shows the overlap', async () => {
+    const results: EarlyResult[] = [];
+    const works: Promise<unknown>[] = [];
+    const r = returning();
+    holdCheck(r, { afterMs: 80 });
+    let atStart: { lookups: number; early: string[]; reads: number } | null = null;
+    const t = await tab(r.b, { results, works, untilReleased: true });
+    const { run, pending } = await start(t);
+    // The early part's `start` mark: the vault's check has passed (it is set right after it).
+    const watch = setInterval(() => {
+      if (atStart === null && results.length === 0 && fingerprintReads(r.b).length > 0) {
+        // Fingerprint reads begin only with the early part, after the check: by then every candidate's lookup had left.
+        atStart = { lookups: lookupsOf(r.b).length, early: earlyCalls(r.b).map((c) => c.path), reads: fingerprintReads(r.b).length };
+      }
+    }, 1);
+    await relay(t, run, await answer(r.d, run));
+    const out = await pending;
+    clearInterval(watch);
+    await persisted(t);
+    await idle(works);
+    expect(out.error).toBeUndefined();
+    // Both candidate proofs' lookups left while the check was held; one of them carries the proof /v1/login got.
+    expect(atStart).not.toBeNull();
+    expect(atStart!.lookups).toBe(2);
+    expect(atStart!.early.every((p) => p === LOOKUP)).toBe(true);
+    const loginJwt = loginBodyOf(r.b).jwt as string;
+    expect(lookupsOf(r.b).map(jwtOf)).toContain(loginJwt);
+    // No second lookup: the early part used the held one.
+    expect(lookupsOf(r.b)).toHaveLength(2);
+    // The held answer, released at `chain` as before.
+    expect(results).toHaveLength(1);
+    expect(results[0]!.kind === 'found' && results[0]!.addresses.map((a) => a.unverifiedAddress)).toEqual(FINGERPRINT_CHAINS.map((c) => r.key[c]));
+    const timings = timingsOf(out)!;
+    expect(isTimings(timings)).toBe(true);
+    // Sent at least the hold's 80 ms before the check ended.
+    expect(timings.earlyLead).toBeGreaterThanOrEqual(70);
+    expect(timings.early).toBeGreaterThanOrEqual(0);
+  });
+
+  it('a pk_live_ app: the held lookup is used just the same, and neither `earlyLead` nor any other timing is in the result', async () => {
+    const results: EarlyResult[] = [];
+    const works: Promise<unknown>[] = [];
+    const r = returning();
+    holdCheck(r, { afterMs: 40 });
+    const t = await tab(r.b, { results, works, untilReleased: true, config: makeConfig({ publishableKey: 'pk_live_1111111111111111111111' }) });
+    const { reply: out } = await passkeyLogin(t, r.d);
+    await idle(works);
+    expect(out.error).toBeUndefined();
+    expect(lookupsOf(r.b)).toHaveLength(2);
+    expect(results.map((x) => x.kind)).toEqual(['found']);
+    expect(timingsOf(out)).toBeUndefined();
+  });
+
+  it('no write starts before the check: while it runs only the lookups leave; the confirm follows the key', async () => {
+    const works: Promise<unknown>[] = [];
+    const r = returning({ state: 'on_chain' });
+    holdCheck(r, { afterMs: 60 });
+    const t = await tab(r.b, { works, untilReleased: true });
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(r.d, run));
+    // While the check is held: lookups only, no provider read of the fingerprints, nothing written.
+    await t.waitUntil(() => lookupsOf(r.b).length === 2, 'the held lookups');
+    expect(earlyCalls(r.b).map((c) => c.path)).toEqual([LOOKUP, LOOKUP]);
+    expect(fingerprintReads(r.b)).toEqual([]);
+    expect(r.b.backend.count('/v1/login')).toBe(0);
+    const out = await pending;
+    expect(out.error).toBeUndefined();
+    await t.waitUntil(() => r.sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');
+    await idle(works);
+    const calls = r.b.backend.calls.map((c) => c.path);
+    // Every request that writes comes after /v1/login (so after the check and the key); the lookups before it.
+    for (const route of EARLY_ROUTES.filter((x) => x !== LOOKUP)) for (const [i, p] of calls.entries()) if (p === route) expect(i, route).toBeGreaterThan(calls.indexOf('/v1/login'));
+    expect(r.sent.filter((s) => s.path === '/v1/wallets/fingerprints/confirm')).toHaveLength(1);
+    expect(lookupsOf(r.b)).toHaveLength(2);
+  });
+
+  it('a check that fails (no record on chain): the held answer is dropped unseen; the page sees exactly what it sees with instant sign-in off', async () => {
+    const clear = (r: Returning) => r.b.backend.passkeyRecords.clear();
+    const on = await refused(BOTH, clear, { error: 'passkey_cancelled' });
+    const off = await refused(null, clear, { error: 'passkey_cancelled' });
+    expect(lookupsOf(on.r.b).length).toBeGreaterThan(0);
+    expect(lookupsOf(off.r.b)).toHaveLength(0);
+    for (const x of [on, off]) {
+      expect(x.out.error?.code).toBeDefined();
+      expect([x.marks, x.results]).toEqual([[], []]);
+      expect(fingerprintReads(x.r.b)).toEqual([]);
+      expect(earlyCalls(x.r.b).every((c) => c.path === LOOKUP)).toBe(true);
+    }
+    expect(on.out.error).toEqual(off.out.error);
+    expect(on.shown).toEqual(off.shown);
+    expect(sameShape(on.saw)).toBe(sameShape(off.saw));
+  });
+
+  it('a removed passkey: the held answer (even one that knows the wallet) is dropped unseen; the page sees exactly what it sees with instant sign-in off', async () => {
+    const removed = (r: Returning) => {
+      const at = r.b.timers.now - 1000;
+      r.b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(r.d)), { requested_by: 'ab'.repeat(32), requested_at_ms: at - 7 * 86_400_000, effective_at_ms: at, in_force: true, in_force_at_ms: at, recorded: false });
+    };
+    const on = await refused(BOTH, removed, { error: 'passkey_removed' });
+    const off = await refused(null, removed, { error: 'passkey_removed' });
+    expect(on.shown).toMatchObject({ t: 'passkey_check', result: 'removed' });
+    expect(lookupsOf(on.r.b).length).toBeGreaterThan(0);
+    expect([on.marks, on.results]).toEqual([[], []]);
+    expect(fingerprintReads(on.r.b)).toEqual([]);
+    expect(earlyCalls(on.r.b).every((c) => c.path === LOOKUP)).toBe(true);
+    expect(on.out.error).toEqual(off.out.error);
+    expect(sameShape(on.saw)).toBe(sameShape(off.saw));
+  });
+
+  it('a sign-up (a registering answer): no lookup before the check; the early part’s own lookup after it, as before', async () => {
+    const results: EarlyResult[] = [];
+    const works: Promise<unknown>[] = [];
+    const r = returning({ opened: false });
+    r.b.backend.passkeyRecords.clear();
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) r.b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? { generation: 1, entries: [] } : undefined));
+    r.b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: r.key[chain], state: 'pending', salt: saltHex(chain) })) });
+    let atCheck = -1;
+    let held = false;
+    r.b.backend.rpcGate = (body) => {
+      // The check's identity read of the new passkey, held 100 ms (time enough for any lookup sent beside the check to
+      // leave): none has left by its end. Removing the sign-up guard of `passkeyCandidateProofs` fails this.
+      if (held || body.params?.method_name !== 'get_identity') return undefined;
+      held = true;
+      return new Promise<void>((res) =>
+        setTimeout(() => {
+          atCheck = lookupsOf(r.b).length;
+          res();
+        }, 100),
+      );
+    };
+    const t = await tab(r.b, { results, works, hold: false });
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(r.d, run, 'registering'));
+    const out = await pending;
+    await persisted(t);
+    expect(out.error).toBeUndefined();
+    await t.waitUntil(() => r.sent.some((s) => s.path === WRITE), 'the write');
+    await idle(works);
+    expect(atCheck).toBe(0);
+    expect(lookupsOf(r.b)).toHaveLength(1);
+    expect(jwtOf(lookupsOf(r.b)[0]!)).toBe(loginBodyOf(r.b).jwt);
+    expect(results.map((x) => x.kind)).toEqual(['new']);
+    expect(timingsOf(out)).not.toHaveProperty('earlyLead');
+  });
+
+  it('an abort while the check runs: the held answer, arriving after, is dropped unseen; the page sees exactly what it sees with instant sign-in off', async () => {
+    const run1 = async (app: Record<string, unknown> | null) => {
+      const marks: string[] = [];
+      const results: EarlyResult[] = [];
+      const works: Promise<unknown>[] = [];
+      const r = returning({ app });
+      let openCheck!: () => void;
+      const checkOpen = new Promise<void>((res) => (openCheck = res));
+      let checking = false;
+      r.b.backend.rpcGate = (body) => {
+        if (!isPasskeyRead(body)) return undefined;
+        checking = true;
+        return checkOpen;
+      };
+      let answerLookups!: () => void;
+      const lookupsAnswer = new Promise<void>((res) => (answerLookups = res));
+      const known = r.b.backend.overrides.get(LOOKUP)!;
+      r.b.backend.overrides.set(LOOKUP, async (call) => {
+        await lookupsAnswer;
+        return known(call);
+      });
+      const t = await tab(r.b, { marks, results, works, hold: false });
+      const { run, pending } = await start(t);
+      await relay(t, run, await answer(r.d, run));
+      await t.waitUntil(() => checking && (app === null || lookupsOf(r.b).length === 2), 'the check under way');
+      await new Promise((res) => setTimeout(res, 30));
+      await t.request('hana_cancelLogin');
+      const out = await pending;
+      answerLookups();
+      openCheck();
+      await idle(works);
+      await new Promise((res) => setTimeout(res, 30));
+      return { r, out, marks, results, saw: pageSaw(t) };
+    };
+    const on = await run1(BOTH);
+    const off = await run1(null);
+    expect(on.out.error?.code).toBe('login_cancelled');
+    expect(lookupsOf(on.r.b).length).toBeGreaterThan(0);
+    expect([on.marks, on.results]).toEqual([[], []]);
+    expect(fingerprintReads(on.r.b)).toEqual([]);
+    expect(earlyCalls(on.r.b).every((c) => c.path === LOOKUP)).toBe(true);
+    expect(on.out.error).toEqual(off.out.error);
+    expect(sameShape(on.saw)).toBe(sameShape(off.saw));
+  });
+
+  it('a retried answer: the first answer’s held lookup is dropped (never used, even when it answers first); the early part sends its own lookup for the proof that passed', async () => {
+    const results: EarlyResult[] = [];
+    const works: Promise<unknown>[] = [];
+    const r = returning();
+    const stranger = esDevice();
+    // The first answer's lookups answer `known` with a wallet the second answer's check never names: taking one would drop the result.
+    const known = r.b.backend.overrides.get(LOOKUP)!;
+    const strangerPath = pathOf(stranger);
+    r.b.backend.overrides.set(LOOKUP, async (call) => {
+      if (lookupsOf(r.b).length <= 2) return json(200, { known: true, path: strangerPath, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: WRONG[chain], salt: saltHex(chain), state: 'confirmed' })), requestId: 'rq' });
+      return known(call);
+    });
+    holdCheck(r, { afterMs: 20 });
+    const t = await tab(r.b, { results, works, untilReleased: true });
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(stranger, run));
+    expect(await notice(t, run, 2)).toMatchObject({ t: 'passkey_check' });
+    const firstJwts = lookupsOf(r.b).map(jwtOf);
+    expect(firstJwts).toHaveLength(2);
+    await reply(t, run, 2, { passkey: await answer(r.d, run) });
+    const out = await pending;
+    await persisted(t);
+    await idle(works);
+    expect(out.error).toBeUndefined();
+    const all = lookupsOf(r.b).map(jwtOf);
+    expect(all).toHaveLength(3);
+    expect(all[2]).toBe(loginBodyOf(r.b).jwt);
+    expect(firstJwts).not.toContain(loginBodyOf(r.b).jwt);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.kind === 'found' && results[0]!.addresses.map((a) => a.unverifiedAddress)).toEqual(FINGERPRINT_CHAINS.map((c) => r.key[c]));
+    expect(timingsOf(out)).not.toHaveProperty('earlyLead');
   });
 });

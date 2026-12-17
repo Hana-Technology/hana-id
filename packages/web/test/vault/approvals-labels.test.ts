@@ -109,19 +109,19 @@ describe('the queue’s hold for a fresh labels read', () => {
     expect(approvals.pending).toBe(0);
   });
 
-  it('expired while it waits: rejected, and the next request in the queue is the one sent after the read', async () => {
+  it('expired while it waits: timed_out, and the next request in the queue is the one sent after the read', async () => {
     const { approvals, timers, l, connect, requests } = make();
     const first = approvals.requestApproval(subject());
     const popup = connect();
     await tick();
     const second = approvals.requestApproval(subject());
     timers.advance(APPROVAL_TTL_MS);
-    expect(await first).toBe('rejected');
+    expect(await first).toBe('timed_out');
     l.state = { texts: [] };
     l.settle();
     await tick();
     // The second request was queued before the first expired, so its own TTL ended too: nothing is left to send.
-    expect(await second).toBe('rejected');
+    expect(await second).toBe('timed_out');
     expect(requests(popup)).toHaveLength(0);
   });
 

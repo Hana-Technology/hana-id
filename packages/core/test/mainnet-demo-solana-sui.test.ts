@@ -8,7 +8,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
 import { SODAX, SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS, SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_PAYOUT_MEMBERS, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
@@ -126,20 +126,20 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
     expect(new Set(relays).size).toBe(relays.length);
   });
 
-  it('lists exactly SOL and Circle’s USDC on Solana, SUI and Circle’s USDC on Sui, with the hub assets Sodax lists, and no price', () => {
+  it('lists exactly SOL and Circle’s USDC on Solana, SUI and Circle’s USDC on Sui, with the hub assets Sodax lists, each at the fixed table’s price (M3a)', () => {
     expect(MAINNET_DEMO.solana).toEqual({
-      native: { symbol: 'SOL', decimals: 9, sodaxHubAsset: SOL_HUB },
-      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6, sodaxHubAsset: SOL_USDC_HUB } },
+      native: { symbol: 'SOL', decimals: 9, priceUsdMicros: 300_000_000n, sodaxHubAsset: SOL_HUB },
+      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SOL_USDC_HUB } },
     });
     expect(MAINNET_DEMO.sui).toEqual({
-      native: { symbol: 'SUI', decimals: 9, sodaxHubAsset: SUI_HUB },
-      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', decimals: 6, sodaxHubAsset: SUI_USDC_HUB } },
+      native: { symbol: 'SUI', decimals: 9, priceUsdMicros: 3_000_000n, sodaxHubAsset: SUI_HUB },
+      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SUI_USDC_HUB } },
     });
     for (const l of [MAINNET_DEMO.solana, MAINNET_DEMO.sui]) {
       expect(Object.isFrozen(l) && Object.isFrozen(l.native) && Object.isFrozen(l.tokens) && Object.values(l.tokens).every((t) => Object.isFrozen(t))).toBe(true);
       for (const a of [l.native, ...Object.values(l.tokens)]) {
-        // Payout only: what the demo values is the deposit on the source chain.
-        expect(Object.hasOwn(a, 'priceUsdMicros'), a.symbol).toBe(false);
+        // The fixed table's price, which nothing reads yet: a payout is never valued (the deposit on the source chain is).
+        expect(String(a.priceUsdMicros), a.symbol).toBe(PRICES.assets[a.symbol as 'SOL' | 'SUI' | 'USDC'].usdMicros);
         expect(checksumEvmAddress(Buffer.from(a.sodaxHubAsset!.slice(2), 'hex')).toLowerCase()).toBe(a.sodaxHubAsset!.toLowerCase());
       }
     }
@@ -158,14 +158,15 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
     ]);
   });
 
-  it('signs on Base, Arbitrum and Stellar only: Solana and Sui are no signing network, so the demo’s rule and its SDK event are unchanged', () => {
+  it('signs on Base, Arbitrum and Stellar only: Solana and Sui are no signing network, so the demo’s rule and its SDK events are unchanged (SOL and SUI priced in the vault’s book, never the page’s)', () => {
     expect(MAINNET_DEMO_RULE).toBe('Journear’s mainnet demo signs at most $9.99 per transaction, on Base, Arbitrum and Stellar only');
     for (const sdk of [undefined, '0.8.0', '0.9.0', '1.0.0']) {
       const state = mainnetDemoState(sdk);
       expect(Object.keys(state)).toEqual(['evmChains', 'stellarNetworkPassphrase', 'txCapUsdMicros', 'pricesReviewedAt', 'pricesValidUntilMs']);
       expect(JSON.stringify(state)).not.toMatch(/solana|sui/iu);
     }
-    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'USDC', 'XLM']);
+    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'SOL', 'SUI', 'USDC', 'XLM']);
+    expect(Object.keys(mainnetDemoPagePrices(PRICES).assets).sort()).toEqual(['ETH', 'EURC', 'USDC', 'XLM']);
   });
 });
 

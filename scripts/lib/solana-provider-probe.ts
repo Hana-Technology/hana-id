@@ -1,11 +1,13 @@
-// solana-provider-probe.ts's body: checks, once and by hand, that two public Solana devnet endpoints answer what the
+// solana-provider-probe.ts's body: checks, once and by hand, that two public Solana endpoints answer what the
 // approval window's test run needs (D1104), within their rate limits with calls spaced. A person runs it before a
-// provider goes into a manifest's `solana.preview`; nothing schedules it.
+// provider goes into a manifest's `solana.preview` (devnet, the default) or its `mainnet.preview` (`--network
+// mainnet`, M2 of the Solana and Sui mainnet work, D1163); nothing schedules it.
 //
-// Read-only: no key, nothing signed, nothing sent to the network. What it calls, per endpoint, each call at least
-// --spacing-ms after the previous one to that endpoint started (OnFinality's keyless endpoint answers a second call
-// at once with 429):
-//   - getGenesisHash: must be devnet's (core's SOLANA_DEVNET_GENESIS_HASH);
+// Read-only on either network: no key, nothing signed, nothing sent to the network (a simulation executes nothing).
+// Every request carries one generic client name (probe-fetch.ts) and no user data. What it calls, per endpoint, each
+// call at least --spacing-ms after the previous one to that endpoint started (OnFinality's keyless endpoint answers a
+// second call at once with 429):
+//   - getGenesisHash: must be the network's (core's SOLANA_GENESIS_HASH_OF); on a mismatch it stops there;
 //   - the browser's CORS preflight and a POST (getGenesisHash) with `Origin: --origin` (the window calls from there);
 //   - then the two again back to back, as a browser sends them (reported, not a failure: a provider limited to one
 //     request a second refuses the POST, and the window tries it once more after the spacing);
@@ -15,30 +17,37 @@
 // Then the window's own engine on both together (core solana-preview: the run, then Approve's re-check). The send's
 // two addresses are --from and --to, or else two quiet public accounts: delinquent devnet validators' identities
 // (System accounts holding at least 0.01 SOL that pay no vote fees; getVoteAccounts and getMultipleAccounts on the
-// first endpoint). Busy accounts make two honest providers a few slots apart read different balances, and the pair
+// first endpoint; on mainnet, mainnet validators' the same way). Busy accounts make two honest providers a few slots apart read different balances, and the pair
 // then rightly says "disagree". Its blockhash is the first endpoint's latest (getLatestBlockhash). Amount: 1 lamport. `--record <dir>` writes every request and raw answer there, and
 // `recordings.json` with them all (only public addresses and chain data).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, isSolanaAddress, parseSolanaAddress, solanaPlainTransfer, type SolanaPlainTransfer } from '@hana-id/core';
+import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, decodeSolanaMessage, isSolanaCheckNetwork, isSolanaAddress, parseSolanaAddress, solanaPlainTransfer, type SolanaPlainTransfer } from '@hana-id/core';
 import { type PreviewTransport, type SolanaProviderRead, SOLANA_PROVIDER_SPACING_MS, SolanaReadError, fetchTransport, isEndpointUrl, notAsShown, parseAccounts, parseSimulation, rpcResult, solanaTestRunSource } from '@hana-id/core/solana-preview';
 import { CliError, parseCli } from './cli.ts';
 import { corsCheck } from './evm-preview-probe.ts';
+import { probeFetch } from './probe-fetch.ts';
 import { solanaTokenProbe } from './solana-token-probe.ts';
 
-export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--token-from <address> [--token-to <address>] [--token-handed <address>]] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
-  Checks two Solana devnet endpoints for the approval window's test run: devnet's genesis hash, CORS for --origin,
-  getMultipleAccounts and simulateTransaction of an unsigned 1-lamport send (nothing signed or sent), each call to
-  one endpoint --spacing-ms apart (default ${SOLANA_PROVIDER_SPACING_MS}); then the window's engine on both together.
-  With --token-from (an address holding devnet USDC and a little SOL): the token-send check's run too (phase 3b):
-  a 1-unit USDC send to a fresh address and to --token-to, through the window's engine, and the programs' refusals.
-  Exits 1 when an endpoint or the pair can't give the test run.`;
+export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts [--network devnet|mainnet] --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--token-from <address> [--token-to <address>] [--token-handed <address>]] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
+  Checks two Solana endpoints for the approval window's test run on --network (devnet by default; mainnet is
+  mainnet-beta): the network's genesis hash (it stops on any other), CORS for --origin, getMultipleAccounts and
+  simulateTransaction of an unsigned 1-lamport send (nothing signed or sent, on either network), each call to one
+  endpoint --spacing-ms apart (default ${SOLANA_PROVIDER_SPACING_MS}); then the window's engine on both together.
+  With --token-from (devnet only: an address holding devnet USDC and a little SOL): the token-send check's run too
+  (phase 3b): a 1-unit USDC send to a fresh address and to --token-to, through the window's engine, and the
+  programs' refusals. Exits 1 when an endpoint or the pair can't give the test run.`;
 
 /** The probe send's amount, in lamports. */
 export const PROBE_LAMPORTS = 1n;
 /** The least a chosen sender holds (0.01 SOL): the amount, the fee and its rent minimum, with room. */
 export const QUIET_MIN_LAMPORTS = 10_000_000n;
 const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+/**
+ * The most addresses one getMultipleAccounts names: PublicNode's keyless mainnet endpoint refuses more than 10 (HTTP
+ * 403, "A maximum of 10 accounts is allowed", seen 2026-12-17); the window's own run names at most 6.
+ */
+export const MAX_ACCOUNTS_PER_CALL = 10;
 
 /** The legacy message of a plain SOL send `from` → `to` of `lamports` under `blockhash`: what every library compiles. */
 export function plainSendMessage(from: string, to: string, lamports: bigint, blockhash: string): Uint8Array {
@@ -55,6 +64,8 @@ export function plainSendMessage(from: string, to: string, lamports: bigint, blo
 }
 
 export interface SolanaProbeOptions {
+  /** The network both endpoints must be on; default `devnet`. */
+  network?: SolanaCheckNetwork;
   rpcs: [string, string];
   origin: string;
   from?: string;
@@ -100,6 +111,11 @@ export function describeRead(read: SolanaProviderRead, t: SolanaPlainTransfer): 
 
 /** Runs the probe; returns the exit code. */
 export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number> {
+  const network = o.network ?? 'devnet';
+  if (!isSolanaCheckNetwork(network)) throw new CliError(`--network ${String(network)}: must be devnet or mainnet`);
+  // The token run's mints, frozen account and token list are devnet's; mainnet's come with the mainnet token list (M3).
+  if (network !== 'devnet' && o.tokenFrom !== undefined) throw new CliError('--token-from is devnet only for now: the mainnet token run comes with the mainnet token list (M3)');
+  const genesisHash = SOLANA_GENESIS_HASH_OF[network];
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
@@ -113,7 +129,7 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   const timeoutMs = o.timeoutMs ?? 15_000;
   const now = o.now ?? (() => Date.now());
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const fetchImpl = o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
+  const fetchImpl = probeFetch(o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a)), (line) => o.log(line));
   const signal = () => AbortSignal.timeout(timeoutMs);
   if (o.record) mkdirSync(o.record, { recursive: true });
   const all: { url: string; request: unknown; answer: string }[] = [];
@@ -155,8 +171,8 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   for (const t of transports) {
     try {
       const g = await ask(t, 'getGenesisHash', []);
-      if (g === SOLANA_DEVNET_GENESIS_HASH) o.log(`${t.name}: devnet (genesis ${g})`);
-      else fail(`${t.name}: genesis hash ${JSON.stringify(g)}, not devnet's ${SOLANA_DEVNET_GENESIS_HASH}`);
+      if (g === genesisHash) o.log(`${t.name}: ${network} (genesis ${g})`);
+      else fail(`${t.name}: genesis hash ${JSON.stringify(g)}, not ${network}'s ${genesisHash}: stopping`);
     } catch (e) {
       fail(`${t.name}: getGenesisHash failed (${(e as Error).message})`);
     }
@@ -212,14 +228,21 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
       // apart read different balances and rightly disagree. A delinquent validator's identity doesn't vote.
       const votes = (await ask(transports[0], 'getVoteAccounts', [{ commitment: 'confirmed' }])) as { delinquent?: { nodePubkey?: unknown }[] };
       const ids = [...new Set((votes.delinquent ?? []).map((v) => v.nodePubkey).filter(isSolanaAddress))].sort();
-      const found = ids.length === 0 ? [] : parseAccounts(await ask(transports[0], 'getMultipleAccounts', [ids, { commitment: 'confirmed', encoding: 'base64' }]), ids.length).accounts;
-      const funded = ids.filter((_, i) => {
-        const a = found[i];
-        return a !== null && a !== undefined && a.owner === SYSTEM_PROGRAM && a.data === '' && a.lamports >= QUIET_MIN_LAMPORTS;
-      });
+      // Every delinquent identity may be read (no cap, as when they were read in one call), stopping once two are found.
+      const funded: string[] = [];
+      for (let i = 0; i < ids.length && funded.length < 2; i += MAX_ACCOUNTS_PER_CALL) {
+        const chunk = ids.slice(i, i + MAX_ACCOUNTS_PER_CALL);
+        const found = parseAccounts(await ask(transports[0], 'getMultipleAccounts', [chunk, { commitment: 'confirmed', encoding: 'base64' }]), chunk.length).accounts;
+        funded.push(
+          ...chunk.filter((_, j) => {
+            const a = found[j];
+            return a !== null && a !== undefined && a.owner === SYSTEM_PROGRAM && a.data === '' && a.lamports >= QUIET_MIN_LAMPORTS;
+          }),
+        );
+      }
       if (funded.length < 2) throw new Error('fewer than two quiet funded accounts found: give --from and --to');
       [from, to] = funded.slice(0, 2) as [string, string];
-      o.log(`the send: 1 lamport from ${from} to ${to} (two delinquent devnet validators' identities: quiet System accounts holding SOL)`);
+      o.log(`the send: 1 lamport from ${from} to ${to} (two delinquent ${network} validators' identities: quiet System accounts holding SOL)`);
     } else o.log(`the send: 1 lamport from ${from} to ${to}`);
     const latest = (await ask(transports[0], 'getLatestBlockhash', [{ commitment: 'confirmed' }])) as { value?: { blockhash?: unknown } };
     if (!isSolanaAddress(latest.value?.blockhash)) throw new Error('no blockhash');
@@ -254,7 +277,7 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   }
 
   // Both together, through the window's own engine (a fresh source: its genesis check, its spacing, its retry).
-  const source = solanaTestRunSource({ endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
+  const source = solanaTestRunSource({ network, endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
   const started = now();
   const run = await source.run({ transfer, messageBytes }, signal());
   if (run.kind === 'run' && !notAsShown(transfer, run)) o.log(`both together: the run, agreed at slot ${run.slot}, exactly the send and nothing else (${now() - started} ms)`);
@@ -282,16 +305,18 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   }
 
   if (o.record) {
-    const bundle = { _about: `REAL answers recorded by scripts/solana-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Solana devnet; only public addresses and chain data)`, real: true, origin: o.origin, records: all };
+    const bundle = { _about: `REAL answers recorded by scripts/solana-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Solana ${network}; only public addresses and chain data)`, real: true, network, origin: o.origin, records: all };
     writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
   }
-  o.log(failures === 0 ? `result: both endpoints support the Solana test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
+  o.log(failures === 0 ? `result: both endpoints support the Solana ${network === 'devnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
   return failures === 0 ? 0 : 1;
 }
 
 /** The CLI: parses argv and runs the probe. */
 export async function solanaProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'token-from', 'token-to', 'token-handed', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
+  const args = parseCli(argv, { strings: ['network', 'origin', 'from', 'to', 'token-from', 'token-to', 'token-handed', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
+  const network = args.str('network') ?? 'devnet';
+  if (!isSolanaCheckNetwork(network)) throw new CliError(`--network ${network}: must be devnet or mainnet`);
   const rpcs = args.list('rpc');
   if (rpcs.length !== 2) throw new CliError('give exactly two --rpc endpoints, from different companies');
   const origin = args.required('origin');
@@ -302,6 +327,7 @@ export async function solanaProviderProbeCli(argv: readonly string[], log: (line
   const tokenTo = args.str('token-to');
   const tokenHanded = args.str('token-handed');
   return solanaProviderProbe({
+    network,
     ...(tokenFrom ? { tokenFrom } : {}),
     ...(tokenTo ? { tokenTo } : {}),
     ...(tokenHanded ? { tokenHanded } : {}),

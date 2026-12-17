@@ -87,18 +87,18 @@ export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<n
 }
 
 /**
- * EVM_PREVIEW_ORIGINS for `/approve`: every origin of `evm.preview`, `solana.preview` and `sui.preview`, sorted, each
- * once (what apps/api src/pages/host.ts `previewOrigins` accepts); absent when no such block is there. A `solana` or
+ * EVM_PREVIEW_ORIGINS for `/approve`: every origin of `evm.preview`, `solana.preview`, `sui.preview` and the mainnet
+ * test runs' `solana.mainnet.preview` and `sui.mainnet.preview` (M2b, D1164), sorted, each once (what apps/api src/pages/host.ts `previewOrigins` accepts); absent when no such block is there. A `solana` or
  * `sui` block outside a testnet `local*`/`sandbox*` env is refused (solanaDevEnvProblem, suiDevEnvProblem), as the
  * pages' build refuses it.
  */
 export function previewOriginsVar(m: Manifest): { EVM_PREVIEW_ORIGINS?: string } {
-  const solana = m.solana?.preview ? solanaPreviewOrigins(m.solana) : [];
+  const solana = solanaPreviewOrigins(m.solana);
   if (solana.length > 0) {
     const problem = solanaDevEnvProblem(m);
     if (problem) throw new Error(problem);
   }
-  const sui = m.sui?.preview ? suiPreviewOrigins(m.sui) : [];
+  const sui = suiPreviewOrigins(m.sui);
   if (sui.length > 0) {
     const problem = suiDevEnvProblem(m);
     if (problem) throw new Error(problem);

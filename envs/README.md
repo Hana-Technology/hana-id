@@ -475,7 +475,8 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
 
 - `rpc` (required) and `rpcFallback`: the public, key-free mainnet endpoints the vault will ask whether a transaction
   is on mainnet (both must answer and agree). **`rpcFallback` may be left out only where the env's mainnet use is the
-  staff demo** (a testnet `local*`/`sandbox*` env; D1173: the demo runs Solana mainnet on PublicNode alone, an
+  staff demo** (a testnet `local*`/`sandbox*` env; any one https host meeting the rules; D1173: the demo runs Solana
+  mainnet on PublicNode alone, the chosen provider, an
   accepted risk bounded by the demo wallet's Solana balance); anywhere else one provider is refused
   (`solana.mainnet.rpcFallback is required outside the staff mainnet demo …`), and before live apps sign on Solana
   mainnet a second independent provider is a must (`docs/mainnet-readiness.md` row 7.31). The URL rules are `rpc`'s

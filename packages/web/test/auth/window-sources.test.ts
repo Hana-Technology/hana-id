@@ -6,6 +6,9 @@
 // pair, or any other network name, has no source: fail closed. Only the test networks reach a window today (core
 // approval.ts), which the last tests pin. The core source constructors are wrapped (still real) to see what each is
 // told; nothing here touches a network.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { newRequestId } from '@hana-id/core';
 import type { SolanaTestRun, SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRun, SuiTestRunSource } from '@hana-id/core/sui-preview';
@@ -122,12 +125,39 @@ describe('Solana mainnet on one provider: a demo build only (D1173)', () => {
   const ONE = Object.freeze({ rpc: 'https://solana-main-a.example' });
   const DEMO = { devEnv: true, network: 'testnet' as const };
 
-  it('a demo build: one source on the one provider, told mainnet and oneProvider', () => {
-    const src = solanaWindowSource({ ...DEMO, solanaMainnetPreview: ONE }, vi.fn(), 'mainnet');
+  it('a test app’s request in a demo build: one source on the one provider, told mainnet and oneProvider', () => {
+    const src = solanaWindowSource({ ...DEMO, solanaMainnetPreview: ONE }, vi.fn(), 'mainnet', { testApp: true });
     expect(src?.name).toBe(`one(${ONE.rpc})`);
     expect(seen.solana).toEqual([{ network: 'mainnet', names: [ONE.rpc] }]);
     const sources = solanaWindowSources({ ...DEMO, solanaPreview: SOL_DEV, solanaMainnetPreview: ONE }, vi.fn());
-    expect(sources.forNetwork('mainnet')?.name).toBe(`one(${ONE.rpc})`);
+    expect(sources.forNetwork('mainnet', { testApp: true })?.name).toBe(`one(${ONE.rpc})`);
+  });
+
+  it('H a live app’s window in sandbox-dev (no test-app mark): no one-provider source, a given one included; a test app’s later request still gets it', () => {
+    const env = { ...DEMO, solanaPreview: SOL_DEV, solanaMainnetPreview: ONE };
+    for (const o of [undefined, {}, { testApp: false }, { testApp: 'true' as never }]) {
+      expect(solanaWindowSource(env, vi.fn(), 'mainnet', o)).toBeNull();
+      expect(solanaWindowSources(env, vi.fn()).forNetwork('mainnet', o)).toBeNull();
+      expect(solanaWindowSources(env, vi.fn(), { mainnet: fakeSolana() }).forNetwork('mainnet', o)).toBeNull();
+    }
+    expect(seen.solana.every((x) => x.network === 'devnet')).toBe(true);
+    // The refusal is per request, not memoised for the window; and a live request after it is refused again.
+    const sources = solanaWindowSources(env, vi.fn());
+    expect(sources.forNetwork('mainnet')).toBeNull();
+    const main = sources.forNetwork('mainnet', { testApp: true });
+    expect(main?.name).toBe(`one(${ONE.rpc})`);
+    expect(sources.forNetwork('mainnet', { testApp: false })).toBeNull();
+    expect(sources.forNetwork('mainnet', { testApp: true })).toBe(main);
+  });
+
+  it('the window passes each request’s own test-app mark (the vault’s pk_test_ check) to the Solana sources', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../src/auth/approve-page.ts'), 'utf8');
+    expect(page).toContain('solanaSources?.forNetwork(decoded.network, { testApp: msg.testApp === true })');
+    expect(page.match(/solanaSources\?\.forNetwork\(/gu)).toHaveLength(1);
+  });
+
+  it('H a two-provider pair needs no test-app mark (the pair rule is unchanged)', () => {
+    expect(solanaWindowSources({ ...DEMO, solanaMainnetPreview: SOL_MAIN }, vi.fn()).forNetwork('mainnet')?.name).toBe(`agree(${SOL_MAIN.rpc}, ${SOL_MAIN.rpcFallback})`);
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -138,9 +168,9 @@ describe('Solana mainnet on one provider: a demo build only (D1173)', () => {
     ['network missing', { devEnv: true }],
   ])('H %s: one provider builds no source (fail closed), a given one included', (_, marks) => {
     const env = { ...marks, solanaPreview: SOL_DEV, solanaMainnetPreview: ONE } as never;
-    expect(solanaWindowSource(env, vi.fn(), 'mainnet')).toBeNull();
-    expect(solanaWindowSources(env, vi.fn()).forNetwork('mainnet')).toBeNull();
-    expect(solanaWindowSources(env, vi.fn(), { mainnet: fakeSolana() }).forNetwork('mainnet')).toBeNull();
+    expect(solanaWindowSource(env, vi.fn(), 'mainnet', { testApp: true })).toBeNull();
+    expect(solanaWindowSources(env, vi.fn()).forNetwork('mainnet', { testApp: true })).toBeNull();
+    expect(solanaWindowSources(env, vi.fn(), { mainnet: fakeSolana() }).forNetwork('mainnet', { testApp: true })).toBeNull();
     expect(seen.solana.every((x) => x.network === 'devnet')).toBe(true);
   });
 
@@ -151,11 +181,17 @@ describe('Solana mainnet on one provider: a demo build only (D1173)', () => {
   });
 
   it('H the one provider’s URL the transport refuses (plain http, credentials): none', () => {
-    for (const rpc of ['http://a.example', 'https://u:p@a.example']) expect(solanaWindowSource({ ...DEMO, solanaMainnetPreview: { rpc } }, vi.fn(), 'mainnet'), rpc).toBeNull();
+    for (const rpc of ['http://a.example', 'https://u:p@a.example']) expect(solanaWindowSource({ ...DEMO, solanaMainnetPreview: { rpc } }, vi.fn(), 'mainnet', { testApp: true }), rpc).toBeNull();
   });
 
-  it('H a second that isn’t a string: none', () => {
-    expect(solanaWindowSource({ ...DEMO, solanaMainnetPreview: { rpc: ONE.rpc, rpcFallback: null } } as never, vi.fn(), 'mainnet')).toBeNull();
+  it('H a second that isn’t a string: none, in any build and for any request, a given source included', () => {
+    for (const marks of [DEMO, {}, { devEnv: false, network: 'testnet' }]) {
+      const env = { ...marks, solanaMainnetPreview: { rpc: ONE.rpc, rpcFallback: null } } as never;
+      for (const o of [{ testApp: true }, {}]) {
+        expect(solanaWindowSource(env, vi.fn(), 'mainnet', o)).toBeNull();
+        expect(solanaWindowSources(env, vi.fn(), { mainnet: fakeSolana() }).forNetwork('mainnet', o)).toBeNull();
+      }
+    }
   });
 
   it('two in any build: the pair as before (the demo marks change nothing)', () => {

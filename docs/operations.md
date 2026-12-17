@@ -4159,7 +4159,8 @@ mainnet addresses, only the addresses: never a key). `--token-from` is refused o
 mints, frozen account and token list are devnet's, and mainnet's token list comes with M3.
 
 **One provider: the staff demo's mode (D1173).** The staff mainnet demo runs Solana mainnet on PublicNode alone
-(Tatum is dropped), so with `--network mainnet` `--rpc` may be given once (on devnet, or more than two, the probe
+(Tatum is dropped; the code takes any one https endpoint meeting the rules, PublicNode is the chosen one), so with
+`--network mainnet` `--rpc` may be given once (on devnet, or more than two, the probe
 refuses). The output's first and last lines say so: `one provider: the staff mainnet demo's one-provider mode
 (D1173). Its accepted risk: …; live apps need a second independent provider before they sign on Solana mainnet
 (docs/mainnet-readiness.md row 7.31)`. The checks are the same on the one endpoint; the window's engine runs on it

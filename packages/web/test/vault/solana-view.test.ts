@@ -516,6 +516,16 @@ describe('SolanaView on mainnet with one provider: the staff demo only (D1173)',
     expect(waits).toEqual([SOLANA_MAINNET_REASK_MS]);
   });
 
+  it('H the endpoints are copied at construction: changing the caller’s array afterwards changes nothing', async () => {
+    const list = [A];
+    const f = fake({ [A]: single({ valid: true }), [B]: single({ valid: true }) });
+    const v = new SolanaView(list, f.fetchFn, undefined, { network: 'mainnet', demoBuild: true });
+    list.push(B);
+    list[0] = 'https://8.8.8.8';
+    expect(await v.currentBlockhash(HASH)).toBe('valid');
+    expect(f.calls.map((c) => c.url)).toEqual([A, A]);
+  });
+
   it('devnet is unchanged by demoBuild: one devnet provider was always enough', async () => {
     const v = new SolanaView([A], fake({ [A]: devnet(true) }).fetchFn, undefined, { demoBuild: true });
     expect(await v.currentBlockhash(HASH)).toBe('valid');

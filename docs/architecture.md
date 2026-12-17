@@ -1990,11 +1990,13 @@ or one endpoint in the staff demo's one-provider mode (D1173, said on its first 
 `solana.mainnet.preview`), told `mainnet` (so both providers must answer mainnet-beta's genesis hash), built when a
 mainnet request first asks and then kept. The request's decoded network picks it, for the plain send's run and the
 token send's check alike. No mainnet pair, or any other name: no source (the plain send runs nothing, the token check
-holds Approve). D1173: mainnet's may rest on one provider (`solanaMainnetPreview` without `rpcFallback`) only in a
-demo build (`devEnv` on testnet, `solanaWindowDemoBuild`): core's source then takes one endpoint with `oneProvider:
+holds Approve). D1173: mainnet's may rest on one provider (`solanaMainnetPreview` without `rpcFallback`; any one
+https host meeting the rules, PublicNode the chosen one) only for a test app's request in a demo build (`devEnv` on
+testnet and the request's `testApp: true`, `solanaWindowDemoBuild`, checked on every request, as the vault's
+`demoBuild`): core's source then takes one endpoint with `oneProvider:
 true` (mainnet only), and its one reading stands for both sides of the agreement, so every shape, slot and
-exact-change rule holds but no second company is asked. One provider in any other build, or for devnet, builds no
-source, a given one included. Only devnet reaches the window today (the port), so the mainnet source is never built.
+exact-change rule holds but no second company is asked. One provider for a live app's request, in any other build,
+or for devnet, gives no source, a given one included; so does a second that isn't a URL string. Only devnet reaches the window today (the port), so the mainnet source is never built.
 
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 

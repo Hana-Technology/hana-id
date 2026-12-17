@@ -7839,12 +7839,17 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   backs no signature (it does hold Approve for token sends).
 - **Solana in the staff mainnet demo: one provider, PublicNode (D1173; built, off).** Where the env's mainnet use is
   the staff demo (a testnet `local*`/`sandbox*` env), `solana.mainnet` and `solana.mainnet.preview` may name one
-  provider; the schema refuses one anywhere else. The vault's `SolanaView` takes one only when the vault says it is a
+  provider; the schema refuses one anywhere else. The code takes any one https host that meets the rules below;
+  PublicNode is the provider the Tech Lead chose (D1173), and no manifest names it yet. The vault's `SolanaView` takes one only when the vault says it is a
   demo build (`demoBuild: true`, the gate that builds the view), with the same refusals (https only, no IP literal or
   `localhost`, no credentials, the genesis hash asked every time); that provider alone must say valid, never re-asked.
-  The window's source takes one only in a demo build (`devEnv` on testnet), its one reading standing for both sides of
-  the agreement. A live app, a production build or a mainnet env gets no mainnet view and no one-provider source: its
-  mainnet request is 4200. **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
+  The window's source takes one only for a test app's request in a demo build (`devEnv` on testnet and the request's
+  `testApp: true`, the vault's `pk_test_` mark, as the vault's `demoBuild`), checked on every request, its one reading
+  standing for both sides of the agreement. A live app, a production build or a mainnet env gets no mainnet view and
+  no one-provider source: its mainnet request is 4200. The one-provider view is built for any `pk_test_` app in a
+  testnet dev env, not only the staff demo's: until M3, no request reaches it (the port takes only devnet), and from M3
+  on the demo's scope rests on the staff switch (`freshMainnetDemo`) and the request's subject being checked before
+  `checkSolanaNetwork` asks the provider. **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
   swap's test run, the only check on swaps out of Solana (D1135), so the cap does not bound it; the loss is limited to
   what the demo wallet holds on Solana. A second independent provider is a must before live apps sign on Solana mainnet
   (`docs/mainnet-readiness.md` row 7.31). Sui is unchanged: two providers.

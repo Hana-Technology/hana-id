@@ -114,13 +114,18 @@ export class SolanaView {
   private readonly sleep: (ms: number) => Promise<void>;
   private nextId = 1;
 
+  /** The providers, copied at construction: the caller's array can't change what was checked. */
+  private readonly endpoints: readonly string[];
+
   constructor(
-    private readonly endpoints: readonly string[],
+    endpointsIn: readonly string[],
     fetchFn?: Fetch,
     private readonly timeoutMs: number = SOLANA_RPC_TIMEOUT_MS,
     options: SolanaViewOptions = {},
   ) {
     // Only a missing network means devnet: anything else that isn't a check network (null included) throws (D1163).
+    const endpoints: readonly string[] = Object.freeze([...endpointsIn]);
+    this.endpoints = endpoints;
     const network: unknown = options.network === undefined ? 'devnet' : options.network;
     if (!isSolanaCheckNetwork(network)) throw new Error('Solana: the network is devnet or mainnet');
     if (endpoints.length === 0) throw new Error('Solana: no provider');

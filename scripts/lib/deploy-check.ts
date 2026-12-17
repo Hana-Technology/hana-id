@@ -85,6 +85,7 @@ import { checkReviewedNear } from './reviewed-near-check.ts';
 import { checkReviewedPrograms, noticeLines } from './reviewed-programs-check.ts';
 import type { ReviewedProgramRecord } from './reviewed-programs-record.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>] [--skip <groups>] [--d1] [--skip-head] [--strict]
   After a deploy: reads the build id of every deployed piece of envs/<env>.json and checks they all name one commit,
@@ -401,7 +402,7 @@ export function defaultWrangler(app: string, argv: string[], env: Record<string,
   if (!existsSync(bin)) return { status: 127, stdout: '', stderr: `wrangler is not installed in apps/${app}: run corepack pnpm install` };
   const cwd = mkdtempSync(join(tmpdir(), 'hana-deploy-check-'));
   try {
-    const res = spawnSync(bin, argv, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
+    const res = spawnSync(bin, argv, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }) });
     if (res.error) return { status: 1, stdout: '', stderr: res.error.message };
     return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
   } finally {
@@ -530,7 +531,7 @@ export interface DeployCheckDeps {
 }
 
 export function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
-  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
+  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }) });
   if (res.error) return { status: 1, output: res.error.message };
   return { status: res.status ?? 1, output: `${res.stdout ?? ''}\n${res.stderr ?? ''}` };
 }

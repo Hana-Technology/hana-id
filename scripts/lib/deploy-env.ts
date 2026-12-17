@@ -51,6 +51,7 @@ import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 import { type OnEvent, type RunEvent, newRunId, resolveLogDir, runLogDir, safeOnEvent } from './run-record.ts';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
   Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
@@ -896,11 +897,11 @@ export function signalStatus(signal: NodeJS.Signals | null): number {
   return n === undefined ? 1 : 128 + n;
 }
 
-/** A child process's environment: this one without WRANGLER_ENV_REFUSED, plus the command's own. */
+/** A child process's environment: this one without WRANGLER_ENV_REFUSED, plus the command's own, wrangler's log settings pinned (wrangler-env.ts). */
 function childEnv(base: NodeJS.ProcessEnv, c: Cmd): NodeJS.ProcessEnv {
   const out = { ...base };
   for (const k of WRANGLER_ENV_REFUSED) delete out[k];
-  return { ...out, ...c.env };
+  return wranglerChildEnv(out, c.env);
 }
 
 /**

@@ -1,0 +1,157 @@
+// Every wrangler child the scripts spawn gets wrangler's log settings pinned (PR 528's security review, M2):
+// WRANGLER_LOG_SANITIZE=false in the shell would make wrangler copy each request body, a `secret put`'s value
+// included, to its log file. The commands that send a secret's value also write no log file (WRANGLER_WRITE_LOGS).
+// spawnSync is replaced here so nothing runs; the runners that use spawn run a real `node -e` that reports its env.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const calls = vi.hoisted(() => [] as { cmd: string; env: NodeJS.ProcessEnv | undefined }[]);
+vi.mock('node:child_process', async (actual) => {
+  const real = await actual<typeof import('node:child_process')>();
+  return {
+    ...real,
+    spawnSync: (cmd: string, _args: readonly string[], opts: { env?: NodeJS.ProcessEnv } = {}) => {
+      calls.push({ cmd, env: opts.env });
+      return { status: 0, signal: null, stdout: '[]', stderr: '', output: [], pid: 0 };
+    },
+  };
+});
+
+const { wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
+const { wranglerEnv } = await import('@hana-id/env/local-build');
+const { requireMigrations } = await import('../../packages/env/src/require-migrations.ts');
+const { defaultEnvSecretsDeps, defaultSecretNames } = await import('../lib/env-secrets.ts');
+const { defaultEmailIssuerDeps } = await import('../lib/email-issuer.ts');
+const { defaultVaultKekDeps } = await import('../lib/vault-kek.ts');
+const { defaultIdentityKeyDeps } = await import('../lib/identity-key.ts');
+const { defaultUsageSetupDeps } = await import('../lib/usage-setup.ts');
+const { defaultListSecrets } = await import('../lib/cloudflare-account.ts');
+const { defaultPnpm, defaultWrangler } = await import('../lib/deploy-check.ts');
+const { defaultPending } = await import('../lib/instant-signin-check.ts');
+const { defaultIssuerD1Deps } = await import('../lib/d1.ts');
+const { defaultD1MoveDeps } = await import('../lib/d1-move.ts');
+const { spawnRunner, terminalRunner } = await import('../lib/deploy-env.ts');
+const { spawnCapture } = await import('../lib/deploy-prepare.ts');
+
+// A manifest with only what the spawners read.
+const M = {
+  name: 'sandbox-x',
+  cloudflare: { workerName: 'hana-id-api-x', d1Name: 'hana-id-x' },
+  emailIssuer: { cloudflare: { workerName: 'hana-id-issuer-x' } },
+} as unknown as Parameters<ReturnType<typeof defaultVaultKekDeps>['putSecret']>[0];
+
+const last = () => calls.at(-1)!.env!;
+
+beforeEach(() => {
+  calls.length = 0;
+  vi.stubEnv('WRANGLER_LOG_SANITIZE', 'false');
+  vi.stubEnv('WRANGLER_WRITE_LOGS', 'true');
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('the helper', () => {
+  it('pins WRANGLER_LOG_SANITIZE over the base and the command own; the secret form also turns the log file off', () => {
+    expect(wranglerChildEnv({ WRANGLER_LOG_SANITIZE: 'false', A: '1' }, { WRANGLER_LOG_SANITIZE: 'false', B: '2' })).toEqual({ WRANGLER_LOG_SANITIZE: 'true', A: '1', B: '2' });
+    expect(wranglerSecretEnv({ WRANGLER_WRITE_LOGS: 'true' }, { C: '3' })).toEqual({ WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG_SANITIZE: 'true', C: '3' });
+    expect(wranglerEnv({ WRANGLER_LOG_SANITIZE: 'false', CLOUDFLARE_ENV: 'x' })).toEqual({ WRANGLER_LOG_SANITIZE: 'true' });
+  });
+});
+
+describe('the secret uploaders: no log file, sanitized logs', () => {
+  const secret = (env: NodeJS.ProcessEnv) => {
+    expect(env.WRANGLER_LOG_SANITIZE).toBe('true');
+    expect(env.WRANGLER_WRITE_LOGS).toBe('false');
+  };
+  it('env-secrets (secret put)', () => {
+    defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: tmpdir(), input: 'v', env: { CLOUDFLARE_ACCOUNT_ID: 'a' } });
+    secret(last());
+    expect(last().CLOUDFLARE_ACCOUNT_ID).toBe('a');
+  });
+  it('email-issuer (secret put)', () => {
+    defaultEmailIssuerDeps().putSecret(M, 'ISSUER_SIGNING_KEY' as never, 'v', {});
+    secret(last());
+  });
+  it('vault-kek (secret put)', () => {
+    defaultVaultKekDeps().putSecret(M, 'VAULT_KEK' as never, 'v', {});
+    secret(last());
+  });
+  it('identity-key (secret put, the issuer secret put, secret bulk)', () => {
+    const d = defaultIdentityKeyDeps();
+    d.putSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {});
+    secret(last());
+    d.putIssuerSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {});
+    secret(last());
+    d.putSecretsBulk(M, { A: 'v' } as never, {});
+    secret(last());
+  });
+  it('usage-setup (every wrangler call: a Hyperdrive connection string or a secret)', () => {
+    const d = defaultUsageSetupDeps((() => undefined) as never, (() => undefined) as never);
+    d.wrangler(['secret', 'put', 'X'], 'v');
+    secret(last());
+    d.wrangler(['hyperdrive', 'list'], undefined, { CLOUDFLARE_ACCOUNT_ID: 'a' });
+    secret(last());
+  });
+});
+
+describe('the other wrangler children: sanitized logs', () => {
+  const pinned = (env: NodeJS.ProcessEnv) => expect(env.WRANGLER_LOG_SANITIZE).toBe('true');
+  it('env-secrets (secret list)', () => {
+    defaultSecretNames('w', tmpdir(), {});
+    pinned(last());
+  });
+  it('cloudflare-account (secret list)', () => {
+    defaultListSecrets('w', tmpdir(), {});
+    pinned(last());
+  });
+  it('deploy-check (wrangler reads, pnpm reads)', () => {
+    defaultWrangler('api', ['whoami'], {});
+    pinned(last());
+    defaultPnpm(tmpdir(), ['exec', 'wrangler', 'whoami']);
+    pinned(last());
+  });
+  it('instant-signin-check (migrations list)', () => {
+    defaultPending(M as never);
+    pinned(last());
+  });
+  it('d1 (the issuer database, private)', () => {
+    defaultIssuerD1Deps().wrangler(['d1', 'list']);
+    pinned(last());
+    expect(last().WRANGLER_WRITE_LOGS).toBe('false');
+  });
+  it('d1-move', () => {
+    defaultD1MoveDeps().wrangler(['d1', 'list'], {});
+    pinned(last());
+  });
+  it('require-migrations', () => {
+    requireMigrations({ configPath: join(tmpdir(), 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_LOG_SANITIZE: 'false' } });
+    pinned(last());
+  });
+});
+
+describe('the deploy runners (real spawn)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'wrangler-child-env-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const report = (file: string) => ({ argv: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(file)}, String(process.env.WRANGLER_LOG_SANITIZE))`], env: {} });
+  const env = { PATH: process.env.PATH, WRANGLER_LOG_SANITIZE: 'false' };
+
+  it('deploy-env spawnRunner', async () => {
+    const f = join(dir, 'a');
+    await spawnRunner(report(f), join(dir, 'log'), { env, stdin: 'ignore', quiet: true });
+    expect(readFileSync(f, 'utf8')).toBe('true');
+  });
+  it('deploy-env terminalRunner', async () => {
+    const f = join(dir, 'b');
+    await terminalRunner(report(f), join(dir, 'log2'), { env, useScript: false, stdio: 'ignore' });
+    expect(readFileSync(f, 'utf8')).toBe('true');
+  });
+  it('deploy-prepare spawnCapture', async () => {
+    const f = join(dir, 'c');
+    await spawnCapture(report(f), { show: false }, { env });
+    expect(readFileSync(f, 'utf8')).toBe('true');
+  });
+});

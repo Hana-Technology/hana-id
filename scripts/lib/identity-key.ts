@@ -47,6 +47,7 @@ import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, req
 import { type AwsSecret, KMS_COMMANDS, KMS_STRING_FLAGS, type KmsCommand, identityKms } from './identity-kms.ts';
 import { assertPrivate, parseSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
+import { wranglerSecretEnv } from '@hana-id/env/wrangler-env';
 
 export const IDENTITY_KEY_USAGE = `Usage: identity-key.ts <env> <command> [--yes]
   init [--local]                 generate the active key, an offline standby (P-256) and IDENTITY_SUB_KEY (32 bytes),
@@ -156,7 +157,7 @@ export function newP256(): P256PrivateJwk {
 export function defaultIdentityKeyDeps(): IdentityKeyDeps {
   // Every call is on the API's account (the API and the email issuer Workers): the manifest's when it names one.
   const wrangler = (account: AccountEnv, argv: string[], input?: string, cwd: string = apiDir) => {
-    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
+    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account) });
     if (res.error) throw res.error;
     if (res.status !== 0) throw new Error(`wrangler ${argv.slice(2, 4).join(' ')} ${argv[4] ?? ''} failed (exit ${res.status})`);
   };

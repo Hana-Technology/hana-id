@@ -39,6 +39,7 @@ import { type Cmd, type GitRun, NOTED_VARIABLES, type Preflight, type RunResult,
 import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
 import { type OnEvent, type RunEvents, type RunStepKind, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_PREPARE_USAGE = `Usage: pnpm deploy:prepare <env>
   Reads only: deploy:env's checks, the app names to look at, every database's waiting migrations, a restore point
@@ -845,7 +846,7 @@ export function spawnCapture(c: Cmd, o: { show: boolean }, opts: { cwd?: string;
     for (const k of WRANGLER_ENV_REFUSED) delete base[k];
     // Kept as bytes and decoded once: a character (❌, ✅) split across two chunks would otherwise be lost.
     const chunks: Buffer[] = [];
-    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: { ...base, ...c.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: wranglerChildEnv(base, c.env), stdio: ['ignore', 'pipe', 'pipe'] });
     const keep = (to: NodeJS.WritableStream) => (b: Buffer) => {
       if (o.show) to.write(b);
       chunks.push(b);

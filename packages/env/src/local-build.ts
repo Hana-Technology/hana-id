@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { BUILD_VAR, type BuildId, formatBuildId, parseBuildId } from './build-id.ts';
 import { requireMigrations } from './require-migrations.ts';
 import { repoRoot } from './index.ts';
+import { wranglerChildEnv } from './wrangler-env.ts';
 
 /** Runs git with these arguments in the repository; returns stdout. */
 export type Git = (args: readonly string[]) => string;
@@ -150,11 +151,11 @@ export function localConfigProblem(config: Record<string, unknown>, file: string
  */
 export const WRANGLER_ENV_REFUSED = ['CLOUDFLARE_ENV', 'WRANGLER_CI_OVERRIDE_NAME'] as const;
 
-/** The process environment for wrangler: this one without WRANGLER_ENV_REFUSED. */
+/** The process environment for wrangler: this one without WRANGLER_ENV_REFUSED, wrangler's log settings pinned (wrangler-env.ts). */
 export function wranglerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
   for (const k of WRANGLER_ENV_REFUSED) delete out[k];
-  return out;
+  return wranglerChildEnv(out);
 }
 
 /**

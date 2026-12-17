@@ -8504,6 +8504,15 @@ Fixed:
   `rust-toolchain.toml`), so no contract's lockfile, toolchain or wasm moved: hana-signer's
   `cargo near build non-reproducible-wasm` gives the same SHA-256 before and after (`b8132468…`). The audit then
   read 16 advisories, 16 triaged, 0 failing.
+  2026-12-17 (D1150, built, not deployed): hana-signer's wasm no longer uses wee_alloc (RUSTSEC-2022-0054,
+  unmaintained, no fix; Dependabot alert #10). It was near-sdk 5.30.2's default `#[global_allocator]`; the crate now
+  sets `default-features = false` on near-sdk and gets Rust's standard allocator. wee_alloc is gone from
+  `contracts/hana-signer/Cargo.lock` (`cargo audit` there no longer names it), from the wasm build's feature tree
+  (`cargo tree --target wasm32-unknown-unknown -e features -i wee_alloc` finds no such package) and from the built
+  wasm (no `wee_alloc` string; `dlmalloc` instead). The audit never listed it: cargo-audit reports unmaintained crates
+  as warnings, which `dep-audit.mjs` ignores, so the allow list is unchanged. Alert #10 stays open until the next
+  contract upgrade puts this build on sandbox-dev (`operations.md` "Upgrading the signer to the standard allocator").
+  hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

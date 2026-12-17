@@ -321,7 +321,8 @@ at the top). A new environment means a new release.
 
 **0.9.0** (after 0.8.0, **not yet published**: until Journear sends you its tarballs, stay on 0.8.0; same
 environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
-`hana.addresses` or every chain `exportKey()` takes in a type of its own: add `solana` and `sui`. Sodax apps also
+`hana.addresses` or every chain `exportKey()` takes in a type of its own, or builds a type keyed by every chain: add
+`solana` and `sui`. Sodax apps also
 move to `@sodax/types` 2.4.0 (below). Replace all the tarballs you use together (they depend on each other at
 `^0.9.0`).
 
@@ -340,7 +341,7 @@ In short: **you learn why a request wasn't signed**, and the SDK is ready for **
 - New, **off for now: Solana.** `hana.solana`: the user's Solana address (`hana.solana.address`, `publicKey`), a
   plain SOL send or a token send on devnet (`signTransaction`, `tokenSend`), and messages (`signMessage`,
   `offchainMessage`); `hana.addresses.solana` and `exportKey('solana')`. Journear switches it on per environment and
-  will tell you; until then there is no Solana address and every call rejects with `4100`
+  will tell you; until then there is no Solana address and every call fails with `4100`
   ([Solana](#solana-off-for-now)).
 - New, **off for now: Sui.** `hana.sui`: the user's Sui address (`hana.sui.address`, `publicKey`), a plain SUI send
   or a token send on Sui testnet (`signTransaction`, `tokenSend`), and personal messages (`signPersonalMessage`);

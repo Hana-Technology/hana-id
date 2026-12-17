@@ -530,6 +530,8 @@ Native partner apps (iOS, Android, React Native / Expo; batch B Q24): `docs/nati
   The build is under way: C1–C3 merged (`docs/batch-c-build-plan.md`).
 - Open questions still to answer: `docs/decisions.md` "Proposed, not yet confirmed".
 
-Working rules: feature branch → PR into `develop` (an org ruleset requires one approving review from a teammate;
-the user merges; no ruleset may require a code-owner review while there is one code owner, D1142). Never bypass the
+Working rules: feature branch → PR into `develop` (as read through GitHub's API on 2026-12-17, no rule requires a
+review; the Tech Lead merges their own PRs; the checks are `pnpm verify` and the agent security reviews; the Tech Lead
+looks at the org ruleset settings page once by hand; no ruleset may require a code-owner review while there is one
+code owner, D1142). Never bypass the
 gitleaks hook. Production standards: tests for every behaviour.

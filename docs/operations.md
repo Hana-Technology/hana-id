@@ -726,7 +726,10 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    operators: on a production network the manifest must also name who runs each host it will read
    (`ckdSourceOperators`, D904), three different operators among them, or it refuses before reading anything (declare
    the hosts first; on testnet nothing is asked, and sandbox-dev's three hosts are two operators). Before a mainnet
-   pin also compare the key with the MPC key material NEAR publishes and record that in the PR. The manifest change goes through a code-owner review (`/envs/` in `.github/CODEOWNERS`).
+   pin also compare the key with the MPC key material NEAR publishes and record that in the PR. Those two, the three
+   providers' agreement and the mainnet comparison, are the real controls. The Tech Lead reads the manifest change as
+   its sole code owner (`/envs/` in `.github/CODEOWNERS`, D1142); nothing in GitHub enforces that read. An agent that
+   did not run `fetch-ckd-key` may re-read the key against the three providers, as a check, not a signer.
 
 4. **Deploy the contract.** Prints the plan and changes nothing without `--yes`; re-running plans only what's
    missing. What each step does and why it blocks: root `README.md`, "deploy-contract".
@@ -6808,10 +6811,11 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,consol
   code and Google's `code` and `state`. Don't turn them on.
 - Rollback: `wrangler rollback` in `apps/console` (or `apps/console-auth`). To take sign-in down at once without a
   rollback, delete console-auth's route (or the Worker): no new sign-in can complete, existing sessions keep working
-  read-only until they expire; to end those too, revoke them (`UPDATE console_sessions SET revoked_at = …` on the
-  live D1, run by the Tech Lead alone, D1142, until the admin console's freeze and disable exist, C8; before running
-  it, an agent that did not write it may re-read the statement as a check, not a signer). A schema problem is a new
-  migration, never an edit of an applied one.
+  read-only until they expire; to end those too, revoke them on `CONSOLE_DB` until the admin console's freeze and
+  disable exist (C8): `UPDATE console_sessions SET revoked_at = <now, Unix ms> WHERE revoked_at IS NULL AND
+  absolute_expires_at > <now, Unix ms> RETURNING user_id`, by the Tech Lead alone (D1142), following
+  "Hand D1 statements on live data" (restore point, the same `WHERE` counted first, the rows returned checked against
+  the count). A schema problem is a new migration, never an edit of an applied one.
 
 ### Console code-flow spike (open question 1; D295)
 
@@ -6868,8 +6872,8 @@ As "Restoring a D1 database (Time Travel)" below, from `apps/console` with its `
 The export holds members' emails and invitees' addresses: keep it under `.secrets/<env>/` (0600). What a restore loses:
 invites, grants, member and role changes and sign-ins after the point (the audit rows of those writes too); **a member
 removal, a demotion, a disable or a freeze made after the point is undone**: redo each through the admin console (or,
-until C8, a direct D1 statement run by the Tech Lead alone, D1142, after an optional agent re-read of it as a check,
-not a signer) before the console route is on again. Owner grants that
+until C8, a direct D1 statement by the Tech Lead alone, D1142, following "Hand D1 statements on live data") before the
+console route is on again. Owner grants that
 matured after the point mature again on the next cron run.
 
 ## Admin Worker (`apps/admin`, batch C8)
@@ -7790,9 +7794,10 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,pages,
 - **Rollback.**
   - The files Worker: `wrangler rollback` in `apps/files`. Logos then 404 and the pages show names only.
   - A bad logo on an app: an owner removes it (C10). Staff have `AdminRpc.setLogo` (`logoKey: null`), but the admin
-    Worker (C8) has no screen or route for it yet. Until one exists, the Tech Lead alone runs `UPDATE apps SET
-    logo_key = NULL, settings_version = settings_version + 1` on the hot DB (D1142; an agent that did not write it may
-    re-read the statement first, as a check, not a signer). The pages stop showing the
+    Worker (C8) has no screen or route for it yet. Until one exists, the Tech Lead alone (D1142) runs on the hot DB
+    `UPDATE apps SET logo_key = NULL, settings_version = settings_version + 1 WHERE id = '<app id>' RETURNING id`,
+    following "Hand D1 statements on live data" (count first: `SELECT id, logo_key FROM apps WHERE id = '<app id>'`, one
+    row). The pages stop showing the
     logo at once. The console marks an object for its cron only after its own removals, so after a staff removal the
     object stays in the bucket until deleted by hand (`wrangler r2 object delete`).
   - Never empty or delete `STATEMENTS` (it is locked); the lock rule can't be shortened for objects already under it.
@@ -12315,8 +12320,9 @@ corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove
 - **The Tech Lead confirms a removal before it is sent** (alone, D1142): it stops that address for every passkey
   user at once and cannot be undone faster than the governance delay. The command prints this with every removal.
   The Tech Lead reads `get_passkey_config` and the dry run's `pairs` and checks that only the named pair is missing;
-  an agent that did not write the command may read them again first, as a check, not a signer. With a council owner
-  the council still votes as for any owner call, and each voter checks the same.
+  an agent that did not write the command may read them again first, as a check, not a signer. "Alone" covers this
+  staff read only: on a council-owned contract the council still votes as for any owner call, the second vote is
+  still a different member's, and each voter checks the same.
 - **`http://localhost` pairs never on mainnet.** Any program on a user's machine can serve `localhost`. The command
   refuses a localhost pair on any env whose manifest `network` is not `testnet`; on testnet it is for a developer's
   machine only, and is removed before an env is used by real users.
@@ -12584,11 +12590,12 @@ sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2
 
 **Not done yet.** The order D1068 chose (a staff-only test app first, Passport Home at once, commands rather than hand
 statements) with the commands of D1069. Testnet only. **The Tech Lead runs every step that signs, deploys or writes
-the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are); the
-"2nd" is a second, different person who reads the dry run before `--yes` and, for council calls, casts the second
-vote (four eyes). An agent prepares the branches (step 2) and reads the results. Admin commands are
-`corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below: `admin <command>`); every one of
-them prints its plan and sends nothing without `--yes`.
+the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are). The
+council calls (steps 4 and 6) also need the second council member, who reads the proposal as any voter does
+(`get_passkey_config`, the proposal's `pairs` or call) and then votes. For the other steps an agent may re-read the
+dry run before `--yes`: a check, not a signer (D1142). An agent prepares the branches (step 2) and reads the
+results. Admin commands are `corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below:
+`admin <command>`); every one of them prints its plan and sends nothing without `--yes`.
 
 Names used below: the auth origin `https://hana-id-auth-sandbox-dev.tingtc.workers.dev`, so the passkey pair is
 `hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev`; the council
@@ -12600,12 +12607,12 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 | 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so the second council key on the same machine, D81), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
 | 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the demo's passkey button gated on its app's `GET /v1/app` and its line "Passkeys made here are temporary.", the docs (PR 414). **No full deploy of it until step 6 is done**: once it is merged, **any sandbox-dev deploy of the API or the pages sets `PASSKEYS` on**, whatever it is for; that fails closed (every passkey proof refused, nothing offered) until steps 4 to 9 | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
 | 3 | **The watchdog with the new pin, deployed first** (D1068 point 2: an exit client on chain that the watchdog has not pinned pages critical, and in force pauses the contract). Only the watchdog, from the step-2 commit | TL | `corepack pnpm --filter @hana-id/watchdog gen sandbox-dev`, then `corepack pnpm --filter @hana-id/watchdog run deploy` | `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only watchdog --d1` OK; `/status` healthy, and its `exit.pinned` lists `["passkey","hana-home"]` (step 6's command reads it there and refuses without it). A warning `exit_client_missing` for `passkey/hana-home` until step 6 is expected |
-| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + 2nd (council) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run: the 2nd reads it), then with `--yes`; the 2nd votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
+| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + second council member | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run), then with `--yes`; the second council member reads the proposal (`get_passkey_config`, its `pairs`) and votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
 | 5 | **The NEAR providers check** (end of "Upgrading the signer to v6"): the `curl … "method":"tx" …` line on `rpc`, `rpcFallback` and each `apiRpcFallbacks` URL with any failed relayer transaction | TL | the `curl` line there | every entry shows `block_hash` |
-| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the 2nd's `owner:vote` refuses if the exit list on chain changed since the proposal | TL + 2nd (council) | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the 2nd reads it), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
-| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (+2nd reads) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
+| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the second council member's `owner:vote` refuses if the exit list on chain changed since the proposal | TL + second council member | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the second council member reads it as any voter does), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
+| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (an agent may re-read the dry run: a check, not a signer, D1142) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
 | 8 | **The deploy** of the step-2 commit: the API gets `PASSKEYS = "on"` and the `EMAIL_ISSUER` binding (D1069: the plain `gen` writes it with the block), the pages get `HanaEnv.passkey` | TL | COOP canary ("Before each release"); `corepack pnpm deploy:all sandbox-dev` (read the one summary, type the code) | its checks pass; the API gen's line `email issuer binding: EMAIL_ISSUER → …`; `deploy-check sandbox-dev --d1` and `--only watchdog --d1` OK |
-| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (+2nd reads) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
+| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (an agent may re-read the dry run: a check, not a signer, D1142) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
 | 10 | **Checks after** | TL, agent reads | see below | |
 
 Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
@@ -12624,7 +12631,7 @@ cancels it; Passport Home signs in with the passkey and lists the wallet; `admin
 "…" --remote --yes` (that app's passkey sign-in, until cleared); `admin app:settings <app id> --passkey off --reason "…"
 --remote --yes` (the app no longer offers passkeys; its passkey proofs get `403 login_method_disabled`); the scope's
 owner removes the client (`remove_client`; adding it back waits 60 s); `admin passkey:origins --remove "<pair>"` (every
-passkey proof refused at once; the 2nd confirms); removing the manifest block and redeploying (also closes Google and
+passkey proof refused at once; the Tech Lead confirms it first, and the council votes as for any owner call); removing the manifest block and redeploying (also closes Google and
 email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
 auth host stop working when testnet moves to its own domain (D1068 point 4).
 
@@ -12653,6 +12660,25 @@ it gave before. Against a direct contract call (no API, no vault) only the issue
 such a link, so until the issuer is deployed someone holding the matching sign-in could get its old token and send it
 themselves (a contract test pins this, for the optional rule of a later upgrade to flip). Deploy the issuer first
 when it matters. No migration, var, secret or binding; no contract change.
+
+## Hand D1 statements on live data
+
+Until a screen or route exists for them, a few rollbacks are a statement typed into a live D1 (`wrangler d1 execute
+<db> --remote --command "…"`, from `apps/api` for `DB` or `apps/console` for `CONSOLE_DB`): revoking console sessions
+(the console's rollback), redoing a change a `CONSOLE_DB` restore undid ("Restoring `CONSOLE_DB`") and clearing an
+app's logo (the files Worker's rollback). The Tech Lead runs each alone (D1142) and nothing in the tooling checks the
+statement, so every one follows these steps:
+
+1. **Note the restore point first**: `wrangler d1 time-travel info <db>`, and write down the bookmark it prints
+   ("Restoring a D1 database (Time Travel)" below).
+2. **Count the rows**: a `SELECT` with exactly the `WHERE` the change will use, and note the count.
+3. **The statement names its rows and returns them**: a `WHERE` naming the rows (`WHERE id = '<app id>'`; never a
+   whole table), ending in `RETURNING` (`… WHERE id = '<app id>' RETURNING id`).
+4. **Check the returned rows equal the count.** If they don't, stop: if the change was wrong, restore to step 1's
+   bookmark (destructive: it also undoes every other write since).
+
+Before step 3 an agent that did not write the statement may re-read it against step 2's `SELECT`: a check, not a
+signer (D1142).
 
 ## Restoring a D1 database (Time Travel)
 
@@ -13038,11 +13064,13 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
 
 ## CI and git
 
-- Branches: feature branch → PR into `develop` (an org ruleset needs one approving review; the user merges);
+- Branches: feature branch → PR into `develop` (or `next`); the Tech Lead merges their own PRs. As read through
+  GitHub's API on 2026-12-17, no rule requires a review: `rules/branches/develop` and `rules/branches/next` return
+  none, `rulesets?includes_parents=true` returns none, there is no classic branch protection, and recent PRs into
+  `develop` and `next` merged with no reviews. The org ruleset settings page wasn't checked: the Tech Lead looks at
+  it once by hand (`mainnet-readiness.md` 6.7). The checks are `pnpm verify` and the agent security reviews.
   `.github/CODEOWNERS` has one code owner, `@tzechuen` (D1142), so no ruleset or branch protection may require a
-  code-owner review: GitHub never counts the author's own approval, and that setting would block every merge. On
-  2026-12-17 `gh api` showed no classic branch protection on `develop` or `next` and no rules from
-  `rules/branches/develop`; the org's rulesets need the `admin:org` scope, so the Tech Lead checks them by hand;
+  code-owner review: GitHub never counts the author's own approval, and that setting would block every merge;
   there is no `main` branch yet: an SDK release is the `sdk-v<x.y.z>` tag on the deployed `develop` commit (D1024);
   `next` holds the work while `develop` is frozen (the judging freeze). Remote
   `Hana-Technology/hana-id` (public since 2026-11-13).

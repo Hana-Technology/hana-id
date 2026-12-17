@@ -6,10 +6,12 @@
   1. **One code owner (question 1, A).** `@mj-hana` leaves `.github/CODEOWNERS`; `@tzechuen` (the Tech Lead) is the
      only code owner on every line. GitHub never counts a pull request's author's own approval for "Require review
      from Code Owners", so with one owner that setting would block every merge: no ruleset or branch protection may
-     require a code-owner review while there is only one owner. What GitHub showed on 2026-12-17 (`gh api`): no
-     classic branch protection on `develop` or `next`, and no rules from `repos/Hana-Technology/hana-id/rules/branches/develop`.
-     The org's rulesets can't be read without the `admin:org` scope, so the Tech Lead checks those by hand.
-     `mainnet-readiness.md` 6.7 now asks for that check instead of the setting.
+     require a code-owner review while there is only one owner. As read through GitHub's API on 2026-12-17, no rule
+     requires a review: `rules/branches/develop` and `rules/branches/next` and `rulesets?includes_parents=true`
+     return none, there is no classic branch protection, and recent PRs merged with no reviews. The org ruleset
+     settings page wasn't checked; the Tech Lead looks at it once by hand (`mainnet-readiness.md` 6.7). Accepted for
+     now: no second human reviews derivation, contract or key code; the checks are `pnpm verify --full`, the agent
+     security reviews and the audit; revisit before mainnet.
   2. **One person for staff live-data steps (question 2, B).** The Tech Lead alone does the staff operations steps
      that asked for a second person: confirming a passkey address removal before it is sent (`admin passkey:origins
      --remove`), a direct D1 statement on live data (revoking console sessions, redoing a console change lost to a
@@ -33,4 +35,4 @@
   person.
 - Address impact: **none**.
 
-Amends: D1136
+Amends: D1136, D58, D100

@@ -143,7 +143,7 @@ describe('admin passkey:origins (the contract’s passkey addresses, changed wit
     await expect(passkeyOriginsCmd(daoOwned, pkArgv(['--add', 'auth.example https://five.auth.example', '--yes']), deps())).rejects.toThrow('That would be 5 pairs: the contract takes at most 4');
   });
 
-  it('nothing leaves the list unless a --remove names it exactly; a removal says what it does and that the Tech Lead confirms', async () => {
+  it('nothing leaves the list unless a --remove names it exactly; a removal says what it does and that it is confirmed before sending', async () => {
     await passkeyOriginsCmd(daoOwned, pkArgv(['--remove', pair(LOGIN), '--approve-with', B]), deps());
     const text = out.join('\n');
     expect(text).toContain(`  REMOVE ${pair(LOGIN)} (in force): stops at once`);

@@ -20,7 +20,7 @@ function setup(a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) {
     sleep: async (ms, signal) => {
       if (signal.aborted) throw new Error('aborted');
       t += ms;
-    },
+    }, network: 'devnet',
   });
   return { ta, tb, source };
 }
@@ -28,7 +28,7 @@ const live = () => new AbortController().signal;
 
 describe('the fixture is the send 3a’s rule reads', () => {
   it('readTokenSend of the bytes is SEND, field for field', () => {
-    expect(readTokenSend(decodeSolanaMessage(TOKEN_MESSAGE()), FROM)).toEqual(SEND);
+    expect(readTokenSend(decodeSolanaMessage(TOKEN_MESSAGE()), FROM, 'devnet')).toEqual(SEND);
   });
 });
 
@@ -142,6 +142,19 @@ describe('agreement through the source', () => {
   });
 });
 
+// M3c: a mainnet source reads the bytes with mainnet's rule, so devnet USDC (only devnet lists it) is refused there
+// before any provider is asked; mainnet's runs are shown with mainnet USDC (KNOWN_TOKENS.solana.mainnet), its token
+// accounts and keys throughout (tokenAnswers({ mint })).
+const MAINNET_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const mainnetUsdcRequest = () => {
+  const messageBytes = TOKEN_MESSAGE({ mint: MAINNET_USDC });
+  const send = readTokenSend(decodeSolanaMessage(messageBytes), FROM, 'mainnet');
+  if (send === null) throw new Error('fixture: the mainnet USDC send does not read');
+  return { send, messageBytes };
+};
+const RUN = ['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction'];
+const EXACT = { kind: 'exact', setupFee: SETUP_FEE, opened: true, recipient: 'wallet' };
+
 describe('the network asked for (M2a, D1163): the token check proves it every time', () => {
   const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
   const on = (network: 'devnet' | 'mainnet', a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => {
@@ -153,14 +166,24 @@ describe('the network asked for (M2a, D1163): the token check proves it every ti
       if (signal.aborted) throw new Error('aborted');
       t += ms;
     };
-    return { ta, source: solanaTestRunSource({ endpoints: [ta, tb], now, sleep, network }) };
+    return { ta, tb, source: solanaTestRunSource({ endpoints: [ta, tb], now, sleep, network }) };
   };
 
-  it('mainnet: both on mainnet-beta check as on devnet; a devnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+  it('mainnet: devnet USDC is refused before any provider is asked (M3c, the offline network check)', async () => {
     const main = { ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] };
-    expect(await on('mainnet', main).source.tokenCheck(TOKEN_REQUEST(), live())).toMatchObject({ kind: 'exact' });
-    const { ta, source } = on('mainnet', tokenAnswers(), main);
-    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    const { ta, source } = on('mainnet', main);
+    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(ta.calls).toEqual([]);
+  });
+
+  it('mainnet: mainnet USDC on two mainnet-beta providers is exact, each asked once per call; a devnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+    const main = { ...tokenAnswers({ mint: MAINNET_USDC }), getGenesisHash: [{ result: MAINNET }] };
+    const proved = on('mainnet', main);
+    expect(await proved.source.tokenCheck(mainnetUsdcRequest(), live())).toEqual(EXACT);
+    expect(proved.ta.calls.map((x) => x.method)).toEqual(RUN);
+    expect(proved.tb.calls.map((x) => x.method)).toEqual(RUN);
+    const { ta, source } = on('mainnet', tokenAnswers({ mint: MAINNET_USDC }), main);
+    expect(await source.tokenCheck(mainnetUsdcRequest(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
     expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
   });
 
@@ -181,15 +204,18 @@ describe('one provider (D1173, the staff mainnet demo)', () => {
     return { ta, source };
   };
 
-  it('the exact send on the one provider: exact, each call once', async () => {
-    const { ta, source } = one({ ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] });
-    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'exact', setupFee: SETUP_FEE, opened: true, recipient: 'wallet' });
-    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction']);
+  it('the exact mainnet USDC send on the one provider: exact, each call once (devnet USDC itself is refused offline)', async () => {
+    const { ta, source } = one({ ...tokenAnswers({ mint: MAINNET_USDC }), getGenesisHash: [{ result: MAINNET }] });
+    expect(await source.tokenCheck(mainnetUsdcRequest(), live())).toEqual(EXACT);
+    expect(ta.calls.map((x) => x.method)).toEqual(RUN);
+    const refused = one({ ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] });
+    expect(await refused.source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(refused.ta.calls).toEqual([]);
   });
 
   it('H devnet’s genesis hash: unavailable (chain), nothing else asked', async () => {
-    const { ta, source } = one({ ...tokenAnswers(), getGenesisHash: [{ result: GENESIS }] });
-    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    const { ta, source } = one({ ...tokenAnswers({ mint: MAINNET_USDC }), getGenesisHash: [{ result: GENESIS }] });
+    expect(await source.tokenCheck(mainnetUsdcRequest(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
     expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
   });
 });

@@ -236,7 +236,7 @@ describe('signSolanaTransfer', () => {
   ])('%s: @solana/web3.js verifies the signed transaction', (kind, build) => {
     const wire = build();
     const message = decodeSolanaTransaction(wire).messageBytes;
-    const signed = signSolanaTransfer(USER_SEED, message);
+    const signed = signSolanaTransfer(USER_SEED, message, 'devnet');
     const bytes = base64Decode(signed.signedTransaction);
     if (kind === 'legacy') {
       const tx = Transaction.from(Buffer.from(bytes));
@@ -261,10 +261,10 @@ describe('signSolanaTransfer', () => {
   });
 
   it('refuses anything the rule refuses, and another key', () => {
-    expect(() => signSolanaTransfer(USER_SEED, messageOf(legacyWire([memo('hi')])))).toThrow(SOLANA_REFUSALS.solana_other_program);
-    expect(() => signSolanaTransfer(OTHER.secretKey.slice(0, 32), messageOf(PLAIN_LEGACY()))).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
-    expect(() => signSolanaTransfer(USER_SEED, concatBytes(messageOf(PLAIN_LEGACY()), Uint8Array.of(0)))).toThrow(DecodeError);
-    expect(() => signSolanaTransfer(new Uint8Array(31), messageOf(PLAIN_LEGACY()))).toThrow(/32 bytes/u);
+    expect(() => signSolanaTransfer(USER_SEED, messageOf(legacyWire([memo('hi')])), 'devnet')).toThrow(SOLANA_REFUSALS.solana_other_program);
+    expect(() => signSolanaTransfer(OTHER.secretKey.slice(0, 32), messageOf(PLAIN_LEGACY()), 'devnet')).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
+    expect(() => signSolanaTransfer(USER_SEED, concatBytes(messageOf(PLAIN_LEGACY()), Uint8Array.of(0)), 'devnet')).toThrow(DecodeError);
+    expect(() => signSolanaTransfer(new Uint8Array(31), messageOf(PLAIN_LEGACY()), 'devnet')).toThrow(/32 bytes/u);
   });
 
   it('encodeSolanaTransaction refuses bad signatures', () => {
@@ -275,7 +275,7 @@ describe('signSolanaTransfer', () => {
   it('a fresh random key signs only its own sends', () => {
     const k = Keypair.generate();
     const wire = legacyWire([transfer(5, RECIPIENT, k.publicKey)], k.publicKey);
-    const signed = signSolanaTransfer(k.secretKey.slice(0, 32), messageOf(wire));
+    const signed = signSolanaTransfer(k.secretKey.slice(0, 32), messageOf(wire), 'devnet');
     expect(Transaction.from(Buffer.from(base64Decode(signed.signedTransaction))).verifySignatures()).toBe(true);
   });
 });

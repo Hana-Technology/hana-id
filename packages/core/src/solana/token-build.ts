@@ -99,7 +99,7 @@ export function encodeSolanaTokenSend(p: SolanaTokenSendInput): Bytes {
  * (solanaTokenSend, on `network`'s token list): the unsigned transaction and what the approval window will show, or
  * the reason and words the vault would refuse it with. Throws (encodeSolanaTokenSend) for arguments of the wrong form.
  */
-export function buildSolanaTokenSend(p: SolanaTokenSendInput, network: SolanaTokenNetwork = 'devnet', list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendBuild {
+export function buildSolanaTokenSend(p: SolanaTokenSendInput, network: SolanaTokenNetwork, list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendBuild {
   const transaction = encodeSolanaTokenSend(p);
   const checked = solanaTokenSend(decodeSolanaTransaction(transaction).message, p.from, network, list);
   return checked.ok ? { ok: true, transaction, send: checked.send } : checked;

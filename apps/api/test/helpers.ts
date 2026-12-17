@@ -22,6 +22,7 @@ export const google = await rsaSigner('google-test-kid');
 
 let counter = 0;
 /** Unique-ish suffix so tests don't share rate-limit windows or cache entries. */
+export const uid = (): string => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 /**
  * A member of a workerd binding object (a D1 database or statement), for a test's Proxy around one: a method comes
  * bound to the real object. workerd keeps D1's state in private fields (`#fetcher`, `#dbSession`; since workerd
@@ -31,8 +32,6 @@ export function bindingMember(target: object, prop: string | symbol): unknown {
   const value = Reflect.get(target, prop, target) as unknown;
   return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
 }
-
-export const uid = (): string => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 /** A valid-looking base58 publishable key. */
 export const newKey = (prefix: 'pk_test_' | 'pk_live_' = 'pk_test_'): string => {
   const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

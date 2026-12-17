@@ -199,6 +199,10 @@ describe("identity-key: the manifest's Cloudflare account, checked before any ke
     expect(() => go(['init', '--yes'], 0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) })).toThrow(/names another Cloudflare account/u);
     expect(listed).toEqual([]);
     expect(existsSync(file('signingKey'))).toBe(false);
+    // D1159: a wrangler endpoint setting in the shell, the same: refused by name before any key file or upload.
+    expect(() => go(['init', '--yes'], 0, { WRANGLER_AUTH_DOMAIN: 'idk-secret-2.example' })).toThrow(/^WRANGLER_AUTH_DOMAIN is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*idk-secret-2)/u);
+    expect(listed).toEqual([]);
+    expect(existsSync(file('signingKey'))).toBe(false);
   });
 });
 

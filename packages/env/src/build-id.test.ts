@@ -274,6 +274,21 @@ describe('stampedDeploy', () => {
     expect(wranglerEnv({ PATH: '/bin', CLOUDFLARE_ENV: 'x', WRANGLER_CI_OVERRIDE_NAME: 'y', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'false' })).toEqual({ PATH: '/bin', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'true' });
   });
 
+  it("D1159: wrangler's endpoint settings refused, in the environment or a .env file wrangler would load, named and never shown", () => {
+    for (const name of ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION']) {
+      const shell = deps({ '/w/wrangler.jsonc': config('sandbox-dev') }, { env: { PATH: '/bin', [name]: 'https://deploy-secret-31.example' } });
+      expect(stampedDeploy([], shell.d), name).toBe(1);
+      expect(shell.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in the shell): it sends wrangler's API calls or login elsewhere; unset it and run again.`);
+      expect(shell.lines.join('\n')).not.toContain('deploy-secret-31');
+      expect(shell.wrangler).not.toHaveBeenCalled();
+      const file = deps({ '/c/wrangler.jsonc': config('sandbox-dev'), '/c/.env.local': `export ${name}=https://deploy-secret-31.example` });
+      expect(stampedDeploy(['-c', '/c/wrangler.jsonc'], file.d), name).toBe(1);
+      expect(file.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in /c/.env.local)`);
+      expect(file.lines.join('\n')).not.toContain('deploy-secret-31');
+      expect(file.wrangler).not.toHaveBeenCalled();
+    }
+  });
+
   it('after PR 159’s third review: a config with an env section, or a __proto__/constructor/prototype key at any depth, is refused', () => {
     const withEnv = JSON.stringify({ name: 'hana-api', vars: { ENV_NAME: 'sandbox-dev' }, env: { x: { vars: { ENV_NAME: 'local-x' } } } });
     const proto = '{"name":"hana-api","vars":{"ENV_NAME":"sandbox-dev"},"__proto__":{"vars":{"ENV_NAME":"local-x"}}}';

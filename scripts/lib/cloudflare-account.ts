@@ -6,13 +6,25 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Manifest, accountIdEnv } from '@hana-id/env';
-import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
+import { wranglerChildEnv, wranglerEndpointProblem } from '@hana-id/env/wrangler-env';
+
+/**
+ * Throws when the shell sets one of wrangler's endpoint settings (WRANGLER_ENDPOINT_REFUSED, D1159): every script that
+ * names a wrangler command's account comes here before it writes or uploads anything, so a secret uploader refuses
+ * before it makes a key, not only at its spawn (wranglerChildEnv refuses there too, with the folder's `.env` files).
+ */
+function refuseEndpointSettings(env: Readonly<Record<string, string | undefined>>): void {
+  const problem = wranglerEndpointProblem(env);
+  if (problem) throw new Error(problem);
+}
 
 /**
  * `{CLOUDFLARE_ACCOUNT_ID}` for a wrangler command on the env's main account, or `{}` when the manifest names none.
- * Throws, in plain words, when the shell's CLOUDFLARE_ACCOUNT_ID names another account (nothing is overridden).
+ * Throws, in plain words, when the shell's CLOUDFLARE_ACCOUNT_ID names another account (nothing is overridden), or
+ * sets one of wrangler's endpoint settings (D1159).
  */
 export function mainAccountEnv(m: Pick<Manifest, 'name' | 'cloudflare'>, env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
+  refuseEndpointSettings(env);
   return { ...accountIdEnv(m.cloudflare.accountId, `envs/${m.name}.json cloudflare.accountId`, env) };
 }
 
@@ -25,6 +37,7 @@ export function mainAccountEnv(m: Pick<Manifest, 'name' | 'cloudflare'>, env: Re
  * differ) needs the shell's unset, and a watchdog-only run may have it set to the watchdog's account.
  */
 export function watchdogAccountEnv(m: Pick<Manifest, 'name' | 'watchdog'>, env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
+  refuseEndpointSettings(env);
   const id = m.watchdog?.cloudflare.accountId;
   if (id === undefined || id === 'UNSET') return {};
   return { ...accountIdEnv(id, `envs/${m.name}.json watchdog.cloudflare.accountId`, env) };
@@ -83,7 +96,7 @@ export const defaultListSecrets: ListSecrets = (worker, cwd, env) => {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 4 * 1024 * 1024,
-    env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }),
+    env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }, cwd),
   });
   // The names on success aren't needed; on a failure its words say why.
   return { status: r.status, output: r.status === 0 ? '' : `${r.stdout ?? ''}\n${r.stderr ?? ''}` };

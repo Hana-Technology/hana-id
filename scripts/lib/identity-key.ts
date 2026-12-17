@@ -157,7 +157,7 @@ export function newP256(): P256PrivateJwk {
 export function defaultIdentityKeyDeps(): IdentityKeyDeps {
   // Every call is on the API's account (the API and the email issuer Workers): the manifest's when it names one.
   const wrangler = (account: AccountEnv, argv: string[], input?: string, cwd: string = apiDir) => {
-    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account) });
+    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account, cwd) });
     if (res.error) throw res.error;
     if (res.status !== 0) throw new Error(`wrangler ${argv.slice(2, 4).join(' ')} ${argv[4] ?? ''} failed (exit ${res.status})`);
   };

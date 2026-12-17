@@ -39,7 +39,7 @@ import {
   verifiedProblem,
 } from '../lib/contract-upgrade.ts';
 import { writeCouncilKey } from '../lib/council.ts';
-import { type GitRun, preflight } from '../lib/deploy-env.ts';
+import { type GitRun, NO_DOTENV_SCAN, preflight } from '../lib/deploy-env.ts';
 import { codeHashOf, NearRpc, STORAGE_YOCTO_PER_BYTE } from '../lib/near.ts';
 import { councilPolicy, functionCallKind, readPin } from '../lib/sputnik.ts';
 import { createRecorder, listRuns, type OnEvent, readRunEvents, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
@@ -965,7 +965,7 @@ describe('the pieces', () => {
   });
 
   it('deploy:env and deploy:prepare name contract:prepare when the contract changed since the last deploy tag', () => {
-    const pre = preflight({ env: ENV, manifestText: MANIFEST, processEnv: {}, git: fakeGit(), readStamp: () => stamp(), now: NOW, skipVerifyReason: undefined, stampsSelected: false });
+    const pre = preflight({ env: ENV, manifestText: MANIFEST, processEnv: {}, git: fakeGit(), readStamp: () => stamp(), now: NOW, skipVerifyReason: undefined, stampsSelected: false, dotEnv: NO_DOTENV_SCAN });
     expect(pre.warnings.join('\n')).toContain(`a contract upgrade is manual: the council's steps, from corepack pnpm contract:prepare ${ENV} (docs/operations.md "Upgrading the contract")`);
     expect(pre.warnings.join('\n')).toContain("unless the release's own section in docs/operations.md puts the contract after this deploy");
   });

@@ -105,7 +105,7 @@ export function defaultD1MoveDeps(): D1MoveDeps {
       if (!existsSync(bin)) throw new Error('apps/api has no wrangler: run corepack pnpm install first');
       const cwd = mkdtempSync(join(tmpdir(), 'hana-d1-move-'));
       try {
-        const res = spawnSync(process.execPath, [bin, ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env), stdio: ['ignore', 'pipe', 'pipe'] });
+        const res = spawnSync(process.execPath, [bin, ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env, cwd), stdio: ['ignore', 'pipe', 'pipe'] });
         return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', ...(res.error ? { error: res.error } : {}) };
       } finally {
         rmSync(cwd, { recursive: true, force: true });

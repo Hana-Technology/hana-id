@@ -266,6 +266,9 @@ describe('env-secrets --yes', () => {
     // The watchdog's account in the shell while uploading the main account's Workers.
     expect(() => run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/^(?!.*fedcba)CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare\.accountId \(0123/u);
     expect(spawned).toEqual([]);
+    // D1159: a wrangler endpoint setting in the shell: refused by name before any upload.
+    expect(() => run(['--worker', 'api', '--yes'], { CF_API_BASE_URL: 'https://sec-secret-4.example' })).toThrow(/^CF_API_BASE_URL is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*sec-secret-4)/u);
+    expect(spawned).toEqual([]);
     expect(configProblem(workerTargets(m)[0]!, root)).toBeNull();
   });
 

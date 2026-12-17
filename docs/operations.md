@@ -1097,7 +1097,7 @@ names `contract:prepare`, when `contracts/hana-signer` changed since the last de
 
 **`deploy:prepare <env>`** changes nothing on the env. First `deploy:env`'s own checks, from local files and git only (a
 testnet env, never mainnet; a clean tree; HEAD on `origin/develop` or a deploy tag; a recorded `verify --full` pass on
-this tree; `CLOUDFLARE_ENV` and `WRANGLER_CI_OVERRIDE_NAME` unset): any of them failing stops it before it reads
+this tree; `CLOUDFLARE_ENV`, `WRANGLER_CI_OVERRIDE_NAME` and wrangler's endpoint settings unset, D1159): any of them failing stops it before it reads
 anything (there is no `--skip-verify-check` here: database changes never go ahead without a full check). Then, in order:
 
 | Read | Command (as the summary prints it) |
@@ -1599,6 +1599,14 @@ nothing else in the pre-flight writes.
   deploy tags of go-live 1.3); it prints the commit and why it qualifies;
 - `CLOUDFLARE_ENV` or `WRANGLER_CI_OVERRIDE_NAME` set (they change what wrangler deploys; the commands also run
   without them);
+- one of wrangler's endpoint settings set, in the shell or in a `.env*` file in an app's folder (D1159):
+  `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`,
+  `WRANGLER_API_ENVIRONMENT` (staging) and `CLOUDFLARE_COMPLIANCE_REGION`. These send wrangler's API calls, or the login
+  and its token, to another host. The refusal names the setting and where it is set, never its value ("<NAME> is set
+  (in apps/api/.env): it sends wrangler's API calls or login elsewhere; unset it and run again."). A `.env` file that
+  can't be read is refused too, because it could set one. The same refusal comes from the stamped deploy, from every
+  secret uploader and wrangler read before it writes anything, and from every wrangler child process (with that
+  folder's `.env*` files);
 - no recorded `pnpm verify --full` pass on this tree (below); the plan lists the steps that run skipped (a missing
   Foundry or anvil, say), from the record;
 - for the stamps step, a manifest with `near.demoStamps` but no `near.demoStampsPublishableKey`, or
@@ -1622,11 +1630,9 @@ when the new one is unset:
   `CLOUDFLARE_API_KEY` (`CF_API_KEY`) and `CLOUDFLARE_EMAIL` (`CF_EMAIL`), `CLOUDFLARE_AUTH_PROFILE` (another saved
   wrangler login; the account is pinned, so a login without it is refused by wrangler), `CLOUDFLARE_AUTH_USE_KEYRING`
   (where the saved login is read from);
-- the API: `CLOUDFLARE_API_HEADERS` (headers wrangler adds to every API call, which can carry credentials),
-  `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_API_ENVIRONMENT` (staging), `CLOUDFLARE_COMPLIANCE_REGION`;
-- the login, its refresh and Access: `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL` (a deploy with no saved login starts
-  the login flow), `WRANGLER_TOKEN_URL`, `WRANGLER_CLIENT_ID`, `WRANGLER_CF_AUTHORIZATION_TOKEN`,
-  `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`;
+- the API: `CLOUDFLARE_API_HEADERS` (headers wrangler adds to every API call, which can carry credentials);
+- the login, its refresh and Access: `WRANGLER_CLIENT_ID` (a deploy with no saved login starts the login flow),
+  `WRANGLER_CF_AUTHORIZATION_TOKEN`, `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`;
 - the bundle: `WRANGLER_BUILD_CONDITIONS`, `WRANGLER_BUILD_PLATFORM`, `NODE_ENV`;
 - the connection: `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NODE_EXTRA_CA_CERTS`,
   `NODE_TLS_REJECT_UNAUTHORIZED`.
@@ -2292,7 +2298,8 @@ open question 3).
    `usage-setup sandbox-dev hyperdrive --account-id <id>` (plan), then the same with `--yes`. Pass `--account-id`
    whenever the manifest's `cloudflare.accountId` is unset (sandbox-dev: `f0b1e2c42c3e5bd63992958a19d4abca`): a token
    with only Hyperdrive Edit can't list its accounts, so without it `--yes` stops with "The token lists no account"
-   (nothing created; seen 2026-11-06): it creates `hana-id-usage-writer-sandbox-dev` and
+   (nothing created; seen 2026-11-06). Without either, the shell's `CLOUDFLARE_ACCOUNT_ID` (else `CF_ACCOUNT_ID`) is
+   used, and refused by name, value not shown, unless it is 32 lowercase hex characters (PR 532's review). It creates `hana-id-usage-writer-sandbox-dev` and
    `hana-id-usage-admin-sandbox-dev` (the manifest's `usage` block names once it has one), caching disabled, through
    Cloudflare's API (`POST /accounts/<id>/hyperdrive/configs`) from the role files: each password goes only in the
    HTTPS body (Cloudflare keeps it write-only), never a process argument as `wrangler hyperdrive create
@@ -5978,7 +5985,7 @@ the same with `CONSOLE_DB:0007_origin_confirm_step_up.sql`; the wrapper resolves
 `wrangler d1 migrations list <that config's database> --remote -c <that config>`, and refuses the deploy if that
 migration (or one before it) isn't applied, or if it can't tell. It then runs `wrangler deploy -c <that config,
 absolute>`. Extra arguments are limited to `-c <file>` (once) and `--dry-run`; anything else (`--var`, `--env`,
-`--cwd`, `--secrets-file`, an entry file, …) is refused, and so are `CLOUDFLARE_ENV` and `WRANGLER_CI_OVERRIDE_NAME`
+`--cwd`, `--secrets-file`, an entry file, …) is refused, and so are `CLOUDFLARE_ENV`, `WRANGLER_CI_OVERRIDE_NAME` and wrangler's endpoint settings (D1159)
 in the shell or a `.env` file there, a config with an `env` section, and the required migration missing from the
 config's migrations folder. `--dry-run` skips the deploy, not the migration check: it still runs `wrangler d1
 migrations list … --remote`, so it needs the account's credentials and reads the remote D1 (wrangler creates its
@@ -10980,7 +10987,8 @@ The statement never goes in a process argument (`ps` and endpoint monitoring wou
   `CLOUDFLARE_EMAIL`), finds the account (the manifest's `cloudflare.accountId` when it names one, refusing a shell
   `CLOUDFLARE_ACCOUNT_ID` naming another; else `CLOUDFLARE_ACCOUNT_ID`, or the credentials' only account) and the database
   by `emailIssuer.cloudflare.d1Name`, and POSTs the statement to D1's REST query endpoint (HTTPS body, 30 s timeout).
-  `CLOUDFLARE_API_BASE_URL` overrides the public API (needed for FedRAMP or Cloudflare's staging API). Errors name
+  The calls always go to Cloudflare's public API: wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, staging, a
+  compliance region, the login's URLs) are refused, not followed (D1159). Errors name
   Cloudflare's codes and messages with every quoted span replaced by `'…'`, so they never quote the statement.
 
 wrangler runs with `WRANGLER_WRITE_LOGS=false` (it otherwise copies its output, the rows or the token included, to
@@ -13044,6 +13052,8 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | the same commands: "couldn't check that Worker <name> is on account <id> (login or network, or an account id this login can't open …)" | `wrangler secret list` failed for another reason (not logged in, the network, Cloudflare's API, or an id the login can't open: "Authentication error [code: 10000]"): its last lines are shown | `wrangler whoami` (is the id among its accounts?), log in again or wait, then run it again (not with `--new-worker`) |
 | the same commands: "<app>/wrangler.jsonc deploys to <old id>, not cloudflare.accountId <id>: run its gen again" | the manifest's account changed but the app's config was generated before | run that app's `gen <env>` again, then the command |
 | `deploy:env`, `deploy:prepare`: "… watchdog.cloudflare.accountId …: name cloudflare.accountId in envs/<env>.json" | the shell has `CLOUDFLARE_ACCOUNT_ID`, the manifest names no API account and the watchdog has its own: one shell value can't serve both | add `cloudflare.accountId` to `envs/<env>.json`, `unset CLOUDFLARE_ACCOUNT_ID`, run its gens and the command again |
+| any deploy, secret upload, `--remote` or wrangler-running script: "<NAME> is set (in the shell / in apps/<app>/.env): it sends wrangler's API calls or login elsewhere; unset it and run again." | one of wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`, `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT`, `CLOUDFLARE_COMPLIANCE_REGION`) is set; they send the login's token or API calls to another host (D1159) | `unset <NAME>`, or remove its line from the `.env` file named, then run it again |
+| `usage-setup hyperdrive`: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell is not a Cloudflare account id" | with no `--account-id` and no manifest account, the plan takes the shell's account id, which must be 32 lowercase hex characters; the value is never shown | fix or `unset` it, or pass `--account-id <id>` |
 | any deploy, `gen` or `--remote` script: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell names another Cloudflare account than … cloudflare.accountId (<id>)" | that shell variable isn't the manifest's account (left over from another env or an account move); the message never shows its value | `unset` the variable it names (the scripts name the account themselves), then run it again |
 | `admin user:* --remote`: "Cloudflare … failed (HTTP 401/403)" | the token lacks D1 access on that account | `wrangler whoami`; a token with D1 read on the issuer's account |
 | `admin user:* --remote`: "No D1 database named …" | another account, or the issuer's D1 not created | check `CLOUDFLARE_ACCOUNT_ID` and `wrangler d1 list` |

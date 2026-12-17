@@ -35,7 +35,7 @@ import { gitIn, type Stamp } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type ContractConfig, type GovernanceView, sameSet } from './contract.ts';
 import { councilKeyFile, loadMemberKey } from './council.ts';
-import { askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
+import { NO_DOTENV_SCAN, askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
 import { POOL_METHODS } from './deploy-plan.ts';
 import { cargoBuildWasm, executeUpgradeAction } from './deploy-run.ts';
 import { credentialsDir, KEY_POOLS, type KeyPool, loadLegacyCredential } from './keys.ts';
@@ -539,6 +539,8 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
     skipVerifyReason: undefined,
     stampsSelected: false,
     command: 'contract:prepare',
+    // It runs no wrangler, so no .env file is read for wrangler's endpoint settings (the shell's are still refused).
+    dotEnv: NO_DOTENV_SCAN,
   });
   log(`contract:prepare ${env}: builds the contract and reads the chain; changes nothing on ${env}`);
   const refusals = [...pre.refusals];

@@ -28,7 +28,7 @@ const live = () => new AbortController().signal;
 
 describe('the fixture is the send 3a’s rule reads', () => {
   it('readTokenSend of the bytes is SEND, field for field', () => {
-    expect(readTokenSend(decodeSolanaMessage(TOKEN_MESSAGE()), FROM)).toEqual(SEND);
+    expect(readTokenSend(decodeSolanaMessage(TOKEN_MESSAGE()), FROM, 'devnet')).toEqual(SEND);
   });
 });
 
@@ -156,11 +156,32 @@ describe('the network asked for (M2a, D1163): the token check proves it every ti
     return { ta, source: solanaTestRunSource({ endpoints: [ta, tb], now, sleep, network }) };
   };
 
-  it('mainnet: both on mainnet-beta check as on devnet; a devnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+  // M3c: a mainnet source reads the bytes with mainnet's rule, so devnet USDC (only devnet lists it) is refused there
+  // before any provider is asked; the network proof is shown with a mint neither list names (a fixture's own).
+  const UNLISTED_MINT = 'Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr';
+  const unlistedRequest = () => {
+    const messageBytes = TOKEN_MESSAGE({ mint: UNLISTED_MINT });
+    const send = readTokenSend(decodeSolanaMessage(messageBytes), FROM, 'mainnet');
+    if (send === null) throw new Error('fixture: the unlisted-mint send does not read');
+    return { send, messageBytes };
+  };
+
+  it('mainnet: devnet USDC is refused before any provider is asked (M3c, the offline network check)', async () => {
     const main = { ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] };
-    expect(await on('mainnet', main).source.tokenCheck(TOKEN_REQUEST(), live())).toMatchObject({ kind: 'exact' });
+    const { ta, source } = on('mainnet', main);
+    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(ta.calls).toEqual([]);
+  });
+
+  it('mainnet: both on mainnet-beta pass the proof and are asked on; a devnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+    const main = { ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] };
+    // The scripted accounts are devnet USDC's, so the reads then disagree with this mint: what matters is the proof.
+    const proved = on('mainnet', main);
+    expect(await proved.source.tokenCheck(unlistedRequest(), live())).not.toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(proved.ta.calls[0]?.method).toBe('getGenesisHash');
+    expect(proved.ta.calls.length).toBeGreaterThan(1);
     const { ta, source } = on('mainnet', tokenAnswers(), main);
-    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(await source.tokenCheck(unlistedRequest(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
     expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
   });
 

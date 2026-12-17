@@ -125,9 +125,9 @@ interface Endpoint {
 }
 
 /** Whether `req`'s bytes are the plain send it says (re-decoded here: the source never trusts its caller's reading). */
-function checked(req: SuiTestRunRequest): string | null {
+function checked(req: SuiTestRunRequest, network: SuiCheckNetwork): string | null {
   try {
-    const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from);
+    const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from, network);
     if (!r.ok || r.send.to !== req.send.to || r.send.mist !== req.send.mist || r.send.gasBudget !== req.send.gasBudget) return null;
     return suiTransactionDigest(req.txBytes);
   } catch {
@@ -142,9 +142,9 @@ const sendText = (s: SuiTokenSend): string => JSON.stringify(s, (_k, x: unknown)
  * Whether `req`'s bytes are exactly the token send it says (core's own rule, sui/token.ts, read again here: the
  * request is never trusted); its digest, or null.
  */
-function tokenChecked(req: SuiTokenCheckRequest): string | null {
+function tokenChecked(req: SuiTokenCheckRequest, network: SuiCheckNetwork): string | null {
   try {
-    const r = suiTransaction(decodeSuiTransactionData(req.txBytes), req.send.from);
+    const r = suiTransaction(decodeSuiTransactionData(req.txBytes), req.send.from, network);
     if (!r.ok || r.send !== 'token' || sendText(r.tokenSend) !== sendText(req.send)) return null;
     return suiTransactionDigest(req.txBytes);
   } catch {
@@ -259,7 +259,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   return {
     name: `agree(${ta.name}, ${tb.name})`,
     async tokenCheck(req, signal) {
-      const digest = tokenChecked(req);
+      const digest = tokenChecked(req, network);
       if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
       try {
         const [a, b] = (await Promise.all(endpoints.map((ep) => tokenRead(ep, req, digest, signal)))) as [SuiTokenProviderRead, SuiTokenProviderRead];
@@ -274,7 +274,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
       }
     },
     async run(req, signal) {
-      const digest = checked(req);
+      const digest = checked(req, network);
       if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
       try {
         const [a, b] = (await Promise.all(endpoints.map((ep) => read(ep, req.txBytes, digest, signal)))) as [SuiProviderRead, SuiProviderRead];
@@ -289,7 +289,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
       }
     },
     async recheck(req, signal) {
-      const digest = checked(req);
+      const digest = checked(req, network);
       if (digest === null) return 'cannot';
       try {
         const sims = await Promise.all(

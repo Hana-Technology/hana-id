@@ -30,7 +30,7 @@ const codeOf = (f: () => unknown): string => {
     return e instanceof DecodeError ? e.code : `other: ${(e as Error).message}`;
   }
 };
-const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me);
+const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me, 'testnet');
 const reason = (bytes: Uint8Array, me = USER_ADDRESS) => {
   const r = rule(bytes, me);
   return r.ok ? 'ok' : r.reason;
@@ -225,21 +225,21 @@ describe('suiPlainSend: the one shape phase 1 signs', () => {
 describe('suiTransactionSignedBy', () => {
   it('is true for exactly those bytes, their digest, signed by that address’s key (as @mysten/sui signs)', async () => {
     const bytes = await PLAIN();
-    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, bytes), bytes, USER_ADDRESS)).toBe(true);
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, bytes, 'testnet'), bytes, USER_ADDRESS)).toBe(true);
     expect(suiTransactionSignedBy(await USER.signTransaction(bytes).then((r) => ({ ...r, digest: suiTransactionDigest(bytes) })), bytes, USER_ADDRESS)).toBe(true);
   });
 
   it('is false for other bytes, another digest, a bad signature, another key, another flag or anything malformed', async () => {
     const bytes = await PLAIN();
     const other = await build(sendShape(7n));
-    const ours = signSuiTransfer(USER_SEED, bytes);
+    const ours = signSuiTransfer(USER_SEED, bytes, 'testnet');
     const edit = (f: (b: Uint8Array) => void): string => {
       const b = base64Decode(ours.signature);
       f(b);
       return base64Encode(b);
     };
     expect(suiTransactionSignedBy(ours, other, USER_ADDRESS)).toBe(false);
-    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, other), bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, other, 'testnet'), bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, bytes: base64Encode(other) }, bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, digest: suiTransactionDigest(other) }, bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, signature: edit((b) => (b[10]! ^= 1)) }, bytes, USER_ADDRESS)).toBe(false);
@@ -254,7 +254,7 @@ describe('suiTransactionSignedBy', () => {
 describe('signSuiTransfer', () => {
   it('signs as @mysten/sui does: the same serialized signature, verified by its verifier as the user’s', async () => {
     const bytes = await PLAIN();
-    const ours = signSuiTransfer(USER_SEED, bytes);
+    const ours = signSuiTransfer(USER_SEED, bytes, 'testnet');
     const theirs = await USER.signTransaction(bytes);
     expect(ours.signature).toBe(theirs.signature);
     expect(ours.bytes).toBe(theirs.bytes);
@@ -269,18 +269,18 @@ describe('signSuiTransfer', () => {
     const zero = await build(sendShape(0n));
     const sponsored = await PLAIN({ gasOwner: OTHER_ADDRESS });
     const plain = await PLAIN();
-    expect(() => signSuiTransfer(USER_SEED, zero)).toThrow(SUI_REFUSALS.sui_zero_amount);
-    expect(() => signSuiTransfer(USER_SEED, sponsored)).toThrow(SUI_REFUSALS.sui_sponsored);
+    expect(() => signSuiTransfer(USER_SEED, zero, 'testnet')).toThrow(SUI_REFUSALS.sui_zero_amount);
+    expect(() => signSuiTransfer(USER_SEED, sponsored, 'testnet')).toThrow(SUI_REFUSALS.sui_sponsored);
     // Another key's seed: the transaction is not from its address.
-    expect(() => signSuiTransfer(new Uint8Array(32).fill(7), plain)).toThrow(SUI_REFUSALS.sui_other_sender);
-    expect(() => signSuiTransfer(new Uint8Array(31), plain)).toThrow(/32 bytes/u);
-    expect(() => signSuiTransfer(USER_SEED, new Uint8Array([1, 2]))).toThrow(DecodeError);
+    expect(() => signSuiTransfer(new Uint8Array(32).fill(7), plain, 'testnet')).toThrow(SUI_REFUSALS.sui_other_sender);
+    expect(() => signSuiTransfer(new Uint8Array(31), plain, 'testnet')).toThrow(/32 bytes/u);
+    expect(() => signSuiTransfer(USER_SEED, new Uint8Array([1, 2]), 'testnet')).toThrow(DecodeError);
   });
 
   it('the decoded shape is what was signed (no second reading)', async () => {
     const bytes = await PLAIN();
     const tx: SuiTransactionData = decodeSuiTransactionData(bytes);
     expect(tx.sender).toBe(USER_ADDRESS);
-    expect(suiTransactionDigest(bytes)).toBe(signSuiTransfer(USER_SEED, bytes).digest);
+    expect(suiTransactionDigest(bytes)).toBe(signSuiTransfer(USER_SEED, bytes, 'testnet').digest);
   });
 });

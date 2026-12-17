@@ -72,12 +72,12 @@ describe('solanaSignedBy', () => {
   const message = () => ours([transfer(5)], 0);
 
   it('is the signature, base58, for exactly that message signed by that address', () => {
-    const signed = signSolanaTransfer(USER_SEED, message());
+    const signed = signSolanaTransfer(USER_SEED, message(), 'devnet');
     expect(solanaSignedBy(base64Decode(signed.signedTransaction), message(), USER_ADDRESS)).toBe(signed.signature);
   });
 
   it('is null for another message, another signer, a bad signature, no signature or bytes that don’t decode', () => {
-    const signed = base64Decode(signSolanaTransfer(USER_SEED, message()).signedTransaction);
+    const signed = base64Decode(signSolanaTransfer(USER_SEED, message(), 'devnet').signedTransaction);
     expect(solanaSignedBy(signed, ours([transfer(6)], 0), USER_ADDRESS)).toBeNull();
     expect(solanaSignedBy(signed, message(), OTHER.publicKey.toBase58())).toBeNull();
     const flipped = Uint8Array.from(signed);
@@ -90,7 +90,7 @@ describe('solanaSignedBy', () => {
 
   it('is null for a transaction with two signatures, even when the first is good', () => {
     const two = ours([memo('two', OTHER.publicKey), transfer(5)], 0);
-    const one = base64Decode(signSolanaTransfer(USER_SEED, message()).signedTransaction);
+    const one = base64Decode(signSolanaTransfer(USER_SEED, message(), 'devnet').signedTransaction);
     expect(solanaSignedBy(encodeSolanaTransaction([one.subarray(1, 65), new Uint8Array(64)], two), two, USER_ADDRESS)).toBeNull();
   });
 });
@@ -99,7 +99,7 @@ describe('solanaTransactionId', () => {
   const message = () => ours([transfer(5)], 0);
 
   it('is the first signature, base58, without checking it', () => {
-    const signed = signSolanaTransfer(USER_SEED, message());
+    const signed = signSolanaTransfer(USER_SEED, message(), 'devnet');
     expect(solanaTransactionId(base64Decode(signed.signedTransaction))).toBe(signed.signature);
     const two = ours([memo('two', OTHER.publicKey), transfer(5)], 0);
     const first = base64Decode(signed.signedTransaction).subarray(1, 65);

@@ -117,7 +117,7 @@ export function tokenSendBytes(o: TokenSendBytesOptions): Uint8Array {
 
 /** The token send as core's own rule reads it (the probe's bytes must be exactly what the vault would take). */
 export function checkedTokenSend(bytes: Uint8Array, from: string): SuiTokenSend {
-  const r = suiTransaction(decodeSuiTransactionData(bytes), from);
+  const r = suiTransaction(decodeSuiTransactionData(bytes), from, 'testnet');
   if (!r.ok) throw new Error(`the probe's own token send is refused: ${r.reason}`);
   if (r.send !== 'token') throw new Error('the probe’s own token send reads as a plain send');
   return r.tokenSend;

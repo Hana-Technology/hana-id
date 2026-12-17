@@ -19,15 +19,27 @@
 // its own relay id. That is the staff demo only: a partner app's reviewed card still needs Journear's signed review of
 // the network's entries (reviewed-programs.ts), which this file never reads.
 //
-// Solana and Sui (stage A1 of Solana and Sui mainnet) are payout networks only: a swap or the USDC bridge from Base,
+// Solana and Sui (stage A1 of Solana and Sui mainnet) are payout networks: a swap or the USDC bridge from Base,
 // Arbitrum or Stellar may deliver SOL, SUI or USDC there, to the session's own Solana or Sui address, under the same
-// cap (the deposit on the source chain is what is valued). Nothing is signed on Solana or Sui mainnet here.
+// cap (the deposit on the source chain is what is valued).
+//
+// Solana and Sui sends (stage A2, piece M3c): a plain SOL send, a USDC send on Solana, a plain SUI send and a USDC send
+// on Sui are valued here (assessSolana, assessSui) under the same cap, each with the largest fee it can pay: on Solana
+// 5,000 lamports (one signature; a compute-budget instruction is refused, so no priority fee) and, for a token send,
+// the setup fee counted as SOLANA_TOKEN_SETUP_MAX_LAMPORTS always (it is not in the bytes); on Sui the gas budget (Sui
+// never charges more; rebates are ignored). Only a request that claims mainnet is valued: one that claims devnet or
+// testnet is no demo network. Nothing reaches these yet: no approval subject can name Solana or Sui mainnet (the port's
+// names are the test networks until M3d and M3e), so assessMainnetDemo never gets one; assessMainnetDemoDecoded, the
+// same rules on a decoded request, is what the tests (and M3d's vault) call.
 import { type ApprovalSubject } from './approval.ts';
 import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import { type DecodedApproval, decodeApprovalRequest } from './decode/request.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
+import type { SolanaCheckNetwork } from './solana/codec.ts';
+import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
+import type { SuiCheckNetwork } from './sui/codec.ts';
 import { from0xHex } from './bytes.ts';
 import {
   SODAX,
@@ -261,7 +273,8 @@ export type DemoRoute = { readonly bridge: DemoBridge } | { readonly swap: DemoS
 
 /** One thing a request can move out, valued. */
 export interface DemoMovement {
-  readonly what: 'fee' | 'send' | 'token' | 'approval' | 'deposit';
+  /** `setup`: a Solana token send's setup fee (the recipient's token account), counted at its most (M3c). */
+  readonly what: 'fee' | 'send' | 'token' | 'approval' | 'deposit' | 'setup';
   readonly symbol: string;
   /** In the asset's smallest unit. */
   readonly amount: bigint;
@@ -292,7 +305,20 @@ export function mainnetDemoState(sdk: string | null | undefined): { evmChains: n
 }
 
 /** The demo network a request is for. */
-export type DemoNetwork = { readonly chain: 'evm'; readonly chainId: number } | { readonly chain: 'stellar'; readonly network: 'pubnet' };
+export type DemoNetwork =
+  | { readonly chain: 'evm'; readonly chainId: number }
+  | { readonly chain: 'stellar'; readonly network: 'pubnet' }
+  | { readonly chain: 'solana'; readonly network: 'mainnet' }
+  | { readonly chain: 'sui'; readonly network: 'mainnet' };
+
+/** A decoded request with its `network` widened to `N` (each variant kept apart). */
+type WithNetwork<T, N> = T extends unknown ? Omit<T, 'network'> & { readonly network: N } : never;
+/** A decoded Solana transaction on either network a check can name (the decoder's own type names devnet only until M3d). */
+export type DemoSolanaTx = WithNetwork<Extract<DecodedApproval, { kind: 'solana_tx' }>, SolanaCheckNetwork>;
+/** A decoded Sui transaction on either network a check can name (the decoder's own type names testnet only until M3e). */
+export type DemoSuiTx = WithNetwork<Extract<DecodedApproval, { kind: 'sui_tx' }>, SuiCheckNetwork>;
+/** What the demo reads: any decoded request, a Solana or Sui transaction on mainnet included. */
+export type DemoDecoded = DecodedApproval | DemoSolanaTx | DemoSuiTx;
 
 /** `ceil(amount × price / 10^decimals)`: an asset amount in USD micros, rounded up (never under). */
 export function usdOf(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'>): UsdMicros {
@@ -310,7 +336,8 @@ export function pricedDemoAsset<A extends DemoAsset>(asset: A, prices: MainnetDe
 }
 
 /** What a request's movements are valued with. */
-type Valuer = (amount: bigint, asset: DemoAsset) => UsdMicros;
+export type DemoValuer = (amount: bigint, asset: DemoAsset) => UsdMicros;
+type Valuer = DemoValuer;
 
 /** `$9.99`, `$12.40`, `$0.01` (rounded up to the cent; never shows less than it is). */
 export function formatUsd(micros: UsdMicros): string {
@@ -492,10 +519,74 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
   return out;
 }
 
+// ---- Solana and Sui (M3c) ----
+
+/** The setup fee's movement: always counted, whether or not an account is opened (SOLANA_TOKEN_SETUP_MAX_LAMPORTS). */
+const solanaSetup = (value: Valuer): DemoMovement => {
+  const sol = MAINNET_DEMO.solana.native;
+  return { what: 'setup', symbol: sol.symbol, amount: SOLANA_TOKEN_SETUP_MAX_LAMPORTS, usdMicros: value(SOLANA_TOKEN_SETUP_MAX_LAMPORTS, sol) };
+};
+
+/**
+ * What a Solana mainnet send can move out: the fee (exactly the bytes' one signature: the rule refuses a compute-budget
+ * instruction, another signer and a lookup table), then the SOL sent, or the USDC sent and the setup fee at its most.
+ * A token whose mint is not MAINNET_DEMO.solana's is unpriced; one whose stated decimals are not the listing's is
+ * refused. Everything is read from the bytes (the decoder ran the rule on mainnet's token list).
+ */
+export function assessSolana(decoded: DemoSolanaTx, value: DemoValuer): DemoMovement[] {
+  if (decoded.network !== 'mainnet') return unknownCall('a Solana request for another network');
+  const sol = MAINNET_DEMO.solana.native;
+  if (decoded.send === 'sol') {
+    const t = decoded.transfer;
+    return [
+      { what: 'fee', symbol: sol.symbol, amount: t.feeLamports, usdMicros: value(t.feeLamports, sol) },
+      { what: 'send', symbol: sol.symbol, amount: t.lamports, usdMicros: value(t.lamports, sol) },
+    ];
+  }
+  const t = decoded.tokenSend;
+  const tokens = MAINNET_DEMO.solana.tokens;
+  const asset = Object.hasOwn(tokens, t.mint) ? (tokens[t.mint] as DemoAsset) : unpriced(`the token ${t.mint}`);
+  if (t.decimals !== asset.decimals) unknownCall('a token send that states other decimals');
+  return [
+    { what: 'fee', symbol: sol.symbol, amount: t.feeLamports, usdMicros: value(t.feeLamports, sol) },
+    { what: 'token', symbol: asset.symbol, amount: t.amount, usdMicros: value(t.amount, asset) },
+    solanaSetup(value),
+  ];
+}
+
+/**
+ * What a Sui mainnet send can move out: the fee at its most (the gas budget: Sui never charges more, and rebates are
+ * ignored), then the SUI sent, or the USDC sent (its whole type in the signed bytes, `split_and_transfer<T>`). A coin
+ * type that is not exactly MAINNET_DEMO.sui's is unpriced.
+ */
+export function assessSui(decoded: DemoSuiTx, value: DemoValuer): DemoMovement[] {
+  if (decoded.network !== 'mainnet') return unknownCall('a Sui request for another network');
+  const sui = MAINNET_DEMO.sui.native;
+  if (decoded.send === 'sui') {
+    const t = decoded.transfer;
+    return [
+      { what: 'fee', symbol: sui.symbol, amount: t.gasBudget, usdMicros: value(t.gasBudget, sui) },
+      { what: 'send', symbol: sui.symbol, amount: t.mist, usdMicros: value(t.mist, sui) },
+    ];
+  }
+  const t = decoded.tokenSend;
+  const tokens = MAINNET_DEMO.sui.tokens;
+  const asset = Object.hasOwn(tokens, t.coinType) ? (tokens[t.coinType] as DemoAsset) : unpriced(`the token ${t.coinType}`);
+  return [
+    { what: 'fee', symbol: sui.symbol, amount: t.gasBudget, usdMicros: value(t.gasBudget, sui) },
+    { what: 'token', symbol: asset.symbol, amount: t.amount, usdMicros: value(t.amount, asset) },
+  ];
+}
+
 // ---- the entry point ----
 
-/** The demo network a decoded request is for, or null when it names none of the demo's (another mainnet or none). */
-export function demoNetworkOf(decoded: DecodedApproval): DemoNetwork | null {
+/**
+ * The demo network a decoded request is for, or null when it names none of the demo's (another mainnet, a test
+ * network, or none). A Solana or Sui transaction is the demo's only on mainnet; a message never is.
+ */
+export function demoNetworkOf(decoded: DemoDecoded): DemoNetwork | null {
+  if (decoded.kind === 'solana_tx') return decoded.network === 'mainnet' ? { chain: 'solana', network: 'mainnet' } : null;
+  if (decoded.kind === 'sui_tx') return decoded.network === 'mainnet' ? { chain: 'sui', network: 'mainnet' } : null;
   if (decoded.kind === 'evm_tx' || decoded.kind === 'eip712') {
     // One list for both: MAINNET_DEMO.evm (whose keys are MAINNET_DEMO_EVM_CHAINS, pinned by the config test).
     return decoded.chainId !== null && Object.hasOwn(MAINNET_DEMO.evm, decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
@@ -520,6 +611,14 @@ export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, price
   } catch (e) {
     return { ok: false, reason: 'mainnet_demo_unknown_call', network: null, message: `Journear can’t read this request (${e instanceof DecodeError ? e.message : 'malformed'})` };
   }
+  return assessMainnetDemoDecoded(decoded, subject.address, nowMs, prices, recipients);
+}
+
+/**
+ * assessMainnetDemo on a request already decoded (by decodeApprovalRequest, or for Solana and Sui mainnet the same rules
+ * on mainnet's token list): `signer` is the subject's address. The same checks, in the same order. Never throws.
+ */
+export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients): DemoAssessment {
   const network = demoNetworkOf(decoded);
   if (!network) return { ok: false, reason: 'mainnet_not_allowed', network: null, message: MAINNET_DEMO_RULE };
   const expired = !(nowMs < MAINNET_DEMO.validUntilMs);
@@ -532,14 +631,16 @@ export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, price
   // With the whole table in use nothing is asked of the request first, as before live prices.
   if (expired && MAINNET_DEMO_ASSETS.every((a) => prices.assets[a].source === 'fixed')) return stale;
   const value: Valuer = (amount, asset) => usdOf(amount, pricedDemoAsset(asset, prices));
-  const ctx: BridgeContext = { recipients, signer: subject.address, nowMs, found: null };
+  const ctx: BridgeContext = { recipients, signer, nowMs, found: null };
   let movements: DemoMovement[];
   try {
     if (decoded.kind === 'evm_tx') movements = assessEvm(decoded.tx, MAINNET_DEMO.evm[decoded.chainId] as DemoEvmChain, value, ctx);
     else if (decoded.kind === 'stellar_tx') {
       if (decoded.envelope.envelope === 'fee_bump') unknownCall('a fee-bump transaction');
-      movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, subject.address, value, ctx);
-    } else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
+      movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, signer, value, ctx);
+    } else if (decoded.kind === 'solana_tx') movements = assessSolana(decoded, value);
+    else if (decoded.kind === 'sui_tx') movements = assessSui(decoded, value);
+    else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
     else movements = unknownCall('a Soroban authorization');
   } catch (e) {
     if (e instanceof Refusal) return { ok: false, reason: e.reason, network, message: e.message };

@@ -4921,7 +4921,8 @@ export class Vault {
     // the transaction is testnet's.
     const tx = decodeSuiTransactionData(txBytes);
     const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
-    const checked = suiTransaction(tx, owner);
+    // Testnet's rule: this is the testnet coin check (the only network a Sui transaction is signed for until M3e).
+    const checked = suiTransaction(tx, owner, 'testnet');
     const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
     let answer: SuiGasAnswer;
     try {

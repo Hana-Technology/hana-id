@@ -5,6 +5,7 @@
 //
 // Adding an entry: only an address the token's issuer publishes in its own documentation, with that page and the date
 // it was read beside the entry. An address a third party lists (an explorer label, an aggregator, a blog) is left out.
+// One named exception, until a person checks it: Solana and Sui mainnet USDC (SODAX_TYPES_UNCHECKED).
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
 // test/known-tokens.test.ts checks every entry's shape and source, that the Stellar asset contracts are the ones the
 // listed assets derive to, and that every token of the mainnet demo (MAINNET_DEMO, still the source of the demo's
@@ -31,7 +32,7 @@ export type TokenNetwork =
  */
 export type SolanaTokenNetwork = 'devnet' | 'mainnet';
 
-/** The Sui networks the list is keyed by: a testnet entry never answers for mainnet (Sui is testnet only for now). */
+/** The Sui networks the list is keyed by: a testnet entry never answers for mainnet. */
 export type SuiTokenNetwork = 'testnet' | 'mainnet';
 
 export interface KnownTokenEntry {
@@ -79,6 +80,16 @@ const READ_SOLANA = '2026-12-16';
 const READ_SUI = '2026-12-16';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
+/**
+ * Solana and Sui mainnet USDC (M3c): the one exception to "only an address the issuer publishes". The ids are the ones
+ * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; they are not yet checked
+ * against Circle's page by a person. That check is a switch-on step (the M3 plan's section 4, step 6), and until then
+ * nothing signs on Solana or Sui mainnet. The decimals are Circle's (CIRCLE_DECIMALS). When the check is done, the
+ * entries take CIRCLE_USDC in place of this source and the day it was read.
+ */
+const SODAX_TYPES_UNCHECKED = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo; not yet checked against Circle’s page by a person)';
+const READ_SOLSUI_MAINNET = '2026-12-17';
+const mainnetUsdcUnchecked = (): KnownTokenEntry => Object.freeze({ ...usdc([SODAX_TYPES_UNCHECKED, CIRCLE_DECIMALS]), read: READ_SOLSUI_MAINNET });
 
 const usdc = (sources: readonly string[] = [CIRCLE_USDC, CIRCLE_DECIMALS]): KnownTokenEntry => Object.freeze({ symbol: 'USDC', name: 'USD Coin', decimals: 6, kind: 'token', sources, read: READ });
 const eurc = (): KnownTokenEntry => Object.freeze({ symbol: 'EURC', name: 'Euro Coin', decimals: 6, kind: 'token', sources: [CIRCLE_EURC, CIRCLE_DECIMALS], read: READ });
@@ -148,22 +159,27 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     }),
   }),
   solana: Object.freeze({
-    // Circle's pages, rows "Solana Devnet" (read 2026-12-16): classic Token program mints, 6 decimals. Mainnet comes
-    // with the mainnet work, read again then (Solana is devnet only).
+    // Circle's pages, rows "Solana Devnet" (read 2026-12-16): classic Token program mints, 6 decimals.
     devnet: Object.freeze({
       '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': Object.freeze({ ...usdc(), read: READ_SOLANA }),
       HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr: Object.freeze({ ...eurc(), read: READ_SOLANA }),
     }),
-    mainnet: Object.freeze({}),
+    // USDC only, the mainnet demo's (MAINNET_DEMO.solana.tokens, pinned equal by test): see SODAX_TYPES_UNCHECKED.
+    mainnet: Object.freeze({
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: mainnetUsdcUnchecked(),
+    }),
   }),
   sui: Object.freeze({
     // Circle's USDC page, row "Sui Testnet" (read 2026-12-16), the coin's whole type; 6 decimals from Circle's decimals
     // page (the address page states none; the chain's own CoinMetadata says 6 too, a cross-check only, never read
-    // here). Mainnet comes with the mainnet work, read again then (Sui is testnet only).
+    // here).
     testnet: Object.freeze({
       '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
     }),
-    mainnet: Object.freeze({}),
+    // USDC only, the mainnet demo's (MAINNET_DEMO.sui.tokens, pinned equal by test): see SODAX_TYPES_UNCHECKED.
+    mainnet: Object.freeze({
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': mainnetUsdcUnchecked(),
+    }),
   }),
 }) as KnownTokenList;
 

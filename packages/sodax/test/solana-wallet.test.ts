@@ -249,7 +249,7 @@ describe('solana:signTransaction', () => {
       const [out, ...rest] = await f['solana:signTransaction'].signTransaction({ account, transaction: bytes });
       expect(rest).toEqual([]);
       expect(vault.seen('solana_signTransaction').at(-1)?.params).toEqual({ network: 'devnet', transaction: base64Encode(bytes) });
-      const expected = signSolanaTransfer(SEED, decodeSolanaTransaction(bytes).messageBytes);
+      const expected = signSolanaTransfer(SEED, decodeSolanaTransaction(bytes).messageBytes, 'devnet');
       expect(base64Encode(out!.signedTransaction)).toBe(expected.signedTransaction);
     }
     const signed = VersionedTransaction.deserialize((await f['solana:signTransaction'].signTransaction({ account, transaction: v0([transfer()]).serialize() }))[0]!.signedTransaction);
@@ -295,7 +295,7 @@ describe('solana:signTransaction', () => {
       const { message, messageBytes } = decodeSolanaTransaction(fx.bytes);
       const rule = solanaTransaction(message, SOLANA, 'devnet');
       expect(rule.ok ? null : rule.reason, fx.name).toBe(fx.reason);
-      expect(() => signSolanaTransfer(SEED, messageBytes), fx.name).toThrow(SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
+      expect(() => signSolanaTransfer(SEED, messageBytes, 'devnet'), fx.name).toThrow(SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
       const e = await rejection(vault.request('solana_signTransaction', { network: 'devnet', transaction: base64Encode(fx.bytes) }));
       expect((e.data as { reason: string }).reason, fx.name).toBe(fx.reason);
     }

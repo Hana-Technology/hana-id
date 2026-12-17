@@ -138,10 +138,10 @@ const TOKEN_WATCHED_AFTER = 5;
  * The unsigned wire transaction and the message's keys for a token check, or null when the bytes aren't exactly the
  * token send the request names (core's own rule, solana/token.ts, read again here: the request is never trusted).
  */
-function tokenWireOf(req: SolanaTokenCheckRequest): { wire: string; keys: string[] } | null {
+function tokenWireOf(req: SolanaTokenCheckRequest, network: SolanaCheckNetwork): { wire: string; keys: string[] } | null {
   try {
     const message = decodeSolanaMessage(req.messageBytes);
-    const send = readTokenSend(message, req.send.from);
+    const send = readTokenSend(message, req.send.from, network);
     if (send === null || !sameSend(send, req.send)) return null;
     const keys = message.accountKeys.map((k) => base58.encode(k));
     if (tokenKeyIndex(send, keys) === null) return null;
@@ -273,7 +273,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       }
     },
     async tokenCheck(req, signal) {
-      const w = tokenWireOf(req);
+      const w = tokenWireOf(req, network);
       if (w === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = tokenWatched(req.send, SOLANA_RENT_SYSVAR);
       const both = (min: number | null) => Promise.all(endpoints.map((ep) => tokenRead(ep, w.wire, w.keys.length, watched, min, signal)));

@@ -135,10 +135,10 @@ describe('hana.solana.tokenSend', () => {
     const before = s.vault.requests.length;
     const tx = s.client.solana.tokenSend(args());
     expect(tx).toBeInstanceOf(Uint8Array);
-    const checked = solanaTransaction(decodeSolanaTransaction(tx).message, SOLANA);
+    const checked = solanaTransaction(decodeSolanaTransaction(tx).message, SOLANA, 'devnet');
     expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { from: SOLANA, to: TO, mint: USDC, amount: 25_000_000n, decimals: 6, open: 'create_idempotent', recentBlockhash: BLOCKHASH } });
     const input = { from: SOLANA, to: TO, mint: USDC, amount: 25_000_000n, decimals: 6, recentBlockhash: BLOCKHASH };
-    expect(buildSolanaTokenSend(input)).toMatchObject({ ok: true, transaction: tx });
+    expect(buildSolanaTokenSend(input, 'devnet')).toMatchObject({ ok: true, transaction: tx });
     expect(tx).toEqual(encodeSolanaTokenSend(input));
     expect(s.vault.requests.length).toBe(before);
   });

@@ -96,7 +96,7 @@ export function plainSendBytes(o: { from: string; to: string; mist: bigint; coin
 
 /** The send as core's own rule reads it (the probe's bytes must be exactly what the vault would take). */
 export function checkedSend(bytes: Uint8Array, from: string): SuiPlainSend {
-  const r = suiPlainSend(decodeSuiTransactionData(bytes), from);
+  const r = suiPlainSend(decodeSuiTransactionData(bytes), from, 'testnet');
   if (!r.ok) throw new Error(`the probe's own send is not a plain send: ${r.reason}`);
   return r.send;
 }

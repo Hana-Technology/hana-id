@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { VaultError } from '../../src/vault/errors.ts';
 import { type SignRequest, type SubjectRules, approvalSubject, signRequest } from '../../src/vault/signing.ts';
 import { tokenSendMessage } from './solana-token-message.ts';
+import { suiSend } from '../sui-bytes.ts';
 
 const prk = () => extractPrk(Uint8Array.from([...sha256(utf8('s1')), ...sha256(utf8('s2')).slice(0, 16)]));
 const SOLANA = chainAddress(prk(), 'solana');
@@ -67,5 +68,42 @@ describe('approvalSubject: a Solana token send', () => {
     const me = parseSolanaAddress(SOLANA);
     const plain = Uint8Array.from([1, 0, 1, 3, ...me, ...base58.decode(TO), ...new Uint8Array(32), ...BLOCKHASH, 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
     expect(approvalSubject(req(plain), ADDRESSES, OFF)).toMatchObject({ kind: 'solana_tx' });
+  });
+});
+
+// M3c (PR 542's review): the signer's network comes from the approved subject, never from the page's request alone;
+// a request whose network no longer matches the subject's at signing time signs nothing. And the vault refuses a
+// mint only mainnet lists on a devnet request before any popup (the offline network check, solana_other_network).
+describe('the network the signer is given (M3c)', () => {
+  const SUI = chainAddress(prk(), 'sui');
+  const suiReq = (bytes: Uint8Array, network: string): SignRequest => ({ v: 1, id: 'r2', method: 'sui_signTransaction', params: { network, transaction: base64Encode(bytes) } }) as unknown as SignRequest;
+  const notSigned = { code: 4100, message: 'The request could not be signed', data: { reason: 'invalid_request' } };
+
+  it('a devnet request naming mainnet USDC is refused before any popup: solana_other_network', () => {
+    const msg = tokenSendMessage(SOLANA, TO, BLOCKHASH, { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
+    for (const rules of [OFF, ON]) expect(refusal(() => approvalSubject(req(msg), ADDRESSES, rules))).toEqual({ code: 4100, message: 'This token is on another Solana network', data: { reason: 'solana_other_network', chain: 'solana' } });
+  });
+
+  it('Solana: the approved devnet subject signs; a request or a subject that names another network at signing signs nothing', () => {
+    const msg = tokenSendMessage(SOLANA, TO, BLOCKHASH);
+    const r = req(msg);
+    const subject = approvalSubject(r, ADDRESSES, ON);
+    expect(() => signRequest(prk(), r, subject)).not.toThrow();
+    // The page's request swapped after approval (a hostile page racing the port): refused, not signed for mainnet.
+    const swapped = { ...r, params: { ...r.params, network: 'mainnet' } } as unknown as SignRequest;
+    expect(refusal(() => signRequest(prk(), swapped, subject))).toEqual(notSigned);
+    // A subject naming mainnet (no approval can, gate 2): refused too, whatever the request says.
+    expect(refusal(() => signRequest(prk(), r, { ...subject, context: { solanaNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+    expect(refusal(() => signRequest(prk(), swapped, { ...subject, context: { solanaNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+  });
+
+  it('Sui: the same, the subject’s testnet or nothing', () => {
+    const bytes = suiSend(SUI);
+    const r = suiReq(bytes, 'testnet');
+    const subject = approvalSubject(r, { ...ADDRESSES, sui: SUI }, OFF);
+    expect(subject).toMatchObject({ kind: 'sui_tx', context: { suiNetwork: 'testnet' } });
+    expect(() => signRequest(prk(), r, subject)).not.toThrow();
+    expect(refusal(() => signRequest(prk(), suiReq(bytes, 'mainnet'), subject))).toEqual(notSigned);
+    expect(refusal(() => signRequest(prk(), r, { ...subject, context: { suiNetwork: 'mainnet' } } as never))).toEqual(notSigned);
   });
 });

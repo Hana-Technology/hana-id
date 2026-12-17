@@ -2,6 +2,7 @@
 // checks to ask for), but nothing can ask for, approve or sign a mainnet Solana or Sui transaction. Each gate the M2
 // plan's section 2 lists in core is pinned here by behaviour, so a later piece that opens one has to change this file
 // on purpose. The signers' rules are also pinned by their source lines: a tripwire, not a proof, beside the behaviour.
+// M3c changed gate 6 on purpose (the signers and rules take a required network); gates 2 and 5 change in M3d.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -29,6 +30,9 @@ import {
   signSuiTransfer,
 } from './entries.ts';
 import { PublicKey } from '@solana/web3.js';
+
+/** Solana mainnet USDC (M3c's list; MAINNET_DEMO.solana's). */
+const MAINNET_SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 import { TOKEN_SEND_LEGACY } from './solana-token-fixtures.ts';
 import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER, USER_SEED, messageOf } from './solana-fixtures.ts';
 import { PLAIN_BYTES as SUI_PLAIN, USER_ADDRESS as SUI_USER, USER_SEED as SUI_SEED, VALID_DURING, plainData, serialize } from './sui-fixtures.ts';
@@ -106,25 +110,56 @@ describe('nothing switches on (M2 plan, section 2)', () => {
     expect(mainnetOfRequest(port('sui_signTransaction', 'testnet') as never)).toBeNull();
   });
 
-  it('gate 6, by behaviour: Sui’s signer refuses what names mainnet; Solana’s has nothing to read a network from', () => {
-    // Solana: a message names no network, so the signer has nothing to refuse by: its 'devnet' only picks the token
-    // list (a mint devnet doesn't list, mainnet's USDC included, reads as unlisted and still signs). Solana's network
-    // gates are the port (gate 2) and the vault's provider check before any popup; this pins that the signer is no gate.
-    expect(() => signSolanaTransfer(USER_SEED, messageOf(PLAIN_LEGACY()))).not.toThrow();
-    expect(() => signSolanaTransfer(USER_SEED, messageOf(TOKEN_SEND_LEGACY({ mint: new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v') })))).not.toThrow();
-    // Sui: an expiry naming mainnet's chain is refused (sui_other_network); testnet's signs.
+  // Gate 6, rewritten on purpose in M3c (the M3 plan's section 1.5; D1172): the signers and the rules take a
+  // required network, which the vault passes from the approved subject, and a mint or coin type only the other
+  // network lists is refused offline. Still no gate by itself: the port (gate 2) and the vault's provider checks are.
+  it('gate 6, by behaviour: the network is required, and the Solana signer is still no network gate', () => {
+    const plain = messageOf(PLAIN_LEGACY());
+    // The same plain SOL bytes sign under either name, to the same signature: a message names no network, so nobody
+    // may mistake the argument for a binding.
+    const onDevnet = signSolanaTransfer(USER_SEED, plain, 'devnet');
+    expect(signSolanaTransfer(USER_SEED, plain, 'mainnet')).toEqual(onDevnet);
+    // No network, or one the rules don't know: a type error, and a throw at run time (never a default).
+    // @ts-expect-error the network is required
+    expect(() => signSolanaTransfer(USER_SEED, plain)).toThrow(TypeError);
+    for (const n of ['mainnet-beta', 'testnet', '', 'toString', null]) expect(() => signSolanaTransfer(USER_SEED, plain, n as never)).toThrow(TypeError);
+    // A token send signs only under the network whose list names its mint (solana_other_network otherwise).
+    const mainnetUsdc = messageOf(TOKEN_SEND_LEGACY({ mint: new PublicKey(MAINNET_SOLANA_USDC) }));
+    const devnetUsdc = messageOf(TOKEN_SEND_LEGACY());
+    expect(() => signSolanaTransfer(USER_SEED, mainnetUsdc, 'mainnet')).not.toThrow();
+    expect(() => signSolanaTransfer(USER_SEED, mainnetUsdc, 'devnet')).toThrow('This token is on another Solana network');
+    expect(() => signSolanaTransfer(USER_SEED, devnetUsdc, 'devnet')).not.toThrow();
+    expect(() => signSolanaTransfer(USER_SEED, devnetUsdc, 'mainnet')).toThrow('This token is on another Solana network');
+    // Sui: an expiry naming a chain must name the given network's; required too.
     const d = plainData();
-    expect(() => signSuiTransfer(SUI_SEED, serialize({ V1: { ...d.V1, expiration: VALID_DURING() } }))).not.toThrow();
-    expect(() => signSuiTransfer(SUI_SEED, serialize({ V1: { ...d.V1, expiration: VALID_DURING(SUI_MAINNET_CHAIN_IDENTIFIER) } }))).toThrow(/network/u);
+    const testnetExpiry = serialize({ V1: { ...d.V1, expiration: VALID_DURING() } });
+    const mainnetExpiry = serialize({ V1: { ...d.V1, expiration: VALID_DURING(SUI_MAINNET_CHAIN_IDENTIFIER) } });
+    expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, 'testnet')).not.toThrow();
+    expect(() => signSuiTransfer(SUI_SEED, mainnetExpiry, 'testnet')).toThrow(/Sui testnet/u);
+    expect(() => signSuiTransfer(SUI_SEED, mainnetExpiry, 'mainnet')).not.toThrow();
+    expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, 'mainnet')).toThrow(/Sui mainnet/u);
+    // @ts-expect-error the network is required
+    expect(() => signSuiTransfer(SUI_SEED, testnetExpiry)).toThrow(TypeError);
+    for (const n of ['devnet', 'Mainnet', '', null]) expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, n as never)).toThrow(TypeError);
   });
 
-  it('gate 6, tripwire: the signers’ own rule lines still name the test networks only', () => {
-    // signSolanaTransfer re-checks its message on devnet's rule, and suiTransaction ties reservations and expiries to
-    // testnet (a mainnet one is sui_other_network): M3 changes these, on purpose, with this pin.
+  it('gate 6, tripwire: no default network in the rules or signers, and the vault signs with the approved subject’s', () => {
     const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-    expect(src('solana/sign.ts')).toContain("solanaTransaction(decodeSolanaMessage(messageBytes), me, 'devnet')");
+    // No `network … = 'devnet'` / `= 'testnet'` default left anywhere a rule or signer takes one.
+    for (const f of ['solana/token.ts', 'solana/sign.ts', 'solana/token-build.ts', 'solana-preview/token-seam.ts', 'sui/codec.ts', 'sui/token.ts', 'sui/sign.ts']) {
+      expect(src(f), f).not.toMatch(/network(: \w+)? = '(devnet|testnet|mainnet)'/u);
+    }
+    expect(src('solana/sign.ts')).toContain('solanaTransaction(decodeSolanaMessage(messageBytes), me, network)');
     const sui = src('sui/codec.ts');
-    expect(sui).toContain("if (ref.objectId !== suiCoinReservationId(me, SUI_TESTNET_CHAIN_IDENTIFIER)) return refuse(ref.objectId === suiCoinReservationId(me, SUI_MAINNET_CHAIN_IDENTIFIER) ? 'sui_other_network' : 'sui_other_inputs');");
-    expect(sui).toContain("if (namesChain && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');");
+    expect(sui).toContain('suiCoinReservationId(me, SUI_CHAIN_IDENTIFIER_OF[network])');
+    expect(sui).toContain("if (namesChain && exp.chain !== SUI_CHAIN_IDENTIFIER_OF[network]) return suiRefusal('sui_other_network', network);");
+    // The vault's two signer calls take the network from the approved subject (checked against the request again).
+    const vault = readFileSync(new URL('../../web/src/vault/signing.ts', import.meta.url), 'utf8');
+    expect(vault).toContain('const network = approvedSolanaNetwork(subject, request.params.network);');
+    expect(vault).toContain('signSolanaTransfer(seed, bytes, network)');
+    expect(vault).toContain('const network = approvedSuiNetwork(subject, request.params.network);');
+    expect(vault).toContain('signSuiTransfer(seed, bytes, network)');
+    expect(vault.match(/signSolanaTransfer\(/gu)?.length).toBe(1);
+    expect(vault.match(/signSuiTransfer\(/gu)?.length).toBe(1);
   });
 });

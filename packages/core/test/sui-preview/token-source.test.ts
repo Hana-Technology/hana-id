@@ -9,8 +9,10 @@ import { GRPC, GrpcStatusError } from '../../src/sui-preview/grpc-web.ts';
 import { SUI_GET_OBJECT_METHOD, SUI_GET_OBJECT_READ_MASK, SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD, SuiAnswerError, getObjectRequest, parseGetObject, simulateRequest } from '../../src/sui-preview/messages.ts';
 import { SUI_RETRY_DELAY_MS, suiTestRunSource } from '../../src/sui-preview/source.ts';
 import { infoAnswer, notFound, rejected, scripted } from './fixtures.ts';
-import { AMOUNT, BALANCE_SEND, BALANCE_TX, COIN_OF_T, RECIPIENT, TOKEN_SEND, TOKEN_TX, type TokenExecuted, accumulator, objectAnswer, tokenAnswer, tokenExecuted } from './token-fixtures.ts';
-import { suiTransactionDigest } from '../../src/sui/codec.ts';
+import { AMOUNT, BALANCE_SEND, BALANCE_TX, COIN_OF_T, RECIPIENT, TOKEN_SEND, TOKEN_TX, type TokenExecuted, USER_ADDRESS, accumulator, objectAnswer, tokenAnswer, tokenExecuted } from './token-fixtures.ts';
+import { decodeSuiTransactionData, suiTransactionDigest } from '../../src/sui/codec.ts';
+import { suiTransaction } from '../../src/sui/token.ts';
+import { COIN_A, COIN_B, edited } from '../sui-token-fixtures.ts';
 import { PLAIN_BYTES } from '../sui-fixtures.ts';
 
 const live = () => new AbortController().signal;
@@ -178,10 +180,30 @@ describe('the network asked for (M2a, D1163): the token check proves it every ti
   };
   const main = { info: [infoAnswer({ chainId: MAINNET })] };
 
-  it('mainnet: both on mainnet check as on testnet; a testnet provider is unavailable (chain) and nothing more is asked of it', async () => {
-    expect(await on('mainnet', main).source.tokenCheck(REQ, live())).toEqual({ kind: 'exact' });
+  // M3c: a mainnet source reads the bytes with mainnet's rule, so testnet USDC (only testnet lists it) is refused there
+  // before any provider is asked; the network proof is shown with a coin type neither list names (a fixture's own).
+  const UNLISTED = `0x${'5a'.repeat(32)}::points::POINTS`;
+  const unlistedReq = () => {
+    const txBytes = edited(() => undefined, { coins: [COIN_A, COIN_B], coinType: UNLISTED });
+    const r = suiTransaction(decodeSuiTransactionData(txBytes), USER_ADDRESS, 'mainnet');
+    if (!r.ok || r.send !== 'token') throw new Error('fixture: the unlisted-type send does not read');
+    return { send: r.tokenSend, txBytes };
+  };
+
+  it('mainnet: testnet USDC is refused before any provider is asked (M3c, the offline network check)', async () => {
+    const { ta, source } = on('mainnet', main);
+    expect(await source.tokenCheck(REQ, live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(ta.calls).toEqual([]);
+  });
+
+  it('mainnet: both on mainnet pass the proof and are asked on; a testnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+    // The scripted run is testnet USDC's, so its balance changes then name another type: what matters is the proof.
+    const proved = on('mainnet', main);
+    expect(await proved.source.tokenCheck(unlistedReq(), live())).not.toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(proved.ta.calls.map((c) => c.method)[0]).toBe(SUI_SERVICE_INFO_METHOD);
+    expect(proved.ta.calls.length).toBeGreaterThan(1);
     const { ta, source } = on('mainnet', {}, main);
-    expect(await source.tokenCheck(REQ, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(await source.tokenCheck(unlistedReq(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
     expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD]);
   });
 

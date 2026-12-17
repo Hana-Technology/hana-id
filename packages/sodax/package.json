@@ -81,7 +81,7 @@
     "@wallet-standard/features": "1.1.1",
     "bs58": "6.0.0",
     "esbuild": "0.28.2",
-    "happy-dom": "21.0.3",
+    "happy-dom": "21.0.4",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "4.1.12"

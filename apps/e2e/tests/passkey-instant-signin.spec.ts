@@ -98,27 +98,26 @@ async function passkeyStart(page: Page, name: string): Promise<Page> {
   return popup;
 }
 
-/** The lookups' HTTP statuses (D1152: the candidate with no record is a quiet 200, never a 409 in the console). */
-function lookupStatuses(page: Page): number[] {
-  const seen: number[] = [];
-  page.on('response', (res) => {
-    if (res.request().method() === 'POST' && res.url().endsWith('/v1/wallets/lookup')) seen.push(res.status());
-  });
-  return seen;
-}
-
-/** The lookups the page's vault sent, with whether each carried a passkey proof. */
-function lookups(page: Page): { passkey: boolean }[] {
-  const seen: { passkey: boolean }[] = [];
+/**
+ * The lookups the page's vault sent: whether each carried a passkey proof, and how each ended, its HTTP status or the
+ * browser's failure text. D1152: the vault sends one lookup per candidate key and, once its passkey check passes,
+ * aborts the others (early-held.ts `take`), so a wrong candidate's request may end `net::ERR_ABORTED`, with no
+ * response at all, when its answer had not come back by then. `ended` resolves once every request has ended.
+ */
+function lookups(page: Page): { sent: { passkey: boolean }[]; ended: () => Promise<(number | string)[]> } {
+  const sent: { passkey: boolean }[] = [];
+  const ends: Promise<number | string>[] = [];
   page.on('request', (req) => {
     if (req.method() !== 'POST' || !req.url().endsWith('/v1/wallets/lookup')) return;
     try {
-      seen.push({ passkey: String((JSON.parse(req.postData() ?? '{}') as { jwt?: unknown }).jwt).startsWith('passkey:') });
+      sent.push({ passkey: String((JSON.parse(req.postData() ?? '{}') as { jwt?: unknown }).jwt).startsWith('passkey:') });
     } catch {
-      seen.push({ passkey: false });
+      sent.push({ passkey: false });
     }
+    // `response()` waits for the response, or resolves null once the request failed.
+    ends.push(req.response().then((res) => (res ? res.status() : (req.failure()?.errorText ?? 'failed'))));
   });
-  return seen;
+  return { sent, ended: () => Promise.all(ends) };
 }
 
 test('a passkey wallet: the first sign-in writes its records, a second confirms them, in the third the opted-in page gets the addresses before the key, then confirmed', async ({ page, context }) => {
@@ -132,8 +131,7 @@ test('a passkey wallet: the first sign-in writes its records, a second confirms 
   try {
     await nameSdk(page, SDK);
     await openPartner(page, app, { unconfirmed: true });
-    const sent = lookups(page);
-    const statuses = lookupStatuses(page);
+    const { sent, ended } = lookups(page);
 
     // 1. The first sign-in: no record yet, nothing to the page; the records are written after it, in the background.
     let undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
@@ -191,9 +189,13 @@ test('a passkey wallet: the first sign-in writes its records, a second confirms 
     expect(sent.every((x) => x.passkey)).toBe(true);
     expect(sent.length).toBeGreaterThanOrEqual(3);
     expect(sent.length).toBeLessThanOrEqual(6);
-    // Every lookup answered 200, the wrong candidate's included (`{known: false}`, not 409).
-    expect(statuses.length).toBe(sent.length);
-    expect(statuses.every((st) => st === 200)).toBe(true);
+    // Every lookup that was answered answered 200, the wrong candidate's included (`{known: false}`, not 409). A wrong
+    // candidate still in flight when the check passed was aborted (no response), by design; the kept one, one a
+    // sign-in, was always answered.
+    const ends = await ended();
+    expect(ends.length).toBe(sent.length);
+    expect(ends.every((e) => e === 200 || e === 'net::ERR_ABORTED'), ends.join(', ')).toBe(true);
+    expect(ends.filter((e) => e === 200).length).toBeGreaterThanOrEqual(3);
   } finally {
     await control('/__e2e/instant-signin', { on: false });
   }

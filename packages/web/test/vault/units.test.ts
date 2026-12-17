@@ -368,7 +368,7 @@ describe('Approvals', () => {
     const answersOf = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:approve-answered').map((p) => p.message);
     const shownOf = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:approve-request' || p.message.t === 'hana:consent-request').map((p) => p.message);
 
-    it('nothing after it: rejected (4001), and the window is told to close (hana:approve-close) and closed', async () => {
+    it('nothing after it: timed_out (4001), and the window is told to close (hana:approve-close) and closed', async () => {
       const { approvals, connect, timers, view, windowEvents } = make(new ManualTimers());
       const outcome = approvals.requestApproval(subject());
       const popup = connect();
@@ -376,7 +376,7 @@ describe('Approvals', () => {
       (timers as ManualTimers).advance(APPROVAL_TTL_MS - 1);
       expect(closesOf(popup)).toHaveLength(0);
       (timers as ManualTimers).advance(1);
-      expect(await outcome).toBe('rejected');
+      expect(await outcome).toBe('timed_out');
       expect(closesOf(popup)).toHaveLength(1);
       expect(closesOf(popup)[0]!.targetOrigin).toBe(ENV.authOrigin);
       expect(popup.closed).toBe(true);
@@ -393,12 +393,12 @@ describe('Approvals', () => {
       const popup = connect();
       expect(shownOf(popup).map((m) => m.t)).toEqual(['hana:consent-request']);
       (timers as ManualTimers).advance(APPROVAL_TTL_MS);
-      expect((await outcome).outcome).toBe('rejected');
+      expect((await outcome).outcome).toBe('timed_out');
       expect(closesOf(popup)).toHaveLength(1);
       expect(popup.closed).toBe(true);
     });
 
-    it('a late timer: an approval arriving past the 5 min is rejected as the timer would; the window is told so and stays to say it', async () => {
+    it('a late timer: an approval arriving past the 5 min is timed_out as the timer would make it; the window is told so and stays to say it', async () => {
       const { approvals, connect, send, timers } = make(new ManualTimers());
       const outcome = approvals.requestApproval(subject());
       const popup = connect();
@@ -406,7 +406,7 @@ describe('Approvals', () => {
       // The clock moved on, the (throttled) timer has not fired.
       (timers as ManualTimers).now += APPROVAL_TTL_MS;
       send(popup, { t: 'hana:approve-result', id: m!.id, approved: true, digest: approveDigest(m!) });
-      expect(await outcome).toBe('rejected');
+      expect(await outcome).toBe('timed_out');
       expect(answersOf(popup)).toEqual([{ v: 1, t: 'hana:approve-answered', id: m!.id, outcome: 'rejected' }]);
       expect(closesOf(popup)).toHaveLength(0);
       expect(popup.closed).toBe(false);
@@ -437,7 +437,7 @@ describe('Approvals', () => {
       // A reload's hello (activity): the first is shown again.
       send(popup, { t: 'hana:approve-hello' });
       (timers as ManualTimers).advance(10_000);
-      expect(await first).toBe('rejected');
+      expect(await first).toBe('timed_out');
       expect(closesOf(popup)).toHaveLength(0);
       expect(popup.closed).toBe(false);
       const last = shownOf(popup).at(-1)!;
@@ -453,7 +453,7 @@ describe('Approvals', () => {
       (timers as ManualTimers).advance(60_000);
       const second = approvals.requestApproval(subject(utf8('two')));
       (timers as ManualTimers).advance(APPROVAL_TTL_MS - 60_000);
-      expect(await first).toBe('rejected');
+      expect(await first).toBe('timed_out');
       expect(closesOf(popup)).toHaveLength(1);
       expect(popup.closed).toBe(true);
       expect(view.label).toBe('Review in Journear Passport');
@@ -461,12 +461,12 @@ describe('Approvals', () => {
       expect(await second).toBe('cancelled');
     });
 
-    it('a request that expires still in the queue (no window open yet): rejected, the launcher goes, nothing to close', async () => {
+    it('a request that expires still in the queue (no window open yet): timed_out, the launcher goes, nothing to close', async () => {
       const { approvals, opened, timers, view } = make(new ManualTimers());
       const outcome = approvals.requestApproval(subject());
       expect(view.label).toBe('Review in Journear Passport');
       (timers as ManualTimers).advance(APPROVAL_TTL_MS);
-      expect(await outcome).toBe('rejected');
+      expect(await outcome).toBe('timed_out');
       expect(view.label).toBeNull();
       expect(opened).toHaveLength(0);
     });
@@ -495,7 +495,7 @@ describe('Approvals', () => {
       expect(await two).toBe('cancelled');
     });
 
-    it('approved only for an approval with the matching digest; a rejection, a mismatch, an unknown id or a kind mismatch are rejected', async () => {
+    it('approved only for an approval with the matching digest; a rejection (rejected), a mismatch (unmatched), an unknown id or a kind mismatch (ignored) are not approved', async () => {
       const { approvals, connect, send } = make(new ManualTimers());
       const outcome = approvals.requestApproval(subject());
       const popup = connect();
@@ -509,7 +509,7 @@ describe('Approvals', () => {
       // Neither ended the request.
       expect(approvals.pending).toBe(1);
       send(popup, { t: 'hana:approve-result', id: m!.id, approved: true, digest: approveDigest({ ...m!, bytes: utf8('other') }) });
-      expect(await outcome).toBe('rejected');
+      expect(await outcome).toBe('unmatched');
       expect(answersOf(popup).at(-1)).toEqual({ id: m!.id, outcome: 'rejected' });
 
       const second = approvals.requestApproval(subject());
@@ -563,7 +563,7 @@ describe('Approvals', () => {
         const { send, pending, popup, m } = await allowed();
         send(popup, { t: 'hana:consent-result', id: m.id, allowed: true, digest: consentAnswer({ ...m, expiresAtMs: (m.expiresAtMs as number) + 1 }) });
         const answer = await pending;
-        expect(answer.outcome).toBe('rejected');
+        expect(answer.outcome).toBe('unmatched');
         expect(answersOf(popup)).toEqual([{ id: m.id, outcome: 'rejected' }]);
         answer.saved(true);
         answer.saved(false);
@@ -616,13 +616,13 @@ describe('Approvals', () => {
       expect(await two).toBe('approved');
     });
 
-    it('a window closed any other way while it shows a request still rejects it (unchanged)', async () => {
+    it('a window closed any other way while it shows a request still ends it (window_closed)', async () => {
       const { approvals, connect, timers } = make(new ManualTimers());
       const one = approvals.requestApproval(subject());
       const popup = connect();
       popup.closed = true;
       (timers as ManualTimers).advance(1_000);
-      expect(await one).toBe('rejected');
+      expect(await one).toBe('window_closed');
     });
 
     it('a result from any other window is not answered', async () => {
@@ -827,6 +827,196 @@ describe('Approvals', () => {
       (timers as ManualTimers).advance(500);
       expect(windowEvents).toEqual([true, false]);
       void approvals;
+    });
+  });
+
+  describe('D1156: why a request was not approved (the 4001’s data.reason)', () => {
+    const shownOf = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:approve-request' || p.message.t === 'hana:consent-request').map((p) => p.message);
+    const consentAnswer = (m: Record<string, unknown>) => consentDigest({ id: m.id as string, policyId: m.policyId as string, parentOrigin: PARTNER, expiresAtMs: m.expiresAtMs as number });
+    const manual = (t: unknown) => t as ManualTimers;
+    const consentPolicy = () => {
+      const policy = validateAutoApprovePolicy(policyJson());
+      if (!policy.ok) throw new Error('fixture policy is invalid');
+      return policy.policy;
+    };
+
+    it('Reject pressed: rejected; the window seen closed: window_closed; 5 min: timed_out (three different outcomes)', async () => {
+      const r = make(new ManualTimers());
+      const rejected = r.approvals.requestApproval(subject());
+      const p1 = r.connect();
+      const [m1] = shownOf(p1);
+      r.send(p1, { t: 'hana:approve-result', id: m1!.id, approved: false, digest: approveDigest(m1!) });
+      expect(await rejected).toBe('rejected');
+
+      const c = make(new ManualTimers());
+      const closed = c.approvals.requestApproval(subject());
+      const p2 = c.connect();
+      p2.closed = true;
+      manual(c.timers).advance(500);
+      expect(await closed).toBe('window_closed');
+
+      const t = make(new ManualTimers());
+      const timedOut = t.approvals.requestApproval(subject());
+      t.connect();
+      manual(t.timers).advance(APPROVAL_TTL_MS);
+      expect(await timedOut).toBe('timed_out');
+    });
+
+    it('a Reject whatever its digest is rejected; an Approve whose digest does not match is unmatched (no reason)', async () => {
+      const { approvals, connect, send } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject());
+      const popup = connect();
+      const [m] = shownOf(popup);
+      send(popup, { t: 'hana:approve-result', id: m!.id, approved: false, digest: approveDigest({ ...m!, bytes: utf8('other') }) });
+      expect(await one).toBe('rejected');
+      const two = approvals.requestApproval(subject());
+      const m2 = shownOf(popup).at(-1)!;
+      send(popup, { t: 'hana:approve-result', id: m2.id, approved: true, digest: approveDigest({ ...m2, bytes: utf8('other') }) });
+      expect(await two).toBe('unmatched');
+    });
+
+    it('a Reject the vault takes before it sees the window closed stays rejected: the close after it changes nothing', async () => {
+      const { approvals, connect, send, timers } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject());
+      const popup = connect();
+      const [m] = shownOf(popup);
+      // Reject posted as the window closes: the message is taken first, the poll sees the close after it.
+      send(popup, { t: 'hana:approve-result', id: m!.id, approved: false, digest: approveDigest(m!) });
+      popup.closed = true;
+      manual(timers).advance(1_000);
+      expect(await one).toBe('rejected');
+    });
+
+    it('a window seen closed first stays window_closed: a Reject arriving after it is dropped without an answer and changes nothing', async () => {
+      const { approvals, connect, send, timers } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject());
+      const popup = connect();
+      const [m] = shownOf(popup);
+      popup.closed = true;
+      manual(timers).advance(500);
+      send(popup, { t: 'hana:approve-result', id: m!.id, approved: false, digest: approveDigest(m!) });
+      expect(await one).toBe('window_closed');
+      expect(approvals.pending).toBe(0);
+    });
+
+    it('past its 5 min, a late timer: a Reject, an Approve or a close seen then is timed_out', async () => {
+      for (const end of ['reject', 'approve', 'close'] as const) {
+        const { approvals, connect, send, timers } = make(new ManualTimers());
+        const one = approvals.requestApproval(subject());
+        const popup = connect();
+        const [m] = shownOf(popup);
+        // The clock moved on, the (throttled) 5-minute timer has not fired.
+        manual(timers).now += APPROVAL_TTL_MS;
+        if (end === 'close') {
+          popup.closed = true;
+          // Only the poll is due: it fires first and finds the window closed, past the 5 min.
+          manual(timers).advance(0);
+        } else {
+          send(popup, { t: 'hana:approve-result', id: m!.id, approved: end === 'approve', digest: approveDigest(m!) });
+        }
+        expect(await one, end).toBe('timed_out');
+      }
+    });
+
+    it('the vault closing the window itself never makes window_closed: at 5 min it is timed_out, after an answer the answer, at logout cancelled', async () => {
+      const t = make(new ManualTimers());
+      const timedOut = t.approvals.requestApproval(subject());
+      const p1 = t.connect();
+      manual(t.timers).advance(APPROVAL_TTL_MS);
+      expect(p1.closed).toBe(true);
+      manual(t.timers).advance(5_000);
+      expect(await timedOut).toBe('timed_out');
+
+      const a = make(new ManualTimers());
+      const approved = a.approvals.requestApproval(subject());
+      const p2 = a.connect();
+      const [m] = shownOf(p2);
+      a.send(p2, { t: 'hana:approve-result', id: m!.id, approved: true, digest: approveDigest(m!) });
+      p2.closed = true;
+      manual(a.timers).advance(5_000);
+      expect(await approved).toBe('approved');
+
+      const l = make(new ManualTimers());
+      const cancelled = l.approvals.requestApproval(subject());
+      const p3 = l.connect();
+      l.approvals.cancelAll();
+      expect(p3.closed).toBe(true);
+      manual(l.timers).advance(5_000);
+      expect(await cancelled).toBe('cancelled');
+    });
+
+    it('a reload (D1155) is no reason: the request shows again and its own end decides (Reject, or a close after the reload)', async () => {
+      const r = make(new ManualTimers());
+      const one = r.approvals.requestApproval(subject());
+      const p1 = r.connect();
+      r.send(p1, { t: 'hana:approve-hello' });
+      manual(r.timers).advance(1_000);
+      expect(r.approvals.pending).toBe(1);
+      const m = shownOf(p1).at(-1)!;
+      r.send(p1, { t: 'hana:approve-result', id: m.id, approved: false, digest: approveDigest(m) });
+      expect(await one).toBe('rejected');
+
+      const c = make(new ManualTimers());
+      const two = c.approvals.requestApproval(subject());
+      const p2 = c.connect();
+      c.send(p2, { t: 'hana:approve-hello' });
+      p2.closed = true;
+      manual(c.timers).advance(500);
+      expect(await two).toBe('window_closed');
+    });
+
+    it('only the request on show ends with the window: one still queued waits, and its own end decides', async () => {
+      const { approvals, connect, send, timers } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject(utf8('one')));
+      const two = approvals.requestApproval(subject(utf8('two')));
+      const popup = connect();
+      popup.closed = true;
+      manual(timers).advance(500);
+      expect(await one).toBe('window_closed');
+      expect(approvals.pending).toBe(1);
+      const again = connect();
+      const m = shownOf(again).at(-1)!;
+      expect(m.bytes).toEqual(utf8('two'));
+      send(again, { t: 'hana:approve-result', id: m.id, approved: false, digest: approveDigest(m) });
+      expect(await two).toBe('rejected');
+    });
+
+    it('a window that closed before the poll saw it, then a new window from the partner page: the request it showed is window_closed', async () => {
+      const { approvals, partnerPopup, send } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject(utf8('one')));
+      const first = partnerPopup();
+      expect(shownOf(first)).toHaveLength(1);
+      const two = approvals.requestApproval(subject(utf8('two')));
+      first.closed = true;
+      // No timer has run: the new window's hello comes first.
+      const second = partnerPopup();
+      expect(await one).toBe('window_closed');
+      const m = shownOf(second).at(-1)!;
+      expect(m.bytes).toEqual(utf8('two'));
+      send(second, { t: 'hana:approve-result', id: m.id, approved: true, digest: approveDigest(m) });
+      expect(await two).toBe('approved');
+    });
+
+    it('a consent screen: Don’t allow is rejected, a close window_closed, 5 min timed_out, a mismatched Allow unmatched', async () => {
+      for (const [end, want] of [
+        ['deny', 'rejected'],
+        ['close', 'window_closed'],
+        ['ttl', 'timed_out'],
+        ['mismatch', 'unmatched'],
+      ] as const) {
+        const { approvals, connect, send, timers } = make(new ManualTimers());
+        const pending = approvals.requestConsent(consentPolicy(), policyId(consentPolicy()), manual(timers).now + HOUR);
+        const popup = connect();
+        const [m] = shownOf(popup);
+        if (end === 'deny') send(popup, { t: 'hana:consent-result', id: m!.id, allowed: false, digest: consentAnswer(m!) });
+        if (end === 'mismatch') send(popup, { t: 'hana:consent-result', id: m!.id, allowed: true, digest: consentAnswer({ ...m!, expiresAtMs: (m!.expiresAtMs as number) + 1 }) });
+        if (end === 'close') {
+          popup.closed = true;
+          manual(timers).advance(500);
+        }
+        if (end === 'ttl') manual(timers).advance(APPROVAL_TTL_MS);
+        expect((await pending).outcome, end).toBe(want);
+      }
     });
   });
 });

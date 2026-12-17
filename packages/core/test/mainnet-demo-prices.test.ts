@@ -3,19 +3,26 @@
 // price in it.
 import { serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
-import type { ApprovalSubject } from '../src/approval.ts';
-import { MAINNET_DEMO, assessMainnetDemo } from '../src/mainnet-demo.ts';
+import { type ApprovalSubject, validateApprovalSubject } from '../src/approval.ts';
+import { MAINNET_DEMO, assessMainnetDemo, demoNetworkOf } from '../src/mainnet-demo.ts';
+import { decodeApprovalRequest } from '../src/decode/request.ts';
+import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER, messageOf } from './solana-fixtures.ts';
+import { PLAIN_BYTES, USER_ADDRESS as SUI_USER } from './sui-fixtures.ts';
 import {
   MAINNET_DEMO_ASSETS,
   MAINNET_DEMO_LIVE_MAX_AGE_MS,
+  MAINNET_DEMO_PAGE_ASSETS,
   MAINNET_DEMO_PRICE_BOUNDS,
   type MainnetDemoPriceBook,
   fixedMainnetDemoPrices,
+  mainnetDemoPagePrices,
   mainnetDemoPriceFromLive,
+  parseMainnetDemoPagePrices,
   parseMainnetDemoPrices,
   usdMicrosToString,
 } from '../src/mainnet-demo-prices.ts';
 import { parsePortEvent, parseWindowMessage } from '../src/protocol.ts';
+import { sdk090TakesMainnetDemoPrices } from './mainnet-demo-prices-sdk-0.9.ts';
 
 const NOW = Date.UTC(2026, 10, 9, 12);
 const AFTER_TABLE = MAINNET_DEMO.validUntilMs + 86_400_000;
@@ -23,7 +30,7 @@ const EVM_USER = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
 const FRIEND = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
 const WEI = 10n ** 18n;
 
-/** Today's market, in force: ETH $2,144.57 × 1.05, and the others likewise. */
+/** Today's market, in force: ETH $2,144.57 × 1.05, and the others likewise (SOL $53.44, SUI $1.54). */
 const LIVE: MainnetDemoPriceBook = {
   atMs: NOW,
   assets: {
@@ -31,8 +38,14 @@ const LIVE: MainnetDemoPriceBook = {
     XLM: { usdMicros: '155400', source: 'live' },
     USDC: { usdMicros: '1048950', source: 'live' },
     EURC: { usdMicros: '1165500', source: 'live' },
+    SOL: { usdMicros: '56112000', source: 'live' },
+    SUI: { usdMicros: '1617000', source: 'live' },
   },
 };
+/** LIVE as the page sees it: the four a 0.9.0 SDK takes. */
+const LIVE_PAGE = { atMs: NOW, assets: { ETH: LIVE.assets.ETH, XLM: LIVE.assets.XLM, USDC: LIVE.assets.USDC, EURC: LIVE.assets.EURC } };
+const FIXED_SOL = { usdMicros: '300000000', source: 'fixed' } as const;
+const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' } as const;
 
 const send = (value: bigint): ApprovalSubject => ({
   kind: 'evm_tx',
@@ -46,14 +59,25 @@ const send = (value: bigint): ApprovalSubject => ({
 const capWei = (priceMicros: bigint) => (MAINNET_DEMO.txCapUsdMicros * WEI) / priceMicros;
 
 describe('the band', () => {
-  it('is the reviewed floor and the fixed table, for exactly the four assets', () => {
-    expect(MAINNET_DEMO_ASSETS).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
+  it('is the reviewed floor and the fixed table, for exactly the six assets (SOL and SUI: D1137 point 4)', () => {
+    expect(MAINNET_DEMO_ASSETS).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
     expect(MAINNET_DEMO_PRICE_BOUNDS).toEqual({
       ETH: { floorUsdMicros: 1_000_000_000n, ceilingUsdMicros: 8_000_000_000n },
       XLM: { floorUsdMicros: 70_000n, ceilingUsdMicros: 1_000_000n },
       USDC: { floorUsdMicros: 950_000n, ceilingUsdMicros: 1_050_000n },
       EURC: { floorUsdMicros: 1_000_000n, ceilingUsdMicros: 1_350_000n },
+      SOL: { floorUsdMicros: 35_000_000n, ceilingUsdMicros: 300_000_000n },
+      SUI: { floorUsdMicros: 300_000n, ceilingUsdMicros: 3_000_000n },
     });
+  });
+
+  it('the page is told about the four a 0.9.0 SDK takes, until M4', () => {
+    expect(MAINNET_DEMO_PAGE_ASSETS).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
+  });
+
+  it('the table’s review date and expiry are not moved by SOL and SUI joining', () => {
+    expect(MAINNET_DEMO.reviewedAt).toBe('2026-12-14');
+    expect(MAINNET_DEMO.validUntilMs).toBe(Date.UTC(2027, 0, 28));
   });
 
   it('its ceiling is the fixed table the valuation has always used', () => {
@@ -61,6 +85,10 @@ describe('the band', () => {
     expect(MAINNET_DEMO.stellar.native.priceUsdMicros).toBe(1_000_000n);
     expect(Object.values(MAINNET_DEMO.evm[8453]!.tokens).map((t) => t.priceUsdMicros)).toEqual([1_050_000n, 1_350_000n]);
     expect(Object.values(MAINNET_DEMO.stellar.assets).map((t) => t.priceUsdMicros)).toEqual([1_050_000n, 1_350_000n]);
+    expect(MAINNET_DEMO.solana.native.priceUsdMicros).toBe(300_000_000n);
+    expect(MAINNET_DEMO.sui.native.priceUsdMicros).toBe(3_000_000n);
+    expect(Object.values(MAINNET_DEMO.solana.tokens).map((t) => [t.symbol, t.priceUsdMicros])).toEqual([['USDC', 1_050_000n]]);
+    expect(Object.values(MAINNET_DEMO.sui.tokens).map((t) => [t.symbol, t.priceUsdMicros])).toEqual([['USDC', 1_050_000n]]);
     expect(fixedMainnetDemoPrices()).toEqual({
       atMs: null,
       assets: {
@@ -68,6 +96,8 @@ describe('the band', () => {
         XLM: { usdMicros: '1000000', source: 'fixed' },
         USDC: { usdMicros: '1050000', source: 'fixed' },
         EURC: { usdMicros: '1350000', source: 'fixed' },
+        SOL: { usdMicros: '300000000', source: 'fixed' },
+        SUI: { usdMicros: '3000000', source: 'fixed' },
       },
     });
   });
@@ -91,6 +121,21 @@ describe('mainnetDemoPriceFromLive', () => {
     expect(mainnetDemoPriceFromLive('USDC', 0.5)).toEqual({ usdMicros: 950_000n, clamped: 'floor' });
   });
 
+  it('SOL and SUI: × 1.05 inside the band, clamped at $35 and $300, and at $0.30 and $3.00', () => {
+    expect(mainnetDemoPriceFromLive('SOL', 53.44)).toEqual({ usdMicros: 56_112_000n, clamped: null });
+    expect(mainnetDemoPriceFromLive('SUI', 1.54)).toEqual({ usdMicros: 1_617_000n, clamped: null });
+    expect(mainnetDemoPriceFromLive('SOL', 33.34)).toEqual({ usdMicros: 35_007_000n, clamped: null });
+    expect(mainnetDemoPriceFromLive('SOL', 33.33)).toEqual({ usdMicros: 35_000_000n, clamped: 'floor' });
+    expect(mainnetDemoPriceFromLive('SOL', 1)).toEqual({ usdMicros: 35_000_000n, clamped: 'floor' });
+    expect(mainnetDemoPriceFromLive('SOL', 285.71)).toEqual({ usdMicros: 299_995_500n, clamped: null });
+    expect(mainnetDemoPriceFromLive('SOL', 285.72)).toEqual({ usdMicros: 300_000_000n, clamped: 'ceiling' });
+    expect(mainnetDemoPriceFromLive('SOL', 1_000_000)).toEqual({ usdMicros: 300_000_000n, clamped: 'ceiling' });
+    expect(mainnetDemoPriceFromLive('SUI', 0.2857)).toEqual({ usdMicros: 300_000n, clamped: 'floor' });
+    expect(mainnetDemoPriceFromLive('SUI', 0.01)).toEqual({ usdMicros: 300_000n, clamped: 'floor' });
+    expect(mainnetDemoPriceFromLive('SUI', 2.8571)).toEqual({ usdMicros: 2_999_955n, clamped: null });
+    expect(mainnetDemoPriceFromLive('SUI', 2.86)).toEqual({ usdMicros: 3_000_000n, clamped: 'ceiling' });
+  });
+
   it.each([[0], [-1], [Number.NaN], [Number.POSITIVE_INFINITY], ['2144.57'], [null], [undefined]])('refuses %s', (usd) => {
     expect(mainnetDemoPriceFromLive('ETH', usd)).toBeNull();
   });
@@ -104,13 +149,35 @@ describe('parseMainnetDemoPrices', () => {
     expect(parseMainnetDemoPrices(fixedMainnetDemoPrices(), NOW)).toEqual(fixedMainnetDemoPrices());
   });
 
+  it('accepts SOL and SUI live at exactly their band’s ends, and fixed at their ceilings', () => {
+    for (const [SOL, SUI] of [
+      ['35000000', '300000'],
+      ['300000000', '3000000'],
+    ]) {
+      const book = { atMs: NOW, assets: { ...LIVE.assets, SOL: { usdMicros: SOL, source: 'live' }, SUI: { usdMicros: SUI, source: 'live' } } };
+      expect(parseMainnetDemoPrices(book, NOW)).toEqual(book);
+    }
+    const onlySolSuiFixed = { atMs: NOW, assets: { ...LIVE.assets, SOL: FIXED_SOL, SUI: FIXED_SUI } };
+    expect(parseMainnetDemoPrices(onlySolSuiFixed, NOW)).toEqual(onlySolSuiFixed);
+  });
+
   const withAsset = (asset: string, entry: unknown) => ({ atMs: NOW, assets: { ...LIVE.assets, [asset]: entry } });
   it.each<[string, unknown]>([
     ['not an object', 'x'],
     ['no assets', { atMs: NOW }],
     ['an extra key', { ...LIVE, extra: 1 }],
     ['an extra asset', { atMs: NOW, assets: { ...LIVE.assets, BTC: { usdMicros: '1', source: 'live' } } }],
-    ['a missing asset', { atMs: NOW, assets: { ETH: LIVE.assets.ETH, XLM: LIVE.assets.XLM, USDC: LIVE.assets.USDC } }],
+    ['a missing asset', { atMs: NOW, assets: { ETH: LIVE.assets.ETH, XLM: LIVE.assets.XLM, USDC: LIVE.assets.USDC, EURC: LIVE.assets.EURC, SOL: LIVE.assets.SOL } }],
+    ['a four-asset book (an API before M3a)', LIVE_PAGE],
+    ['a four-asset fixed book', { atMs: null, assets: LIVE_PAGE.assets }],
+    ['SOL live under the floor ($34.999999)', withAsset('SOL', { usdMicros: '34999999', source: 'live' })],
+    ['SOL live over the ceiling ($300.000001)', withAsset('SOL', { usdMicros: '300000001', source: 'live' })],
+    ['SUI live under the floor ($0.299999)', withAsset('SUI', { usdMicros: '299999', source: 'live' })],
+    ['SUI live over the ceiling ($3.000001)', withAsset('SUI', { usdMicros: '3000001', source: 'live' })],
+    ['SOL fixed at a price that isn’t the ceiling', withAsset('SOL', { usdMicros: '56112000', source: 'fixed' })],
+    ['SUI fixed at a price that isn’t the ceiling', withAsset('SUI', { usdMicros: '300000', source: 'fixed' })],
+    ['a live SOL with no time', { atMs: null, assets: { ...fixedMainnetDemoPrices().assets, SOL: LIVE.assets.SOL } }],
+    ['a live SUI with no time', { atMs: null, assets: { ...fixedMainnetDemoPrices().assets, SUI: LIVE.assets.SUI } }],
     ['a live price above the band', withAsset('ETH', { usdMicros: '8000000001', source: 'live' })],
     ['a live price below the band', withAsset('ETH', { usdMicros: '999999999', source: 'live' })],
     ['a fixed price that isn’t the table’s', withAsset('XLM', { usdMicros: '900000', source: 'fixed' })],
@@ -136,6 +203,54 @@ describe('parseMainnetDemoPrices', () => {
 
   it('accepts the age limit itself', () => {
     expect(parseMainnetDemoPrices({ atMs: NOW - MAINNET_DEMO_LIVE_MAX_AGE_MS, assets: LIVE.assets }, NOW)).not.toBeNull();
+  });
+});
+
+describe('the page’s four-asset view', () => {
+  const fixed = fixedMainnetDemoPrices();
+  const fixedPage = { atMs: null, assets: { ETH: fixed.assets.ETH, XLM: fixed.assets.XLM, USDC: fixed.assets.USDC, EURC: fixed.assets.EURC } };
+  /** Every price fixed but SOL or SUI: a book whose only live prices the page isn't told about. */
+  const onlySolSuiLive = { atMs: NOW, assets: { ...fixed.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI } };
+  const mixed = { atMs: NOW, assets: { ...fixed.assets, XLM: LIVE.assets.XLM, SOL: LIVE.assets.SOL } };
+
+  it('is the four entries, with the book’s time when any of the four is live', () => {
+    expect(mainnetDemoPagePrices(LIVE)).toEqual(LIVE_PAGE);
+    expect(mainnetDemoPagePrices(fixed)).toEqual(fixedPage);
+    expect(mainnetDemoPagePrices(mixed)).toEqual({ atMs: NOW, assets: { ...fixedPage.assets, XLM: LIVE.assets.XLM } });
+    expect(Object.keys(mainnetDemoPagePrices(LIVE).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
+  });
+
+  it('carries no time when only SOL or SUI is live (the page sees an all-fixed book)', () => {
+    expect(parseMainnetDemoPrices(onlySolSuiLive, NOW)).not.toBeNull();
+    expect(mainnetDemoPagePrices(onlySolSuiLive)).toEqual(fixedPage);
+    expect(mainnetDemoPagePrices({ atMs: NOW, assets: { ...fixed.assets, SOL: LIVE.assets.SOL } }).atMs).toBeNull();
+    expect(mainnetDemoPagePrices({ atMs: NOW, assets: { ...fixed.assets, SUI: LIVE.assets.SUI } }).atMs).toBeNull();
+  });
+
+  it.each<[string, MainnetDemoPriceBook]>([
+    ['live', LIVE],
+    ['fixed', fixed],
+    ['mixed', mixed],
+    ['live only in SOL and SUI', onlySolSuiLive],
+  ])('of a %s book passes parseMainnetDemoPagePrices and a 0.9.0 SDK’s own check', (_name, book) => {
+    const view = mainnetDemoPagePrices(book);
+    expect(parseMainnetDemoPagePrices(view, null)).toEqual(view);
+    expect(parseMainnetDemoPagePrices(view, NOW)).toEqual(view);
+    expect(sdk090TakesMainnetDemoPrices(view)).toBe(true);
+  });
+
+  it('a six-asset book fails the page’s check and a 0.9.0 SDK’s: why the page gets the view', () => {
+    expect(parseMainnetDemoPagePrices(LIVE, null)).toBeNull();
+    expect(parseMainnetDemoPagePrices(fixed, null)).toBeNull();
+    expect(sdk090TakesMainnetDemoPrices(LIVE)).toBe(false);
+    expect(sdk090TakesMainnetDemoPrices(fixed)).toBe(false);
+  });
+
+  it('the page’s check keeps the band and the table: a lying view is refused', () => {
+    expect(parseMainnetDemoPagePrices({ ...LIVE_PAGE, assets: { ...LIVE_PAGE.assets, ETH: { usdMicros: '9000000000', source: 'live' } } }, null)).toBeNull();
+    expect(parseMainnetDemoPagePrices({ ...LIVE_PAGE, assets: { ...LIVE_PAGE.assets, XLM: { usdMicros: '900000', source: 'fixed' } } }, null)).toBeNull();
+    expect(parseMainnetDemoPagePrices({ atMs: null, assets: LIVE_PAGE.assets }, null)).toBeNull();
+    expect(parseMainnetDemoPagePrices({ ...LIVE_PAGE, atMs: NOW - MAINNET_DEMO_LIVE_MAX_AGE_MS - 1 }, NOW)).toBeNull();
   });
 });
 
@@ -182,16 +297,55 @@ describe('the valuation with a book', () => {
     expect(assessMainnetDemo(send(1n), AFTER_TABLE, mixed)).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
   });
 
+  it('after the expiry, a book live only in SOL still refuses an ETH send as stale (its fixed ETH price is what it needs)', () => {
+    const onlySol: MainnetDemoPriceBook = { atMs: NOW, assets: { ...fixedMainnetDemoPrices().assets, SOL: LIVE.assets.SOL } };
+    expect(parseMainnetDemoPrices(onlySol, NOW)).not.toBeNull();
+    // Not every asset is fixed, so the whole-table shortcut doesn't apply: the per-movement check is what refuses.
+    expect(assessMainnetDemo(send(1n), AFTER_TABLE, onlySol)).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
+    expect(assessMainnetDemo(send(10n ** 15n), AFTER_TABLE, { ...onlySol, assets: { ...onlySol.assets, SUI: LIVE.assets.SUI } })).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
+    // Before the expiry the same book values the send at the fixed ETH price.
+    expect(assessMainnetDemo(send(10n ** 15n), NOW, onlySol)).toMatchObject({ ok: true, usdMicros: 8_000_000n });
+  });
+
   it('a mixed book before the table’s expiry is still valued', () => {
     const mixed: MainnetDemoPriceBook = { atMs: NOW, assets: { ...LIVE.assets, ETH: { usdMicros: '8000000000', source: 'fixed' } } };
     expect(assessMainnetDemo(send(10n ** 15n), NOW, mixed)).toMatchObject({ ok: true, usdMicros: 8_000_000n });
   });
 });
 
+describe('SOL and SUI prices enable nothing (M3a)', () => {
+  // A Solana or Sui mainnet request is no approval subject at all yet (the port's names take only the test networks
+  // until M3d and M3e; the type refuses it too, hence the casts), and the demo values no Solana or Sui request: a price
+  // in the book changes neither. The bytes are real transactions (a plain SOL send, a plain SUI send), so what refuses
+  // is demoNetworkOf, not a decode failure (a Solana subject's bytes are the transaction's message).
+  const solanaSend = (network: 'devnet' | 'mainnet'): ApprovalSubject => ({ kind: 'solana_tx', chain: 'solana', address: SOLANA_USER, context: { solanaNetwork: network as never }, bytes: messageOf(PLAIN_LEGACY()) });
+  const suiSend = (network: 'testnet' | 'mainnet'): ApprovalSubject => ({ kind: 'sui_tx', chain: 'sui', address: SUI_USER, context: { suiNetwork: network as never }, bytes: PLAIN_BYTES() });
+  const onTestNetworks: [string, ApprovalSubject][] = [
+    ['a plain SOL send on devnet', solanaSend('devnet')],
+    ['a plain SUI send on testnet', suiSend('testnet')],
+  ];
+
+  it.each(onTestNetworks)('%s decodes, and at a live book with SOL and SUI is refused as no demo network', (_name, subject) => {
+    expect(() => validateApprovalSubject(subject)).not.toThrow();
+    const decoded = decodeApprovalRequest(subject);
+    expect(demoNetworkOf(decoded)).toBeNull();
+    expect(assessMainnetDemo(subject, NOW, LIVE)).toMatchObject({ ok: false, reason: 'mainnet_not_allowed', network: null });
+    expect(assessMainnetDemo(subject, NOW, fixedMainnetDemoPrices())).toMatchObject({ ok: false, reason: 'mainnet_not_allowed', network: null });
+  });
+
+  it('the same sends naming mainnet are refused by the subject check itself', () => {
+    expect(() => validateApprovalSubject(solanaSend('mainnet'))).toThrow();
+    expect(() => validateApprovalSubject(suiSend('mainnet'))).toThrow();
+  });
+});
+
 describe('the wire', () => {
-  it('the prices event carries a valid book and drops anything else', () => {
-    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: LIVE })).toEqual({ v: 1, event: 'mainnetDemoPrices', data: LIVE });
-    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: { atMs: NOW, assets: { ...LIVE.assets, ETH: { usdMicros: '9000000000', source: 'live' } } } })).toBeNull();
+  it('the prices event carries the page’s four-asset view and drops anything else, six assets included', () => {
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: LIVE_PAGE })).toEqual({ v: 1, event: 'mainnetDemoPrices', data: LIVE_PAGE });
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: mainnetDemoPagePrices(fixedMainnetDemoPrices()) })).not.toBeNull();
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: LIVE })).toBeNull();
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: fixedMainnetDemoPrices() })).toBeNull();
+    expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: { atMs: NOW, assets: { ...LIVE_PAGE.assets, ETH: { usdMicros: '9000000000', source: 'live' } } } })).toBeNull();
   });
 
   it('a mainnet demo event with extra keys stays refused, so a vault can’t change that event’s shape under an old SDK', () => {

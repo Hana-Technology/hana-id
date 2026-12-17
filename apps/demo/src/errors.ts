@@ -304,7 +304,8 @@ export function plainMessage(e: unknown, action: DemoAction): string {
     case 4001:
       if (action === 'login') return 'Sign-in did not complete (the window was closed or timed out).';
       if (action === 'export') return 'Export cancelled.';
-      return 'Rejected in the Journear Passport window: nothing was signed.';
+      // D1156: the same words for every signing 4001, whatever its `data.reason` (Reject, a closed window, 5 min).
+      return 'Not signed: rejected or window closed.';
     case 4100:
       if (reason === 'share_not_fresh') return '“Sign out other devices” works only within 5 minutes of signing in. Sign out, sign in again, then try it.';
       if (reason === 'mainnet_not_allowed') return 'Refused: this demo app signs for test networks only.';

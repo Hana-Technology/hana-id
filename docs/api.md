@@ -410,13 +410,21 @@ with:
     "ETH": { "usdMicros": "2251798500", "source": "live" },
     "XLM": { "usdMicros": "155400", "source": "live" },
     "USDC": { "usdMicros": "1048950", "source": "live" },
-    "EURC": { "usdMicros": "1165500", "source": "live" } } }
+    "EURC": { "usdMicros": "1165500", "source": "live" },
+    "SOL": { "usdMicros": "56112000", "source": "live" },
+    "SUI": { "usdMicros": "1617000", "source": "live" } } }
 ```
+
+Exactly these six assets (SOL and SUI since M3a, D1167; the vault refuses a book with any other set, so a four-asset
+answer from an older API is the fixed table). CoinGecko is asked for all six in one call; each asset falls back to the
+fixed table on its own. The vault tells the SDK's page only the four-asset view (ETH, XLM, USDC, EURC): a 0.9.0 SDK
+drops any other book.
 
 `usdMicros` is USD × 10⁶ in decimal. `source` is `live` (`src/mainnet-demo-prices.ts`: CoinGecko's price × 1.05, rounded
 up, clamped per asset to its floor and ceiling) or `fixed` (`@hana-id/core`'s table, per asset, when no live price is
 usable); `atMs` is the oldest live price's own time, or `null` when every asset is fixed. Prices are fetched at most
-once per isolate per 5 minutes (Cache API too, so per colo where it is available) and a price older than 15 minutes
+once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v2` since the six-asset
+book, so an entry cached by an older build is never read) and a price older than 15 minutes
 isn't used; a request with nothing cached waits at most 1.2 s for a refresh, then answers the table with the refresh
 continuing in the background. CoinGecko isn't called for any other request, or outside a dev env on testnet. The
 vault re-checks a book with `parseMainnetDemoPrices` (band and age) and treats anything it refuses as the fixed table.

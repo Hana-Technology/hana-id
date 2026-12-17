@@ -154,6 +154,33 @@ describe('usage:rollup', PGLITE, () => {
     expect(out.at(-1)).toMatch(/7 row\(s\) read, 0 written, 0 marked final/u);
   });
 
+  it('D1158: --yes copies the range’s pilot signatures by chain from user_events first (so past days are final with them), for live platform apps only; never an amount', async () => {
+    const signed = (app: string, chain: 'evm' | 'stellar', at: string, usd = 4_900_000) =>
+      api
+        .prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(app, `s_${app}`, `hu_${'u'.repeat(26)}`, chain, chain === 'evm' ? '8453' : 'pubnet', chain === 'evm' ? `0x${'ab'.repeat(20)}` : `G${'A'.repeat(55)}`, usd, `req_${String(++seq)}`, Date.parse(at));
+    signed('app_p1', 'evm', '2026-12-25T11:00:00Z');
+    signed('app_p1', 'evm', '2027-01-15T11:00:00Z', 1);
+    signed('app_p1', 'evm', '2027-01-15T12:00:00Z');
+    signed('app_p1', 'stellar', '2027-01-20T12:00:00Z');
+    signed('app_p1', 'stellar', '2026-12-10T12:00:00Z'); // before --from
+    for (const a of ['app_hana', 'app_gone', 'app_off']) signed(a, 'evm', '2027-01-15T11:00:00Z');
+    await run(['--from', '2026-12-20', '--yes']);
+    const pilot = (app: string) => api.prepare("SELECT period, pilot_json, sign_ins, final FROM app_usage_days WHERE app_id = ? AND pilot_json <> '{}' ORDER BY period").all(app);
+    expect(pilot('app_p1')).toEqual([
+      { period: '2026-12-25', pilot_json: '{"evm":1}', sign_ins: 1, final: 1 },
+      { period: '2027-01', pilot_json: '{"evm":2,"stellar":1}', sign_ins: 0, final: 1 },
+      { period: '2027-01-15', pilot_json: '{"evm":2}', sign_ins: 0, final: 1 },
+      // No ledger row that day: zeros for the ledger's counts, made final with the rest.
+      { period: '2027-01-20', pilot_json: '{"stellar":1}', sign_ins: 0, final: 1 },
+    ]);
+    for (const a of ['app_hana', 'app_gone', 'app_off']) expect(pilot(a), a).toEqual([]);
+    expect(out.at(-1)).toMatch(/, 4 with pilot signatures written\./u);
+    // Again: nothing written.
+    await run(['--from', '2026-12-20', '--yes']);
+    expect(out.at(-1)).toMatch(/0 written, 0 marked final, 0 with pilot signatures written\./u);
+  });
+
   it('never changes a final row; an open one takes the ledger’s new figures', async () => {
     await run(['--from', '2026-12-20', '--yes']);
     await event('app_p1', 'org_a', '2026-12-25T12:00:00Z');

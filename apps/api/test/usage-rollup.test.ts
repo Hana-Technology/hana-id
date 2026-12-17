@@ -4,7 +4,7 @@
 // test-usage/platform-report.test.ts). Covers: what is written and for which apps, idempotence, late events inside the
 // open days, finality (days from D+3, months from the 4th), the window, failures (logged by code, never thrown, never
 // the connection string), the stale notice once per stretch, and the cron (hourly only, inside the hour's Neon window).
-import { ROLLUP_APPS_PER_RUN, ROLLUP_STALE_MS, rollupGroups, rollupWindow } from '@hana-id/console-core';
+import { ROLLUP_APPS_PER_RUN, ROLLUP_STALE_MS, pilotUsageDaysSql, rollupGroups, rollupWindow } from '@hana-id/console-core';
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -293,6 +293,117 @@ describe('rollupUsage: the ledger call', () => {
     for (const c of ledger.rollupCalls) expect(JSON.parse(String(c.params[0]))).toEqual(expect.arrayContaining([expect.objectContaining({ org: expect.stringMatching(/^org_/u) })]));
     const cols = (await db().prepare("SELECT name FROM pragma_table_info('app_usage_days')").all<{ name: string }>()).results.map((r) => r.name);
     expect(cols.filter((c) => /uid|user_id|sub|email|token|key|address|ip/u.test(c) && c !== 'identity_tokens')).toEqual([]);
+  });
+});
+
+describe('rollupUsage: the real-money pilot’s signatures (D1158, phase 4)', () => {
+  const ADDRESS = { evm: `0x${'ab'.repeat(20)}`, stellar: `G${'A'.repeat(55)}` } as const;
+  const NETWORK = { evm: '8453', stellar: 'pubnet' } as const;
+  /** One `mainnet_signature` row as POST /v1/mainnet-demo/events writes it: a user, an address and a value, each never counted. */
+  async function signed(a: App, chainName: 'evm' | 'stellar', at: number, usdMicros = 4_900_000, kind = 'mainnet_signature'): Promise<void> {
+    await db()
+      .prepare('INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)')
+      .bind(kind, a.id, a.scope, `hu_${'u'.repeat(26)}`, chainName, NETWORK[chainName], ADDRESS[chainName], usdMicros, `req_${uid()}`, at)
+      .run();
+  }
+  const pilot = async (a: App) =>
+    (await db().prepare('SELECT period, pilot_json, sign_ins, final FROM app_usage_days WHERE app_id = ?1 ORDER BY period').bind(a.id).all<{ period: string; pilot_json: string; sign_ins: number; final: number }>()).results;
+  const now = Date.UTC(2031, 4, 20, 10, 0);
+  const at = (day: number, hour = 12) => Date.UTC(2031, 4, day, hour, 0);
+
+  it('counts each app’s signatures per day and month by chain (every chain a signature can carry); never the amount; a second run writes nothing', async () => {
+    const a = await app();
+    ledgerHas([src(a, '2031-05-19'), src(a, '2031-05')]);
+    await signed(a, 'evm', at(19), 1);
+    await signed(a, 'evm', at(19, 23), 4_999_999);
+    await signed(a, 'stellar', at(19, 0));
+    await signed(a, 'stellar', at(20, 9));
+    const out = await rollupUsage(env, now);
+    expect(out).toMatchObject({ rows: 2, pilot: 3 });
+    expect(await pilot(a)).toEqual([
+      { period: '2031-05', pilot_json: '{"evm":2,"stellar":2}', sign_ins: 3, final: 0 },
+      { period: '2031-05-19', pilot_json: '{"evm":2,"stellar":1}', sign_ins: 3, final: 0 },
+      // A day with signatures and no ledger row: zeros for the ledger's counts.
+      { period: '2031-05-20', pilot_json: '{"stellar":1}', sign_ins: 0, final: 0 },
+    ]);
+    expect(await rollupUsage(env, now + H)).toMatchObject({ written: 0, pilot: 0 });
+    // A late signature updates its day and the month only.
+    await signed(a, 'evm', at(20, 9));
+    expect(await rollupUsage(env, now + 2 * H)).toMatchObject({ pilot: 2 });
+    expect((await pilot(a)).map((r) => [r.period, r.pilot_json])).toEqual([
+      ['2031-05', '{"evm":3,"stellar":2}'],
+      ['2031-05-19', '{"evm":2,"stellar":1}'],
+      ['2031-05-20', '{"evm":1,"stellar":1}'],
+    ]);
+  });
+
+  it('empty days: a day with no signature has no pilot row (and a ledger row reads {}); a key export, an event outside the window and another app’s never count', async () => {
+    const a = await app();
+    const b = await app({ org: a.org });
+    ledgerHas([src(a, '2031-05-18')]);
+    await signed(a, 'evm', at(16));
+    await signed(a, 'evm', at(21, 0));
+    await db()
+      .prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('key_exported', ?1, ?2, ?3, 'evm', NULL, NULL, NULL, 'req_x', ?4)")
+      .bind(a.id, a.scope, `hu_${'u'.repeat(26)}`, at(19))
+      .run();
+    await signed(b, 'stellar', at(19));
+    await rollupUsage(env, now);
+    // The 16th is outside the days (today − 3 is the 17th) but inside the month; the 21st is after today.
+    expect((await pilot(a)).map((r) => [r.period, r.pilot_json])).toEqual([
+      ['2031-05', '{"evm":1}'],
+      ['2031-05-18', '{}'],
+    ]);
+    expect((await pilot(b)).map((r) => [r.period, r.pilot_json])).toEqual([
+      ['2031-05', '{"stellar":1}'],
+      ['2031-05-19', '{"stellar":1}'],
+    ]);
+  });
+
+  it('other orgs’ apps, a deleted app, a Hana-made app and an org switched off get no pilot row; another org’s app named in the run never adds to this one', async () => {
+    const live = await app();
+    const deleted = await app();
+    const hanaMade = await app({ kind: 'hana' });
+    const off = await app();
+    await switchOff(off.org);
+    ledgerHas([]);
+    for (const x of [live, deleted, hanaMade, off]) await signed(x, 'evm', at(20, 1));
+    await db().prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(deleted.id, Date.now()).run();
+    await rollupUsage(env, now);
+    for (const x of [deleted, hanaMade, off]) expect(await pilot(x), x.id).toEqual([]);
+    expect((await pilot(live)).map((r) => [r.period, r.pilot_json])).toEqual([
+      ['2031-05', '{"evm":1}'],
+      ['2031-05-20', '{"evm":1}'],
+    ]);
+    // Rows keep their own org and scope: a pilot row is the app's, never another org's.
+    expect(await db().prepare('SELECT DISTINCT org_id, scope_id FROM app_usage_days WHERE app_id = ?1').bind(live.id).all()).toMatchObject({ results: [{ org_id: live.org, scope_id: live.scope }] });
+  });
+
+  it('finality: a final row keeps its count (an erased person’s signatures stay in it); an open row recounted after an erasure drops them', async () => {
+    const a = await app();
+    ledgerHas([]);
+    await signed(a, 'evm', at(17));
+    await signed(a, 'evm', at(19));
+    await rollupUsage(env, now);
+    expect((await pilot(a)).map((r) => [r.period, r.pilot_json, r.final])).toEqual([
+      ['2031-05', '{"evm":2}', 0],
+      ['2031-05-17', '{"evm":1}', 1],
+      ['2031-05-19', '{"evm":1}', 0],
+    ]);
+    // uid-erase removes the person's user_events rows.
+    await db().prepare('DELETE FROM user_events WHERE app_id = ?1').bind(a.id).run();
+    expect(await rollupUsage(env, now + H)).toMatchObject({ pilot: 2 });
+    expect((await pilot(a)).map((r) => [r.period, r.pilot_json, r.final])).toEqual([
+      ['2031-05', '{}', 0],
+      ['2031-05-17', '{"evm":1}', 1],
+      ['2031-05-19', '{}', 0],
+    ]);
+  });
+
+  it('the statement reads an event’s app, chain and time only: never its address, user, network, value or request id', () => {
+    const sql = pilotUsageDaysSql('?1', '?2', '?3', '?4', '?5', '?6');
+    for (const bad of ['address', 'user_id', 'network', 'usd_micros', 'request_id']) expect(sql).not.toContain(bad);
+    expect(sql).toContain("e.kind = 'mainnet_signature'");
   });
 });
 

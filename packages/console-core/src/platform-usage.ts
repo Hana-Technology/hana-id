@@ -12,8 +12,12 @@
 // kind (API migration 0057, `app_activity_days`), marked `reportedByBrowser: true`: the browser's word, an estimate that
 // a person with a session on the app can raise up to the API's caps, never billed on. A period with browser-counted
 // approvals and no ledger row has a row too, with zeros for the ledger's counts.
+//
+// Phase 4 (D1158, D1132 item 10): each row also carries `pilotSignatures`, the real-money pilot's signatures (D428's
+// staff mainnet demo) counted by chain, no amounts: `app_usage_days.pilot_json` (API migration 0058), copied hourly by
+// the roll-up from the hot DB's `user_events`. Also the vault's word, so also `reportedByBrowser: true`; never billed on.
 import { z } from '@hana-id/env/zod';
-import { ROLLUP_STALE_MS, finalThrough, isUtcDay, utcDay } from './usage-rollup.ts';
+import { PILOT_SIGNATURE_CHAINS, ROLLUP_STALE_MS, finalThrough, isUtcDay, utcDay } from './usage-rollup.ts';
 
 /**
  * The report's limits. Its own windows per platform key, on top of the key's ordinary ones (60 a minute, 2 000 a UTC
@@ -149,6 +153,27 @@ export const platformUsageApprovals = z
   .strict();
 export type PlatformUsageApprovals = z.infer<typeof platformUsageApprovals>;
 
+/** One chain of an app's real-money pilot signatures in a period: how many, and nothing else (no amount, no address). */
+export const platformUsagePilotRow = z
+  .object({
+    chain: z.enum(PILOT_SIGNATURE_CHAINS),
+    n: count.min(1),
+  })
+  .strict();
+export type PlatformUsagePilotRow = z.infer<typeof platformUsagePilotRow>;
+
+/**
+ * The pilot signatures block of a row (D1158): reported by the vault frame, one report a signature, so always marked
+ * `reportedByBrowser: true`; at most one row a chain, in PILOT_SIGNATURE_CHAINS order. Counts only.
+ */
+export const platformUsagePilotSignatures = z
+  .object({
+    reportedByBrowser: z.literal(true),
+    rows: z.array(platformUsagePilotRow).max(PILOT_SIGNATURE_CHAINS.length),
+  })
+  .strict();
+export type PlatformUsagePilotSignatures = z.infer<typeof platformUsagePilotSignatures>;
+
 /** One app and period of the report (the allowlist). */
 export const platformUsageRow = z
   .object({
@@ -176,6 +201,7 @@ export const platformUsageRow = z
       })
       .strict(),
     approvals: platformUsageApprovals,
+    pilotSignatures: platformUsagePilotSignatures,
   })
   .strict();
 export type PlatformUsageRow = z.infer<typeof platformUsageRow>;
@@ -217,6 +243,8 @@ export interface PlatformUsageSqlRow {
   rejected: number | null;
   errors: number | null;
   failures_json: string | null;
+  /** `{"evm": n, "stellar": n}` (migration 0058); null on a browser-only row (none). */
+  pilot_json: string | null;
   approvals_json: string | null;
 }
 
@@ -236,6 +264,20 @@ export function platformUsageApprovalsOf(json: string | null | undefined): Platf
     })
     .sort((x, y) => (x.chain !== y.chain ? (x.chain < y.chain ? -1 : 1) : x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : 0));
   return platformUsageApprovals.parse({ reportedByBrowser: true, rows });
+}
+
+/**
+ * The pilot signatures block from the stored JSON object (null or absent: none): `{"<chain>": n}`, as migration 0058
+ * holds it. Each chain named here, in PILOT_SIGNATURE_CHAINS order, and only its count read: a member this doesn't name
+ * never leaves. Throws when out of shape (a member not a chain, a count not a positive integer).
+ */
+export function platformUsagePilotOf(json: string | null | undefined): PlatformUsagePilotSignatures {
+  const raw = json === null || json === undefined ? {} : (JSON.parse(json) as unknown);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new TypeError('pilot signatures are not an object');
+  const stored = raw as Record<string, unknown>;
+  if (Object.keys(stored).some((k) => !(PILOT_SIGNATURE_CHAINS as readonly string[]).includes(k))) throw new TypeError('a pilot signatures member is not a chain');
+  const rows = PILOT_SIGNATURE_CHAINS.filter((chain) => Object.hasOwn(stored, chain)).map((chain) => ({ chain, n: stored[chain] }));
+  return platformUsagePilotSignatures.parse({ reportedByBrowser: true, rows });
 }
 
 /**
@@ -261,6 +303,7 @@ export function platformUsageRowOf(r: PlatformUsageSqlRow, now: number): Platfor
     identityTokens: n(r.identity_tokens),
     failed: { rejected: n(r.rejected), error: n(r.errors), byCode },
     approvals: platformUsageApprovalsOf(r.approvals_json),
+    pilotSignatures: platformUsagePilotOf(r.pilot_json),
   });
 }
 

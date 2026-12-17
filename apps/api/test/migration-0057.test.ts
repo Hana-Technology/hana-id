@@ -5,7 +5,7 @@
 // counts, a key twice), and every one of core's approval kinds fits; its triggers keep a row's keys fixed and no count
 // shrinking or disappearing, by UPDATE and by INSERT OR REPLACE / REPLACE INTO alike (the API's upsert adds to them),
 // and refuse a delete before 25 months or 30 days after the app's deletion, by the database's clock. It holds no column for a session,
-// share, user, address or web address. It is the last migration (the API's deploy requires its name). Applying the
+// share, user, address or web address. It is followed by 0058 (the API's deploy requires the last one's name). Applying the
 // migrations again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -51,7 +51,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  expect(at).toBe(migrations.length - 1);
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   before = await schema();
   await applyD1Migrations(db, migrations.slice(0, at + 1));
@@ -204,7 +204,8 @@ describe('migration 0057_app_activity_days', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = (await db.prepare('SELECT * FROM app_activity_days ORDER BY rowid').all()).results;
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file: a later one (0058) adds a column to `app_usage_days`.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect((await db.prepare('SELECT * FROM app_activity_days ORDER BY rowid').all()).results).toEqual(kept);
   });

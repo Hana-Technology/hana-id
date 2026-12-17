@@ -48,7 +48,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // Followed by 0054 (D1132) and 0055 (its index), the last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 5);
+  expect(at).toBe(migrations.length - 6);
   upTo = migrations.slice(0, at + 1);
   await applyD1Migrations(db, migrations.slice(0, at));
   schemaBefore = await schema();

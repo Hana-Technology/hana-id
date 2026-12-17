@@ -1,7 +1,7 @@
 // The platform usage report's shared rules (src/platform-usage.ts, D1132 phase 2): the query (defaults, the ranges at
 // and past their limits, the cursor), the allowlisted row, and the stale rule.
 import { describe, expect, it } from 'vitest';
-import { PLATFORM_QUERY_RE, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, parsePlatformUsageQuery, platformUsageCursor, platformUsageMonths, platformUsageRowOf, platformUsageStale } from '../src/index.ts';
+import { PILOT_SIGNATURE_CHAINS, PLATFORM_QUERY_RE, platformUsagePilotRow, platformUsagePilotSignatures, platformUsageRow, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, parsePlatformUsageQuery, platformUsageCursor, platformUsageMonths, platformUsageRowOf, platformUsageStale } from '../src/index.ts';
 
 const NOW = Date.parse('2026-12-17T10:00:00Z');
 const parse = (q: string, now = NOW) => parsePlatformUsageQuery(new URLSearchParams(q), now);
@@ -74,6 +74,7 @@ describe('platformUsageRowOf', () => {
     errors: 9,
     failures_json: '{"rate_limited":8,"internal":9}',
     approvals_json: null as string | null,
+    pilot_json: null as string | null,
   };
   const NOW = Date.parse('2026-12-17T12:00:00Z');
   it('names every field; anything else the read gives never appears', () => {
@@ -91,6 +92,7 @@ describe('platformUsageRowOf', () => {
       identityTokens: 7,
       failed: { rejected: 8, error: 9, byCode: { rate_limited: 8, internal: 9 } },
       approvals: { reportedByBrowser: true, rows: [] },
+      pilotSignatures: { reportedByBrowser: true, rows: [] },
     });
   });
   it('throws on a row out of shape (a negative or fractional count, a code that isn’t one, another environment)', () => {
@@ -147,5 +149,39 @@ describe('platformUsageStale', () => {
     expect(platformUsageStale({ ok_at: null, created_at: NOW - ROLLUP_STALE_MS }, NOW)).toBe(true);
     expect(platformUsageStale({ ok_at: null, created_at: NOW - 1 }, NOW)).toBe(false);
     expect(platformUsageStale(null, NOW)).toBe(false);
+  });
+});
+
+describe('pilotSignatures (D1158, phase 4)', () => {
+  const NOW = Date.parse('2026-12-17T12:00:00Z');
+  const sql = {
+    app_id: 'app_abc', period: '2026-11-01', environment: 'test', final: 1, sign_ins: 0, wallet_opens: 0, unlocks: 0, sign_outs: 0, new_users: 0,
+    active_users: 0, identity_tokens: 0, rejected: 0, errors: 0, failures_json: '{}', approvals_json: null, pilot_json: null as string | null,
+  };
+  const of = (pilot: string | null) => platformUsageRowOf({ ...sql, pilot_json: pilot }, NOW).pilotSignatures;
+
+  it('counts by chain, in the chains’ order whatever the stored order; every chain a signature can carry; none: an empty block', () => {
+    expect(PILOT_SIGNATURE_CHAINS).toEqual(['evm', 'stellar']);
+    expect(of('{"stellar":2,"evm":7}')).toEqual({ reportedByBrowser: true, rows: [{ chain: 'evm', n: 7 }, { chain: 'stellar', n: 2 }] });
+    for (const chain of PILOT_SIGNATURE_CHAINS) expect(of(JSON.stringify({ [chain]: 1 })).rows).toEqual([{ chain, n: 1 }]);
+    expect(of('{}')).toEqual({ reportedByBrowser: true, rows: [] });
+    expect(of(null)).toEqual({ reportedByBrowser: true, rows: [] });
+  });
+
+  it('the schema: a row is a chain and a count, nothing else; an amount, an address, a user, a hash or a network is refused', () => {
+    expect(Object.keys(platformUsagePilotRow.shape).sort()).toEqual(['chain', 'n']);
+    expect(Object.keys(platformUsagePilotSignatures.shape).sort()).toEqual(['reportedByBrowser', 'rows']);
+    expect(Object.keys(platformUsageRow.shape)).toContain('pilotSignatures');
+    for (const extra of [{ usdMicros: 1 }, { amount: '1.00' }, { address: '0xab' }, { userId: 'hu_x' }, { txHash: '0x1' }, { network: '8453' }]) {
+      expect(platformUsagePilotRow.safeParse({ chain: 'evm', n: 1, ...extra }).success, JSON.stringify(extra)).toBe(false);
+    }
+    expect(platformUsagePilotSignatures.safeParse({ reportedByBrowser: true, rows: [], usdMicros: 5 }).success).toBe(false);
+    expect(platformUsagePilotSignatures.safeParse({ reportedByBrowser: false, rows: [] }).success).toBe(false);
+  });
+
+  it('throws on a stored object out of shape: a member not a chain (an amount among them), a count not a positive integer, not an object', () => {
+    for (const bad of ['{"usd_micros":4900000}', '{"evm":1,"usd":5}', '{"near":1}', '{"evm":0}', '{"evm":-1}', '{"evm":1.5}', '{"evm":"1"}', '{"evm":{"n":1}}', '[1]', '"evm"', '1']) {
+      expect(() => of(bad), bad).toThrow();
+    }
   });
 });

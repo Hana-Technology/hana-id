@@ -41,7 +41,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  expect(at).toBe(migrations.length - 2);
+  expect(at).toBe(migrations.length - 3);
   await applyD1Migrations(db, migrations.slice(0, at));
   await addSend(SEND);
   await addSend(OTHER);

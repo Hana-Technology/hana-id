@@ -263,3 +263,46 @@ export const finalizeUsageDaysSql = (dayFrom: string, day: string, monthFrom: st
 
 /** A SQLite string literal (for wrangler, which takes no bound values). */
 export const sqlText = (s: string): string => `'${s.replace(/'/gu, "''")}'`;
+
+/**
+ * The chains a real-money pilot signature can carry (D1158): a `user_events` row of kind `mainnet_signature` names
+ * `evm` or `stellar` only (API migration 0053), and `app_usage_days.pilot_json` (migration 0058) takes no other.
+ */
+export const PILOT_SIGNATURE_CHAINS = ['evm', 'stellar'] as const;
+export type PilotSignatureChain = (typeof PILOT_SIGNATURE_CHAINS)[number];
+
+/**
+ * Phase 4 (D1158, D1132 item 10): the real-money pilot's signatures by chain, from the hot DB's own `user_events`
+ * (kind `mainnet_signature`, D428), into `app_usage_days.pilot_json` (API migration 0058) as `{"evm": n, "stellar": n}`
+ * (a chain only when above 0; keys in PILOT_SIGNATURE_CHAINS order, so the same counts are the same text). Counts only:
+ * the statement reads an event's app, chain and time, and never its address, user id, network, value or request id.
+ *
+ * For the apps `apps` (a JSON array of ids: the run's own, so the same apps the ledger was read for), of a live
+ * platform-made app only, days `dayFrom`..`to` and months `monthFrom`..`monthTo` (`YYYY-MM`; an empty range, such as
+ * `9999-12`..`0000-01`, for none); `?1`..`?6` or literals, `computedAt` a number. Run after the ledger's upsert and
+ * before the finalize. Writes each period with pilot signatures (a new row has zeros for the ledger's counts: the
+ * ledger was read for it and had nothing) and clears an open row whose signatures are gone (an erased person's,
+ * `uid-erase`); an existing row is written only when its count changed, and a final row never (left out, as the
+ * ledger's upsert does: its trigger would refuse it). Reads the events down `user_events_app` (app, kind, time).
+ */
+export function pilotUsageDaysSql(apps: string, dayFrom: string, to: string, monthFrom: string, monthTo: string, computedAt: string): string {
+  const C = PILOT_SIGNATURE_CHAINS;
+  const json = `'{' || ltrim(${C.map((c) => `iif(c.n_${c} > 0, ',"${c}":' || c.n_${c}, '')`).join(' || ')}, ',') || '}'`;
+  const inWindow = (t: string) => `((length(${t}.period) = 10 AND ${t}.period >= ${dayFrom} AND ${t}.period <= ${to}) OR (length(${t}.period) = 7 AND ${t}.period >= ${monthFrom} AND ${t}.period <= ${monthTo}))`;
+  const lowest = `min(${dayFrom}, ${monthFrom} || '-01')`;
+  const zeros = COUNT_COLUMNS.map(() => '0').join(', ');
+  return `WITH ap AS (SELECT a.id, a.org_id, a.scope_id FROM json_each(${apps}) j JOIN apps a ON a.id = j.value WHERE a.created_by_kind = 'platform' AND a.deleted_at IS NULL),
+  ev AS (SELECT e.app_id, e.chain, strftime('%Y-%m-%d', e.at / 1000, 'unixepoch') AS day FROM ap JOIN user_events e ON e.app_id = ap.id AND e.kind = 'mainnet_signature'
+          WHERE e.at >= unixepoch(${lowest}) * 1000 AND e.at < unixepoch(${to}, '+1 day') * 1000),
+  per AS (SELECT app_id, day AS period, chain FROM ev UNION ALL SELECT app_id, substr(day, 1, 7), chain FROM ev),
+  c AS (SELECT app_id, period, ${C.map((ch) => `sum(chain = '${ch}') AS n_${ch}`).join(', ')} FROM per p WHERE ${inWindow('p')} GROUP BY app_id, period),
+  pj AS (SELECT c.app_id, c.period, ${json} AS pilot_json FROM c),
+  t AS (SELECT app_id, period FROM pj
+        UNION SELECT d.app_id, d.period FROM app_usage_days d JOIN ap ON ap.id = d.app_id WHERE d.final = 0 AND d.pilot_json <> '{}' AND ${inWindow('d')})
+INSERT INTO app_usage_days (app_id, period, org_id, scope_id, ${COUNT_COLUMNS.join(', ')}, failures_json, computed_at, final, pilot_json)
+SELECT ap.id, t.period, ap.org_id, ap.scope_id, ${zeros}, '{}', ${computedAt}, 0, coalesce(pj.pilot_json, '{}')
+  FROM t JOIN ap ON ap.id = t.app_id LEFT JOIN pj ON pj.app_id = t.app_id AND pj.period = t.period
+ WHERE NOT EXISTS (SELECT 1 FROM app_usage_days d WHERE d.app_id = ap.id AND d.period = t.period AND d.final = 1)
+ON CONFLICT (app_id, period) DO UPDATE SET pilot_json = excluded.pilot_json, computed_at = excluded.computed_at
+ WHERE app_usage_days.final = 0 AND app_usage_days.pilot_json IS NOT excluded.pilot_json`;
+}

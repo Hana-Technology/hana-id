@@ -15,6 +15,10 @@
 // Phase 3 (D1144): each row carries `approvals`, the vault frame's own count of its approval windows (the hot DB's
 // `app_activity_days`, migration 0057, written by POST /v1/vault/activity), marked `reportedByBrowser: true`: the
 // browser's word, an estimate, never billed on. Read in the same statement, under the same two filters.
+//
+// Phase 4 (D1158): each row carries `pilotSignatures`, the real-money pilot's signatures by chain, no amounts: the
+// ledger row's own `pilot_json` (migration 0058, which the hourly roll-up copies from the hot DB's `user_events`), so
+// it is read with the row, under the same filters, at no extra cost; marked `reportedByBrowser: true`, never billed on.
 import {
   PLATFORM_USAGE_LIMITS,
   type PlatformUsageAnswer,
@@ -38,11 +42,11 @@ interface ReadRow extends Partial<PlatformUsageSqlRow> {
 }
 
 const LEDGER_COLUMNS = raw(
-  'd.app_id, d.period, sc.environment, d.final, d.sign_ins, d.wallet_opens, d.unlocks, d.sign_outs, d.new_users, d.active_users, d.identity_tokens, d.rejected, d.errors, d.failures_json',
+  'd.app_id, d.period, sc.environment, d.final, d.sign_ins, d.wallet_opens, d.unlocks, d.sign_outs, d.new_users, d.active_users, d.identity_tokens, d.rejected, d.errors, d.failures_json, d.pilot_json',
 );
 /** A browser-only period's row: its key and environment, and null for every ledger column. */
 const NO_LEDGER_COLUMNS = raw(
-  'NULL AS final, NULL AS sign_ins, NULL AS wallet_opens, NULL AS unlocks, NULL AS sign_outs, NULL AS new_users, NULL AS active_users, NULL AS identity_tokens, NULL AS rejected, NULL AS errors, NULL AS failures_json',
+  'NULL AS final, NULL AS sign_ins, NULL AS wallet_opens, NULL AS unlocks, NULL AS sign_outs, NULL AS new_users, NULL AS active_users, NULL AS identity_tokens, NULL AS rejected, NULL AS errors, NULL AS failures_json, NULL AS pilot_json',
 );
 
 /**

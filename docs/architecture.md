@@ -1675,8 +1675,9 @@ Solana request and export is refused (4200), no provider is asked. The block may
 `EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
 (a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
 (D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
-app in a dev testnet env; else none, and no mainnet provider is ever asked), and no request reaches it: the port
-still takes only `devnet` (M3 opens mainnet).
+app in a dev testnet env; else none, and no mainnet provider is ever asked), and no mainnet request reaches it: the
+port still takes only `devnet` (M3 opens mainnet). In such a build each devnet request is also asked of it (M2g, the
+test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1707,7 +1708,7 @@ provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` 
 network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
 can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
-trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault, and then devnet requests fail closed, below),
 or one with the same refusals only when the vault tells it it is a demo build (`demoBuild: true`, the gate that builds
 the view; D1173, the staff demo on PublicNode): that one must prove mainnet's genesis hash each time and call the
 blockhash valid itself, with no re-ask ("no" is refused at once). A live app, a production build or a mainnet env
@@ -1716,7 +1717,33 @@ both proving mainnet's genesis hash each time,
 both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
 exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
 two "no" are refused at once. The slots are each provider's own word: the gap stops honest lag, not a liar. Mainnet refusals name "Solana mainnet" and carry `network: 'mainnet'`; devnet's words
-and data are as above. The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
+and data are as above.
+**The test-send check (M2g, Solana's half).** In a build with the mainnet view (a demo build whose env has
+`solanaMainnet`), every devnet request is also asked of mainnet's view about the same recent blockhash, started at the
+same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
+the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
+`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
+answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
+`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
+server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
+within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
+as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
+(whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
+fresh with no "current" from the other, or two "no" more than 32 slots apart, is `api_unavailable`
+`solana_mainnet_check_unavailable`; only every provider answering a fresh "no" (one provider in the staff demo, or two
+within the gap) lets the request go on. After Approve, right before the key is used, the vault asks mainnet's view the
+same question once more (`chain-network.ts` `recheckSolanaMainnet`; the devnet providers aren't asked again), with
+the same refusals: a refusal then signs nothing (Solana is never auto-approved, and `tryAutoSign` refuses a Solana
+request outright, so every Solana signature passes it). In a demo build whose manifest names `solanaMainnet` but whose
+providers the view refused at start-up (`mainnetRefused` in `SolanaViews`), every devnet request is refused as
+`solana_mainnet_check_unavailable`; Sui does the same for a refused `suiMainnet` (`sui_mainnet_check_unavailable`, a
+testnet request with a coin). Both refusals say "The request could not be signed"
+(`errors.ts` `REQUEST_NOT_SIGNED`), with `chain: 'solana'`. When the devnet check refuses, its refusal is the
+answer, words and data unchanged. A durable nonce never reaches the check: the signing rule refuses its
+AdvanceNonceAccount in both shapes (a plain send's second instruction, a token send's System Program step). Without
+the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
+mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
+The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
@@ -1885,8 +1912,8 @@ Both refusals say signing.ts's generic "The request could not be signed", with `
 settled before answering: when the testnet check refuses, its refusal is the answer, words and data unchanged. The
 one shape with no coin object, a plain SUI send paid by the address balance's reservation alone, asks nothing of
 mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
-with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path doesn't ask mainnet
-yet. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path asks mainnet the same way
+("Solana requests" above). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖

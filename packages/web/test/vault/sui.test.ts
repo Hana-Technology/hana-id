@@ -545,14 +545,17 @@ describe('Sui mainnet providers (M2e): built only in a demo build, asked by no m
   it.each<[string, { grpc: string; grpcFallback: string }, string]>([
     ['one host twice', { grpc: SUI_MAINNET_GRPC, grpcFallback: `${SUI_MAINNET_GRPC}/` }, 'Sui mainnet: the two providers must be on two hosts'],
     ['a port', { grpc: SUI_MAINNET_GRPC, grpcFallback: `${SUI_MAINNET_GRPC_FALLBACK}:8443` }, 'Sui mainnet: a provider names a port'],
-  ])('H a pair the view refuses (%s): the vault still starts, mainnet stays off (null), a warning, testnet still signs', async (_, pair, why) => {
+  ])('H a pair the view refuses (%s): the vault still starts, mainnet stays off (null), a warning; testnet requests fail closed (no popup)', async (_, pair, why) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const s = await session({ env: Object.freeze({ ...SUI_ENV, suiMainnet: pair }) });
       expect(mainnetView(s.t)).toBeNull();
       expect(warn.mock.calls.some((c) => String(c[0]).includes(`Sui mainnet is off: its providers were refused (${why})`))).toBe(true);
-      const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
-      expect(reply.error).toBeUndefined();
+      // The manifest asked for the test-send check and it can't run: refused, never let through unchecked.
+      const reply = await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s) });
+      expect(reply.result).toBeUndefined();
+      expect(reply.error).toEqual({ code: 'api_unavailable', message: 'The request could not be signed', data: { reason: 'sui_mainnet_check_unavailable', chain: 'sui' } });
+      expect(s.t.launcher.label).toBeNull();
       expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
     } finally {
       warn.mockRestore();

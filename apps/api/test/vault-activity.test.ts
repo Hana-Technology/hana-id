@@ -1,6 +1,6 @@
 // POST /v1/vault/activity (D1144, phase 3 of D1132; src/vault/activity.ts): the vault frame's browser-counted approvals.
 // A report proven by a live session of the app's scope is added to `app_activity_days` for the API's UTC day, the app
-// from the gate; the closed body (an unknown chain, kind or outcome, 41 entries, n of 0 or 201, an extra key, a key
+// from the gate; the closed body (an unknown chain, kind or outcome, 41 entries, n of 0 or 51, an extra key, a key
 // twice: 400, nothing written); forged reports (another session's signature, a key with no session, a session of
 // another scope, a replay, a report signed for another app: refused, nothing written); a session on app X never raising
 // app Y's counts; the per-session, per-app and per-day caps; the vault gate; and nothing in a row or a log line naming a
@@ -56,8 +56,20 @@ function looseBody(app: { id: string }, spk: number[], entries: unknown): Record
 
 const report = (app: { key: string }, b: unknown, headers: Record<string, string> = hanaHeaders(app), bindings?: Partial<typeof env>) => call('/v1/vault/activity', { headers, body: b, env: bindings });
 const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
-const rowsOf = async (appId: string) =>
-  (await env.DB.prepare('SELECT * FROM app_activity_days WHERE app_id = ?1 ORDER BY chain, kind, outcome').bind(appId).all<Record<string, unknown>>()).results;
+/** The app's day rows, one line per chain, kind and outcome with a count (the month rows: `monthsOf`). */
+const flat = (appId: string, days: boolean) =>
+  env.DB.prepare(
+    `SELECT d.app_id, d.org_id, d.period AS ${days ? 'day' : 'month'}, json_extract(j.value, '$.chain') AS chain, json_extract(j.value, '$.kind') AS kind, o.outcome,
+            json_extract(j.value, '$.' || o.outcome) AS n
+       FROM app_activity_days d, json_each(d.approvals_json) j,
+            (SELECT 'shown' AS outcome UNION ALL SELECT 'approved' UNION ALL SELECT 'rejected' UNION ALL SELECT 'auto') o
+      WHERE d.app_id = ?1 AND length(d.period) = ?2 AND json_extract(j.value, '$.' || o.outcome) > 0
+      ORDER BY chain, kind, outcome`,
+  )
+    .bind(appId, days ? 10 : 7)
+    .all<Record<string, unknown>>();
+const rowsOf = async (appId: string) => (await flat(appId, true)).results;
+const monthsOf = async (appId: string) => (await flat(appId, false)).results;
 const countOf = async (appId: string) => (await rowsOf(appId)).reduce((n, r) => n + Number(r.n), 0);
 
 describe('POST /v1/vault/activity', () => {
@@ -76,9 +88,15 @@ describe('POST /v1/vault/activity', () => {
     const again = await report(app, reportBody(app, spk, { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 5 }] }));
     expect(again.status).toBe(200);
     expect((await rowsOf(app.id)).find((r) => r.outcome === 'shown')!.n).toBe(7);
+    // The month's row holds the same (one day so far); one row a period, whatever the number of keys.
+    expect((await monthsOf(app.id)).map(({ month, ...r }) => [month, r.chain, r.kind, r.outcome, r.n])).toEqual(
+      (await rowsOf(app.id)).map(({ day, ...r }) => [String(day).slice(0, 7), r.chain, r.kind, r.outcome, r.n]),
+    );
+    const periods = await env.DB.prepare('SELECT period FROM app_activity_days WHERE app_id = ?1 ORDER BY period').bind(app.id).all<{ period: string }>();
+    expect(periods.results.map((r) => r.period)).toEqual([today.slice(0, 7), today]);
   });
 
-  it('refuses a body out of its closed shape with 400 and writes nothing: an unknown chain, kind or outcome, 41 entries, n of 0 or 201, an extra key, a key twice', async () => {
+  it('refuses a body out of its closed shape with 400 and writes nothing: an unknown chain, kind or outcome, 41 entries, n of 0 or 51, an extra key, a key twice', async () => {
     const { app, near } = await vaultSetup();
     const spk = spentSession(near, app.scope);
     const e = { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 };
@@ -98,7 +116,7 @@ describe('POST /v1/vault/activity', () => {
       ['41 entries', looseBody(app, spk, fortyOne)],
       ['no entries', looseBody(app, spk, [])],
       ['n of 0', looseBody(app, spk, [{ ...e, n: 0 }])],
-      ['n of 201', looseBody(app, spk, [{ ...e, n: 201 }])],
+      ['n of 51', looseBody(app, spk, [{ ...e, n: 51 }])],
       ['n as text', looseBody(app, spk, [{ ...e, n: '1' }])],
       ['an extra key in an entry', looseBody(app, spk, [{ ...e, address: '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826' }])],
       ['a key twice', looseBody(app, spk, [e, { ...e, n: 2 }])],
@@ -115,7 +133,7 @@ describe('POST /v1/vault/activity', () => {
     expect((await report(app, 'not json')).status).toBe(400);
     expect((await report(app, { x: 'y'.repeat(7000) })).status).toBe(413);
     expect(await rowsOf(app.id)).toEqual([]);
-    // The API's own shape check agrees with the core layout's: n at 200 and 40 entries are taken.
+    // The API's own shape check agrees with the core layout's: n at 50 and 40 entries are taken.
     expect(toActivityReport(reportBody(app, spk, { entries: [{ ...e, n: ACTIVITY_LIMITS.maxN }] }))).not.toBeNull();
     expect(toActivityReport(looseBody(app, spk, fortyOne.slice(0, 40)))).not.toBeNull();
   });
@@ -126,7 +144,7 @@ describe('POST /v1/vault/activity', () => {
     const other = newSessionKey();
     expect((await report(app, reportBody(app, spk, { signWith: other }))).status).toBe(401);
     // The counts changed after signing: the signature covers every entry.
-    const bumped = reportBody(app, spk, { mutate: (b) => ((b.entries as ActivityEntry[])[0]!.n = 200) });
+    const bumped = reportBody(app, spk, { mutate: (b) => ((b.entries as ActivityEntry[])[0]!.n = 50) });
     expect([(await report(app, bumped)).status]).toEqual([401]);
     expect((await report(app, reportBody(app, spk, { signAsApp: 'app_other' }))).status).toBe(401);
     expect((await report(app, reportBody(app, spk, { signAsSigner: 'other.testnet' }))).status).toBe(401);
@@ -237,6 +255,49 @@ describe('its caps (a session inflating counts)', () => {
     const over = await report(app, reportBody(app, spentSession(near, app.scope), { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }] }));
     expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
     expect(await countOf(app.id)).toBe(7);
+  });
+
+  it('per session and UTC day: 2 000 counted events (one report’s most), then 429; another session of the app still counts', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    // 40 keys of n 50: 2 000 events, the most one report may carry, and the session's whole day.
+    const kinds: [string, string][] = [['evm', 'evm_tx'], ['evm', 'eip712'], ['stellar', 'stellar_tx'], ['stellar', 'stellar_auth_entry']];
+    const others: [string, string][] = [['evm', 'personal_sign'], ['evm', 'raw'], ['stellar', 'raw'], ['stellar', 'stellar_message'], ['near', 'near_tx'], ['near', 'near_message'], ['near', 'near_delegate'], ['evm', 'evm_sponsored'], ['solana', 'solana_tx'], ['solana', 'solana_message'], ['sui', 'sui_tx'], ['sui', 'sui_message']];
+    const full = [
+      ...kinds.flatMap(([c, k]) => (['shown', 'approved', 'rejected', 'auto'] as const).map((outcome) => ({ chain: c, kind: k, outcome, n: ACTIVITY_LIMITS.maxN }))),
+      ...others.flatMap(([c, k]) => (['shown', 'approved', 'rejected'] as const).map((outcome) => ({ chain: c, kind: k, outcome, n: ACTIVITY_LIMITS.maxN }))),
+    ].slice(0, ACTIVITY_LIMITS.maxEntries);
+    expect(full.reduce((n, e) => n + e.n, 0)).toBe(ACTIVITY_WINDOWS.eventsPerSessionPerDay);
+    expect((await report(app, reportBody(app, spk, { entries: full }))).status).toBe(200);
+    const over = await report(app, reportBody(app, spk, { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }] }));
+    expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await countOf(app.id)).toBe(ACTIVITY_WINDOWS.eventsPerSessionPerDay);
+    // Still one row for the day and one for the month, its 40 keys as 12 (chain, kind) elements in each.
+    const stored = await env.DB.prepare('SELECT period, json_array_length(approvals_json) AS n FROM app_activity_days WHERE app_id = ?1 ORDER BY period').bind(app.id).all<{ period: string; n: number }>();
+    expect(stored.results.map((r) => r.n)).toEqual([12, 12]);
+    expect((await report(app, reportBody(app, spentSession(near, app.scope), { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }] }))).status).toBe(200);
+  });
+
+  it('for the whole env: 10 000 rows written a UTC day (2 a report), then 429 for every app; nothing written past it', async () => {
+    const near = chain();
+    const app = await seedApp();
+    const global = limiter(env, 'activity:global');
+    const rowsDay = [{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }];
+    // The env's window as this file's earlier reports left it, emptied, then filled to 2 rows short.
+    await global.unhit(rowsDay, Date.now(), ACTIVITY_WINDOWS.rowsPerDay);
+    const filled = await global.hit([{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }], undefined, ACTIVITY_WINDOWS.rowsPerDay - 2);
+    expect(filled.ok).toBe(true);
+    try {
+      expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
+      const other = await seedApp();
+      const over = await report(other, reportBody(other, spentSession(near, other.scope)));
+      expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+      expect(await rowsOf(other.id)).toEqual([]);
+      expect(await countOf(app.id)).toBe(7);
+    } finally {
+      await global.unhit([{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }], Date.now(), ACTIVITY_WINDOWS.rowsPerDay);
+    }
   });
 
   it('a limiter that fails refuses (503) and writes nothing; a D1 write that fails is 503 with the app and a code logged, nothing else', async () => {

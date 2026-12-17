@@ -56,56 +56,53 @@ const NO_LEDGER_COLUMNS = raw(
  * own rows and the apps it walks, and stops at its LIMIT; never every row of the range of every app.
  *
  * Phase 3 (D1144): the page's keys are the ledger's rows and, for a period with browser-counted approvals and no
- * ledger row, that period (`app_activity_days`, migration 0057, by its primary key's (app_id, day) prefix). Each of the
- * two walks is held to the reach on its own (and to the row's own `org_id`) and stops at the page's LIMIT, so the two
- * together are at most two pages, merged and cut to one. Each row then carries its approvals: the period's
- * `app_activity_days` rows summed by chain and kind (a month's from its days).
+ * ledger row, that period (`app_activity_days`, migration 0057: one row per app and period, so its walk reads one row
+ * a key, down its primary key, as the ledger's). The second walk is bounded by the first: when the ledger's walk fills
+ * its LIMIT, its last key (`edge`) is the furthest a page can reach, so the approvals walk stops there (by the apps'
+ * index and the primary key, never past it); when it doesn't, there are less than a page of ledger rows from the
+ * cursor on. Either way the walk passes at most a page of the ledger's own periods (each skipped after one look-up of
+ * its ledger row) and at most a page of browser-only ones (its LIMIT): so a page reads about two pages of keys and the
+ * apps it walks, whatever the number of approval rows (measured: about 12 to 14 rows read a row sent).
+ * Each walk is held to the reach on its own and to the row's own `org_id`. Each row then carries its approvals: its
+ * period's one `app_activity_days` row (a month has a row of its own), one look-up a row.
  */
 function readSql(c: OpContext, query: PlatformUsageQuery, appId: string | null): Q {
   const org = c.key.org_id;
   const reach = platformReach(c.key, c.now).app;
   const limit = PLATFORM_USAGE_LIMITS.pageRows + 1;
   const months = query.by === 'month' ? platformUsageMonths(query.from, query.to) : null;
-  const period =
+  const periodOf = (t: 'd' | 'x'): Q =>
     months === null
-      ? q`d.period >= ${query.from} AND d.period <= ${query.to} AND length(d.period) = 10`
-      : q`d.period IN (${join(months.map((m) => q`${m}`), ', ')})`;
-  // The activity rows' days that cover the query's periods, and their period (the day, or its month).
-  const xFrom = months === null ? query.from : `${months[0]!}-01`;
-  const xTo = months === null ? query.to : `${months.at(-1)!}-31`;
-  const xPeriod = months === null ? raw('x.day') : raw('substr(x.day, 1, 7)');
+      ? q`${raw(t)}.period >= ${query.from} AND ${raw(t)}.period <= ${query.to} AND length(${raw(t)}.period) = 10`
+      : q`${raw(t)}.period IN (${join(months.map((m) => q`${m}`), ', ')})`;
   // The cursor narrows each walk itself: apps from its app on, and within its app, periods after it.
   const after = query.after;
-  const afterLedger = after === null ? raw('') : q` AND a.id >= ${after.appId} AND (a.id > ${after.appId} OR d.period > ${after.period})`;
-  const afterBrowser = after === null ? raw('') : q` AND a.id >= ${after.appId} AND (a.id > ${after.appId} OR ${xPeriod} > ${after.period})`;
+  const afterOf = (t: 'd' | 'x'): Q => (after === null ? raw('') : q` AND a.id >= ${after.appId} AND (a.id > ${after.appId} OR ${raw(t)}.period > ${after.period})`);
   const one = appId === null ? raw('') : q` AND a.id = ${appId}`;
   const inReach = appId === null ? raw('1') : q`EXISTS (SELECT 1 FROM apps a WHERE a.id = ${appId} AND ${reach})`;
-  const ledgerRows = q`SELECT * FROM (SELECT ${LEDGER_COLUMNS} FROM apps a
+  const ledger = q`SELECT ${LEDGER_COLUMNS} FROM apps a
                  JOIN app_usage_days d ON d.app_id = a.id
                  JOIN scopes sc ON sc.scope_id = a.scope_id
-                WHERE a.org_id = ${org} AND ${reach} AND d.org_id = ${org} AND ${period}${one}${afterLedger}
-                ORDER BY a.id, d.period LIMIT ${limit})`;
-  const browserRows = q`SELECT * FROM (SELECT DISTINCT a.id AS app_id, ${xPeriod} AS period, sc.environment, ${NO_LEDGER_COLUMNS} FROM apps a
+                WHERE a.org_id = ${org} AND ${reach} AND d.org_id = ${org} AND ${periodOf('d')}${one}${afterOf('d')}
+                ORDER BY a.id, d.period LIMIT ${limit}`;
+  // `edge`: the ledger page's last key when it is full (none otherwise); a key past it can't be on this page, since the
+  // ledger alone fills it up to there. '~' sorts after every app id. MATERIALIZED: the ledger's walk is run once.
+  // The scope's environment is read only for a period the walk sends (never for one it skips).
+  const browserRows = q`SELECT * FROM (SELECT a.id AS app_id, x.period, (SELECT sc.environment FROM scopes sc WHERE sc.scope_id = a.scope_id) AS environment, ${NO_LEDGER_COLUMNS} FROM apps a
                  JOIN app_activity_days x ON x.app_id = a.id
-                 JOIN scopes sc ON sc.scope_id = a.scope_id
-                WHERE a.org_id = ${org} AND ${reach} AND x.org_id = ${org} AND x.day >= ${xFrom} AND x.day <= ${xTo}${one}${afterBrowser}
-                  AND NOT EXISTS (SELECT 1 FROM app_usage_days d WHERE d.app_id = x.app_id AND d.period = ${xPeriod})
-                ORDER BY 1, 2 LIMIT ${limit})`;
-  const xRange = months === null ? raw('x.day = k.period') : raw("x.day >= k.period || '-01' AND x.day <= k.period || '-31'");
-  const approvals = q`(SELECT json_group_array(json_object('chain', g.chain, 'kind', g.kind, 'shown', g.shown, 'approved', g.approved, 'rejected', g.rejected, 'auto', g.auto))
-      FROM (SELECT x.chain, x.kind,
-                   SUM(CASE x.outcome WHEN 'shown' THEN x.n ELSE 0 END) AS shown,
-                   SUM(CASE x.outcome WHEN 'approved' THEN x.n ELSE 0 END) AS approved,
-                   SUM(CASE x.outcome WHEN 'rejected' THEN x.n ELSE 0 END) AS rejected,
-                   SUM(CASE x.outcome WHEN 'auto' THEN x.n ELSE 0 END) AS auto
-              FROM app_activity_days x
-             WHERE x.app_id = k.app_id AND x.org_id = ${org} AND ${xRange}
-             GROUP BY x.chain, x.kind ORDER BY x.chain, x.kind) g)`;
-  return q`SELECT s.ok_at, s.created_at, ${inReach} AS in_reach, r.*
+                WHERE a.org_id = ${org} AND ${reach} AND x.org_id = ${org} AND ${periodOf('x')}${one}${afterOf('x')}
+                  AND a.id <= coalesce((SELECT app_id FROM edge), '~')
+                  AND (NOT EXISTS (SELECT 1 FROM edge) OR a.id < (SELECT app_id FROM edge) OR x.period <= (SELECT period FROM edge))
+                  AND NOT EXISTS (SELECT 1 FROM app_usage_days d WHERE d.app_id = x.app_id AND d.period = x.period AND d.org_id = ${org})
+                ORDER BY a.id, x.period LIMIT ${limit})`;
+  const approvals = q`(SELECT x.approvals_json FROM app_activity_days x WHERE x.app_id = k.app_id AND x.period = k.period AND x.org_id = ${org})`;
+  return q`WITH led AS MATERIALIZED (${ledger}),
+         edge AS (SELECT app_id, period FROM led ORDER BY app_id, period LIMIT 1 OFFSET ${limit - 1})
+    SELECT s.ok_at, s.created_at, ${inReach} AS in_reach, r.*
     FROM (SELECT 1) o
     LEFT JOIN usage_rollup_state s ON s.id = 1
     LEFT JOIN (SELECT k.*, ${approvals} AS approvals_json
-                 FROM (${ledgerRows} UNION ALL ${browserRows} ORDER BY 1, 2 LIMIT ${limit}) k) r ON 1
+                 FROM (SELECT * FROM led UNION ALL ${browserRows} ORDER BY 1, 2 LIMIT ${limit}) k) r ON 1
    ORDER BY r.app_id, r.period`;
 }
 

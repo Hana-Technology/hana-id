@@ -243,9 +243,10 @@ export async function purgeUsageDays(db: HotDb, i: { before: number; deletedBefo
   try {
     const [expired, apps] = await db.batch([
       q`DELETE FROM app_activity_days WHERE rowid IN (SELECT x.rowid FROM app_activity_days x
-         WHERE x.day < date(${cutoff}, 'unixepoch') ORDER BY x.day, x.app_id LIMIT ${i.limit})`,
+         WHERE (length(x.period) = 10 AND x.period < date(${cutoff}, 'unixepoch')) OR (length(x.period) = 7 AND x.period < strftime('%Y-%m', ${cutoff}, 'unixepoch'))
+         ORDER BY x.period, x.app_id LIMIT ${i.limit})`,
       q`DELETE FROM app_activity_days WHERE rowid IN (SELECT x.rowid FROM app_activity_days x JOIN apps a ON a.id = x.app_id
-         WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${deleted} ORDER BY x.app_id, x.day LIMIT ${i.limit})`,
+         WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${deleted} ORDER BY x.app_id, x.period LIMIT ${i.limit})`,
     ]);
     activity = { activityExpired: expired!.meta.changes ?? 0, activityDeletedApps: apps!.meta.changes ?? 0 };
   } catch (err) {

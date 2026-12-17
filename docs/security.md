@@ -1200,7 +1200,7 @@ run.
 **The browser's word, labelled so everywhere.** The vault frame counts its approval windows (shown, approved,
 rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity`; the platform usage report shows them
 under `approvals` with `reportedByBrowser: true`, and the docs (`docs/api.md`, `docs/platform-guide.md`) say they are an
-estimate, never billed. A person with a session on an app can raise that app's counts, so nothing may ever be billed,
+estimate, never billed. A user of any app on the same scope can raise an app's counts, so nothing may ever be billed,
 limited or decided on them. Signatures the API itself makes or relays stay on the ledger, which these counts never touch.
 
 **What a report can do, and the abuse tests.** The app is the vault gate's (publishable key, vault origin, parent
@@ -1211,12 +1211,21 @@ scope_mismatch`), a report signed for another app or env is `401`, and a replay 
 changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
 any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
 (tested: only the gate's app counts). A session inflating its counts is held to 60 reports an hour, 40 entries of at
-most 200 each; an app to 2 000 reports an hour and 50 000 counted events a UTC day (each cap tested, with the limiter's
-failure `503` and nothing written). These windows are the endpoint's own, so a flood of reports never uses up the app's
-vault quota for unlocks and touches.
+most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 2 000 reports an hour and 50 000
+counted events a UTC day; the whole env to 10 000 rows written a UTC day (2 a report: one row per app and period, so a
+tenth of the hot DB's free 100 000 rows written a day at most, D417) (each cap tested, with the limiter's failure
+`503` and nothing written). These windows are the endpoint's own, so a flood of reports never uses up the app's vault
+quota for unlocks and touches.
+
+**Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: 25 sessions of the
+app's scope at their daily cap (on a shared scope, sessions of any app of it) fill the app's 50 000 events, and enough
+reports from many sessions fill the env's 10 000 rows; honest reports are then refused (`429`) until UTC midnight and
+their counts are lost. Accepted for an estimate: approvals and signatures never wait for a report, and nothing is
+billed or decided on the counts. A replayed proof costs one chain read before its `409` (the same order as the other
+single-read routes, D513), and a proof is only worth replaying within its 60 s.
 
 **Nothing about a person.** A report and a row hold only chain, kind, outcome and a count (the row adds the app, its
-org and the UTC day): no address, User ID, session key, message, amount or origin (tests read the row, the request log
+org and the UTC day or month): no address, User ID, session key, message, amount or origin (tests read the row, the request log
 and the vault's report body). The report answer is built field by field through console-core's strict schema, under
 the same two filters as the rest of the row (the reach and the row's own `org_id`, tested with another org's,
 a deleted app's, an unnamed scope's and a staff-made app's rows).

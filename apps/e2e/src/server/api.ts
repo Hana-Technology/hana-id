@@ -411,15 +411,10 @@ export class MockApi {
     return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
   }
 
-  /** D1144: the app's `app_activity_days` rows, by day, chain, kind and outcome. */
-  activityRows(appId: string): { day: string; chain: string; kind: string; outcome: string; n: number }[] {
-    return this.d1.db.prepare('SELECT day, chain, kind, outcome, n FROM app_activity_days WHERE app_id = ? ORDER BY day, chain, kind, outcome').all(appId) as {
-      day: string;
-      chain: string;
-      kind: string;
-      outcome: string;
-      n: number;
-    }[];
+  /** D1144: the app's `app_activity_days` rows (one per period, a day or a month), their approvals parsed. */
+  activityRows(appId: string): { period: string; approvals: { chain: string; kind: string; shown: number; approved: number; rejected: number; auto: number }[] }[] {
+    const rows = this.d1.db.prepare('SELECT period, approvals_json FROM app_activity_days WHERE app_id = ? ORDER BY period').all(appId) as { period: string; approvals_json: string }[];
+    return rows.map((r) => ({ period: r.period, approvals: JSON.parse(r.approvals_json) }));
   }
 
   createApp(spec: AppSpec): { appId: string; pk: string } {

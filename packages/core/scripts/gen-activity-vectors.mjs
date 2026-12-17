@@ -87,7 +87,7 @@ const mixed = [
   { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 12 },
   { chain: 'evm', kind: 'evm_tx', outcome: 'approved', n: 10 },
   { chain: 'evm', kind: 'evm_tx', outcome: 'rejected', n: 2 },
-  { chain: 'stellar', kind: 'stellar_tx', outcome: 'auto', n: 200 },
+  { chain: 'stellar', kind: 'stellar_tx', outcome: 'auto', n: 50 },
   { chain: 'stellar', kind: 'raw', outcome: 'shown', n: 3 },
   { chain: 'near', kind: 'near_delegate', outcome: 'approved', n: 1 },
   { chain: 'solana', kind: 'solana_message', outcome: 'rejected', n: 4 },

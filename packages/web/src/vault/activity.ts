@@ -10,7 +10,11 @@
 //   bytes, no message, no amount, no origin), plus the session's public key and its signature, which the API needs to
 //   check it;
 // - grow without bound: at most MAX_KEYS keys, each at most MAX_COUNT, and at most SENDS_PER_HOUR reports an hour;
-// - retry: a report is sent once; whatever the answer (or none), its counts are gone.
+// - retry: a report is sent once; its counts leave the tab when its request is issued (after it is signed), and
+//   whatever the answer (or none), they are gone. A report never issued (its signing failed) leaves them waiting.
+//
+// The report on the page going away is best effort: the signing is asynchronous, so a page closed before it ends sends
+// nothing (and its counts are lost with the page); a tab only hidden sends it, or keeps the counts for the next.
 import { ACTIVITY_LIMITS, type ActivityBody, type ActivityEntry, type ActivityOutcome, activityKeyFits, activityMessage } from '@hana-id/core';
 import type { Timers } from './runtime.ts';
 
@@ -113,20 +117,27 @@ export class ActivityReporter {
     for (const [key, n] of this.counts) {
       if (entries.length >= ACTIVITY_LIMITS.maxEntries) break;
       const [chain, kind, outcome] = key.split(SEP) as [ActivityEntry['chain'], ActivityEntry['kind'], ActivityOutcome];
-      const take = Math.min(n, ACTIVITY_LIMITS.maxN);
-      entries.push({ chain, kind, outcome, n: take });
-      if (n - take > 0) this.counts.set(key, n - take);
-      else this.counts.delete(key);
+      entries.push({ chain, kind, outcome, n: Math.min(n, ACTIVITY_LIMITS.maxN) });
     }
-    // Taken out before the send: whatever happens to it, these counts are never sent again.
     this.sent.push(now);
     this.inFlight = true;
-    if (this.counts.size > 0) this.arm(ACTIVITY_FLUSH_MS);
     void this.report(session, entries, now, keepalive)
       .catch(() => undefined)
       .finally(() => {
         this.inFlight = false;
+        // What is left (counted since, past one report's most, or not issued) waits for the next.
+        if (this.counts.size > 0) this.arm(ACTIVITY_FLUSH_MS);
       });
+  }
+
+  /** The report's counts out of the tab, as its request is issued: never sent again, whatever the answer. */
+  private take(entries: readonly ActivityEntry[]): void {
+    for (const e of entries) {
+      const key = `${e.chain}${SEP}${e.kind}${SEP}${e.outcome}`;
+      const left = (this.counts.get(key) ?? 0) - e.n;
+      if (left > 0) this.counts.set(key, left);
+      else this.counts.delete(key);
+    }
   }
 
   private async report(session: ActivitySession, entries: ActivityEntry[], issuedAtMs: number, keepalive: boolean): Promise<void> {
@@ -143,7 +154,10 @@ export class ActivityReporter {
         resolve();
       }, ACTIVITY_SEND_TIMEOUT_MS);
       Promise.resolve()
-        .then(() => this.d.send(body, { keepalive, signal: abort.signal }))
+        .then(() => {
+          this.take(entries);
+          return this.d.send(body, { keepalive, signal: abort.signal });
+        })
         .catch(() => undefined)
         .finally(() => {
           this.d.timers.clearTimeout(timer);

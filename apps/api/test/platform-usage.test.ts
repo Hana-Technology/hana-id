@@ -8,6 +8,7 @@
 // day) with app operations still working past them; the refusals; paging; and the call log.
 import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, newId, newPublishableKey, platformUsageAnswer, utcDay } from '@hana-id/console-core';
 import { type ActivityEntry, activityMessage } from '@hana-id/core/activity';
+import { activityUpsert } from '../src/vault/activity.ts';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HotDb, PLATFORM_DB_LIMITS } from '../src/changes/db.ts';
@@ -312,10 +313,16 @@ describe('the allowlist', () => {
 
 /** One `app_activity_days` row as POST /v1/vault/activity leaves it (`org` defaults to the app's). */
 async function activity(a: App, day: string, rows: [string, string, string, number][], org = a.org): Promise<void> {
-  for (const [chainName, kind, outcome, n] of rows) {
-    await env.DB.prepare('INSERT INTO app_activity_days (app_id, org_id, day, chain, kind, outcome, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)').bind(a.id, org, day, chainName, kind, outcome, n).run();
-  }
+  const entries = rows.map(([chainName, kind, outcome, n]) => ({ chain: chainName, kind, outcome, n }) as ActivityEntry);
+  await env.DB.batch(activityUpsert(env, { id: a.id, org_id: org }, day, entries));
 }
+/** Twelve (chain, kind) elements with every count set: a period's approvals as a busy app's might be. */
+const TWELVE = JSON.stringify(
+  [
+    ['evm', 'eip712'], ['evm', 'evm_sponsored'], ['evm', 'evm_tx'], ['evm', 'personal_sign'], ['evm', 'raw'], ['near', 'near_delegate'],
+    ['near', 'near_message'], ['near', 'near_tx'], ['solana', 'solana_message'], ['solana', 'solana_tx'], ['stellar', 'stellar_tx'], ['sui', 'sui_tx'],
+  ].map(([c, k]) => ({ chain: c, kind: k, shown: 3, approved: 2, rejected: 1, auto: 0 })),
+);
 
 describe('phase 3 (D1144): the browser-counted approvals', () => {
   it('a day row carries its approvals by chain and kind, marked reportedByBrowser; signatures are approved + auto; a month row sums its days', async () => {
@@ -423,8 +430,9 @@ describe('phase 3 (D1144): the browser-counted approvals', () => {
   it('paging walks the ledger’s rows and the browser-only periods together: none twice, none missed, in order', async () => {
     const net = await network();
     const apps = [net.a1, net.a2];
-    for (let i = 0; i < 4; i++) apps.push(await platformApp(net.org, i % 2 ? net.a1.scope : net.a2.scope));
-    // Per app: 80 ledger days, then 12 days with approvals only, and approvals on 10 of the ledger's days.
+    for (let i = 0; i < 6; i++) apps.push(await platformApp(net.org, i % 2 ? net.a1.scope : net.a2.scope));
+    // Per app: 80 ledger days, then 12 days with approvals only, and approvals on 10 of the ledger's days. 640 ledger
+    // rows: the ledger's first page is full, so the approvals walk stops at its last key.
     for (const a of apps) {
       await env.DB.prepare(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 79)
@@ -435,9 +443,9 @@ describe('phase 3 (D1144): the browser-counted approvals', () => {
         .run();
       await env.DB.prepare(
         `WITH RECURSIVE n(i) AS (SELECT 70 UNION ALL SELECT i + 1 FROM n WHERE i < 91)
-         INSERT INTO app_activity_days (app_id, org_id, day, chain, kind, outcome, n) SELECT ?1, ?2, date('2026-08-01', '+' || i || ' days'), 'evm', 'evm_tx', 'shown', 1 FROM n`,
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, date('2026-08-01', '+' || i || ' days'), ?3 FROM n`,
       )
-        .bind(a.id, a.org)
+        .bind(a.id, a.org, JSON.stringify([{ chain: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0, auto: 0 }]))
         .run();
     }
     const seen: string[] = [];
@@ -455,12 +463,12 @@ describe('phase 3 (D1144): the browser-counted approvals', () => {
       cursor = r.body.nextCursor as string | null;
       if (!cursor) break;
     }
-    // 6 apps × (80 ledger days + 12 approvals-only days) = 552 rows in two pages, 6 × 22 of them with approvals.
-    expect(sizes).toEqual([500, 52]);
-    expect(seen).toHaveLength(552);
-    expect(new Set(seen).size).toBe(552);
+    // 8 apps × (80 ledger days + 12 approvals-only days) = 736 rows in two pages, 8 × 22 of them with approvals.
+    expect(sizes).toEqual([500, 236]);
+    expect(seen).toHaveLength(736);
+    expect(new Set(seen).size).toBe(736);
     expect(seen).toEqual([...seen].sort());
-    expect(withApprovals).toBe(132);
+    expect(withApprovals).toBe(176);
   });
 
   it('nothing about a person and nothing across apps in the block: counts by chain and kind only', async () => {
@@ -687,6 +695,20 @@ describe('cost and limits', () => {
       )
         .bind(a.id, a.org, a.scope)
         .run();
+      // Phase 3 (D1144): twelve (chain, kind) approvals on every one of those days and months (one row a period), and
+      // 20 approvals-only days after the range, which the day pages must never walk.
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 115)
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, date('2026-07-30', '+' || i || ' days'), ?3 FROM n`,
+      )
+        .bind(a.id, a.org, TWELVE)
+        .run();
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 24)
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, strftime('%Y-%m', date('2024-11-01', '+' || i || ' months')), ?3 FROM n`,
+      )
+        .bind(a.id, a.org, TWELVE)
+        .run();
     }
     const counted = (acc: { statements: number; rowsRead: number }): D1Database => {
       const wrap = (st: D1PreparedStatement): D1PreparedStatement =>
@@ -741,10 +763,10 @@ describe('cost and limits', () => {
       // A few reads a row it sends (the key's entry, the row, the page's sort and copy) and the apps it walks: measured
       // 291–2 707 here, where the read that filtered every app's range before its LIMIT took 4 170–5 888 on every page
       // (4 306 for the last page's 92 rows).
-      // Phase 3 (D1144) adds the browser-counted approvals: the walk of the periods with approvals and no ledger row checks
-      // the reach of each app it passes (about 500 more on a page of 40 apps), and a month row's approvals are a range of
-      // its days, summed by chain and kind (2 a row). Measured 573–4 215.
-      expect(acc.rowsRead, what).toBeLessThan((path.includes('by=month') ? 8 : 6) * rows + 800);
+      // Phase 3 (D1144), with twelve (chain, kind) approvals on every period (5 640 rows of them): the approvals walk
+      // stops at the ledger page's last key, so it passes at most the ledger's page (each skipped after one look-up)
+      // and the apps it walks; each row's approvals are one row. Measured 948–6 867 (before phase 3: 293–2 700).
+      expect(acc.rowsRead, what).toBeLessThan(14 * rows + 400);
     }
   });
 

@@ -35,7 +35,7 @@ export type ActivityOutcome = (typeof ACTIVITY_OUTCOMES)[number];
 /** The report's bounds: entries a report, the count of one entry, the nonce, and the proof's time window. */
 export const ACTIVITY_LIMITS = {
   maxEntries: 40,
-  maxN: 200,
+  maxN: 50,
   nonceBytes: 16,
   /** The API takes a report whose `issuedAtMs` is within this of its clock. */
   proofWindowMs: 60_000,

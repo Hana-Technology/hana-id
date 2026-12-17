@@ -41,8 +41,8 @@ Browser-counted approvals (D1144, the usage report's phase 3): `tests/usage-appr
 apps of a shared scope and approves two messages in one window; nothing is reported with the requests; the vault frame
 told its tab is hidden (its document's `visibilityState` and a `visibilitychange`) sends one report, from the vault's
 origin, holding no address or message, to the Worker's own `POST /v1/vault/activity`, and `GET /__e2e/activity?appId=`
-(the app's `app_activity_days` rows) then lists `shown` 2 and `approved` 2 for `evm` `personal_sign` on that app and
-nothing on the other.
+(the app's `app_activity_days` rows, one for the day and one for its month) then lists `shown` 2 and `approved` 2
+for `evm` `personal_sign` in each on that app and nothing on the other.
 
 The console with such a name (D970, 2026-12-07): `tests/console-app-name-wrap.spec.ts`, in each browser's admin lane,
 stores the lane app's name as `Send to 0x…` (40 hex digits, no spaces) with `POST /__e2e/lane/labels {action: 'name'}`

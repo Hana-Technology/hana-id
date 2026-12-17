@@ -1,16 +1,13 @@
 // The browser-counted approvals end to end (D1144, the usage report's phase 3), on the local stack: one sign-in and two
 // approvals on an app of a shared scope reach the Worker's own POST /v1/vault/activity, signed by the session, and are
-// added to that app's rows of `app_activity_days` (migration 0057) only; the scope's other app has none. The report
+// added to that app's rows of `app_activity_days` (migration 0057: its day's and its month's) only; the scope's other app has none. The report
 // itself (GET /v1/platform/usage, `approvals`, `reportedByBrowser`) reads those rows: apps/api/test/platform-usage.test.ts.
 import { API_URL, VAULT_ORIGIN } from '../src/stack.ts';
 import { approve, clickLauncher, expect, login, newApp, okValue, openPartner, runAction, test, vaultFrame } from './fixtures.ts';
 
 interface ActivityRow {
-  day: string;
-  chain: string;
-  kind: string;
-  outcome: string;
-  n: number;
+  period: string;
+  approvals: { chain: string; kind: string; shown: number; approved: number; rejected: number; auto: number }[];
 }
 
 async function activity(appId: string): Promise<ActivityRow[]> {
@@ -45,9 +42,11 @@ test('one sign-in and two approvals on a shared-scope app: counted for that app 
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  // One row for the day and one for its month, the same counts in each.
+  const counts = [{ chain: 'evm', kind: 'personal_sign', shown: 2, approved: 2, rejected: 0, auto: 0 }];
   await expect.poll(() => activity(app.appId), { timeout: 15_000 }).toEqual([
-    { day: expect.any(String), chain: 'evm', kind: 'personal_sign', outcome: 'approved', n: 2 },
-    { day: expect.any(String), chain: 'evm', kind: 'personal_sign', outcome: 'shown', n: 2 },
+    { period: expect.stringMatching(/^\d{4}-\d{2}$/u), approvals: counts },
+    { period: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/u), approvals: counts },
   ]);
   expect(await activity(sibling.appId)).toEqual([]);
 

@@ -91,7 +91,7 @@ describe('the closed shape', () => {
     expect(fits).toBe(4 * 4 + 12 * 3);
   });
 
-  it('an entry: exactly its four fields, known values, n from 1 to 200', () => {
+  it('an entry: exactly its four fields, known values, n from 1 to 50', () => {
     expect(toActivityEntry(ok)).toEqual(ok);
     expect(toActivityEntry({ ...ok, n: ACTIVITY_LIMITS.maxN })).not.toBeNull();
     for (const bad of [

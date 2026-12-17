@@ -15,6 +15,7 @@ import {
   type ActivitySession,
 } from '../../src/vault/activity.ts';
 import { POPUP_REUSE_MS } from '../../src/vault/approvals.ts';
+import { SHARE_FRESH_MS } from '../../src/vault/vault.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
 import { APP_ID, type ApiCall, Browser, ENV, type Google, HOUR, PARTNER, type Tab, answer, answerConsent, apiError, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { CHAIN, EVM_VAULT, PASSPHRASE, POOL, addr, evmTx, evmTxSigner, invoke, stellarTx, stellarTxSignedBy } from './chains.ts';
@@ -135,7 +136,7 @@ describe('the reporter', () => {
     expect(x.clock.armed()).toBe(0);
   });
 
-  it('bounded: one key holds at most its cap; a report carries at most 40 entries of at most 200, the rest kept for the next', async () => {
+  it('bounded: one key holds at most its cap; a report carries at most 40 entries of at most 50, the rest kept for the next', async () => {
     const x = await rig();
     for (let i = 0; i < ACTIVITY_MAX_COUNT + 50; i++) x.r.count(EVM_TX, 'shown');
     expect(x.r.pending()).toBe(ACTIVITY_MAX_COUNT);
@@ -175,6 +176,8 @@ describe('the reporter', () => {
     for (let i = 0; i < ACTIVITY_SENDS_PER_HOUR; i++) {
       x.r.count(EVM_TX, 'shown');
       x.clock.advance(ACTIVITY_FLUSH_MS);
+      // Each report signed and sent (the signing is real, so its time varies), then settled.
+      await vi.waitFor(() => expect(x.sent).toHaveLength(i + 1));
       await flushed();
     }
     expect(x.sent).toHaveLength(ACTIVITY_SENDS_PER_HOUR);
@@ -215,6 +218,26 @@ describe('the reporter', () => {
     x.clock.advance(ACTIVITY_FLUSH_MS);
     await flushed();
     expect(x.sent).toHaveLength(2);
+  });
+
+  it('a report never issued (its signing fails) keeps its counts for the next; they leave the tab only as the request goes', async () => {
+    const x = await rig();
+    // A key that can't sign: crypto.subtle.sign rejects before any request.
+    x.setSession({ privateKey: x.key.publicKey, sessionPublicKey: x.key.sessionPublicKey });
+    x.r.count(EVM_TX, 'shown');
+    x.r.count(EVM_TX, 'shown');
+    x.clock.advance(ACTIVITY_FLUSH_MS);
+    await flushed();
+    expect(x.sent).toHaveLength(0);
+    expect(x.r.pending()).toBe(2);
+    // The next report carries them (the timer is armed again), and one counted while it is signed stays for the one after.
+    x.setSession(x.key);
+    x.clock.advance(ACTIVITY_FLUSH_MS);
+    x.r.count(EVM_TX, 'approved');
+    await flushed();
+    expect(x.sent).toHaveLength(1);
+    expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 }]);
+    expect(x.r.pending()).toBe(1);
   });
 
   it('a send that never answers is given up after its timeout (its signal aborted) and holds nothing up', async () => {
@@ -356,6 +379,29 @@ describe('the counter in the vault', () => {
     expect(await crypto.subtle.verify({ name: 'Ed25519' }, key, Uint8Array.from(b.signature), message)).toBe(true);
     const text = JSON.stringify(c!.body).toLowerCase();
     for (const bad of [s.evm.toLowerCase().slice(2), s.stellar.toLowerCase(), EVM_VAULT.toLowerCase().slice(2), (reply.result as string).toLowerCase().slice(2, 66), 'value', 'origin', 'address', 'partner']) expect(text).not.toContain(bad);
+  });
+
+  it('a window approved after the session ended (the device signed out while it was up): shown only, never `approved`', async () => {
+    const s = await session();
+    s.t.browser.timers.advance(POPUP_REUSE_MS + 1000);
+    const reply = s.t.request('eth_signTransaction', { tx: evmTx() });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    // "Sign out this device" on Home while the window is up, and the window up past the share's freshness: the check
+    // after the click finds the share ended, so nothing is signed.
+    [...s.t.browser.backend.shares.values()].at(-1)!.revoked = true;
+    s.t.browser.timers.now += SHARE_FRESH_MS + 1000;
+    answer(s.t, popup, m, true);
+    const r = await reply;
+    expect(r.result).toBeUndefined();
+    expect(r.error?.code).toBeDefined();
+    const counted = (s.t.vault as unknown as { activity: { pending(): number } | null }).activity;
+    // The ended session sends nothing; what was counted is the window shown.
+    expect(counted?.pending()).toBe(1);
+    s.t.browser.timers.advance(ACTIVITY_FLUSH_MS);
+    await sleepReal(10);
+    for (const c of reports(s.t)) expect(entriesOf(c).map((e) => e.outcome)).not.toContain('approved');
   });
 
   it('a window rejected: shown and rejected; a closed window counts as rejected too', async () => {

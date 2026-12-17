@@ -6,3 +6,4 @@
 
 
 Superseded by: `.github/CODEOWNERS`: Also `/envs/`, the API, web, core and watchdog sources, `scripts/`, lockfiles, `.gitleaks.toml`, `.githooks/`, `.github/`; two owners, `@tzechuen` and `@mj-hana` (D100) (was: CODEOWNERS on derivation, vectors, the contract and the env schema (D58))
+Superseded by: D1142: one code owner, the setting stays off

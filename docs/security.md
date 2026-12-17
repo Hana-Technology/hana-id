@@ -7164,8 +7164,9 @@ stands between a request and the key:
   holds for any pause during which the relayer saw such a sign or staff changed a slot by hand (its `leakSeen` mark:
   the thief who empties a wallet already paused for money), and the relayer refuses such a Resume on its own
   (`key_confirmation_required`), not only the API. The tick is the acting staff member's own recorded statement (a
-  speed bump with an audit trail), not a second person's approval: nothing checks that an engineer said it;
-  two-person approval is a possible later step. The page's one-time token protects against a form sent twice, not
+  speed bump with an audit trail), not a second person's approval: nothing checks that an engineer said it. The
+  engineer is the Tech Lead, who decides alone; no two-person approval is planned (D1142). The page's one-time token
+  protects against a form sent twice, not
   an attacker: the security controls are Access, the CSRF checks, the staff list and the relayer's own checks. Cancel is
   refused before a slot's time limit (outside a `stuck_past_deadline` halt), so a user's action that may still go
   through isn't cancelled. The relayer's own checks come after and are final: a refusal is shown, never retried. The pages show the
@@ -8355,13 +8356,19 @@ The sweep of develop @ 91609c4 (report kept outside the repo) found 63 issues; t
 Fixed:
 - **OPER-1 (High)**: the pinned CKD network key came from the one RPC it is meant to protect against. Now read from ≥ 3
   independent providers at one final block, all agreeing, with the block recorded (`ckdNetworkKeySource`); https RPC
-  and API URLs outside `local*` envs; `/envs/` under CODEOWNERS. sandbox-dev's key was re-read this way: unchanged.
+  and API URLs outside `local*` envs. `/envs/` is under CODEOWNERS, whose one owner (the Tech Lead, D1142) reads the
+  manifest change; GitHub enforces no review, so the providers' agreement (and, for mainnet, the comparison with
+  NEAR's published key material) is the control, with an optional agent re-read as a check, not a signer.
+  sandbox-dev's key was re-read this way: unchanged.
 - **APIW-1 (Medium)**: the per-app relay quota was spent before any check. Counted only before the relay now.
 - **APIW-3 (Medium)**: one global owner-action cap let any invited owner starve `cancel_change`. Caps per owner,
   scope and global, `cancel_change` on windows of its own (see "Owner actions" above for the remaining limit).
 - **OPER-2 (Medium)**: gitleaks caught none of this repo's secret shapes. Custom rules plus a self-test on fakes.
-- **OPER-3 (Low)**: CODEOWNERS widened (D100), with the second owner `@mj-hana` on every owned path (2026-10-30);
-  "Require review from Code Owners" on `develop` and `main` is still to do (a GitHub setting, not in the repo).
+- **OPER-3 (Low)**: CODEOWNERS widened (D100). Since 2026-12-17 its one code owner is `@tzechuen`, the Tech Lead
+  (D1142; a second owner was added on 2026-10-30 and removed on 2026-12-17). GitHub never counts the author's own
+  approval for "Require review from Code Owners", so with one owner that setting would block every merge: no ruleset
+  or branch protection may require it (`mainnet-readiness.md` 6.7; the org ruleset settings page wasn't checked, the
+  Tech Lead looks at it by hand). As read through GitHub's API on 2026-12-17, no rule requires a review.
 - **OPER-4 (Low; D452)**: the publish token and the OIDC permission are now only in a `publish` job on the
   `npm-publish` environment, which runs none of the repo's code; install, tests and packing are a separate job with
   neither. GitHub gives the job the environment's secret only on the environment's allowed branch, however a branch

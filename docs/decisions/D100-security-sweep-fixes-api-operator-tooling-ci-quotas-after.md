@@ -43,3 +43,4 @@
 Amends: D58
 Superseded by: `docs/api.md` "Rate limits", "`POST /v1/owner-actions`": 20 a UTC day per scope; a safety budget (`cancel_change`, `remove_client`, `disable_shared_login`) on the former cancel windows; the precheck recomputes the owner and client-proof nonces on an uncached scope (D236) (was: D100's owner-action caps: 50/day per scope, only `cancel_change` outside the general windows, the owner nonce left to the contract)
 Superseded by: `packages/env/src/schema.ts` `ckdSourceOperatorProblems`, `scripts/lib/deploy-check.ts`, `scripts/lib/ckd.ts`: On a production network also by declared operator: every recorded host named in `ckdSourceOperators`, ≥ 3 different operators (D904, the Tech Lead 2026-11-24); testnet as before (was: D100 (and D903's open point): the pinned CKD key's sources counted only by registrable domain (≥ 3), so two of them can be one operator)
+Superseded by: D1142: one code owner, the setting stays off

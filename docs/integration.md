@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.8.0.
+Last verified against code with every change. Current release: SDK 0.9.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,13 +290,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz              # always
-npm install ./hana-id-react-0.8.0.tgz                                      # React apps
-npm install ./hana-id-sodax-0.8.0.tgz @sodax/types@2.4.0                   # Sodax adapters
+npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz              # always
+npm install ./hana-id-react-0.9.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.8.0.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.9.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -318,6 +318,66 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.9.0** (after 0.8.0, **not yet published**: until Journear sends you its tarballs, stay on 0.8.0; same
+environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
+`hana.addresses` or every chain `exportKey()` takes in a type of its own: add `solana` and `sui`. Sodax apps also
+move to `@sodax/types` 2.4.0 (below). Replace all the tarballs you use together (they depend on each other at
+`^0.9.0`).
+
+In short: **you learn why a request wasn't signed**, and the SDK is ready for **Solana and Sui** (off for now).
+
+- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
+  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
+  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
+  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
+  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
+  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
+  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
+- **`data.reason` may be missing**: while Journear Passport's side of your environment is older than this release,
+  and for a cause none of the three names. Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0
+  or earlier gets exactly the `4001` it got before, with no reason.
+- New, **off for now: Solana.** `hana.solana`: the user's Solana address (`hana.solana.address`, `publicKey`), a
+  plain SOL send or a token send on devnet (`signTransaction`, `tokenSend`), and messages (`signMessage`,
+  `offchainMessage`); `hana.addresses.solana` and `exportKey('solana')`. Journear switches it on per environment and
+  will tell you; until then there is no Solana address and every call rejects with `4100`
+  ([Solana](#solana-off-for-now)).
+- New, **off for now: Sui.** `hana.sui`: the user's Sui address (`hana.sui.address`, `publicKey`), a plain SUI send
+  or a token send on Sui testnet (`signTransaction`, `tokenSend`), and personal messages (`signPersonalMessage`);
+  `hana.addresses.sui` and `exportKey('sui')`. Off in the same way ([Sui](#sui-off-for-now)).
+- New, Sodax: two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui`: Journear Passport in the
+  Solana and Sui wallet lists of Sodax's wallet kit (`registerSodaxSolanaWallet`, `registerSodaxSuiWallet`), and
+  providers for apps that call `@sodax/sdk` themselves (`createSodaxSolanaProvider`, `createSodaxSuiProvider`). Devnet
+  and Sui testnet only, plain and token sends only; Sodax's own actions on these chains stay refused. The Sui entry
+  needs `@mysten/sui` 2.x in your app (an optional peer, `^2.23.2`). Importing `@hana-id/sodax` loads neither
+  ([section 11](#11-sodax-adapter)).
+- Changed, Sodax: `@hana-id/sodax` now takes `@sodax/types` `^2.4.0` (tested with 2.4.0), the version `@sodax/sdk`
+  2.4.0 uses. Nothing in the adapters' calls changed.
+- Changed: **a message that is a hash is refused sooner in a test app.** A `personal_sign` or
+  `hana.stellar.signMessage` of exactly 32 bytes, or of text that is only a 32-byte hash in hex, is refused by the
+  SDK itself before any window opens (`4100`, `data.reason: 'hash_message_not_allowed_for_test_apps'`). Journear
+  Passport refused it already, for every release. A live app is unchanged: such a message needs raw signing on, and
+  `personal_sign` can fail with `raw_sign_unconfirmed` when Journear can't confirm the setting
+  ([Raw signing](#raw-signing)).
+
+Since 0.8.0, from Journear Passport's side (every SDK release; nothing to change):
+
+- **A message that is a hash counts as raw signing**, as above: a test app gets `4100`, and a live app gets `4100`
+  (`data.reason: 'hash_message_off'`) unless raw signing is set to `'approval'`, when the user approves it under raw
+  signing's red warning.
+- **Reloading an approval window no longer rejects its request**: the window comes back with the same request.
+- **A window that fails to load reloads itself once**, then says "Couldn’t load." instead of staying blank. A
+  sign-in whose last step got no answer is sent once more, then offers "Try again".
+
+**Upgrading from 0.8.0 to 0.9.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
+2. Sodax apps: install `@sodax/types@2.4.0` (with `@sodax/sdk` 2.4.0).
+3. If you show the user why a request wasn't signed, read `error.data.reason` on a `4001`, and treat a missing one as
+   unknown.
+4. If your code lists every address or every `exportKey()` chain (a `switch`, a `Record`), add `solana` and `sui`.
+5. Nothing else. Solana and Sui stay off until Journear tells you they are on for your environment.
 
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
@@ -391,20 +451,6 @@ nothing to install, and no code of yours changes. From `sandbox-dev`'s next depl
   that user's unlocked browser can use the wallet for that long.
 - Auto-approve still asks the user again at least once a day.
 - Other environments: unchanged (at most 23 h 50 min).
-
-**Coming in 0.9.0** (after 0.8.0, **not yet published**; this note grows until it is). Additive: code written for
-0.8.0 builds and works as it is.
-
-- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
-  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
-  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
-  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
-  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
-  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
-  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
-- **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
-  cause none of the three names. Journear Passport sends `data.reason` only once the SDK is 0.9.0; until then only the SDK's own two reasons appear (a waiting sign-in window closed, and the EVM provider's sign-in window closed). Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
-  gets exactly the `4001` it got before, with no reason.
 
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
@@ -2432,7 +2478,7 @@ form), with the same safeguards as the other chains ([section 4](#4-log-in-log-o
 
 **Solana is off in every environment for now.** Journear will tell you when it is on for yours. Until then
 `hana.addresses` has no `solana`, `hana.solana.address` is `null` and every Solana call rejects with `4100`. It needs
-an SDK of 0.9.0 or later (not yet published).
+an SDK of 0.9.0 or later.
 
 **What the user gets:** one Solana address per user in your app's scope, from the same login, with its own key (not
 the Stellar or NEAR one). Like the other addresses it is the same on every device, different in another partner's
@@ -2595,7 +2641,7 @@ Phantom and `solana-keygen` import.
 
 **Sui is off in every environment for now.** Journear will tell you when it is on for yours. Until then
 `hana.addresses` has no `sui`, `hana.sui.address` is `null` and every Sui call rejects with `4100`. It needs an SDK of
-0.9.0 or later (not yet published).
+0.9.0 or later.
 
 **What the user gets:** one Sui address per user in your app's scope, from the same login, with its own key (not the
 Stellar, NEAR or Solana one). Like the other addresses it is the same on every device, different in another partner's

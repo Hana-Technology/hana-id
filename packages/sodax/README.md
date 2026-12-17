@@ -88,6 +88,9 @@ window was already open.
 - Disconnect forgets the account in that list only; the user stays signed in (`hana.logout()` signs out).
 - `solana:signTransaction` (legacy and v0) and `solana:signMessage`, one per call, on `solana:devnet` only. Not
   offered: `signAndSendTransaction` (the wallet adapter sends through your app's own connection) and `signIn`.
+- The wallet adapter's `sendTransaction` takes the chain from your connection's RPC URL: it must contain `devnet` (as
+  `https://api.devnet.solana.com` does), or the adapter asks for mainnet and refuses before the wallet sees it. In
+  Sodax's wallet kit that URL is `SOLANA: { chains: { [ChainKeys.SOLANA_MAINNET]: { rpcUrl } } }`, its one Solana key.
 - Only a plain SOL send or a token send (`hana.solana.tokenSend` builds one) is signed, each in Journear's approval
   window. Anything else, every Sodax swap, deposit or message among them, is refused before a window opens (`4100`,
   `data.reason` says why: Sodax's calls are `solana_not_one_instruction`). The vault checks everything again.
@@ -110,8 +113,10 @@ Sui wallet list on the page that reads the Wallet Standard (Sodax's wallet kit, 
 disconnect and `unregister()` behave as for Solana (above).
 
 - The account has the user's Sui address and public key (`hana.sui.publicKey`), on `sui:testnet` only.
-- `sui:signTransaction` and `sui:signPersonalMessage`, one per call. Not offered: `signAndExecuteTransaction`
-  (dapp-kit sends through your app's own client).
+- `sui:signTransaction` and `sui:signPersonalMessage`, one per call. Not offered: `signAndExecuteTransaction`.
+  dapp-kit's `signAndExecuteTransaction` needs it and has no fallback, so sign with dapp-kit's `signTransaction` and
+  execute the result through your own client (`client.core.executeTransaction({ transaction, signatures })`). In
+  Sodax's wallet kit the network is `SUI: { network: 'testnet' }`.
 - The wallet builds your app's transaction with your `@mysten/sui` on `grpcUrl`, which must be a Sui testnet node.
   Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed. Anything else, every Sodax swap,
   deposit or message among them, is refused before the vault (`4100`; Sodax's calls are `sui_move_call`). The vault

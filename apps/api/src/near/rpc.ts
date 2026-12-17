@@ -1,7 +1,7 @@
 // Minimal NEAR JSON-RPC client (ported from legacy/relayer/embed-relayer.ts), over the env's ordered endpoints with
 // failover (D435: see Rpc).
 import { base64Decode, base64Encode } from '../bytes.ts';
-import { type CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isPlatformLimitThrow } from '../call-limit.ts';
+import { type CallBudget, OutOfBudget, SubrequestLimitHit, callStop, isPlatformLimitThrow } from '../call-limit.ts';
 import { log } from '../log.ts';
 
 export interface RpcErrorBody {
@@ -269,8 +269,10 @@ export interface RpcOptions {
   /** Default: the isolate's rpcHealth. */
   health?: RpcHealth;
   /**
-   * A cron job's cap on outside calls (D1141): one is taken per fetch, failovers included, before it is sent; with none
-   * left the call throws CallBudgetSpent (nothing sent, no endpoint marked down). Absent: no cap (requests).
+   * A cron job's share of the run's calls (D1141: CronBudget, or the job's own CallBudget): one is taken per fetch,
+   * failovers included, in callOne before the fetch; with none left the call throws OutOfBudget (nothing sent, no
+   * failover, no endpoint marked down). The platform's limit spends it, and the whole run's (CallBudget.spendAll).
+   * Absent: no cap, and every call exactly as before (requests never pass one).
    */
   budget?: CallBudget;
 }
@@ -328,12 +330,13 @@ export class Rpc {
     let last: RpcError = new RpcError('NEAR RPC: no endpoint', null);
     for (const [n, i] of order.entries()) {
       const url = this.urls[i] as string;
-      // D1141: a job's cap, and the platform's limit, stop the call where it is. Neither is an endpoint's failure: no
-      // failover, nothing marked down. A broadcast already failed over is still an unknown outcome to its caller, who
-      // polls (and is stopped the same way).
-      if (this.budget && !this.budget.take()) throw new CallBudgetSpent();
-      const attempt = await callOne<T>(url, body, timeoutMs);
+      // D1141: the run's budget (callOne throws OutOfBudget before the fetch), and the platform's limit, stop the call
+      // where it is. Neither is an endpoint's failure: no failover, nothing marked down. A broadcast already failed over
+      // is still an unknown outcome to its caller, who polls (and is stopped the same way).
+      const attempt = await callOne<T>(url, body, timeoutMs, this.budget);
       if ('limit' in attempt) {
+        // Every later fetch of the invocation fails the same way: the run's other jobs stop too.
+        this.budget?.spendAll();
         log({ event: 'subrequest_limit', outcome: 'error', code: 'subrequest_limit', method }, 'error');
         throw new SubrequestLimitHit();
       }
@@ -349,7 +352,7 @@ export class Rpc {
       const next = order[n + 1];
       if (next !== undefined) {
         // No room for the next endpoint: stop here rather than announce a failover that never happens.
-        if (this.budget && this.budget.left === 0) throw new CallBudgetSpent();
+        if (this.budget && !this.budget.fits(1)) throw new OutOfBudget();
         failedOver = true;
         log({ event: 'near_rpc_failover', method, code: attempt.failover, rpcEndpoint: i, nextRpcEndpoint: next }, 'warn');
       }
@@ -419,8 +422,13 @@ function unknownBroadcast(): RpcError {
   return new RpcError('NEAR RPC: the broadcast failed over to another endpoint; its outcome is not known yet', null);
 }
 
-/** One endpoint's answer; or its error, with why the call moves on (`failover`) or null when the error is final. */
-async function callOne<T>(url: string, body: string, timeoutMs: number): Promise<Attempt<T>> {
+/**
+ * One endpoint's answer; or its error, with why the call moves on (`failover`) or null when the error is final. With a
+ * `budget` (a cron job's, D1141) the fetch takes one of it first, or OutOfBudget is thrown and nothing is sent; without
+ * one (every request) nothing is counted.
+ */
+async function callOne<T>(url: string, body: string, timeoutMs: number, budget?: CallBudget): Promise<Attempt<T>> {
+  if (budget && !budget.take()) throw new OutOfBudget();
   let res: Response;
   try {
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });

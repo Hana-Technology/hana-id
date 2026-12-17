@@ -37,7 +37,9 @@ The reader, the card, the hub-asset table and the upgrade check read whichever n
 added with data and tests, no code. Each line below is reviewed like the rest of this page, signed by the Tech Lead
 alone ("Who"; an agent re-check is a check, not a signer), and its values are read from the chain (two providers),
 not only from Sodax's SDK config. Arbitrum (chain 42161, relay id 23, read 2026-12-16 UTC) was added this way, after
-Base and Stellar; its two entries are unsigned:
+Base and Stellar, then Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4, its coin only: no bridge entry, no vault
+member), Avalanche (43114, 6) and Ethereum (1, 2) in piece F4 (read 2026-12-16 about 20:40 UTC); their entries are
+unsigned:
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
@@ -46,23 +48,38 @@ Base and Stellar; its two entries are unsigned:
   test users. `packages/sodax/test/sodax-hub-assets.test.ts` maps the id to its `@sodax/types` key and checks the
   chain id, asset manager and relay id.
 - **Its USDC in the sodaUSDC vault** (`SODAX_USDC_VAULT_MEMBERS`), only if the bridge covers it: the hub asset and the
-  spoke decimals, the vault's `tokenInfo` showing it supported with no deposit or withdrawal fee.
+  spoke decimals, the vault's `tokenInfo` showing it supported with no deposit or withdrawal fee. A USDC that isn't
+  Circle's (BNB Chain's Binance-Peg) gets no member and its network no bridge entry.
 - **Its tokens** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`): the coin and each token, on the token
-  list too. Once a network has tokens here, the reviewed reading treats it as a destination: a payout to it is read
+  list too (a token not yet there joins it only from its issuer's own page: Avalanche's USDC from Circle's). Once a
+  network has tokens here, the reviewed reading treats it as a destination: a payout to it is read
   (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
 - **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
   different operators), with the block read in `read.at`, and:
-  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id,
-    singleton)` when its Safe runs another singleton; the same Safe address recorded on another network doesn't
-    count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
-    the threshold);
+  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id, {
+    nonce })`, its transaction counter as read, D1140, with `singleton` too when its Safe runs another singleton: Ethereum's;
+    the same Safe address recorded on another network doesn't count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
+    the threshold; where a network's message layer isn't at the hub's address, the network record names it,
+    `messageLayer`: BNB Chain's `0xa143…8484`);
   - on Sonic: the hub asset manager's `relayMode[relay id]` and `spokeAssetManager[relay id]` words, an
     `assets[relay id][spoke token]` word and a hub-asset token record for each of its tokens, and the message layer's
     `perChainValidatorConfig[relay id]` list and threshold.
   The check fails until the key, name, chain id and asset manager agree with the network row, and while any of these
   is missing. An EVM network's asset manager and message layer each run an implementation at their own address:
-  compare its code with Base's reviewed one (Arbitrum's are Base's byte for byte but for the places the code holds its
-  own address; Sourcify has no entry for Arbitrum's message layer address itself), or review it whole.
+  compare its code with Base's reviewed one (Arbitrum's, Optimism's, Polygon's and Avalanche's, and every message
+  layer's, are Base's byte for byte but for the places the code holds its own address; BNB Chain's asset manager is
+  Base's implementation itself; Sourcify has no entry for most of these addresses), or review it whole: Ethereum's
+  asset manager is another build (its deposit function the same source as Base's, its delivery calling the
+  recipient's `hook(token, amount, data)` only when the delivery carries data and the recipient has code). A carded
+  request never carries delivery data (the reader refuses any swap intent data but one fee entry, and bridge transfer
+  data), and Journear never delegates a user's account under EIP-7702 on Ethereum (`docs/security.md` open issue
+  (u)), so the hook can't run on a carded payout; an account delegated elsewhere is the open case. Ethereum's entries
+  wait on S5 (`waitsOn`) until Sodax answers it; the build is reviewed whole before they are signed.
+- **The asset manager's own settings** (since PR 509's security review): a storage record on its asset manager with
+  `connection` (slot 0, the network's message layer: `messageLayer` where the network record names one), `rateLimit`
+  (slot 1, a rate-limit contract recorded on the network as its own proxy record, owner the Safe), `hubAssetManager`
+  and `hubChainId` (slots 2 and 3). The Safe changes the first two with no upgrade (`setConnection`,
+  `setRateLimit`); the check fails while either record is missing or points elsewhere.
 - **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
   `sodax-{id}-bridge`, unsigned (`review: null`). Their `code` lists are built from the tables, per destination: the
   source network's own records, the hub's, and each destination's (for a swap, every network with tokens; for a

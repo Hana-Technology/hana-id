@@ -26,7 +26,9 @@
 // Arbitrum's rows), and the entry lists hold Base's and Stellar's entries only (`F1_PROGRAMS`). What Arbitrum changes
 // for a Base or Stellar request is pinned in its own block at the end: a request on chain 42161 to the shared asset
 // manager address is now Sodax's (read, and never a card unless it is the user's own Arbitrum deposit), and a swap to
-// relay 23 is a swap to a listed network (today's reading until Arbitrum's entry is live, no longer W7).
+// relay 23 is a swap to a listed network (today's reading until Arbitrum's entry is live, no longer W7). Piece F4 added
+// Optimism (10, relay 24), Polygon (137, 5), BNB Chain (56, 4), Avalanche (43114, 6) and Ethereum (1, 2) the same way:
+// they are left out of the F1 lists with Arbitrum, and the last block pins each of them as it pins Arbitrum.
 import { xdr } from '@stellar/stellar-base';
 import { type Hex, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
@@ -37,6 +39,7 @@ import { mainnetDemoListing } from '../src/mainnet-demo.ts';
 import { PROGRAM_SIGNER, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
+import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
 import { STELLAR_TESTNET_PASSPHRASE } from '../src/verified-contracts.ts';
 import * as B from './sodax-before-f1/reviewed-programs.ts';
@@ -96,11 +99,14 @@ const readingAfter = (r: ReturnType<typeof sodaxReviewedReading>) => (r === null
 
 // ---- the lists both sides read with ----
 
-/** What F1 shipped: the hub-asset table and the reviewed listing without Arbitrum's rows, and Base's and Stellar's entries. */
-const F1_HUB_ASSETS = SODAX_HUB_ASSETS.filter((h) => h.network !== 'arbitrum');
+/** What F1 shipped: the hub-asset table and the reviewed listing of Base and Stellar only (no row of pieces F2 and F4), and Base's and Stellar's entries. */
+const F1_NETWORKS: readonly string[] = ['base', 'stellar'];
+const F1_HUB_ASSETS = SODAX_HUB_ASSETS.filter((h) => F1_NETWORKS.includes(h.network));
 const F1_LISTING = sodaxListingOf(F1_HUB_ASSETS);
-const ARBITRUM_RECORDS = /-arbitrum(-|$)/u;
-const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => e.network !== 'arbitrum');
+/** The records of every network pieces F2 and F4 added (Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
+// Also every network's asset manager settings and rate limit, watched since PR 509's security review (after F1).
+const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum)(-|$)|^sodax-(asset-manager-settings|rate-limit)-/u;
+const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => F1_NETWORKS.includes(e.network));
 
 const TEST_DATE = '2026-12-15';
 const TEST_HASH = 'ab'.repeat(32);
@@ -225,18 +231,18 @@ const STELLAR_DATA_PREFIX = '0x000000120000000000000000';
 const ETH_AM = '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' as Hex;
 
 describe('the tables are the same', () => {
-  it('the hub-asset table and the reviewed listing, but for the network’s name becoming its id (Arbitrum’s rows aside)', () => {
+  it('the hub-asset table and the reviewed listing, but for the network’s name becoming its id (the later networks’ rows aside)', () => {
     expect(F1_HUB_ASSETS).toStrictEqual(renamed(HUB_ASSETS_BEFORE));
     expect(F1_LISTING).toStrictEqual(renamed(LISTING_BEFORE));
-    // Arbitrum's rows are the table's last, and its chain the listing's only other key.
+    // The later networks' rows are the table's last, and their chains the listing's only other keys.
     expect(SODAX_HUB_ASSETS.slice(0, F1_HUB_ASSETS.length)).toStrictEqual(F1_HUB_ASSETS);
-    expect(Object.keys(REVIEWED_SODAX_LISTING.evm)).toEqual([...Object.keys(F1_LISTING.evm), '42161']);
+    expect(Object.keys(REVIEWED_SODAX_LISTING.evm).sort()).toEqual([...Object.keys(F1_LISTING.evm), '42161', '10', '137', '56', '43114', '1'].sort());
     expect({ ...REVIEWED_SODAX_LISTING, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
   });
 
-  it('the entries: the same ids, programs, chains, functions, readings, sources, code and waits, in the same order (Arbitrum’s records aside)', () => {
+  it('the entries: the same ids, programs, chains, functions, readings, sources, code and waits, in the same order (the later networks’ records aside)', () => {
     const keep = (e: Signable & Record<string, unknown>) => ({ id: e.id, partner: e.partner, chain: e.chain, program: e.program, function: e.function, reading: e.reading, sources: e.sources, code: e.code, waitsOn: e.waitsOn, review: e.review });
-    const withoutArbitrum = (e: ReviewedProgramCall) => ({ ...e, code: e.code.filter((c) => !ARBITRUM_RECORDS.test(c)) });
+    const withoutArbitrum = (e: ReviewedProgramCall) => ({ ...e, code: e.code.filter((c) => !LATER_RECORDS.test(c)) });
     expect(F1_PROGRAMS.map((e) => keep(withoutArbitrum(e) as never))).toStrictEqual(B.REVIEWED_PROGRAMS.map((e) => keep(e as never)));
     expect(REVIEWED_PROGRAMS.slice(0, F1_PROGRAMS.length)).toStrictEqual(F1_PROGRAMS);
   });
@@ -251,7 +257,7 @@ describe('the comparisons see every kind of result', () => {
   it('cards, red lines, today’s reading, every reader outcome and the vault’s addresses all occur among the cases', () => {
     const decoded = (s: ApprovalSubject) => decodeApprovalRequest(s);
     const kinds = new Set<string>();
-    const subjects = [...ALL_SDK.map((c) => subjectOf(c)), evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstAddress: OTHER_EVM.toLowerCase() as Hex }))), evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstChain: 999n }))), evmSubject(baseDepositTo(BASE_SWAP, OTHER_HUB_WALLET)), subjectOf(BASE_SWAP, { chainId: 10 })];
+    const subjects = [...ALL_SDK.map((c) => subjectOf(c)), evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstAddress: OTHER_EVM.toLowerCase() as Hex }))), evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstChain: 999n }))), evmSubject(baseDepositTo(BASE_SWAP, OTHER_HUB_WALLET)), subjectOf(BASE_SWAP, { chainId: 84532 })];
     for (const s of subjects) {
       const r = sodaxReviewedReading(decoded(s), s.address, { own: WALLETS, nowMs: NOW, list: LISTS[2]![2], notes: NOTES });
       kinds.add(r === null ? 'today' : r.kind === 'red' ? `red ${r.line}` : `card ${r.entry.id}`);
@@ -271,8 +277,10 @@ describe('every fixture reads the same before and after', () => {
 describe('every crafted case reads the same before and after', () => {
   const evm = ALL_SDK.filter((c) => c.chain === 'base');
   const stellar = ALL_SDK.filter((c) => c.chain === 'stellar');
-  // Arbitrum (42161) is Sodax's since F2: its case is pinned in the last block.
-  const CHAINS: readonly (readonly [number, Hex | undefined])[] = [[84532, undefined], [10, undefined], [56, undefined], [137, undefined], [1, ETH_AM], [137, ETH_AM], [43114, undefined], [987_654_321, undefined]];
+  // Arbitrum (42161) is Sodax's since F2, and Optimism (10), BNB Chain (56), Polygon (137) and Ethereum's own asset
+  // manager on chain 1 since F4: their cases are pinned in the last block. Base's address on Avalanche and Ethereum's on
+  // Polygon are still not Sodax's.
+  const CHAINS: readonly (readonly [number, Hex | undefined])[] = [[84532, undefined], [137, ETH_AM], [43114, undefined], [1, undefined], [987_654_321, undefined]];
 
   it.each(evm.map((c) => [label(c), c] as const))('%s on other EVM chains, from someone else, to another hub wallet', (_n, c) => {
     for (const [chainId, to] of CHAINS) same(subjectOf(c, { chainId, ...(to ? { to } : {}) }));
@@ -285,12 +293,13 @@ describe('every crafted case reads the same before and after', () => {
     same(subjectOf(c, { address: OTHER }));
   });
 
-  // A swap's intent one field at a time: the source and destination relay ids (Base 30, Stellar 27, and the five
-  // EVM networks piece F4 adds, unlisted today; Arbitrum's 23 as a destination is pinned in the last block), the creator,
-  // the source and destination addresses, the output.
-  const RELAYS = [30n, 27n, 23n, 24n, 5n, 4n, 6n, 2n, 146n, 999n];
+  // A swap's intent one field at a time: the source and destination relay ids (Base 30, Stellar 27, and the later
+  // networks' 23, 24, 5, 4, 6 and 2, whose cases as a destination are pinned in the last block), the creator, the source
+  // and destination addresses, the output.
+  const LATER_RELAYS = [23n, 24n, 5n, 4n, 6n, 2n];
+  const RELAYS = [30n, 27n, ...LATER_RELAYS, 146n, 999n];
   const intents: readonly (readonly [string, (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => Parameters<Parameters<typeof baseSwapWith>[1]>[0]])[] = [
-    ...RELAYS.filter((r) => r !== 23n).map((r) => [`the destination relay id ${r}`, (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain: r })] as const),
+    ...RELAYS.filter((r) => !LATER_RELAYS.includes(r)).map((r) => [`the destination relay id ${r}`, (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain: r })] as const),
     ...RELAYS.map((r) => [`the source relay id ${r}`, (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, srcChain: r })] as const),
     ['another creator', (i) => ({ ...i, creator: OTHER_HUB_WALLET })],
     ['another source address', (i) => ({ ...i, srcAddress: OTHER_EVM.toLowerCase() as Hex })],
@@ -401,19 +410,23 @@ describe('the second intended difference: a listing without Base reads no payout
   });
 });
 
-describe('piece F2: Arbitrum (chain 42161, relay 23) is Sodax’s now', () => {
+// Pieces F2 and F4: each later network, by its chain, its relay id and its asset manager (Base's address on four of them).
+const LATER_NETWORKS = SODAX_NETWORKS.filter((n): n is Extract<typeof n, { kind: 'evm' }> => n.kind === 'evm' && !F1_NETWORKS.includes(n.id));
+
+describe.each(LATER_NETWORKS.map((n) => [n.name, n] as const))('pieces F2 and F4: %s is Sodax’s now', (name, net) => {
   const ALL_SIGNED = REVIEWED_PROGRAMS.map((e) => sign(e, true, whoAfter));
   const evm = ALL_SDK.filter((c) => c.chain === 'base');
+  const relay = BigInt(net.relayChainId);
 
-  it.each(evm.map((c) => [label(c), c] as const))('%s sent on Arbitrum to the same address: Sodax’s, never read as a swap or bridge, never a card', (_n, c) => {
-    const s = subjectOf(c, { chainId: 42161 });
+  it.each(evm.map((c) => [label(c), c] as const))(`%s sent on ${name} to its asset manager: Sodax’s, never read as a swap or bridge, never a card`, (_n, c) => {
+    const s = subjectOf(c, { chainId: net.chainId, to: net.assetManager as Hex });
     const decoded = decodeApprovalRequest(s);
     for (const receivers of RECEIVERS) {
       const o = { ...(receivers ? { receivers } : {}), nowMs: NOW, fees: 'read' as const };
       expect(readBefore(decoded, s.address, { listing: LISTING_BEFORE, ...o })).toEqual({ kind: 'not_sodax' });
-      // The demo doesn't list Arbitrum: not read, in the words of a Sodax network it doesn't have.
+      // The demo doesn't list the network: not read, in the words of a Sodax network it doesn't have.
       expect(readSodaxDeposit(decoded, s.address, { listing: MAINNET_DEMO, ...o })).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit on a chain Journear doesn’t list' });
-      // The reviewed listing does: a Base token isn't Arbitrum's, and Base's hub wallet isn't the user's on Arbitrum.
+      // The reviewed listing does: a Base token isn't the network's, and Base's hub wallet isn't the user's there.
       const after = readSodaxDeposit(decoded, s.address, { listing: REVIEWED_SODAX_LISTING, ...o });
       expect(after.kind).toBe('unread');
       expect(['unlisted_asset', 'wrong_destination']).toContain((after as { reason: string }).reason);
@@ -424,7 +437,7 @@ describe('piece F2: Arbitrum (chain 42161, relay 23) is Sodax’s now', () => {
         expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own, list: la, notes: NOTES } })), name).toStrictEqual(summaryBefore(s, own, lb));
       }
     }
-    // With Arbitrum's entries live too: red (W8, another hub wallet) or today's, never a card.
+    // With the network's entries live too: red (W8, another hub wallet) or today's, never a card.
     for (const own of OWNS) {
       const r = sodaxReviewedReading(decoded, s.address, { own, nowMs: NOW, list: ALL_SIGNED, notes: NOTES });
       expect(r === null || (r.kind === 'red' && r.line === 'someone_else')).toBe(true);
@@ -433,24 +446,24 @@ describe('piece F2: Arbitrum (chain 42161, relay 23) is Sodax’s now', () => {
   });
 
   it.each([BASE_SWAP, STELLAR_SWAP, swapFixture('Base ETH → Stellar USDC'), swapFixture('Stellar USDC → Base EURC')].map((c) => [c.name, c] as const))(
-    'a swap of %s changed to pay out on relay 23 in a Base or Stellar token: W7 before; after, not read and red or today’s, never a card',
+    `a swap of %s changed to pay out on ${name}’s relay id in a Base or Stellar token: W7 before; after, not read and red or today’s, never a card`,
     (_n, c) => {
-      const s = c.chain === 'base' ? evmSubject(baseSwapWith(c, (i) => ({ ...i, dstChain: 23n }))) : stellarSubject([stellarSwapWith(c, (i) => ({ ...i, dstChain: 23n }))]);
+      const s = c.chain === 'base' ? evmSubject(baseSwapWith(c, (i) => ({ ...i, dstChain: relay }))) : stellarSubject([stellarSwapWith(c, (i) => ({ ...i, dstChain: relay }))]);
       const decoded = decodeApprovalRequest(s);
-      // Before: a chain the demo doesn't list. After: a swap to Arbitrum whose receiver (a Stellar account isn't an
-      // Arbitrum address) or token (Base's or Stellar's isn't Arbitrum's) is wrong.
+      // Before: a chain the demo doesn't list. After: a swap to the network whose receiver (a Stellar account isn't an
+      // EVM address) or token (Base's or Stellar's isn't the network's) is wrong.
       expect(readSodaxDeposit(decoded, s.address, { listing: F1_LISTING, receivers: { wallets: WALLETS }, nowMs: NOW, fees: 'read' })).toEqual({ kind: 'unread', reason: 'wrong_destination', why: 'a swap to a chain the demo doesn’t list' });
       const toStellar = c.name.includes('→ Stellar');
       expect(readSodaxDeposit(decoded, s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets: WALLETS }, nowMs: NOW, fees: 'read' })).toEqual(
         toStellar ? { kind: 'unread', reason: 'wrong_destination', why: 'a recipient of the wrong length' } : { kind: 'unread', reason: 'unknown_call', why: 'a swap into an asset the demo doesn’t list' },
       );
-      for (const [name, lb, la] of [...LISTS, ['every entry signed, Arbitrum’s too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true, whoBefore)), ALL_SIGNED] as const]) {
+      for (const [name, lb, la] of [...LISTS, ['every entry signed, the later networks’ too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true, whoBefore)), ALL_SIGNED] as const]) {
         const before = B.sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: lb, notes: NOTES });
         const after = sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: la, notes: NOTES });
         if (before === null) expect(after, name).toBeNull();
         else {
           expect(before, name).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
-          // A receiver that can't be the user's on Arbitrum is W8; a token that isn't Arbitrum's, today's reading.
+          // A receiver that can't be the user's on the network is W8; a token that isn't the network's, today's reading.
           if (toStellar) expect(after, name).toMatchObject({ kind: 'red', line: 'someone_else' });
           else expect(after, name).toBeNull();
         }

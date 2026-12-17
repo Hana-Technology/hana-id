@@ -5,7 +5,8 @@
 // never does.
 //
 // The entries are Sodax's deposit into its spoke asset manager, one per source network and reading (Base, 8453,
-// Stellar's public network and Arbitrum, 42161, today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
+// Stellar's public network, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56 (a swap only), Avalanche 43114 and
+// Ethereum 1 today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
 // (sodax-deposit.ts readSodaxDeposit). An entry covers what its network sends to any other network whose own entry of
 // the same reading is live too (destinationCovered), so both ends of a route are reviewed. Pinned data built into the
 // popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
@@ -111,8 +112,15 @@ export const SODAX_FEE_READING = Object.freeze({
  */
 export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.freeze({});
 
-/** An open question an entry waits on: S1, what happens to a swap that expires unfilled. */
-export type ReviewedCallWait = 'S1';
+// S5 is docs/security.md open issue (u). Every route to a network needs that network's own entry live too
+// (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
+/**
+ * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
+ * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data.
+ */
+export type ReviewedCallWait = 'S1' | 'S5';
+/** The questions a network's entries wait on, besides S1 for every swap. */
+const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const) });
 
 export interface ReviewedProgramCall {
   /** `sodax-{network}-{reading}`: one entry per source network and reading. */
@@ -175,9 +183,15 @@ const HUB = [
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
 
-/** A network's own records: its asset manager, and on an EVM network its message layer, its validators and its owner Safe. */
+/**
+ * A network's own records: its asset manager, and on an EVM network the asset manager's own settings (its message
+ * layer and rate limit, which the Safe re-points with no upgrade; PR 509's review), its rate-limit contract, its message
+ * layer, its validators and its owner Safe.
+ */
 const spokeCode = (id: SodaxNetworkId): readonly string[] =>
-  (sodaxNetworkById(id) as SodaxNetwork).kind === 'evm' ? [`sodax-asset-manager-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`] : [`sodax-asset-manager-${id}`];
+  (sodaxNetworkById(id) as SodaxNetwork).kind === 'evm'
+    ? [`sodax-asset-manager-${id}`, `sodax-asset-manager-settings-${id}`, `sodax-rate-limit-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`]
+    : [`sodax-asset-manager-${id}`];
 /** A hub asset token's record: `sodax-hub-asset-{network}-{symbol}`. */
 const hubAssetCode = (h: SodaxHubAsset): string => `sodax-hub-asset-${h.network}-${h.symbol.toLowerCase()}`;
 const hubAssetsOn = (id: SodaxNetworkId): readonly string[] => SODAX_HUB_ASSETS.filter((h) => h.network === id).map(hubAssetCode);
@@ -194,7 +208,7 @@ function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly stri
   const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
   return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
-/** One network's entry for one reading, unsigned (`review: null`); a swap waits on S1. */
+/** One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5 too. */
 function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge'): ReviewedProgramCall {
   const evm = (sodaxNetworkById(network) as SodaxNetwork).kind === 'evm';
   return Object.freeze({
@@ -207,7 +221,7 @@ function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge'): ReviewedP
     reading,
     sources: Object.freeze(reading === 'swap' ? [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC] : [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
     code: Object.freeze([...codeOf(network, reading)]),
-    waitsOn: Object.freeze(reading === 'swap' ? (['S1'] as const) : []),
+    waitsOn: Object.freeze([...(reading === 'swap' ? (['S1'] as const) : []), ...(NETWORK_WAITS[network] ?? [])]),
     review: null,
   });
 }
@@ -223,6 +237,16 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   entryOf('stellar', 'bridge'),
   entryOf('arbitrum', 'swap'),
   entryOf('arbitrum', 'bridge'),
+  // Piece F4: BNB Chain has no bridge entry (no USDC in the vault's members, D1131 point 3).
+  entryOf('optimism', 'swap'),
+  entryOf('optimism', 'bridge'),
+  entryOf('polygon', 'swap'),
+  entryOf('polygon', 'bridge'),
+  entryOf('bnb', 'swap'),
+  entryOf('avalanche', 'swap'),
+  entryOf('avalanche', 'bridge'),
+  entryOf('ethereum', 'swap'),
+  entryOf('ethereum', 'bridge'),
 ]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;

@@ -3,7 +3,7 @@
 // K_s back from POST /v1/vault/unlock once the owner has acted (docs/security.md "Ending every session").
 //
 // - The chain's value is kept in one D1 row per signer (`sessions_floor`, migration 0050), refreshed off the request
-//   path: every minute by the API's cron (index.ts `scheduled`), by staff's "refresh now" (AdminRpc
+//   path: every minute by the API's cron (cron-run.ts `runScheduled`), by staff's "refresh now" (AdminRpc
 //   `refreshSessionsFloor`), and by a request that finds the row stale (FLOOR_FRESH_MS). Each refresh reads `get_config`
 //   from every configured provider on its own (NEAR_RPC and each fallback), with the time of the block it answered
 //   from. A read is good when the answer has the documented shape, its block is under FLOOR_BLOCK_MAX_AGE_MS old and
@@ -28,7 +28,7 @@
 //   read then: `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
 // - A raise ends what already exists (`sweepFloor`): every live share cut off by the new floor is revoked and blanked,
 //   in pages, then `swept_ms` moves up; a run that stops half way is continued by the next.
-import { CallBudget, CallBudgetSpent, isSubrequestLimit } from '../call-limit.ts';
+import { CallBudget, OutOfBudget, isSubrequestLimit } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -161,7 +161,7 @@ const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeo
 function failureOf(err: unknown, step: FloorReadStep, retries: number): Extract<FloorRead, { ok: false }> {
   const extra = { step, ...(retries ? { retries } : {}) };
   if (isSubrequestLimit(err)) return { ok: false, reason: 'subrequest_limit', ...extra };
-  if (err instanceof CallBudgetSpent) return { ok: false, reason: 'out_of_budget', ...extra };
+  if (err instanceof OutOfBudget) return { ok: false, reason: 'out_of_budget', ...extra };
   if (!(err instanceof RpcError)) return { ok: false, reason: 'shape', ...extra };
   const status = err.httpStatus !== undefined ? { status: err.httpStatus } : {};
   if (err.failover === undefined) return { ok: false, reason: err.rpc ? 'rpc_error' : 'internal', ...status, ...extra };
@@ -267,11 +267,12 @@ export type FloorRun = 'cron' | 'request';
  * Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host, reason and the run and
  * bound it had (D1082), also when another read was good; one a request stopped waiting for is not.
  */
-export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt, run: FloorRun = 'cron'): Promise<FloorReads> {
+export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt, run: FloorRun = 'cron', budget?: CallBudget): Promise<FloorReads> {
   const late: FloorRead = { ok: false, reason: 'timeout' };
   const urls = rpcEndpoints(env);
-  // D1141: the cron's read takes at most floorRunCalls fetches, every provider's together (its declared worst case).
-  const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES }, budget: new CallBudget(floorRunCalls(urls.length)) };
+  // D1141: the cron's read takes at most floorRunCalls fetches, every provider's together (its declared worst case),
+  // from the run's share when the cron gives one (cron-run.ts: the floor's is reserved first). A request's: no budget.
+  const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES }, budget: budget ?? new CallBudget(floorRunCalls(urls.length)) };
   const reads: (FloorRead | null)[] = urls.map(() => null);
   let settle: () => void = () => undefined;
   const settled = new Promise<void>((resolve) => {
@@ -459,9 +460,9 @@ const crossed = (ageMs: number, level: number): boolean => ageMs >= level && age
  * (`sessions_floor_provider_failed`, warn: readFloor), and with no good read `sessions_floor_read_failed` (error), and
  * `sessions_floor_stale` (error) when the last good read turns 3 and 15 minutes old.
  */
-export async function refreshSessionsFloor(env: Env, now: number = Date.now(), read: typeof readFloorAt = readFloorAt, timeoutMs?: number): Promise<FloorRefresh> {
+export async function refreshSessionsFloor(env: Env, now: number = Date.now(), read: typeof readFloorAt = readFloorAt, timeoutMs?: number, budget?: CallBudget): Promise<FloorRefresh> {
   const signer = env.SIGNER_ACCOUNT;
-  const reads = await readFloor(env, now, timeoutMs ?? 8_000, read);
+  const reads = await readFloor(env, now, timeoutMs ?? 8_000, read, 'cron', budget);
   let row: FloorRow | null;
   if (reads.best !== null) {
     const before = await getFloorRow(env.DB, signer);

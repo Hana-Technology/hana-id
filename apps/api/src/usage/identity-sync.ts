@@ -8,6 +8,7 @@
 // so today's and yesterday's counts always go; with more rows than that (over 500 apps a day across the window) the
 // oldest days of the window wait, and the run says so (`identity_usage_sync` `capped`, warn).
 import { usageDay } from '../apps.ts';
+import type { CallBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { withNeonWake } from './neon-compute.ts';
@@ -35,7 +36,7 @@ interface CountRow {
  * nothing to copy). Never throws: a failure is logged (`identity_usage_sync_failed`) and the next hourly run copies the
  * same days again.
  */
-export async function syncIdentityUsage(env: Env, now = Date.now()): Promise<number> {
+export async function syncIdentityUsage(env: Env, now = Date.now(), budget?: CallBudget): Promise<number> {
   const binding = env.USAGE_DB;
   if (!binding) return 0;
   let rows: CountRow[];
@@ -53,8 +54,14 @@ export async function syncIdentityUsage(env: Env, now = Date.now()): Promise<num
     return 0;
   }
   let sent = 0;
+  let stopped = false;
   const upTo = Math.min(rows.length, IDENTITY_SYNC_BATCH * IDENTITY_SYNC_MAX_CALLS);
   for (let i = 0; i < upTo; i += IDENTITY_SYNC_BATCH) {
+    // D1141: one ledger connection of the cron's share; none left, the rest waits for the next hour.
+    if (budget && !budget.take()) {
+      stopped = true;
+      break;
+    }
     const batch = rows.slice(i, i + IDENTITY_SYNC_BATCH).map((r) => ({ app_id: r.app_id, day: r.day, org_id: r.org_id, scope_id: r.scope_id, tokens: r.tokens }));
     try {
       await withNeonWake(env, () => usageTransport.query(binding, RECORD_IDENTITY_SQL, [JSON.stringify(batch)]));
@@ -64,7 +71,7 @@ export async function syncIdentityUsage(env: Env, now = Date.now()): Promise<num
       return sent;
     }
   }
-  if (upTo < rows.length) log({ event: 'identity_usage_sync', outcome: 'ok', code: 'capped', synced: sent, deferred: rows.length - upTo }, 'warn');
+  if (stopped || upTo < rows.length) log({ event: 'identity_usage_sync', outcome: 'ok', code: stopped ? 'out_of_budget' : 'capped', synced: sent, deferred: rows.length - sent }, 'warn');
   else if (sent > 0) log({ event: 'identity_usage_sync', outcome: 'ok', synced: sent });
   return sent;
 }

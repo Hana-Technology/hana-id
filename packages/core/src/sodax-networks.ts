@@ -19,6 +19,14 @@ const ROWS = [
   // Read 2026-12-16 (UTC) from two providers of Arbitrum and of Sonic: the hub asset manager answers
   // `spokeAssetManager(23)` with this asset manager, which answers `hubChainId()` 146; Base's address, on chain 42161.
   { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, relayChainId: 23, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+  // Piece F4, read 2026-12-16 at about 20:40 UTC from two providers of each network and of Sonic (both agreeing): the
+  // hub asset manager answers `spokeAssetManager(relay id)` with each row's asset manager, which answers `hubChainId()`
+  // 146. Optimism, Polygon and BNB Chain use Base's address; Avalanche and Ethereum their own.
+  { id: 'optimism', name: 'Optimism', kind: 'evm', chainId: 10, relayChainId: 24, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+  { id: 'polygon', name: 'Polygon', kind: 'evm', chainId: 137, relayChainId: 5, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+  { id: 'bnb', name: 'BNB Chain', kind: 'evm', chainId: 56, relayChainId: 4, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+  { id: 'avalanche', name: 'Avalanche', kind: 'evm', chainId: 43114, relayChainId: 6, assetManager: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86' },
+  { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
 ] as const;
 
 /** How the code names a Sodax network: its row's `id` (the upgrade watch's record and the reviewed entries use it too). */
@@ -46,7 +54,7 @@ export interface SodaxStellarNetwork extends SodaxNetworkFacts {
 }
 export type SodaxNetwork = SodaxEvmNetwork | SodaxStellarNetwork;
 
-/** Every Sodax network Journear knows, in a fixed order (Base, Stellar, then Arbitrum). */
+/** Every Sodax network Journear knows, in a fixed order (Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
 export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(ROWS.map((r) => Object.freeze({ ...r }) as SodaxNetwork));
 
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
@@ -59,11 +67,17 @@ export interface SodaxUsdcVaultMember {
 
 /**
  * The sodaUSDC vault's members the USDC bridge may move between (from @sodax/sdk 2.2.0's packaged config; the vault's
- * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee; Arbitrum's read 2026-12-16 UTC, both Sonic
- * providers). A bridge moves from one listed member to another.
+ * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee; Arbitrum's and piece F4's read 2026-12-16 UTC,
+ * both Sonic providers). A bridge moves from one listed member to another.
  */
 export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.freeze([
   Object.freeze({ network: 'base', hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6 }),
   Object.freeze({ network: 'stellar', hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7 }),
   Object.freeze({ network: 'arbitrum', hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', decimals: 6 }),
+  // Piece F4 (read 2026-12-16 about 20:40 UTC, both Sonic providers: supported, no deposit or withdrawal fee). BNB Chain
+  // has none: its USDC is Binance-Peg's, not Circle's, and is not listed (D1131 point 3).
+  Object.freeze({ network: 'optimism', hubAsset: '0xb7C213CbD24967dE9838fa014668FDDB338f724B', decimals: 6 }),
+  Object.freeze({ network: 'polygon', hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6 }),
+  Object.freeze({ network: 'avalanche', hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6 }),
+  Object.freeze({ network: 'ethereum', hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6 }),
 ] as const);

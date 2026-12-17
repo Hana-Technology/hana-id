@@ -21,7 +21,7 @@
 // execution is gone (a second one panics "No such key change", read as raced). Removals wait while an Add is deferred.
 import { type Jwk, GOOGLE_JWKS_URL, GOOGLE_PROVIDER, usableJwks } from '@hana-id/jwks';
 import { base64UrlDecode } from './bytes.ts';
-import { CallBudget, type CallStop, SubrequestLimitHit, callStop, isPlatformLimitThrow, isSubrequestLimit } from './call-limit.ts';
+import { CallBudget, type CallStop, SubrequestLimitHit, callStop, charge, isPlatformLimitThrow } from './call-limit.ts';
 import type { Env } from './env.ts';
 import { cacheMaxAgeS, recordJwksObservation } from './key-observations.ts';
 import { log } from './log.ts';
@@ -269,14 +269,20 @@ export function planIssuerKeySync(input: PlanInput): SyncPlan {
   return { execute, propose, proposeRemoval, notes };
 }
 
-/** One JWKS fetch: its usable keys and the response's Cache-Control max-age (seconds, null without one). Throws on HTTP or JSON errors. */
-async function fetchUsableJwks(jwksUrl: string): Promise<{ keys: Jwk[]; maxAgeS: number | null }> {
+/**
+ * One JWKS fetch: its usable keys and the response's Cache-Control max-age (seconds, null without one). Throws on HTTP
+ * or JSON errors; OutOfBudget, before the fetch, when the run's share has no call left (D1141).
+ */
+async function fetchUsableJwks(jwksUrl: string, budget: CallBudget): Promise<{ keys: Jwk[]; maxAgeS: number | null }> {
+  charge(budget);
   let res: Response;
   try {
     res = await fetch(jwksUrl, { headers: { accept: 'application/json' } });
   } catch (err) {
-    // Only fetch()'s own rejection can be the platform's limit (D1141); Google's answer never is.
-    throw isPlatformLimitThrow(err) ? new SubrequestLimitHit() : err;
+    // Only fetch()'s own rejection can be the platform's limit (D1141); Google's answer never is. It spends the run.
+    if (!isPlatformLimitThrow(err)) throw err;
+    budget.spendAll();
+    throw new SubrequestLimitHit();
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return { keys: usableJwks(await res.json()), maxAgeS: cacheMaxAgeS(res.headers.get('cache-control')) };
@@ -433,13 +439,18 @@ async function recordRun(db: D1Database, provider: string, result: SyncResult, n
 
 const logNote = (n: SyncNote): void => log({ event: 'jwks_sync_note', code: n.code, kids: [n.kid], ...(n.id === undefined ? {} : { changeId: n.id }) }, NOTE_LEVEL[n.code]);
 
-export async function syncIssuerKeys(env: Env, provider = GOOGLE_PROVIDER, jwksUrl = GOOGLE_JWKS_URL, now: number = Date.now()): Promise<SyncResult> {
-  const result = await runSync(env, provider, jwksUrl, now);
+/**
+ * One run of the sync. `budget`: the cron's share of the run (D1141, phase 2: given after the safety checks', at most
+ * issuerKeysRunCalls), else the job's own cap; the JWKS fetches, the views and the transactions each have their part
+ * of it (THE CALL CAP above).
+ */
+export async function syncIssuerKeys(env: Env, provider = GOOGLE_PROVIDER, jwksUrl = GOOGLE_JWKS_URL, now: number = Date.now(), budget?: CallBudget): Promise<SyncResult> {
+  const result = await runSync(env, provider, jwksUrl, now, budget ?? new CallBudget(issuerKeysRunCalls(rpcEndpoints(env).length)));
   await recordRun(env.DB, provider, result, now);
   return result;
 }
 
-async function runSync(env: Env, provider: string, jwksUrl: string, now: number): Promise<SyncResult> {
+async function runSync(env: Env, provider: string, jwksUrl: string, now: number, budget: CallBudget): Promise<SyncResult> {
   const result = emptyResult();
   const skip = (code: string, level: 'warn' | 'error' = 'error'): SyncResult => {
     log({ event: level === 'warn' ? 'jwks_sync_skipped' : 'jwks_sync_failed', code }, level);
@@ -448,11 +459,14 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
 
   // JWKS_FETCHES_PER_RUN fetches, one after another: a kid any of them lists is published (D422).
   const fetches: PromiseSettledResult<{ keys: Jwk[]; maxAgeS: number | null }>[] = [];
-  for (let i = 0; i < JWKS_FETCHES_PER_RUN; i++) fetches.push(...(await Promise.allSettled([fetchUsableJwks(jwksUrl)])));
+  const jwksCalls = new CallBudget(JWKS_FETCHES_PER_RUN, budget);
+  for (let i = 0; i < JWKS_FETCHES_PER_RUN; i++) fetches.push(...(await Promise.allSettled([fetchUsableJwks(jwksUrl, jwksCalls)])));
   const succeeded = fetches.flatMap((f) => (f.status === 'fulfilled' ? [f.value] : []));
-  // D1141: the invocation's subrequests spent is said by its own name, never as Google or NEAR being down.
-  const limited = (r: PromiseSettledResult<unknown>): boolean => r.status === 'rejected' && isSubrequestLimit(r.reason);
-  if (succeeded.length === 0) return skip(fetches.some(limited) ? 'subrequest_limit' : 'jwks_fetch_failed');
+  // D1141: the invocation's subrequests spent, or the run's budget, is said by its own name, never as Google or NEAR
+  // being down.
+  const stopOf = (r: PromiseSettledResult<unknown>): CallStop | null => (r.status === 'rejected' ? callStop(r.reason) : null);
+  const stopped = (rs: PromiseSettledResult<unknown>[], code: string): string => rs.map(stopOf).find((c) => c !== null) ?? code;
+  if (succeeded.length === 0) return skip(stopped(fetches, 'jwks_fetch_failed'));
   // An empty answer is a broken one, not "Google publishes nothing": it neither lists nor misses a kid.
   const answers = succeeded.filter((a) => a.keys.length > 0);
   const union = new Map<string, Jwk>();
@@ -464,7 +478,7 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
   if (!env.KEYS_UPDATER_KEY) return skip('no_keys_updater_key', 'warn');
   if (jwks.length === 0) return skip('jwks_empty');
   // D1141: the views take at most ISSUER_VIEWS_PER_RUN reads' worth of fetches (each read once per endpoint).
-  const rpc = nearRpc(env, { budget: new CallBudget(ISSUER_VIEWS_PER_RUN * rpcEndpoints(env).length) });
+  const rpc = nearRpc(env, { budget: new CallBudget(ISSUER_VIEWS_PER_RUN * rpcEndpoints(env).length, budget) });
 
   const viewArgs: Record<(typeof ISSUER_VIEWS)[number], Record<string, unknown>> = { get_issuer: { provider }, get_key_changes: {}, get_config: {} };
   const [issuerView, changesView, configView] = (await Promise.allSettled(ISSUER_VIEWS.map((name) => rpc.view<unknown>(env.SIGNER_ACCOUNT, name, viewArgs[name])))) as [
@@ -472,13 +486,13 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
     PromiseSettledResult<unknown>,
     PromiseSettledResult<{ paused?: unknown } | null>,
   ];
-  if (issuerView.status === 'rejected') return skip(limited(issuerView) ? 'subrequest_limit' : 'get_issuer_failed');
+  if (issuerView.status === 'rejected') return skip(stopped([issuerView], 'get_issuer_failed'));
   const onChain = issuerKids(issuerView.value);
   if (onChain === null) return skip('issuer_not_configured');
   // Without the pending list every proposal could be doomed (or a duplicate): propose nothing. A contract without
   // get_key_changes (still v1) lands here too.
   const changes = changesView.status === 'fulfilled' ? parseKeyChanges(changesView.value) : null;
-  if (changes === null) return skip(limited(changesView) ? 'subrequest_limit' : 'key_changes_unavailable');
+  if (changes === null) return skip(stopped([changesView], 'key_changes_unavailable'));
   // Unknown pause state: don't execute (a paused contract refuses), proposals are still fine.
   const paused = configView.status === 'fulfilled' ? configView.value?.paused !== false : true;
   if (configView.status === 'rejected') log({ event: 'jwks_sync_failed', code: 'get_config_failed' }, 'warn');
@@ -506,8 +520,8 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
   let sender: KeySender;
   try {
     // The transactions' own client, capped at ISSUER_TX_FETCHES (THE CALL CAP above).
-    const budget = new CallBudget(ISSUER_TX_FETCHES);
-    sender = new KeySender(env, nearRpc(env, { budget }), budget);
+    const txCalls = new CallBudget(ISSUER_TX_FETCHES, budget);
+    sender = new KeySender(env, nearRpc(env, { budget: txCalls }), txCalls);
   } catch {
     return skip('bad_keys_updater_key');
   }
@@ -621,7 +635,7 @@ class KeySender {
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       // D1141: a transaction starts only when its send and a poll fit (and the nonce read, when it is needed).
-      if (this.budget && this.budget.left < ISSUER_TX_MIN_FETCHES + (this.nonce === null ? 1 : 0)) return { ok: false, raced: false, stopped: 'out_of_budget' };
+      if (this.budget && !this.budget.fits(ISSUER_TX_MIN_FETCHES + (this.nonce === null ? 1 : 0))) return { ok: false, raced: false, stopped: 'out_of_budget' };
       try {
         if (this.nonce === null) await this.refresh();
         const nonce = (this.nonce ?? 0n) + 1n;

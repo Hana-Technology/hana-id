@@ -330,14 +330,16 @@ describe('with consent', () => {
     expect((await s.t.request('stellar_signTransaction', { xdr, networkPassphrase: PASSPHRASE })).result).toHaveProperty('signedTxXdr');
   });
 
-  it('raw, personal_sign, stellar_signMessage and contract creation always need approval', async () => {
-    // A live app: a test app can't sign raw at all (D39).
+  it('raw, personal_sign, stellar_signMessage (blind hashes included) and contract creation always need approval', async () => {
+    // A live app: a test app can't sign raw, nor a blind hash message, at all (D39).
     const s = await session(new Browser(), POLICY(), { publishableKey: 'pk_live_1111111111111111111111', settings: { rawSign: 'approval' } });
     const popup = await grant(s);
     const requests: [string, unknown][] = [
       ['hana_signRaw', { chain: 'evm', digest: new Uint8Array(32).fill(1) }],
       ['personal_sign', ['0x6869', s.evm]],
+      ['personal_sign', [`0x${'ab'.repeat(32)}`, s.evm]],
       ['stellar_signMessage', { message: 'hi' }],
+      ['stellar_signMessage', { message: new Uint8Array(32).fill(2) }],
       ['eth_signTransaction', { tx: evmCreation() }],
     ];
     for (const [i, [method, params]] of requests.entries()) {

@@ -6,6 +6,7 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  ErrorCode,
   SOLANA_MESSAGE_REFUSALS,
   SOLANA_REFUSALS,
   SOLANA_SDK_MIN,
@@ -27,6 +28,8 @@ import { chainAddress } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, REJECT_ENDS, answer, endUnapproved, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 import { SolanaView } from '../../src/vault/solana.ts';
+import { checkSolanaNetwork } from '../../src/vault/chain-network.ts';
+import { VaultError } from '../../src/vault/errors.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -535,5 +538,119 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
     expect(mainnetCalls(s.t)).toEqual([]);
+  });
+});
+
+// D1173: the staff mainnet demo's one Solana mainnet provider (PublicNode). The vault's view takes it only in a demo
+// build (a test app in a dev testnet env), the same gate that builds the view; every live-app path still needs two, so
+// a one-provider env gives a live app, a production build or a mainnet env no mainnet view, and a mainnet request
+// there gets 4200 (the port takes only devnet until M3: the check is called directly). Hostile cases are marked H.
+describe('Solana mainnet on one provider (D1173): a demo build only', () => {
+  const ONE_MAINNET: HanaEnv = Object.freeze({ ...SOLANA_ENV, solanaMainnet: { rpc: SOLANA_MAINNET_RPC } });
+  const mainnetView = (t: Tab) => (t.vault as unknown as { solanaMainnet: SolanaView | null }).solanaMainnet;
+  const devnetView = (t: Tab) => (t.vault as unknown as { solana: SolanaView | null }).solana;
+  const mainnetCalls = (t: Tab) => t.browser.backend.solanaCalls.filter((c) => c.endpoint === SOLANA_MAINNET_RPC || c.endpoint === SOLANA_MAINNET_RPC_FALLBACK);
+  const MAINNET_HASH = sha256(utf8('a mainnet blockhash'));
+  const msg = (from: Uint8Array) => message(from, { blockhash: MAINNET_HASH });
+  const refusal = async (p: Promise<unknown>): Promise<VaultError> => {
+    try {
+      await p;
+    } catch (e) {
+      if (e instanceof VaultError) return e;
+      throw e;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  it('a test app in a dev testnet build: the view is built on the one provider; it alone says valid, with no re-ask', async () => {
+    const s = await session({ env: ONE_MAINNET });
+    const view = mainnetView(s.t);
+    expect(view).toBeInstanceOf(SolanaView);
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set([base58.encode(MAINNET_HASH)]));
+    const from = parseSolanaAddress(s.addresses.solana);
+    await checkSolanaNetwork({ devnet: devnetView(s.t), mainnet: view }, msg(from), 'mainnet');
+    expect(mainnetCalls(s.t).map((c) => [c.endpoint, c.method])).toEqual([
+      [SOLANA_MAINNET_RPC, 'getGenesisHash'],
+      [SOLANA_MAINNET_RPC, 'isBlockhashValid'],
+    ]);
+  });
+
+  it('H the one provider says no: refused (4100, solana_blockhash_unknown), asked once, no re-ask', async () => {
+    const s = await session({ env: ONE_MAINNET });
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set());
+    const e = await refusal(checkSolanaNetwork({ devnet: devnetView(s.t), mainnet: mainnetView(s.t) }, msg(parseSolanaAddress(s.addresses.solana)), 'mainnet'));
+    expect(e.code).toBe(ErrorCode.unauthorized);
+    expect(e.data).toMatchObject({ reason: 'solana_blockhash_unknown', network: 'mainnet' });
+    expect(mainnetCalls(s.t).filter((c) => c.method === 'isBlockhashValid')).toHaveLength(1);
+  });
+
+  it('H the one provider names another cluster (devnet’s genesis hash): unavailable, the blockhash never asked', async () => {
+    const s = await session({ env: ONE_MAINNET });
+    s.t.browser.backend.solanaGenesis.set(SOLANA_MAINNET_RPC, 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set([base58.encode(MAINNET_HASH)]));
+    const e = await refusal(checkSolanaNetwork({ devnet: devnetView(s.t), mainnet: mainnetView(s.t) }, msg(parseSolanaAddress(s.addresses.solana)), 'mainnet'));
+    expect(e.data).toMatchObject({ reason: 'solana_rpc_unavailable', network: 'mainnet' });
+    expect(mainnetCalls(s.t).map((c) => c.method)).toEqual(['getGenesisHash']);
+  });
+
+  it('H the one provider down: unavailable (fail closed)', async () => {
+    const s = await session({ env: ONE_MAINNET });
+    s.t.browser.backend.solanaDown.add(SOLANA_MAINNET_RPC);
+    const e = await refusal(checkSolanaNetwork({ devnet: devnetView(s.t), mainnet: mainnetView(s.t) }, msg(parseSolanaAddress(s.addresses.solana)), 'mainnet'));
+    expect(e.data).toMatchObject({ reason: 'solana_rpc_unavailable' });
+  });
+
+  it('H a devnet request in the same build asks no mainnet provider', async () => {
+    const s = await session({ env: ONE_MAINNET });
+    const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(mainnetCalls(s.t)).toEqual([]);
+  });
+
+  const noView = async (t: Tab, from: Uint8Array) => {
+    expect(mainnetView(t)).toBeNull();
+    const e = await refusal(checkSolanaNetwork({ devnet: devnetView(t), mainnet: mainnetView(t) }, msg(from), 'mainnet'));
+    expect(e.code).toBe(ErrorCode.unsupportedMethod);
+    expect(e.code).toBe(4200);
+    expect(e.message).toBe('Solana mainnet is off in this Journear Passport environment');
+    expect(mainnetCalls(t)).toEqual([]);
+  };
+
+  it('H a live app with one provider, even in a dev build: no mainnet view; its mainnet request gets 4200, no provider asked', async () => {
+    const s = await session({ env: ONE_MAINNET, config: makeConfig({ publishableKey: LIVE }) });
+    await noView(s.t, parseSolanaAddress(s.addresses.solana));
+  });
+
+  it.each<[string, HanaEnv]>([
+    ['a production build (not a dev env)', Object.freeze({ ...ONE_MAINNET, devEnv: false })],
+    // HanaEnv's type takes only testnet; the vault's demoBuild checks the network anyway.
+    ['a mainnet env', Object.freeze({ ...ONE_MAINNET, network: 'mainnet' }) as unknown as HanaEnv],
+  ])('H a test app in %s with one provider: no mainnet view; a mainnet request gets 4200, no provider asked', async (_, env) => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env });
+    tabs.push(t);
+    await login(t, g).catch(() => undefined);
+    await noView(t, new Uint8Array(32).fill(7));
+  });
+
+  it('H a one-provider view the vault refuses (an IP host, localhost, plain http) leaves mainnet off, with a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const [rpc, why] of [['https://8.8.8.8', 'is an IP address'], ['https://localhost:8899', 'is localhost'], ['http://solana-mainnet-a.test', 'is not https']] as const) {
+        const s = await session({ env: Object.freeze({ ...SOLANA_ENV, solanaMainnet: { rpc } }) });
+        await noView(s.t, parseSolanaAddress(s.addresses.solana));
+        expect(warn.mock.calls.some((c) => String(c[0]).includes(`Solana mainnet is off: its providers were refused (Solana mainnet: a provider host ${why})`) || String(c[0]).includes(`Solana mainnet: a provider ${why}`)), rpc).toBe(true);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('two providers in a demo build: unchanged (both asked; one says no, one re-ask, then not valid)', async () => {
+    const s = await session({ env: Object.freeze({ ...SOLANA_ENV, solanaMainnet: { rpc: SOLANA_MAINNET_RPC, rpcFallback: SOLANA_MAINNET_RPC_FALLBACK } }) });
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set([base58.encode(MAINNET_HASH)]));
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC_FALLBACK, new Set());
+    const e = await refusal(checkSolanaNetwork({ devnet: devnetView(s.t), mainnet: mainnetView(s.t) }, msg(parseSolanaAddress(s.addresses.solana)), 'mainnet'));
+    expect(e.data).toMatchObject({ reason: 'solana_blockhash_unknown' });
+    expect(mainnetCalls(s.t).filter((c) => c.method === 'isBlockhashValid').map((c) => c.endpoint).sort()).toEqual([SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_MAINNET_RPC_FALLBACK].sort());
   });
 });

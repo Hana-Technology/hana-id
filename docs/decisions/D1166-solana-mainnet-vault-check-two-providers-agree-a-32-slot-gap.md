@@ -103,4 +103,11 @@
   Rejected: GraphQL plus gRPC (two readers whose answers don't compare field for field); counting a per-object status
   other than 5 and 11 as "not there" (a node's internal error would read as a refusal, or a refusal as a pass on
   re-ask); a per-provider re-ask (one provider could tip the answer alone); re-asking on two different refusals.
+- **D1173 note (2026-12-17, `feat/solana-mainnet-one-provider-demo`).** Point 2's "exactly two" stays the rule for
+  every build but one: in a demo build the vault passes `demoBuild: true` and the mainnet `SolanaView` also takes
+  one provider, with the same refusals (https, no IP literal or `localhost`, no credentials, the genesis hash every
+  time); that provider alone must say `true`, and point 4's re-ask doesn't apply (`false` is `not_valid` at once).
+  The manifest takes one only in the staff mainnet demo's env (a testnet `local*`/`sandbox*` env), and the window's
+  one-provider source only in a demo build. The "Found while building" note on Tatum is settled by D1173: Tatum is
+  dropped, the demo runs on PublicNode alone, and live apps need a second independent provider (row 7.31).
 - Address impact: **none**. No derivation path, key, domain string or address call changes.

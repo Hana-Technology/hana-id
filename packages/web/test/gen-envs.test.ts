@@ -724,4 +724,21 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     expect(solanaPreviewProblems(on)).toEqual([]);
     expect(suiPreviewProblems(on)).toEqual([]);
   });
+
+  it('D1173: the staff demo’s one Solana mainnet provider: no rpcFallback key at all in the pages, one origin, and its URL still checked', () => {
+    const one = { rpc: solMainnet.rpc } as const;
+    const m = manifest({ solana: { network: 'devnet', rpc: solana.rpc, mainnet: { ...one, preview: one } } });
+    const env = hanaEnv(m)!;
+    expect(env.solanaMainnet).toEqual(one);
+    expect(env.solanaMainnetPreview).toEqual(one);
+    expect(Object.keys(env.solanaMainnet!)).toEqual(['rpc']);
+    expect(Object.keys(env.solanaMainnetPreview!)).toEqual(['rpc']);
+    expect(previewOrigins(env)).toEqual([solMainnet.rpc]);
+    expect(mainnetCheckProblems(m)).toEqual([]);
+    expect(solanaPreviewProblems(m)).toEqual([]);
+    // Past the schema (a manifest handed to the generators without it): the generators' own check still refuses them.
+    const bad = { ...m, solana: { ...m.solana, mainnet: { rpc: 'https://solana-mainnet.example.org/?api-key=x', preview: { rpc: 'http://solana-mainnet.example.org/public' } } } } as Manifest;
+    expect(mainnetCheckProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
+    expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.preview.rpc is not an endpoint the test run accepts.']);
+  });
 });

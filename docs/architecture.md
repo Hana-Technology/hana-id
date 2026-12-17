@@ -1652,9 +1652,11 @@ and no checked-in manifest does). The build turns it into `HanaEnv.solana` (`gen
 `SOLANA_RPC_ORIGINS` var (`gen-wrangler.ts`), which the vault page's CSP `connect-src` adds (`apps/api/src/vault/
 page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no address is derived or reported, every
 Solana request and export is refused (4200), no provider is asked. The block may also carry a `mainnet` sub-block
-(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, both required, which become
+(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, which become
 `HanaEnv.solanaMainnet` (and `solanaMainnetPreview` for the window's test run) and join `SOLANA_RPC_ORIGINS` (and
-`EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
+`EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
+(a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
+(D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
 app in a dev testnet env; else none, and no mainnet provider is ever asked), and no request reaches it: the port
 still takes only `devnet` (M3 opens mainnet).
 
@@ -1688,6 +1690,10 @@ network)`, the network the request names; a network without a view is 4200 "Sola
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
 can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
 trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+or one with the same refusals only when the vault tells it it is a demo build (`demoBuild: true`, the gate that builds
+the view; D1173, the staff demo on PublicNode): that one must prove mainnet's genesis hash each time and call the
+blockhash valid itself, with no re-ask ("no" is refused at once). A live app, a production build or a mainnet env
+gets no mainnet view, one provider or two, so a mainnet request there is 4200. With two:
 both proving mainnet's genesis hash each time,
 both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
 exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
@@ -1976,14 +1982,19 @@ raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-c
 only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
 through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
-(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair.
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair,
+or one endpoint in the staff demo's one-provider mode (D1173, said on its first and last lines).
 
 **By network (M2f).** The window keeps one source per network (`solanaWindowSources`): devnet's from
 `solanaPreview`, built when the window opens, as before; mainnet's only from `solanaMainnetPreview` (manifest
 `solana.mainnet.preview`), told `mainnet` (so both providers must answer mainnet-beta's genesis hash), built when a
 mainnet request first asks and then kept. The request's decoded network picks it, for the plain send's run and the
 token send's check alike. No mainnet pair, or any other name: no source (the plain send runs nothing, the token check
-holds Approve). Only devnet reaches the window today (the port), so the mainnet source is never built.
+holds Approve). D1173: mainnet's may rest on one provider (`solanaMainnetPreview` without `rpcFallback`) only in a
+demo build (`devEnv` on testnet, `solanaWindowDemoBuild`): core's source then takes one endpoint with `oneProvider:
+true` (mainnet only), and its one reading stands for both sides of the agreement, so every shape, slot and
+exact-change rule holds but no second company is asked. One provider in any other build, or for devnet, builds no
+source, a given one included. Only devnet reaches the window today (the port), so the mainnet source is never built.
 
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 

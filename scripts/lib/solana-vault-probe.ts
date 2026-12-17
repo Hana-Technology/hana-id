@@ -6,7 +6,9 @@
 //     network's genesis hash (a hash no cluster calls current: must be `not_valid`), then SOLANA_VAULT_PROBE_RUNS
 //     times in a row on the fresh one as the vault asks (no spacing beyond the vault's own), reporting every 429 and
 //     the two endpoints' slot gap each time (on mainnet the view itself refuses a gap over SOLANA_MAX_SLOT_GAP).
-// The probe's `--network` (M2c; devnet by default) picks the genesis hash both must prove.
+// The probe's `--network` (M2c; devnet by default) picks the genesis hash both must prove. On mainnet with one
+// endpoint (D1173, the staff demo's one-provider mode) the reader is built as a demo build's vault builds it
+// (`demoBuild: true`): the one provider must prove mainnet and vouch alone; the lines say there is no slot gap.
 import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaAddress } from '@hana-id/core';
 import { SOLANA_MAX_SLOT_GAP, SolanaRpcUnavailable, SolanaView } from '../../packages/web/src/vault/solana.ts';
 import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';
@@ -23,7 +25,8 @@ export const VAULT_PROBE_USER_AGENT = 'chain-provider-probe';
 export const SOLANA_VAULT_PROBE_RUNS = 10;
 
 export interface SolanaVaultProbeOptions {
-  rpcs: readonly [string, string];
+  /** Two endpoints; one only on mainnet (D1173: the reader is then built as a demo build's). */
+  rpcs: readonly [string, string] | readonly [string];
   vaultOrigin: string;
   network: SolanaCheckNetwork;
   fetchImpl: typeof fetch;
@@ -56,7 +59,7 @@ export async function solanaVaultProbe(options: SolanaVaultProbeOptions): Promis
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const pause = () => sleep(o.pauseMs ?? SOLANA_PROVIDER_SPACING_MS);
   const other: SolanaCheckNetwork = o.network === 'mainnet' ? 'devnet' : 'mainnet';
-  o.log(`the vault's check (${o.network}, from ${o.vaultOrigin}):`);
+  o.log(`the vault's check (${o.network}${o.rpcs.length === 1 ? ', one provider: the staff demo’s mode, D1173' : ''}, from ${o.vaultOrigin}):`);
   for (const url of o.rpcs) {
     const origin = new URL(url).origin;
     try {
@@ -90,8 +93,13 @@ export async function solanaVaultProbe(options: SolanaVaultProbeOptions): Promis
     }
     return res;
   }) as typeof fetch;
-  const view = new SolanaView(o.rpcs, fetchFn, undefined, { network: o.network, sleep });
+  const single = o.rpcs.length === 1;
+  const view = new SolanaView(o.rpcs, fetchFn, undefined, { network: o.network, sleep, ...(single ? { demoBuild: true } : {}) });
   const gap = () => {
+    if (single) {
+      const a = slots.get(o.rpcs[0]);
+      return a === undefined ? 'slot not read' : `slot ${a}; one provider (D1173): no second to compare`;
+    }
     const [a, b] = o.rpcs.map((u) => slots.get(u));
     return a === undefined || b === undefined ? 'slots not read' : `slot gap ${Math.abs(a - b)}${Math.abs(a - b) > SOLANA_MAX_SLOT_GAP ? ` (over ${SOLANA_MAX_SLOT_GAP})` : ''}`;
   };

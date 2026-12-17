@@ -9,6 +9,10 @@
 // - mainnet (M2d, D1166): exactly two providers from two companies (`solana.mainnet`, D1164) must both answer, prove
 //   mainnet, vouch, and read within SOLANA_MAX_SLOT_GAP slots of each other; one re-ask on a split answer. No request
 //   reaches it in M2: the port takes only devnet (core isSolanaNetwork), and the view is built only in a demo build.
+// - mainnet on one provider (D1173): only when the vault says it is a demo build (`demoBuild: true`, the same gate that
+//   builds the view): the staff mainnet demo runs on PublicNode alone. That provider must prove mainnet every time and
+//   say `true` itself: no re-ask, no second word. The accepted risk (D1173 point 2): a lying provider could fake it,
+//   bounded by the demo wallet's Solana balance. Every other build still needs two (mainnet-readiness row 7.31).
 import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaCheckNetwork } from '@hana-id/core';
 
 type Fetch = typeof fetch;
@@ -88,6 +92,12 @@ export interface SolanaViewOptions {
   readonly network?: SolanaCheckNetwork;
   /** Tests only: the wait before mainnet's one re-ask (default a real timer of SOLANA_MAINNET_REASK_MS). */
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Whether the vault is a demo build (a test app in a dev testnet env, the vault's `demoBuild`): only then may a
+   * mainnet view rest on one provider (D1173). Exactly `true`; anything else (absent, false, a truthy non-boolean)
+   * keeps mainnet at exactly two.
+   */
+  readonly demoBuild?: boolean;
 }
 
 /** One provider's answer: whether it called the blockhash current, and the slot its answer was read at. */
@@ -117,9 +127,11 @@ export class SolanaView {
     // Mainnet (D1166): exactly two https providers on two hosts. The manifest schema already asks for more (D1164: two
     // registrable domains, no shared hosting suffix, which needs the Public Suffix List this page doesn't carry); the
     // view checks again what it can without it, so a mainnet answer can never rest on one host asked twice (the same
-    // URL, another path, another port, or a trailing-dot spelling of the same name).
+    // URL, another path, another port, or a trailing-dot spelling of the same name). D1173: one provider, with the
+    // same refusals, only in a demo build (`demoBuild === true`); every other build still needs exactly two.
     if (network === 'mainnet') {
-      if (endpoints.length !== 2) throw new Error('Solana mainnet: exactly two providers');
+      const one = options.demoBuild === true && endpoints.length === 1;
+      if (!one && endpoints.length !== 2) throw new Error(options.demoBuild === true ? 'Solana mainnet: one provider (the staff demo, D1173) or two' : 'Solana mainnet: exactly two providers');
       const hosts = endpoints.map((u) => {
         let url: URL;
         try {
@@ -136,7 +148,7 @@ export class SolanaView {
         if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) throw new Error('Solana mainnet: a provider host is localhost');
         return url.hostname;
       });
-      if (hosts[0] === hosts[1]) throw new Error('Solana mainnet: the two providers must be on two hosts');
+      if (!one && hosts[0] === hosts[1]) throw new Error('Solana mainnet: the two providers must be on two hosts');
     }
     this.network = network;
     this.genesisHash = SOLANA_GENESIS_HASH_OF[network];
@@ -215,6 +227,9 @@ export class SolanaView {
    * one `false`: both are asked once more (their genesis hash too), after SOLANA_MAINNET_REASK_MS, and only two `true`
    * then is 'valid' (a hash one node saw a moment before the other); it can never turn two `false` into a pass.
    *
+   * Mainnet on one provider (D1173, a demo build only): that provider must prove mainnet and say `true` itself, with a
+   * slot in shape: 'valid'; `false`: 'not_valid' at once, never re-asked (a re-ask of the same node is no second word).
+   *
    * Throws SolanaRpcUnavailable when any provider fails, times out, answers out of shape or is not on the network: no
    * single answer can stand in for a missing one.
    */
@@ -222,6 +237,10 @@ export class SolanaView {
     if (this.network !== 'mainnet') {
       const answers = await this.answers(blockhash);
       return answers.every((a) => a.valid) ? 'valid' : 'not_valid';
+    }
+    if (this.endpoints.length === 1) {
+      const [only] = await this.answers(blockhash);
+      return (only as ProviderAnswer).valid === true ? 'valid' : 'not_valid';
     }
     const first = await this.mainnetAnswers(blockhash);
     const yes = first.filter((a) => a.valid).length;

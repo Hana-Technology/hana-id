@@ -15,6 +15,11 @@
 // The two readings go through agreeSolanaReads; on "retry" both providers read steps 2 and 3 once more at the later
 // slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
 // the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
+//
+// D1173: the staff mainnet demo's test run may rest on one provider (PublicNode). Only with `oneProvider: true` and
+// `network: 'mainnet'` (the window passes it only in a demo build): its one reading stands for both sides of the same
+// agreement (agreeSolanaReads(a, a), agreeTokenReads(…, a, a, …)), so every shape, slot and exact-change rule still
+// applies, but nothing compares it with a second company. The accepted risk is D1173 point 2's.
 import { base64Encode } from '../bytes.ts';
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import type { PreviewTransport } from '../evm-preview/types.ts';
@@ -36,8 +41,15 @@ export const SOLANA_PROVIDER_SPACING_MS = 1_200;
 export const SOLANA_TEST_RUN_COMMITMENT = 'confirmed';
 
 export interface SolanaTestRunSourceOptions {
-  /** The two providers (two companies outside `local*` envs: the manifest's rule). */
-  readonly endpoints: readonly [PreviewTransport, PreviewTransport];
+  /**
+   * The two providers (two companies outside `local*` envs: the manifest's rule), or one with `oneProvider` (D1173).
+   */
+  readonly endpoints: readonly [PreviewTransport, PreviewTransport] | readonly [PreviewTransport];
+  /**
+   * D1173: the staff mainnet demo's one provider. Exactly `true`, with `network: 'mainnet'` and one endpoint; anything
+   * else with one endpoint throws, and with two it must be absent (two always agree as two).
+   */
+  readonly oneProvider?: boolean;
   /**
    * The network both providers must prove they are on (their genesis hash, SOLANA_GENESIS_HASH_OF); default `devnet`.
    * Anything else throws at once. A check only: what may be signed is the port's and the signer's rule, not this.
@@ -154,12 +166,22 @@ function tokenWireOf(req: SolanaTokenCheckRequest): { wire: string; keys: string
 /** Every field of two token sends the same. */
 const sameSend = (a: SolanaTokenSend, b: SolanaTokenSend): boolean => (Object.keys(a) as (keyof SolanaTokenSend)[]).every((k) => a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length;
 
-/** The test run on two providers. */
+/** The test run on two providers (on one in the staff mainnet demo only, D1173). */
 export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
-  const [ta, tb] = o.endpoints;
-  if (ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
   const network = o.network === undefined ? 'devnet' : o.network;
   if (!isSolanaCheckNetwork(network)) throw new TypeError('solana-preview: network must be devnet or mainnet');
+  const count: number = o.endpoints.length;
+  const single = count === 1;
+  if (single) {
+    if (o.oneProvider !== true || network !== 'mainnet') throw new TypeError('solana-preview: one endpoint only for the staff mainnet demo (oneProvider, mainnet; D1173)');
+  } else if (count !== 2) {
+    throw new TypeError('solana-preview: two endpoints');
+  } else if (o.oneProvider !== undefined) {
+    throw new TypeError('solana-preview: oneProvider is for one endpoint only');
+  }
+  const ta = o.endpoints[0];
+  const tb = single ? ta : (o.endpoints[1] as PreviewTransport);
+  if (!single && ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
   const genesisHash = SOLANA_GENESIS_HASH_OF[network];
   const spacing = o.spacingMs ?? SOLANA_PROVIDER_SPACING_MS;
   const now = o.now ?? (() => Date.now());
@@ -255,12 +277,16 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   }
 
   return {
-    name: `agree(${ta.name}, ${tb.name})`,
+    name: single ? `one(${ta.name})` : `agree(${ta.name}, ${tb.name})`,
     async run(req, signal) {
       const wire = wireOf(req);
       if (wire === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = [req.transfer.from, req.transfer.to];
-      const both = (min: number | null, prove: boolean) => Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, prove, signal)));
+      // One provider (D1173): its reading stands on both sides.
+      const both = async (min: number | null, prove: boolean) => {
+        const reads = await Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, prove, signal)));
+        return single ? [reads[0], reads[0]] : reads;
+      };
       try {
         const [a, b] = (await both(null, true)) as [SolanaProviderRead, SolanaProviderRead];
         const first = agreeSolanaReads(a, b, false);
@@ -276,7 +302,10 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       const w = tokenWireOf(req);
       if (w === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = tokenWatched(req.send, SOLANA_RENT_SYSVAR);
-      const both = (min: number | null) => Promise.all(endpoints.map((ep) => tokenRead(ep, w.wire, w.keys.length, watched, min, signal)));
+      const both = async (min: number | null) => {
+        const reads = await Promise.all(endpoints.map((ep) => tokenRead(ep, w.wire, w.keys.length, watched, min, signal)));
+        return single ? [reads[0], reads[0]] : reads;
+      };
       try {
         const [a, b] = (await both(null)) as [SolanaTokenProviderRead, SolanaTokenProviderRead];
         const first = agreeTokenReads(req.send, w.keys, a, b, false);
@@ -293,7 +322,9 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       if (wire === null) return 'cannot';
       const watched = [req.transfer.from, req.transfer.to];
       try {
-        const [a, b] = await Promise.all(endpoints.map((ep) => simulateOnly(ep, wire, watched, signal)));
+        const sims = await Promise.all(endpoints.map((ep) => simulateOnly(ep, wire, watched, signal)));
+        const a = sims[0];
+        const b = single ? a : sims[1];
         if (!a || !b) return 'cannot';
         if (!a.ok && !b.ok) return 'fails';
         return 'ok';

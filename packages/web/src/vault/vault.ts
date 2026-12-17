@@ -958,9 +958,9 @@ export class Vault {
   /** Solana phase 1: the devnet providers' reader, only in a build with the `solana` switch on (else null). */
   private solana: SolanaView | null = null;
   /**
-   * M2d (D1166): Solana mainnet's two providers' reader, only in a demo build (a test app in a dev testnet env) whose env
-   * has `solanaMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet provider. No
-   * request reaches it in M2: the port takes only devnet.
+   * M2d (D1166): Solana mainnet's two providers' reader (one in the staff demo, D1173), only in a demo build (a test
+   * app in a dev testnet env) whose env has `solanaMainnet` (no manifest has it); else null, and nothing is ever
+   * fetched from a mainnet provider. No request reaches it in M2: the port takes only devnet.
    */
   private solanaMainnet: SolanaView | null = null;
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
@@ -1239,9 +1239,10 @@ export class Vault {
     this.solanaMainnet = null;
     if (sol && solMainnet && this.demoBuild) {
       // A pair the view refuses (D1166: two https hosts) leaves mainnet off, not the vault: a mainnet request then gets
-      // 4200, still fail closed.
+      // 4200, still fail closed. D1173: the staff demo may name one provider (PublicNode); the view takes one only when
+      // told this is a demo build, the gate this branch already stands behind.
       try {
-        this.solanaMainnet = new SolanaView([solMainnet.rpc, solMainnet.rpcFallback], fetchFn, undefined, { network: 'mainnet' });
+        this.solanaMainnet = new SolanaView([solMainnet.rpc, ...(solMainnet.rpcFallback !== undefined ? [solMainnet.rpcFallback] : [])], fetchFn, undefined, { network: 'mainnet', demoBuild: this.demoBuild });
       } catch (e) {
         console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
       }

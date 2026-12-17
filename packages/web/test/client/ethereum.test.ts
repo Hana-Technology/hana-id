@@ -176,6 +176,32 @@ describe('chains', () => {
     expect(seen.at(-1)).toBeNull();
   });
 
+  it('lets Arbitrum (42161) through its early check only while the vault’s event names it; refused when the demo is off', async () => {
+    const rpc = rpcFetch(CHAIN);
+    s = setup({ config: { evm: { chains: [{ id: 8453, rpcUrl: 'https://base.rpc.test' }, { id: 42161, rpcUrl: 'https://arb.rpc.test' }, ...EVM_CONFIG.chains], defaultChainId: SEPOLIA } }, fetch: rpc });
+    await s.vault.connect(LOGGED_IN);
+    const p = s.client.ethereum;
+    const switchTo = (chainId: string) => p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] });
+    const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) };
+    // The demo off (no event yet): refused.
+    expect((await refused(switchTo('0xa4b1'), 4100)).data).toMatchObject({ reason: 'mainnet_not_allowed' });
+    // On, naming Base alone (what a vault tells an SDK older than Arbitrum's): Base passes, Arbitrum doesn't.
+    s.vault.emit('mainnetDemo', state);
+    await vi.waitFor(() => expect(s.client.mainnetDemo?.evmChains).toEqual([8453]));
+    await expect(switchTo('0x2105')).resolves.toBeNull();
+    expect((await refused(switchTo('0xa4b1'), 4100)).data).toMatchObject({ reason: 'mainnet_not_allowed' });
+    // Naming both: Arbitrum passes too.
+    s.vault.emit('mainnetDemo', { ...state, evmChains: [8453, 42161] });
+    await vi.waitFor(() => expect(s.client.mainnetDemo?.evmChains).toEqual([8453, 42161]));
+    await expect(switchTo('0xa4b1')).resolves.toBeNull();
+    expect(await p.request({ method: 'eth_chainId' })).toBe('0xa4b1');
+    // Off again: Arbitrum refused again.
+    await switchTo('0xaa36a7');
+    s.vault.emit('mainnetDemo', null);
+    await vi.waitFor(() => expect(s.client.mainnetDemo).toBeNull());
+    expect((await refused(switchTo('0xa4b1'), 4100)).data).toMatchObject({ reason: 'mainnet_not_allowed' });
+  });
+
   it('carries the prices the vault values with, and whether the state is known yet', async () => {
     const book = { atMs: 1_800_000_000_000, assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1165500', source: 'live' } } };
     const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) };

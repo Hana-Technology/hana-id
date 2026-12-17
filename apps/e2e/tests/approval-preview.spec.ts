@@ -238,8 +238,8 @@ test.describe('the EVM transaction preview, switched off (every env today)', () 
     const res = await page.request.get(`${AUTH_ORIGIN}/approve`);
     const policy = res.headers()['content-security-policy'] ?? '';
     expect(policy).not.toMatch(/e2e-preview/u);
-    // A dev testnet env: the mainnet demo's two balance reads, nothing more (D429).
-    expect(policy).toContain('connect-src https://mainnet.base.org https://horizon.stellar.org');
+    // A dev testnet env: the mainnet demo's balance reads (Base, Arbitrum, Stellar), nothing more (D429).
+    expect(policy).toContain('connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org');
     const popup = await openWindow(page, AUTH_ORIGIN);
     let id = '';
     for (const [chainId, usdc] of [[BASE_SEPOLIA, USDC_BASE_SEPOLIA], [SEPOLIA, USDC_SEPOLIA]] as const) {
@@ -264,9 +264,9 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
   test('/approve’s policy names exactly the providers, header and page alike', async ({ page }) => {
     const res = await page.request.get(`${PREVIEW_AUTH_ORIGIN}/approve`);
     const policy = res.headers()['content-security-policy'] ?? '';
-    expect(policy).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    expect(policy).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     const meta = (await res.text()).match(/<meta http-equiv="content-security-policy" content="([^"]+)"/iu)?.[1] ?? '';
-    expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     // The other pages are unchanged.
     for (const path of ['/login', '/export']) expect((await page.request.get(`${PREVIEW_AUTH_ORIGIN}${path}`)).headers()['content-security-policy'], path).not.toMatch(/e2e-preview/u);
   });

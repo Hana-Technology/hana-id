@@ -61,7 +61,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, phase 1): a status page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`) | `feat/deploy-console-phase1` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it") |
+| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock | `feat/deploy-console-phase1`, `feat/deploy-console-phase2` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -1118,13 +1118,31 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
 | Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `sui_signPersonalMessage` (D1112); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
-| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
+| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`). A `personal_sign` or `stellar_signMessage` whose message is a blind hash follows the same setting and the same re-read (below): `'off'` → 4100 `hash_message_off`; `'approval'` → raw signing's red window |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
 policy, a Stellar transaction or auth entry for the public network's passphrase, an EVM transaction on a chain outside
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
-`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash. NEAR
+`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+
+Blind hash messages (D1145, design D1139): a `personal_sign` or `stellar_signMessage` whose message is a blind hash
+follows the raw-signing rule. `isHashMessage` (`packages/core/src/decode/message.ts`) says a message is one when it is
+exactly 32 bytes, whatever they read as, or readable text that, trimmed, is only a 32-byte hash in hex
+(`(0x|0X)?` and 64 hex digits, any case). That is the form on-chain EIP-191 checks take (`toEthSignedMessageHash`:
+Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad withdrawals and borrows). Every other message, readable or
+not, keeps its window (other unreadable bytes the amber one). A test app's blind hash is refused before any popup and
+with no API read, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`);
+a live app's needs its `raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault
+re-reads the setting as for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in
+`vault/signing.ts`). With it on, the approval window classes the message again from its own bytes and shows it
+exactly as raw signing (its title, red box and note; the bytes only in the details; never as text); it is never
+auto-approved, and the signature is unchanged (`personal_sign`'s or SEP-53's of the bytes). `mainnetOfRequest` still
+answers null for it: a hash names no network. The partner client refuses a test app's blind hash itself before any
+window opens (`client/ethereum.ts`, `client/stellar.ts`); the vault's answer is the one that counts. NEAR (NEP-413),
+Solana and Sui messages are not covered yet (an open point): a 32-byte hash written as readable text, or its hex as
+text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
+Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or
@@ -1259,7 +1277,7 @@ details": first a free fee (D884), why Journear can't check it ("Why Journear ca
 listed token's "real token" line, then the user's whole account with Copy, a test app's line about the app (the
 test-app note word for word on a request limited to test money and on one the window can't read; with the real-money
 demo on, but on a relayed NEAR call, `TEST_APP_DEMO_DETAILS`:
-"Test app with Journear's real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you
+"Test app with Journear's real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you
 first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account."; none on
 a request for a demo mainnet, whose red banner says it, or, the demo off, on a message, raw signing, typed data
 naming no network or a relayed NEAR call, whose note in view says it),
@@ -2264,8 +2282,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    port event, then `hana.mainnetDemo.prices`).
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
-   `hana.mainnetDemo` and its EVM provider lets exactly those chains (Base) through its early D39 check.
-2. A sign request names Base or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
+   `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
+   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
+2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
    shapes Hana can value with its reviewed price table (in date), and the sum, fee included, be at most $9.99.
@@ -2275,9 +2295,27 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
    Base, Stellar, Arbitrum (chain 42161, relay id 23), Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4),
    Avalanche (43114, 6) and Ethereum (1, 2) today: id, name, chain id or passphrase, relay id, asset manager;
-   `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). The demo's listing names Base and Stellar
-   only, so a deposit on any later network is unread ("a Sodax deposit on a chain Journear doesn't list") and a swap
-   or bridge to it is refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). **Arbitrum in the demo (piece F3, D1143).**
+   The staff demo signs on Arbitrum exactly as on Base: `MAINNET_DEMO` holds Base and Arbitrum (42161: ETH and
+   Circle's USDC only, the same prices, balance from Offchain Labs' `https://arb1.arbitrum.io/rpc`) and Stellar, and
+   `MAINNET_DEMO_EVM_CHAINS` is `[8453, 42161]` (the SDK is told both from 0.9.0, Base alone before, step 1). The same
+   switch, cap and checks apply; the
+   demo doesn't wait on Journear's review of Arbitrum's entries, which gates only a partner app's card (below). The
+   USDC bridge runs between any two of Base, Arbitrum and Stellar (three-way, amending D476); same-network swaps on
+   Arbitrum are allowed, as on Base (D492), with relay id 23 for its hub wallet and `srcChain`. The fee counted is the
+   transaction's `gas × maxFeePerGas`: on Arbitrum that already includes the L1 data cost (Nitro charges it as gas
+   within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
+   network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
+   Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
+   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
+   no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; no price, since the deposit on the source
+   chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
+   in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
+   0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
+   ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
+   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -4208,8 +4246,9 @@ read the field, with their switch on ("Reviewed program calls").
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
-  (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
-  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
+  (`readSodaxDeposit` with the session's two addresses as receivers, every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`: Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain,
+  Avalanche and Ethereum), the
+  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
   swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
@@ -4239,9 +4278,9 @@ Journear's own list of program calls it has read in full and the Tech Lead has s
 a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's fifteen: one entry per
 source network and reading (a swap and the USDC bridge from Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche and
 Ethereum; a swap only from BNB Chain, which has no vault member). Nothing on screen changes yet: the window's switch is
-off in every env, and an entry without its signed review counts as absent. The later networks' entries (Arbitrum's
-since piece F2, the five of piece F4) would show nothing even when signed until the vault sends `ownAddresses` for
-their requests: it reads with the demo's listing, which names Base and Stellar only.
+off in every env, and an entry without its signed review counts as absent. The vault sends `ownAddresses` for every
+listed network's swaps and bridges (it reads with the reviewed listing, `REVIEWED_SODAX_LISTING`, since piece F3), so
+the later networks' entries show once signed, like Base's and Stellar's.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
   names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program

@@ -145,6 +145,17 @@ describe('sanitizeEvent', () => {
     // A log name that isn't NN-<step>.log is dropped (the console builds a path from it).
     expect(sanitizeEvent({ type: 'step-ended', step: 'api', kind: 'deploy', verdict: 'pass', ms: 1, log: '../../.env' })).not.toHaveProperty('log');
   });
+
+  it("run-ended's strict stop: the Worker and the reason, redacted and cut; dropped when either is missing", () => {
+    const e = sanitizeEvent({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', stop: { worker: 'hana-id-api-sandbox-dev', reason: `a gradual rollout ${CF_TOKEN} ${'y'.repeat(2000)}`, extra: 'x' } });
+    const stop = (e as { stop: { worker: string; reason: string } }).stop;
+    expect(Object.keys(stop).sort()).toEqual(['reason', 'worker']);
+    expect(stop.worker).toBe('hana-id-api-sandbox-dev');
+    expect(stop.reason).not.toContain(CF_TOKEN);
+    expect(stop.reason.length).toBeLessThanOrEqual(EVENT_TEXT_MAX);
+    expect(sanitizeEvent({ type: 'run-ended', verdict: 'fail', exit: 1, stop: { worker: 'w' } })).not.toHaveProperty('stop');
+    expect(sanitizeEvent({ type: 'run-ended', verdict: 'fail', exit: 1, stop: 'x' })).not.toHaveProperty('stop');
+  });
 });
 
 describe('createRecorder: what is written, where, with which modes', () => {

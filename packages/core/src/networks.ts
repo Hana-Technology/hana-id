@@ -11,6 +11,7 @@
 //   the request says which network it is for.
 // The partner client applies the same rules to eth_sendTransaction and wallet_switchEthereumChain/addEthereumChain,
 // for a clear error before anything is filled or switched; the vault's check is the one that counts.
+import { isHashMessage } from './decode/message.ts';
 import { type PortRequest, type SignMethod, approvalContent } from './protocol.ts';
 import { normalizeTypedData, typedDataChainId } from './typed-data.ts';
 
@@ -148,10 +149,11 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
   return { label, name: plain, testnet, nativeSymbol: Object.hasOwn(EVM_NATIVE_SYMBOLS, chainId) ? (EVM_NATIVE_SYMBOLS[chainId] as string) : 'ETH' };
 }
 
-// The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453) and Stellar's
-// public network. The vault decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`);
-// the partner client lets Base through its own early check only while its vault says the demo is on (the
-// `mainnetDemo` port event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.
+// The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453), Arbitrum
+// (42161, the same cap and checks; D1143) and Stellar's public network. The vault
+// decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`); the partner client lets
+// the vault's chains through its own early check only while its vault says the demo is on (the `mainnetDemo` port
+// event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.
 export { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_BALANCE_ORIGINS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS } from './demo-config.ts';
 
 export const isTestPublishableKey = (pk: string): boolean => pk.startsWith('pk_test_');
@@ -170,6 +172,34 @@ export const TEST_APP_NETWORK_RULE = 'Test apps (pk_test_ keys) can sign only fo
 
 /** Why a test app's raw request is refused (a raw digest names no network, so it could be a mainnet transaction). */
 export const TEST_APP_RAW_RULE = 'Test apps (pk_test_ keys) can’t use raw signing: a raw digest can be a mainnet transaction';
+
+/**
+ * Why a test app's message that is a blind hash (`isHashMessage`) is refused, reason
+ * `hash_message_not_allowed_for_test_apps`: a hash names no network, so it could authorise a mainnet action.
+ */
+export const TEST_APP_HASH_RULE = 'Test apps (pk_test_ keys) can’t sign a hash: it can be a mainnet action';
+
+/** Why a live app's message that is a blind hash is refused while the app's raw signing is off, reason `hash_message_off`. */
+export const HASH_MESSAGE_OFF_RULE = 'Signing a hash is off for this app';
+
+/**
+ * Whether a sign request is a message that is a blind hash (`isHashMessage` of the bytes signed): a `personal_sign`
+ * or a `stellar_signMessage` whose message is exactly 32 bytes, or text that is only a 32-byte hash in hex. Such a
+ * message follows the raw-signing rule: refused for every test app, and for a live app unless its raw signing is
+ * `approval`. False for every other method, and for a message that doesn't parse (refused as malformed elsewhere).
+ */
+export function isBlindHashRequest(request: Extract<PortRequest, { method: SignMethod }>): boolean {
+  if (request.method !== 'personal_sign' && request.method !== 'stellar_signMessage') return false;
+  let bytes: Uint8Array;
+  try {
+    bytes = approvalContent(request).bytes;
+  } catch {
+    return false;
+  }
+  return isHashMessage(bytes);
+}
+
+export { isHashMessage };
 
 /** A mainnet a test app may not sign for, as the request names it. */
 export type MainnetRefusal = { chain: 'stellar'; networkPassphrase: string } | { chain: 'evm'; chainId: number } | { chain: 'near'; network: string };

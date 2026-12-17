@@ -14,8 +14,8 @@ import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { describe, expect, it } from 'vitest';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
-import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
-import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
+import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, codeInQuestion, confirmCode, contractState, deployAll, nonceProblem, planKey } from '../lib/deploy-all.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, STRICT_PLAN_LINES, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
@@ -118,9 +118,10 @@ function envOutput(c: Cmd): RunResult {
   if (s.includes('--skip-head')) return { code: 0, output: `OK: every piece of ${ENV} runs 0db0232781b3\n` };
   if (s.includes('deploy-check')) return { code: 0, output: `OK: every piece of ${ENV} runs 6576104a9541 (this checkout)\n` };
   const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
-  if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
-  if (/@hana-id\/api run deploy$/u.test(s)) return { code: 0, output: apiDeployOutput({ worker: `hana-id-api-${ENV}` }) };
-  if (/ run deploy$/u.test(s)) return { code: 0, output: done };
+  if (s.includes('deployments status --json')) return { code: 0, output: '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n' };
+  if (/run deploy:pages(?::strict)?$/u.test(s)) return { code: 0, output: done + done };
+  if (/@hana-id\/api run deploy(?: --strict)?$/u.test(s)) return { code: 0, output: apiDeployOutput({ worker: `hana-id-api-${ENV}` }) };
+  if (/ run deploy(?: --strict)?$/u.test(s)) return { code: 0, output: done };
   return { code: 0, output: 'ok\n' };
 }
 
@@ -136,6 +137,8 @@ interface GitState {
   sources?: Record<string, string>;
   /** contracts/hana-signer at HEAD: the real crate as committed, with these files (relative to it) added or replaced. */
   crate?: Record<string, { mode?: string; text: string }>;
+  /** envs/sandbox-dev.json at the last deploy tag (`git show`, the strict address check; default: as now). */
+  shown?: string;
 }
 const realGit = gitIn(repoRoot);
 /** `git ls-tree -r` and `git show` of contracts/hana-signer at the fake HEAD: the real crate's, with `g.crate`'s edits. */
@@ -171,6 +174,7 @@ function fakeGit(g: GitState): GitRun {
     if (c) return c;
     if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
+    if (/^show sandbox-dev-[\d-]+[b-z]?:envs\/sandbox-dev\.json$/u.test(k)) return ok(g.shown ?? MANIFEST);
     const src = /^rev-parse --verify ([0-9a-f]{40}):contracts\/hana-signer$/u.exec(k);
     if (src) return g.sources?.[src[1]!] ? ok(g.sources[src[1]!]!) : { status: 128, stdout: '' };
     throw new Error(`unexpected git ${k}`);
@@ -196,6 +200,8 @@ interface RunOpts {
   /** The CLI's hooks instead of the harness's: a recorder's (D1086). */
   onEvent?: (e: RunEvent) => void;
   logDir?: () => string;
+  /** The deploy console's run (strictWorkers). */
+  strict?: boolean;
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
@@ -255,6 +261,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       liveCodeHash: r.live ?? (async () => LIVE),
       contractSourcesRead: r.reads ?? (() => NON_TEST_READS),
       interactive: () => r.tty ?? false,
+      ...(r.strict ? { strictWorkers: true } : {}),
       ask: async (q) => {
         asked.push(q);
         r.whileAsked?.();
@@ -825,6 +832,85 @@ describe('deploy:all with two confirmations (deployConfirmations "two"; any env 
     expect(r.out.indexOf('The database changes are done.')).toBeGreaterThan(r.out.indexOf('migrations apply'));
     expect(changes(r.ran)).toHaveLength(2);
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
+  });
+});
+
+describe("deploy:all as the deploy console runs it (strictWorkers): the same steps, the Workers through deploy:env --strict", () => {
+  const strictDeploys = (ran: string[]) => ran.filter((r) => / run deploy(?::pages:strict| --strict)$/u.test(r));
+
+  it('the same legs and the same question; the Workers leg is deploy:env --strict, each Worker after its deployment read', async () => {
+    const s = session();
+    const r = await s.run([ENV], { tty: true, strict: true });
+    expect(r.code).toBe(0);
+    expect(r.ran[0]).toBe(INSTALL);
+    expect(changes(r.ran)).toHaveLength(2);
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]).toMatch(/^\nType the code \(sandbox-dev-[0-9a-f]{6}\) or the env name \(sandbox-dev\) to go on: $/u);
+    expect(codeInQuestion(r.asked[0]!)).toMatch(/^sandbox-dev-[0-9a-f]{6}$/u);
+    expect(deploys(r.envRan)).toEqual([]);
+    expect(strictDeploys(r.envRan)).toHaveLength(10);
+    expect(r.envRan.filter((c) => c.includes('deployments status --json'))).toHaveLength(11);
+    // The summary shows the strict plan and what it means before the question.
+    expect(r.out).toContain('The Workers (deploy:env sandbox-dev --strict, after the database changes; it stops at the first failure):');
+    expect(r.out.indexOf(STRICT_PLAN_LINES[1]!)).toBeLessThan(r.out.indexOf('════ 3. the database changes'));
+    expect(r.out).toContain('════ 4. the Workers (deploy:env sandbox-dev --strict) ════');
+    expect(r.events[0]).toMatchObject({ type: 'run-started', command: 'deploy:all', flags: ['console'] });
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'pass' });
+  });
+
+  it("the code is the strict plan's: the Worker plan it binds is deploy:env --strict's", () => {
+    const m = loadEnv(ENV);
+    expect(planKey(m, true)).not.toEqual(planKey(m));
+    expect(planKey(m, true).join('\n')).toContain('--strict');
+    expect(planKey(m).join('\n')).not.toContain('strict');
+  });
+
+  it('a strict stop inside deploy:all: the run ends failed at the Worker, with the stop and the terminal resume, and nothing after it uploads', async () => {
+    const s = session();
+    const r = await s.run([ENV], {
+      tty: true,
+      strict: true,
+      override: (c) => (c.endsWith('@hana-id/console run deploy --strict') ? { code: 1, output: '▲ [WARNING] You are about to upload a Worker that was last updated via the script API.\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag\n' } : undefined),
+    });
+    expect(r.code).toBe(1);
+    expect(strictDeploys(r.envRan).map((c) => /@hana-id\/([\w-]+) run/u.exec(c)![1])).toEqual(['files', 'api', 'api', 'email-issuer', 'console']);
+    expect(r.out).toContain('What wrangler found: it was last updated through the script API, not by wrangler deploy.');
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', failedAt: 'console', resume: 'corepack pnpm deploy:env sandbox-dev --from console', stop: { worker: 'the console Worker' } });
+  });
+
+  it("refused before any code when deploy:env --strict would refuse (strictRefusals, addressRefusals): a web address changed since the last tag, HANA_DEMO_ORIGIN", async () => {
+    const raw = JSON.parse(MANIFEST) as { admin: Record<string, unknown> };
+    const moved = await session({ git: { shown: JSON.stringify({ ...raw, admin: { ...raw.admin, origin: 'https://admin-old.tingtc.workers.dev' } }) } }).run([ENV], { tty: true, strict: true });
+    expect(moved.code).toBe(1);
+    expect(moved.asked).toEqual([]);
+    expect(changes(moved.ran)).toEqual([]);
+    expect(moved.envRan).toEqual([]);
+    expect(moved.out).toContain("REFUSED: a Worker's web address or name changed since sandbox-dev-2026-12-11 (https://admin-old.tingtc.workers.dev → https://hana-id-admin-sandbox-dev.tingtc.workers.dev, admin.origin)");
+    expect(moved.out).toContain('deploy from your terminal, where wrangler asks: corepack pnpm deploy:all sandbox-dev');
+    const demo = await session().run([ENV], { tty: true, strict: true, env: { HANA_DEMO_ORIGIN: 'https://demo.example.com' } });
+    expect(demo.asked).toEqual([]);
+    expect(demo.out).toContain('REFUSED: --strict with HANA_DEMO_ORIGIN set');
+    // The terminal's deploy:all doesn't refuse these (wrangler asks there).
+    expect((await session({ git: { shown: JSON.stringify({ ...raw, admin: { ...raw.admin, origin: 'https://admin-old.tingtc.workers.dev' } }) } }).run([ENV], { tty: true })).code).toBe(0);
+  });
+
+  it('two confirmations: asked twice, as in the terminal', async () => {
+    const TWO = MANIFEST.replace('"network": "testnet",', '"network": "testnet",\n  "deployConfirmations": "two",');
+    const r = await session().run([ENV], { manifest: TWO, tty: true, strict: true });
+    expect(r.code).toBe(0);
+    expect(r.asked).toHaveLength(2);
+    expect(codeInQuestion(r.asked[0]!)).not.toBe(codeInQuestion(r.asked[1]!));
+    expect(changes(r.ran)).toHaveLength(2);
+    expect(strictDeploys(r.envRan)).toHaveLength(10);
+  });
+
+  it('the terminal path is unchanged: no --strict, no deployment reads, no address check, no console flag', async () => {
+    const r = await session().run([ENV], { tty: true });
+    expect(r.code).toBe(0);
+    expect(r.envRan.join('\n')).not.toMatch(/strict|deployments status/u);
+    expect(r.out).not.toMatch(/strict/iu);
+    expect(r.events[0]).toMatchObject({ type: 'run-started', flags: [] });
+    expect(codeInQuestion('no code here')).toBeNull();
   });
 });
 

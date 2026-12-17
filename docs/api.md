@@ -1293,9 +1293,10 @@ without the route answers `404 not_found` without CORS headers, so a browser see
 
 From the vault page only (`Origin: VAULT_ORIGIN`, `x-hana-key`, `x-hana-parent-origin`, as `/v1/vault/*`; the vault
 limits apply), and proven by the session that signed (as `/v1/identity/token`, after the security review of 2026-11-06). Body, exactly:
-`{chain: "evm" | "stellar", network: "8453" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
+`{chain: "evm" | "stellar", network: "8453" | "42161" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
 number[32], issuedAtMs, nonce: number[16], signature: number[64], walletProof: {address, signature}}` (`usdMicros` a
-decimal string, at most the cap 9990000). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
+decimal string, at most the cap 9990000; `network` a chain id in its plain decimal form, one of `MAINNET_DEMO_EVM_CHAINS`, else
+`400 bad_request`). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
 the session key's Ed25519 signature over `identityMessage` with `mainnetDemoEventPayload` (the event and the wallet
 proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); the wallet proof by the address's own key for
 this session key and app (`400 bad_wallet_proof`: another user's address can't be named); the session live on chain in
@@ -4100,7 +4101,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
 Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
 `MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's two
-balance endpoints, `https://mainnet.base.org` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+balance endpoints, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and

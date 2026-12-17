@@ -88,7 +88,9 @@ unsigned:
   destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
   The Tech Lead signing a new network's entries turns on every route between it and the networks already live.
 - **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing
-  names it, a separate decision.
+  names it, a separate decision. Arbitrum is in it (piece F3): the staff demo signs there as on Base, without waiting
+  on this page's review, which gates only a partner app's card (D1143). The vault's `ownAddresses` read uses the whole
+  reviewed listing (`REVIEWED_SODAX_LISTING`).
 
 ## Who
 

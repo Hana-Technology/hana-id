@@ -10,6 +10,7 @@ import {
   evmNativeUnits,
   isTestEvmChain,
   isTestPublishableKey,
+  isBlindHashRequest,
   isTestStellarNetwork,
   mainnetOfRequest,
   parsePortRequest,
@@ -112,7 +113,7 @@ describe('chain names and native coins, from Hana’s own tables', () => {
     expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(13);
   });
 
-  it('leaves Monad (143) unnamed: @sodax/types 2.4.0 lists it, Journear doesn’t support it, so it is handled as any unknown chain', () => {
+  it('leaves Monad (143) unnamed: @sodax/types 2.4.0 lists it, Journear doesn’t support it, so it is handled as any unknown chain; its relay’s hash message is refused by the blind hash rule', () => {
     const UNKNOWN = 987_654_321;
     expect(Object.hasOwn(KNOWN_EVM_MAINNETS, 143)).toBe(false);
     expect(evmChainInfo(143)).toBeNull();
@@ -124,11 +125,15 @@ describe('chain names and native coins, from Hana’s own tables', () => {
       expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(id) }))).toEqual({ chain: 'evm', chainId: id });
       expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: id })]))).toEqual({ chain: 'evm', chainId: id });
     }
-    // Not refused today: a personal_sign over a 32-byte hash, which is how @sodax/sdk 2.4.0 has a wallet authorise a
-    // hub-wallet action (withdraw, borrow) paid out on Monad, an MPC-relay chain. A message names no network, so a test
-    // app's request is not refused, whatever it signs for. This pins today's behaviour; it is not a check.
+    // A personal_sign over a 32-byte hash, which is how @sodax/sdk 2.4.0 has a wallet authorise a hub-wallet action
+    // (withdraw, borrow) paid out on Monad, an MPC-relay chain. A message names no network, so mainnetOfRequest still
+    // answers null; the request is refused by the blind hash rule instead (the raw rule's kind: every test app, and a
+    // live app without raw signing on; the vault's refusal is in packages/web/test/vault/blind-hash.test.ts).
     const hash = `0x${'ab'.repeat(32)}`;
     expect(mainnetOfRequest(req('personal_sign', [hash, EVM]))).toBeNull();
+    expect(isBlindHashRequest(req('personal_sign', [hash, EVM]))).toBe(true);
+    // eth_sign stays a method Journear doesn't have.
+    expect(parsePortRequest({ v: 1, id: 'r1', method: 'eth_sign', params: [EVM, hash] })).toBeNull();
     // Its test network (10143) is unnamed and refused too.
     expect(evmChainInfo(10143)).toBeNull();
     expect(isTestEvmChain(10143)).toBe(false);

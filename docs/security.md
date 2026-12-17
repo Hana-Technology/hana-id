@@ -6881,6 +6881,12 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   signs under the user's accepted policy, or refuses, it is told to close (`hana:approve-close`); it shows nothing for
   its first 0.6 s and nothing to approve at any time, since only the vault's requests render an Approve button. A
   popup no request reaches closes itself after 8 s.
+- **Why a request ended, told to the partner page (D1156).** The page learns which of three ends happened
+  (`rejected`, `window_closed`, `timed_out`) in the 4001's `data.reason`, only for the request on show. `rejected`
+  only ever comes from the auth-origin approval window in use, with a matching id, so a page can't forge it. A page
+  could already see its own popup close. Queued requests end only by their own 5 minutes (`timed_out`) or a logout
+  (4900). The SDK version in the hello is chosen by the page and gates nothing secret: it only decides whether the
+  additive reason is sent. On a 0.9.0 SDK, a 4001 with no reason means a digest mismatch, which is not sensitive.
 - **A request that ends while its window shows it (D1053, D1054, D1055).** At 5 min the vault rejects it (4001, a consent
   `{granted: false}`) and, with nothing after it to show, tells the window to close (`hana:approve-close`). The window
   says "Approved" / "Allowed" only on the vault's `hana:approve-answered` `approved` for that id (the vault sends one

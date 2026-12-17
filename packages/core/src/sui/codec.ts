@@ -59,8 +59,11 @@ export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
-/** Sui mainnet's chain identifier (only to name a mainnet coin reservation as another network). */
-const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/**
+ * Sui mainnet's chain identifier: to name a mainnet coin reservation as another network, and the network the Sodax
+ * Sui deposit reader (sodax-deposit.ts readSodaxSuiDeposit) pins.
+ */
+export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
 /** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
 export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
 
@@ -90,6 +93,9 @@ export type SuiCallArg =
    * A shared object: its id, the version it was first shared at (the pair names one object: an id with another initial
    * shared version is not that object) and whether it is passed for writing. `mutable` is true only for Sui's
    * `Mutable` access; `Immutable` and `NonExclusiveWrite` (tag 2, which only system transactions use) are not.
+   * A rule that pins a shared object a Move function takes as `&mut` (the Sodax Sui reader's `Config` and `State`)
+   * must require `mutable === true` and never accept `mutable === false`: `NonExclusiveWrite` reads as not mutable,
+   * so it is refused with `Immutable`.
    */
   | { readonly kind: 'SharedObject'; readonly objectId: string; readonly initialSharedVersion: bigint; readonly mutable: boolean }
   | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }

@@ -1786,8 +1786,9 @@ known or refused, never skipped), tested byte for byte against `@mysten/sui` (`b
 against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keeps its id, initial shared version and
 whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
 `suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
-`length_not_canonical`, `length_past_end` or `bytes_after_end`): groundwork for reading a Sodax deposit from Sui, which
-no rule reads and nothing calls yet. One shape is signed (`suiPlainSend`, the same function in the
+`length_not_canonical`, `length_past_end` or `bytes_after_end`): what the Sodax Sui deposit reader reads
+(`readSodaxSuiDeposit`, below), which no signing rule reads and nothing calls yet. A rule that pins a shared object a
+Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). One shape is signed (`suiPlainSend`, the same function in the
 vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
@@ -2323,8 +2324,26 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
    network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
    Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
-   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
-   no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1) are destinations only: no asset manager, no
+   reviewed entry, and nothing signed on them is read. Sui (relay id 21) is a Sodax spoke network since piece M5b
+   (stage A2, D1137): its `SODAX_NETWORKS` row pins Sui mainnet's chain identifier, the one reviewed asset manager package
+   (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
+   id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
+   and SUI and Circle's USDC are in `SODAX_HUB_ASSETS` (Circle's mainnet USDC on the token list). As a destination it
+   counts exactly as before (only when the receivers can receive on Sui), and the demo's bridge still names it a
+   delivery-only member. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
+   unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
+   live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
+   of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
+   coin: optional merge, the call on the coin), every input used once; one listed coin type, the amount one u64 above
+   0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
+   signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
+   Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed) until
+   piece M5g reads the balances from two providers. Nothing calls it: no entry, no signing rule, no window, and
+   `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries, the reviewed listing and the
+   upgrade watch leave Sui out until pieces M5c and M5d. Fixtures: real deposits from two providers
+   (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
+   (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; no price, since the deposit on the source
    chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and

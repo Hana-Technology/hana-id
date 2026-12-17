@@ -77,6 +77,8 @@ const NEAR_API_JS_TOKENS = 'https://github.com/near/near-api-js (src/tokens, mai
 const READ_SOLANA = '2026-12-16';
 /** The day Circle's two pages were read for their Sui Testnet row (Sui phase 3). */
 const READ_SUI = '2026-12-16';
+/** The day Circle's USDC page was read for its Sui (mainnet) row (piece M5b). */
+const READ_SUI_MAINNET = '2026-12-17';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
 
@@ -163,7 +165,12 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     testnet: Object.freeze({
       '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
     }),
-    mainnet: Object.freeze({}),
+    // Circle's USDC page, row "Sui" (mainnet), read 2026-12-17 by an agent for piece M5b (the Sodax Sui reader's hub
+    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Nothing signs a Sui
+    // mainnet transaction yet (Sui is testnet only for the vault).
+    mainnet: Object.freeze({
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI_MAINNET }),
+    }),
   }),
 }) as KnownTokenList;
 

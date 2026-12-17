@@ -41,6 +41,13 @@ Base and Stellar, then Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4, it
 member), Avalanche (43114, 6) and Ethereum (1, 2) in piece F4 (read 2026-12-16 about 20:40 UTC); their entries are
 unsigned:
 
+A Sui network (piece M5b, stage A2 of D1137) is a row of its own kind: Sui's chain identifier, relay id, the one reviewed asset
+manager package with its module and function, and the `Config` and connection `State` by id and initial shared
+version (read from two providers; Sodax's SDK config names the objects with version 1's package id, which no deposit
+calls, so the package is read from the Config's `latest_package_id`). Sui's row, its USDC vault member and its hub
+assets went in with the reader in piece M5b; its entries, its records and its place in other entries' destinations
+come in pieces M5c (the upgrade record) and M5d (the entries), so until then no entry's `code` names a Sui record.
+
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
   derives from: the hub asset manager on Sonic must answer `spokeAssetManager(relayChainId)` with the row's asset

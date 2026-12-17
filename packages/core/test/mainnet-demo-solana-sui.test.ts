@@ -109,18 +109,15 @@ const rewrite = (o: { withdraw?: Hex; withdrawn?: bigint; deliver?: Hex; deliver
 const base = (name: string, o: Parameters<typeof rewrite>[0]) => evmSubject(baseCallsWith(named(BRIDGES, name), rewrite(o)));
 
 describe('the reviewed config for Solana and Sui as payout networks', () => {
-  it('names Solana (relay 1) and Sui (relay 21), payout only: no asset manager, no chain id, no reviewed entry', () => {
-    expect(SODAX_PAYOUT_NETWORKS).toEqual([
-      { id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 },
-      { id: 'sui', name: 'Sui', kind: 'sui', relayChainId: 21 },
-    ]);
+  it('names Solana (relay 1), payout only, and Sui (relay 21), a spoke network since piece M5b: no reviewed entry for either', () => {
+    expect(SODAX_PAYOUT_NETWORKS).toEqual([{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }]);
     expect(Object.isFrozen(SODAX_PAYOUT_NETWORKS) && SODAX_PAYOUT_NETWORKS.every((n) => Object.isFrozen(n))).toBe(true);
-    // Not a spoke network: nothing signed there is read, and the reviewed program calls never see them.
-    for (const id of ['solana', 'sui']) {
-      expect(SODAX_NETWORKS.some((n) => n.id === id)).toBe(false);
-      expect(REVIEWED_PROGRAMS.some((e) => e.id.includes(id) || e.code.some((c) => c.includes(id)))).toBe(false);
-      expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === id)).toBe(false);
-    }
+    // Solana is not a spoke network: nothing signed there is read. Sui is (its reader has no caller yet: piece M5b).
+    expect(SODAX_NETWORKS.some((n) => n.id === 'solana')).toBe(false);
+    expect(SODAX_NETWORKS.find((n) => n.id === 'sui')).toMatchObject({ kind: 'sui', name: 'Sui', relayChainId: 21 });
+    expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === 'solana')).toBe(false);
+    // The reviewed program calls see neither yet (Sui's entries: piece M5d).
+    for (const id of ['solana', 'sui']) expect(REVIEWED_PROGRAMS.some((e) => e.id.includes(id) || e.code.some((c) => c.includes(id)))).toBe(false);
     // Relay ids are one network each, across both tables.
     const relays = [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS].map((n) => n.relayChainId);
     expect(new Set(relays).size).toBe(relays.length);
@@ -143,11 +140,10 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
         expect(checksumEvmAddress(Buffer.from(a.sodaxHubAsset!.slice(2), 'hex')).toLowerCase()).toBe(a.sodaxHubAsset!.toLowerCase());
       }
     }
-    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's.
-    expect(SODAX_USDC_VAULT_PAYOUT_MEMBERS).toEqual([
-      { network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 },
-      { network: 'sui', hubAsset: SUI_USDC_HUB, decimals: 6 },
-    ]);
+    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's (Sui's a spoke
+    // member since piece M5b).
+    expect(SODAX_USDC_VAULT_PAYOUT_MEMBERS).toEqual([{ network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 }]);
+    expect(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network === 'sui')).toEqual([{ network: 'sui', hubAsset: SUI_USDC_HUB, decimals: 6 }]);
     for (const m of SODAX_USDC_VAULT_PAYOUT_MEMBERS) {
       expect(m.hubAsset).toBe(checksumEvmAddress(Buffer.from(m.hubAsset.slice(2), 'hex')));
       expect(SODAX_USDC_VAULT_MEMBERS.some((x) => x.hubAsset.toLowerCase() === m.hubAsset.toLowerCase())).toBe(false);
@@ -477,7 +473,8 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, the bridge’s sources', () => {
-    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
+  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b); the demo’s sources without Sui', () => {
+    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    expect(MAINNET_DEMO.sodaxBridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
   });
 });

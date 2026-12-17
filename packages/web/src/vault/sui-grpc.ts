@@ -16,9 +16,10 @@
 // strictest either round gave. The whole check has SUI_GRPC_CHECK_BUDGET_MS. Public gRPC-web only: no key, no
 // credentials, no referrer, no cache, no redirect (core grpcWebTransport).
 //
-// In M2 no request reaches it: the port takes only `testnet` (core isSuiNetwork), and the vault builds the mainnet
-// view only in a demo build whose env has `suiMainnet` (no manifest has it). The probe (scripts/lib/sui-vault-probe.ts)
-// runs it on either network.
+// In M2 no mainnet request reaches coinsOn: the port takes only `testnet` (core isSuiNetwork), and the vault builds
+// the mainnet view only in a demo build whose env has `suiMainnet` (no manifest has it). In such a build each testnet
+// request asks it the reverse question, anyCoinOn (M2g, the test-send check in chain-network.ts): any coin on mainnet,
+// on either provider, refuses the request. The probe (scripts/lib/sui-vault-probe.ts) runs coinsOn on either network.
 import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, type SuiObjectRef, isSuiCheckNetwork } from '@hana-id/core';
 import {
   GRPC,
@@ -206,18 +207,26 @@ export class SuiGrpcView {
     return read;
   }
 
-  /** What one provider's read says of the coins: every gas coin there, then every token coin there. */
-  private static answerOf(read: SuiGrpcRead, refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string): SuiGasAnswer {
+  /**
+   * Whether one provider's read holds a coin: at exactly its version and digest and, unless `owner` is null, owned by
+   * the sender's address (an object, shared, immutable, consensus or unknown owner, or another address, is no coin of
+   * this sender's; null is anyCoinOn's: any owner, the stricter refusal). The batch
+   * is by version, so a version the coin has since moved past may still answer: this proves the coin exists on the
+   * network (so the transaction is that network's), not that it is unspent; a spent one fails on chain.
+   */
+  private static holder(read: SuiGrpcRead, refs: readonly SuiVersionedId[], owner: string | null): (c: SuiObjectRef) => boolean {
     const byId = new Map<string, SuiBatchObject>();
     refs.forEach((r, i) => byId.set(r.objectId, read.objects[i] as SuiBatchObject));
-    // A coin stands only at exactly its version and digest, owned by the sender's address (an object, shared,
-    // immutable, consensus or unknown owner, or another address, is no coin of this sender's). The batch is by
-    // version, so a version the coin has since moved past may still answer: this proves the coin exists on the
-    // network (so the transaction is that network's), not that it is unspent; a spent one fails on chain.
-    const there = (c: SuiObjectRef) => {
+    return (c) => {
       const o = byId.get(c.objectId);
-      return o !== undefined && o.there && o.version === c.version && o.digest === c.digest && o.ownerKind === OWNER_ADDRESS && o.ownerAddress === owner;
+      const same = o !== undefined && o.there && o.version === c.version && o.digest === c.digest;
+      return same && (owner === null || (o.ownerKind === OWNER_ADDRESS && o.ownerAddress === owner));
     };
+  }
+
+  /** What one provider's read says of the coins: every gas coin there, then every token coin there. */
+  private static answerOf(read: SuiGrpcRead, refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string): SuiGasAnswer {
+    const there = SuiGrpcView.holder(read, refs, owner);
     if (!gas.every(there)) return 'not_valid';
     return tokenCoins.every(there) ? 'valid' : 'coins_not_valid';
   }
@@ -228,9 +237,12 @@ export class SuiGrpcView {
    * provider's own word: the gap stops an honest node that lags, not a lying one (a liar can give any height); the
    * defence against a liar is that both of two providers must prove the network and vouch.
    */
-  private async round(refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string, deadline: number): Promise<[SuiGasAnswer, SuiGasAnswer]> {
-    // One controller per round: the first provider to fail stops the other's calls (in flight, and any not yet sent).
+  private async reads(refs: readonly SuiVersionedId[], deadline: number, signal?: AbortSignal): Promise<[SuiGrpcRead, SuiGrpcRead]> {
+    // One controller per round: the first provider to fail stops the other's calls (in flight, and any not yet sent);
+    // so does the caller's `signal` (the test-send check's, when the testnet check has already refused).
     const round = new AbortController();
+    if (signal?.aborted) round.abort();
+    else signal?.addEventListener('abort', () => round.abort(), { once: true });
     const reads = this.transports.map((t) =>
       this.read(t, refs, deadline, round.signal).catch((e: unknown) => {
         round.abort();
@@ -240,7 +252,25 @@ export class SuiGrpcView {
     const [a, b] = (await Promise.all(reads)) as [SuiGrpcRead, SuiGrpcRead];
     const gap = a.checkpoint > b.checkpoint ? a.checkpoint - b.checkpoint : b.checkpoint - a.checkpoint;
     if (gap > SUI_MAX_CHECKPOINT_GAP) throw new SuiRpcUnavailable('Sui gRPC: the two providers are too many checkpoints apart');
+    return [a, b];
+  }
+
+  /** One round of both providers' answers (reads, with its gap check). */
+  private async round(refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string, deadline: number): Promise<[SuiGasAnswer, SuiGasAnswer]> {
+    const [a, b] = await this.reads(refs, deadline);
     return [SuiGrpcView.answerOf(a, refs, gas, tokenCoins, owner), SuiGrpcView.answerOf(b, refs, gas, tokenCoins, owner)];
+  }
+
+  /** Each object once, at the version first named; a coin named again at another version or digest can't stand. */
+  private static refsOf(coins: readonly SuiObjectRef[]): SuiVersionedId[] {
+    const refs: SuiVersionedId[] = [];
+    const seen = new Set<string>();
+    for (const c of coins) {
+      if (seen.has(c.objectId)) continue;
+      seen.add(c.objectId);
+      refs.push({ objectId: c.objectId, version: c.version });
+    }
+    return refs;
   }
 
   /**
@@ -259,14 +289,7 @@ export class SuiGrpcView {
    */
   async coinsOn(coins: readonly SuiObjectRef[], owner: string, tokenCoins: readonly SuiObjectRef[] = []): Promise<SuiGasAnswer> {
     const deadline = performance.now() + SUI_GRPC_CHECK_BUDGET_MS;
-    // Each object once, at the version first named; a coin named again at another version or digest can't stand.
-    const refs: SuiVersionedId[] = [];
-    const seen = new Set<string>();
-    for (const c of [...coins, ...tokenCoins]) {
-      if (seen.has(c.objectId)) continue;
-      seen.add(c.objectId);
-      refs.push({ objectId: c.objectId, version: c.version });
-    }
+    const refs = SuiGrpcView.refsOf([...coins, ...tokenCoins]);
     // More than one batch may ask about (the transaction rules allow no more): refused, nothing asked.
     if (refs.length > SUI_MAX_BATCH_OBJECTS) return 'not_valid';
     const [a, b] = await this.round(refs, coins, tokenCoins, owner, deadline);
@@ -276,5 +299,33 @@ export class SuiGrpcView {
     const [c, d] = await this.round(refs, coins, tokenCoins, owner, deadline);
     if (c === 'valid' && d === 'valid') return 'valid';
     return stricter(stricter(a, b), stricter(c, d));
+  }
+
+  /**
+   * The test-send check (a demo build: a Sui testnet request is also asked of mainnet's pair, so a lying testnet
+   * provider can't get a mainnet transaction signed as a test one): whether any of the coins (gas and a token send's)
+   * exists on the view's network at its id, version and digest, whoever owns it (stricter than coinsOn's owner rule,
+   * and free for a genuine test send: its objects aren't on mainnet at all). The reverse of coinsOn, so its
+   * agreement is the reverse too: 'held' as soon as either provider holds any one coin (a disagreement is 'held', never
+   * re-asked: no answer can soften it); 'not_held' only when both answered, both proved the network, they are within
+   * SUI_MAX_CHECKPOINT_GAP, and neither holds any. A Sui transaction runs only when every object it names is there at
+   * exactly its version and digest, so one coin not there on the network is enough to say it can't run there. One
+   * round, within SUI_GRPC_CHECK_BUDGET_MS. A point in time: 'not_held' means neither provider holds one now.
+   *
+   * Throws SuiRpcUnavailable (fail closed) when either provider fails, times out, answers out of shape, is not on the
+   * network, or the two are too far apart; when `signal` aborts (every call in flight stopped); also when there is no
+   * coin to ask about (nothing could prove the transaction isn't the network's: the caller doesn't ask then), a coin
+   * is named twice, or more than one batch takes.
+   */
+  async anyCoinOn(all: readonly SuiObjectRef[], signal?: AbortSignal): Promise<'held' | 'not_held'> {
+    const deadline = performance.now() + SUI_GRPC_CHECK_BUDGET_MS;
+    const refs = SuiGrpcView.refsOf(all);
+    if (refs.length === 0) throw new SuiRpcUnavailable(`Sui gRPC: no coin to ask ${this.network} about`);
+    // A coin named twice is asked about once, at its first version: the other copy would go unasked. The rules refuse
+    // one before this (the network does too); here it is "can't answer", never "not there".
+    if (refs.length !== all.length) throw new SuiRpcUnavailable('Sui gRPC: a coin named twice');
+    if (refs.length > SUI_MAX_BATCH_OBJECTS) throw new SuiRpcUnavailable('Sui gRPC: more coins than one batch asks about');
+    const reads = await this.reads(refs, deadline, signal);
+    return reads.some((r) => all.some(SuiGrpcView.holder(r, refs, null))) ? 'held' : 'not_held';
   }
 }

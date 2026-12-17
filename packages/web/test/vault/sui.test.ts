@@ -500,19 +500,20 @@ describe('signWalletRecords with Sui', () => {
 });
 
 // M2e (D1166's Sui note): Sui mainnet's gRPC-web provider pair. Its view is built only in a demo build (a test app in a
-// dev testnet env) whose env has `sui` and `suiMainnet`; no request reaches it in M2 (the port takes only testnet), so
-// no mainnet provider is ever asked (the fake logs and fails any call to one). Hostile cases are marked H.
-describe('Sui mainnet providers (M2e): built only in a demo build, asked by no request', () => {
+// dev testnet env) whose env has `sui` and `suiMainnet`; no mainnet request reaches it in M2 (the port takes only
+// testnet). M2g: a testnet request in such a build is also asked of it (the test-send check, below). Hostile cases are
+// marked H.
+describe('Sui mainnet providers (M2e): built only in a demo build, asked by no mainnet request', () => {
   const MAINNET_PAIR = { grpc: SUI_MAINNET_GRPC, grpcFallback: SUI_MAINNET_GRPC_FALLBACK };
   const WITH_MAINNET: HanaEnv = Object.freeze({ ...SUI_ENV, suiMainnet: MAINNET_PAIR });
   const mainnetView = (t: Tab) => (t.vault as unknown as { suiMainnet: unknown }).suiMainnet;
 
-  it('a test app in a dev testnet build with the field: the view is built; a testnet request asks no mainnet provider', async () => {
+  it('a test app in a dev testnet build with the field: the view is built; a testnet request is checked on testnet and, M2g, asked of mainnet too', async () => {
     const s = await session({ env: WITH_MAINNET });
     expect(mainnetView(s.t)).toBeInstanceOf(SuiGrpcView);
     const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
-    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    expect(new Set(s.t.browser.backend.suiMainnetCalls.map((c) => new URL(c.url).origin))).toEqual(new Set([SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK]));
     expect(new Set(s.t.browser.backend.suiCalls.map((c) => c.endpoint))).toEqual(new Set([SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK]));
   });
 
@@ -576,7 +577,74 @@ describe('Sui mainnet providers (M2e): built only in a demo build, asked by no r
     expect(s.t.browser.backend.suiCalls).toEqual([]);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
     expect(s.t.launcher.label).toBeNull();
-    // The same transaction for testnet is checked (testnet providers only) and goes on to the popup.
+    // The same transaction for testnet is checked (on testnet, and by M2g's test-send check) and goes on to the popup.
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+  });
+});
+
+// M2g: the test-send check. In a demo build with Sui mainnet's pair, a testnet request is also asked of mainnet's
+// providers, at the same time as testnet's, and refused before any popup if either holds any of its coins on mainnet
+// (`sui_is_mainnet`) or they can't answer (`sui_mainnet_check_unavailable`), in signing.ts's generic line. Hostile
+// cases are marked H.
+describe('Sui test sends in a demo build: also checked against mainnet (M2g)', () => {
+  const WITH_MAINNET: HanaEnv = Object.freeze({ ...SUI_ENV, suiMainnet: { grpc: SUI_MAINNET_GRPC, grpcFallback: SUI_MAINNET_GRPC_FALLBACK } });
+  /** `providers` of the mainnet fake hold the coins as `owner`'s. */
+  const onMainnet = (s: SuiSession, coins: SuiCoin[] = [GAS], providers = [SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK]) => {
+    for (const p of providers) s.t.browser.backend.suiMainnet[p] = { coins: new Map(coins.map((c) => [`${c.objectId}@${c.version}`, { digest: c.digest, owner: s.addresses.sui }])) };
+  };
+  /** A refusal before any popup: the reply's error, with no popup opened and nothing signed. */
+  async function refusedBefore(s: SuiSession) {
+    const reply = await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s) });
+    expect(s.t.launcher.label).toBeNull();
+    expect(reply.result).toBeUndefined();
+    return reply.error as { code: number | string; message: string; data?: Record<string, unknown> };
+  }
+
+  it('a testnet transaction whose coins aren’t on mainnet: passes, and signs', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(s.t.browser.backend.suiMainnetCalls.filter((c) => c.url.endsWith('BatchGetObjects'))).toHaveLength(2);
+  });
+
+  it('H a real mainnet coin set sent as testnet, both testnet providers lying (vouching for it): refused, sui_is_mainnet, no popup', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    onMainnet(s);
+    const e = await refusedBefore(s);
+    expect(e).toMatchObject({ code: 4100, message: 'The request could not be signed', data: { reason: 'sui_is_mainnet', chain: 'sui' } });
+  });
+
+  it('H only one mainnet provider holds the coins (the other lying, or behind): refused, never re-asked into a pass', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    onMainnet(s, [GAS], [SUI_MAINNET_GRPC_FALLBACK]);
+    expect((await refusedBefore(s)).data).toEqual({ reason: 'sui_is_mainnet', chain: 'sui' });
+  });
+
+  it.each([[[SUI_MAINNET_GRPC]], [[SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK]]])('H mainnet providers down (%j): refused, api_unavailable sui_mainnet_check_unavailable, no popup', async (down) => {
+    const s = await session({ env: WITH_MAINNET });
+    for (const d of down) s.t.browser.backend.suiMainnetDown.add(d);
+    const e = await refusedBefore(s);
+    expect(e).toMatchObject({ code: 'api_unavailable', message: 'The request could not be signed', data: { reason: 'sui_mainnet_check_unavailable', chain: 'sui' } });
+  });
+
+  it('H a testnet provider down while mainnet says mainnet: testnet’s refusal, its words unchanged', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    onMainnet(s);
+    s.t.browser.backend.suiDown.add(SUI_GRAPHQL);
+    expect(await refusedBefore(s)).toMatchObject({ code: 'api_unavailable', message: 'Journear couldn’t check this transaction on Sui testnet, try again', data: { reason: 'sui_rpc_unavailable' } });
+  });
+
+  it('a fee from the address balance alone (no coin): nothing to ask mainnet, passes on testnet as before', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    s.t.browser.backend.suiMainnetDown.add(SUI_MAINNET_GRPC);
+    const { reply } = await approved(s, { network: 'testnet', transaction: tx(s, { coins: [reservation(s.addresses.sui)] }) });
+    expect(reply.error).toBeUndefined();
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it('no mainnet view (no field): mainnet never asked, a lying testnet pair’s vouching stands as today', async () => {
+    const s = await session();
     const { reply } = await approved(s, { network: 'testnet', transaction: tx(s) });
     expect(reply.error).toBeUndefined();
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);

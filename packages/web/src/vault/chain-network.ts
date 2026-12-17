@@ -5,12 +5,61 @@
 // isSuiNetwork), the requests' types name devnet and testnet alone, and the mainnet views exist only in a demo build
 // with the manifest's `solana.mainnet` / `sui.mainnet` (none has them). The mainnet branches are here so the checks
 // are written, and tested, once.
+//
+// The test-send check (M2g): in a build with a mainnet view, a Sui testnet request is also asked of mainnet's
+// providers, at the same time as testnet's (withMainnetCheck): refused if they say it is mainnet's or can't answer.
+// It closes the gap one lying test-network provider leaves (it could vouch for a mainnet transaction). Solana's devnet
+// path doesn't ask yet: its half reuses withMainnetCheck.
 import { ErrorCode, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
-import { VaultError } from './errors.ts';
+import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
 import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, type SuiView } from './sui.ts';
 import type { SuiGrpcView } from './sui-grpc.ts';
+
+
+/** What a mainnet view answers about a test-network transaction: it is mainnet's, or it definitely isn't. */
+export type MainnetAnswer = 'on_mainnet' | 'not_on_mainnet';
+
+/** The test-send check of one chain: the mainnet view's question, and the failure class that means it can't answer. */
+export interface MainnetCheck {
+  readonly chain: 'solana' | 'sui';
+  /**
+   * Asks the mainnet view; any throw of `unavailable` is "can't answer" (fail closed), any other is rethrown. `signal`
+   * aborts when the test-network check has refused: the answer is no longer needed, so its calls stop.
+   */
+  readonly ask: (signal: AbortSignal) => Promise<MainnetAnswer>;
+  readonly unavailable: abstract new (...args: never[]) => Error;
+}
+
+/**
+ * Runs a test-network check and, in a build with a mainnet view (`mainnet` not null), the test-send check beside it
+ * (both start at once; each keeps its own time limit; a test-network refusal aborts the mainnet check), and settles
+ * both before answering, so the answer never depends on which came first:
+ * - the test-network check's refusal, when it refuses, exactly as it was (its words and data unchanged);
+ * - else `api_unavailable`, reason `<chain>_mainnet_check_unavailable`, when the mainnet view can't answer (a provider
+ *   down, out of time, out of shape, not mainnet, or the two too far apart);
+ * - else 4100, reason `<chain>_is_mainnet`, when the mainnet view says the transaction is mainnet's.
+ * Only a definite "not on mainnet" lets the request go on. Both refusals carry REQUEST_NOT_SIGNED and `chain`.
+ * With `mainnet` null this is exactly `testnet()`: nothing more is asked.
+ */
+export async function withMainnetCheck(testnet: () => Promise<void>, mainnet: MainnetCheck | null): Promise<void> {
+  if (!mainnet) return testnet();
+  // A test-network refusal stops the mainnet check at once (its calls in flight aborted), so the refusal is never held
+  // up by the mainnet providers' time limit; it is the answer either way.
+  const stop = new AbortController();
+  const tested = testnet().catch((e: unknown) => {
+    stop.abort();
+    throw e;
+  });
+  const [t, m] = await Promise.allSettled([tested, mainnet.ask(stop.signal)]);
+  if (t.status === 'rejected') throw t.reason;
+  if (m.status === 'rejected') {
+    if (!(m.reason instanceof mainnet.unavailable)) throw m.reason;
+    throw new VaultError('api_unavailable', REQUEST_NOT_SIGNED, { reason: `${mainnet.chain}_mainnet_check_unavailable`, chain: mainnet.chain });
+  }
+  if (m.value !== 'not_on_mainnet') throw new VaultError(ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: `${mainnet.chain}_is_mainnet`, chain: mainnet.chain });
+}
 
 /** A network a Solana transaction can be checked for (core's SolanaCheckNetwork, by name here). */
 export type SolanaNetworkName = 'devnet' | 'mainnet';
@@ -81,6 +130,9 @@ export const SUI_MAINNET_COIN_UNKNOWN = 'This transaction’s coins aren’t on 
  * - `api_unavailable`, reason `sui_rpc_unavailable`, when any provider fails (fail closed);
  * - 4100, reason `sui_gas_unknown`, when a provider doesn't vouch for a gas coin (another network's, or another's);
  * - 4100, reason `sui_coin_unknown`, when the gas coins stood and a provider doesn't vouch for a token send's coin.
+ * - in a build with mainnet's pair, for a testnet request with any coin, the test-send check (withMainnetCheck):
+ *   `api_unavailable`, reason `sui_mainnet_check_unavailable`, or 4100, reason `sui_is_mainnet` (any coin on mainnet at
+ *   its id, version and digest, on either provider), each only when the testnet check itself passed.
  * The testnet words and data are Sui phase 1's and 3's, as they were; mainnet's name the network and carry
  * `network: 'mainnet'`. The vault doesn't check a coin's type: a wrong one fails on chain.
  */
@@ -100,15 +152,28 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui', ...extra });
   const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
   const tokenCoins = checked.send === 'token' ? checked.tokenSend.coins : [];
-  let answer: SuiGasAnswer;
-  try {
-    answer = mainnet ? await (view as SuiGrpcView).coinsOn(coins, owner, tokenCoins) : await (view as SuiView).testnetGasCoins(coins, owner, tokenCoins);
-  } catch (e) {
-    if (!(e instanceof SuiRpcUnavailable)) throw e;
-    throw new VaultError('api_unavailable', `Journear couldn’t check this transaction on Sui ${network}, try again`, { reason: 'sui_rpc_unavailable', ...extra });
-  }
-  if (answer === 'not_valid') {
-    throw new VaultError(ErrorCode.unauthorized, `This transaction’s gas coins aren’t on Sui ${network}: build it again from a ${network} RPC`, { reason: 'sui_gas_unknown', chain: 'sui', ...extra });
-  }
-  if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, mainnet ? SUI_MAINNET_COIN_UNKNOWN : SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui', ...extra });
+  const onNetwork = async (): Promise<void> => {
+    let answer: SuiGasAnswer;
+    try {
+      answer = mainnet ? await (view as SuiGrpcView).coinsOn(coins, owner, tokenCoins) : await (view as SuiView).testnetGasCoins(coins, owner, tokenCoins);
+    } catch (e) {
+      if (!(e instanceof SuiRpcUnavailable)) throw e;
+      throw new VaultError('api_unavailable', `Journear couldn’t check this transaction on Sui ${network}, try again`, { reason: 'sui_rpc_unavailable', ...extra });
+    }
+    if (answer === 'not_valid') {
+      throw new VaultError(ErrorCode.unauthorized, `This transaction’s gas coins aren’t on Sui ${network}: build it again from a ${network} RPC`, { reason: 'sui_gas_unknown', chain: 'sui', ...extra });
+    }
+    if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, mainnet ? SUI_MAINNET_COIN_UNKNOWN : SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui', ...extra });
+  };
+  // The test-send check: a testnet request in a build with mainnet's pair is also asked of it, with the coins the one
+  // rule evaluation above gave. The one shape with no coin object at all is a plain SUI send paid by the address
+  // balance's reservation alone (a token send always names its token coins, and a plain send's empty payment is
+  // refused): there is nothing to ask, and nothing to need, as the reservation's id is masked by testnet's chain
+  // identifier, so the rule has bound it to testnet offline.
+  const mainnetView = views.mainnet;
+  const test: MainnetCheck | null =
+    !mainnet && mainnetView && coins.length + tokenCoins.length > 0
+      ? { chain: 'sui', unavailable: SuiRpcUnavailable, ask: async (signal) => ((await mainnetView.anyCoinOn([...coins, ...tokenCoins], signal)) === 'not_held' ? 'not_on_mainnet' : 'on_mainnet') }
+      : null;
+  await withMainnetCheck(onNetwork, test);
 }

@@ -111,4 +111,37 @@
   one-provider source only for a test app's request in a demo build. The code takes any one https host meeting the
   rules; PublicNode is the chosen one. The "Found while building" note on Tatum is settled by D1173: Tatum is
   dropped, the demo runs on PublicNode alone, and live apps need a second independent provider (row 7.31).
+- **Test-send check note (M2g, 2026-12-17, `feat/solsui-mainnet-m2g-test-sends`; engineering choices, for the Tech
+  Lead's review).** The Tech Lead's answer to the M2 plan's question 1 (option A, 2026-12-17): in a demo build, each
+  Sui testnet request is also asked of the mainnet pair. Built for Sui; Solana's half follows on the one-provider
+  demo change.
+  1. **The question is the reverse of `coinsOn`, so is its agreement**: `SuiGrpcView.anyCoinOn` is `held` as soon as
+     either provider holds any one coin (gas or token) at its id, version and digest, whoever owns it (stricter than
+     `coinsOn`'s owner rule, after the security review), and `not_held` only
+     when both answered (chain identifier every time, within the 60-checkpoint gap) and neither holds any. One round,
+     no re-ask (a disagreement is already a refusal), the same 20 s budget. A coin named twice, none at all, or more
+     than one batch is unavailable (the rules refuse those first).
+  2. **`chain-network.ts` `withMainnetCheck(testnet, mainnet)`** runs both checks at once and settles both (a testnet
+     refusal aborts the mainnet calls, one shared `AbortController`, so it isn't held up): testnet's refusal wins,
+     unchanged; then `<chain>_mainnet_check_unavailable` (`api_unavailable`), then `<chain>_is_mainnet`
+     (4100). Only a definite "not on mainnet" passes. With no mainnet view it is exactly the testnet check. The coins
+     come from the one `suiTransaction` evaluation `checkSuiNetwork` already does (no second one).
+  3. **Wording: none new.** Both refusals say signing.ts's generic "The request could not be signed" (one constant,
+     `errors.ts` `REQUEST_NOT_SIGNED`); the reason is in the data, with `chain`. For the Tech Lead to confirm, with
+     M3's wording.
+  4. **No coin object, no ask**: the only such shape is a plain SUI send paid by the address balance's reservation
+     alone (a token send always names its coins; a plain send's empty payment is refused), bound to testnet offline
+     by the reservation's mask.
+  5. **Solana's half (not built)**: the same helper, with the mainnet view's blockhash answer inverted: refused when
+     the blockhash is current on mainnet per the mainnet view (which may have one provider in the demo), or when it
+     can't answer.
+  6. **A point in time** (security review, L1): "not held now". A coin reaching mainnet at that version seconds later,
+     or seen by neither provider yet, passes. **Follow-up, not built:** require an expiry naming testnet's chain
+     (`ValidDuring`) on every Sui transaction, which binds it offline and removes the timing gap.
+  7. **Switch-on step** (L2): before a manifest gets `sui.mainnet`, the M2e probe (`coinsOn` on mainnet,
+     `--vault-origin`) must show that exact pair answering a held coin `valid` (operations.md): a pair that says "not
+     there" for everything would pass every test send.
+  Rejected: the first refusal to arrive wins (the answer would depend on timing); re-asking a split (it can only
+  turn a refusal into a pass); "not on mainnet" as soon as one coin is absent (enough in principle, as a transaction
+  needs every object it names; the stricter "none of them there" costs a genuine test send nothing).
 - Address impact: **none**. No derivation path, key, domain string or address call changes.

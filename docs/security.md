@@ -4528,8 +4528,24 @@ into one). Off,
   when exactly one vouched, passing only two `valid` and otherwise giving the strictest refusal of either round (a
   re-ask never softens a refusal; two refusals are never re-asked). The whole check has 20 s. As on testnet, it proves
   the coins exist on mainnet, not that they are unspent. It is built only in a demo build whose env has `sui.mainnet`,
-  the port still takes only `testnet` and `suiTransaction` still refuses a mainnet reservation or expiry, so no request
-  reaches it and the signer refuses a mainnet send. The fee shown is the gas budget, a true upper bound, with no cap or
+  the port still takes only `testnet` and `suiTransaction` still refuses a mainnet reservation or expiry, so no mainnet
+  request reaches it and the signer refuses a mainnet send. **The test-send check (M2g) closes the one-lying-provider
+  gap in a demo build:** with that view built, every testnet request with a coin object is also asked of mainnet's
+  pair, at the same time as testnet's providers, and refused before any popup if either mainnet provider holds any
+  one of its coins at its id, version and digest, whoever owns it (4100 `sui_is_mainnet`), or if the pair can't answer
+  (down, out of time, out of shape, not on mainnet, more than 60 checkpoints apart: `api_unavailable`
+  `sui_mainnet_check_unavailable`, fail closed); a disagreement is a refusal, never re-asked. A Sui transaction runs
+  only when every object it names exists at exactly its version and digest, so both honest mainnet providers saying
+  none is there means it can't run on mainnet. A lying testnet provider now needs a mainnet provider to lie as well,
+  and one honest mainnet provider is enough to refuse. **The check is a point in time** ("not held now"): a coin that
+  reaches mainnet at that version seconds later, or that neither provider has seen yet (each height is
+  self-reported), passes, and the signature could then run on mainnet. Also left: a build without the view (one
+  testnet provider, as above). A later fix that removes the timing gap: require an expiry naming testnet's chain
+  (`ValidDuring`) on every Sui transaction, which binds it offline (follow-up, not built). A testnet refusal stops
+  the mainnet calls at once, so it is never held up by them. The one shape with no coin object, a plain SUI send paid
+  by the address balance's reservation alone, needs no ask: the reservation's mask binds it to testnet offline.
+  Before a manifest gets `sui.mainnet`, the pair must be probed finding a held coin (operations.md, "Switch-on step
+  for `sui.mainnet`"). Solana's devnet path doesn't ask mainnet yet (mainnet-readiness 7.24). The fee shown is the gas budget, a true upper bound, with no cap or
   warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.26). The address reaches only an SDK of 0.9.0 or later, and only such an
   SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is

@@ -300,7 +300,10 @@ still lists the apps that use a wallet. The line must be live before the partner
   environment is a development environment on testnet (`local…` or `sandbox…`; sandbox-dev is one) and the app is a
   test app (the database refuses it for a live scope);
 - the API serves it only in such an environment, and our vault honours it only when its own build is one;
-- Base (8453), Arbitrum (42161, the same as Base) and Stellar's public network only; at most $9.99 per transaction, fee included, valued from live
+- Base (8453), Arbitrum (42161, the same as Base) and Stellar's public network only; a swap or the USDC bridge from
+  them may pay out on Solana or Sui (SOL, SUI and Circle's USDC), to the user's own address there, which needs that
+  chain switched on in the environment and SDK 0.9.0 or later (stage A1, D1137; nothing is signed on Solana or Sui);
+  at most $9.99 per transaction, fee included, valued from live
   prices kept within a band that ends at the reviewed table (D436); anything it can't value is refused; no daily limit; never auto-approved; every signature reported to staff;
 - partners never see or set it.
 

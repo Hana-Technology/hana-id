@@ -18,6 +18,10 @@
 // Arbitrum (piece F3) signs exactly as Base does, under the same cap and checks, its hub wallet and intents bound with
 // its own relay id. That is the staff demo only: a partner app's reviewed card still needs Journear's signed review of
 // the network's entries (reviewed-programs.ts), which this file never reads.
+//
+// Solana and Sui (stage A1 of Solana and Sui mainnet) are payout networks only: a swap or the USDC bridge from Base,
+// Arbitrum or Stellar may deliver SOL, SUI or USDC there, to the session's own Solana or Sui address, under the same
+// cap (the deposit on the source chain is what is valued). Nothing is signed on Solana or Sui mainnet here.
 import { type ApprovalSubject } from './approval.ts';
 import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
@@ -31,6 +35,8 @@ import {
   type SodaxBridgeAsset,
   type SodaxDepositFacts,
   type SodaxDepositReading,
+  type SodaxDestinationName,
+  type SodaxPayoutListing,
   type SodaxReceivers,
   type SodaxRoute,
   type SodaxSpokeDeposit,
@@ -96,8 +102,15 @@ export interface DemoStellar {
 }
 
 /**
+ * What a swap may pay out on Solana or Sui (SodaxPayoutListing): never valued, since nothing is deposited there. Each
+ * asset's hub asset is the one @sodax/types 2.4.0 lists for that token, which the hub's `assetInfo` names back.
+ */
+export type DemoPayoutListing = SodaxPayoutListing;
+
+/**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
- * packaged config, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
+ * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, and not yet
+ * checked against Circle's page by a person, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
  * prices re-checked against the market 2026-12-14). The fixed prices are above the market on purpose. The fixed table
  * is what is used when no live price can be. `evm` is every EVM network the demo signs on.
  */
@@ -114,9 +127,10 @@ export const MAINNET_DEMO = Object.freeze({
   /**
    * Sodax's USDC ⇄ USDC bridge, as the shared reader pins it (sodax-deposit.ts SODAX, from @sodax/sdk's packaged
    * config, pinned by test/mainnet-demo.test.ts): the sodaUSDC vault, the hub asset manager, and the vault's seven USDC
-   * members with their spoke decimals. The demo bridges only between two of them on different networks it lists (Base,
-   * Arbitrum and Stellar), checked by the shared reader; a bridge to any other member is refused. A bridge of anything else is refused, and a Sodax redeploy
-   * of any of these fails closed.
+   * members with their spoke decimals, and its two members on Solana and Sui (`payoutUsdc`). The demo bridges only
+   * between two of them on different networks it lists (from Base, Arbitrum and Stellar, to those three or Solana or
+   * Sui), checked by the shared reader; a bridge to any other member is refused. A bridge of anything else is refused,
+   * and a Sodax redeploy of any of these fails closed.
    */
   sodaxBridge: Object.freeze({
     vault: SODAX.bridge.vault,
@@ -124,6 +138,7 @@ export const MAINNET_DEMO = Object.freeze({
     /** Sodax's hub wallet factory on Sonic, which a user's hub wallet derives from (sodaxHubWallet). */
     hubWalletFactory: SODAX.hubWalletFactory,
     usdc: SODAX.bridge.usdc,
+    payoutUsdc: SODAX.bridge.payoutUsdc,
   }),
   evm: Object.freeze({
     8453: Object.freeze({
@@ -173,6 +188,21 @@ export const MAINNET_DEMO = Object.freeze({
     sodaxAssetManager: SODAX.assetManagers.stellar,
     horizon: MAINNET_DEMO_BALANCE_ENDPOINTS.stellar,
   }) as DemoStellar,
+  // Payout only (stage A1): SOL and USDC (by mint) on Solana; SUI and USDC (by coin type) on Sui. The USDC identifiers
+  // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. No
+  // price: what the demo values is the deposit on the source chain.
+  solana: Object.freeze({
+    native: Object.freeze({ symbol: 'SOL', decimals: 9, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
+    tokens: Object.freeze({
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', decimals: 6, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
+    }),
+  }) as DemoPayoutListing,
+  sui: Object.freeze({
+    native: Object.freeze({ symbol: 'SUI', decimals: 9, sodaxHubAsset: '0x4676b2a551b25c04e235553c1c81019337384673' }),
+    tokens: Object.freeze({
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ symbol: 'USDC', decimals: 6, sodaxHubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' }),
+    }),
+  }) as DemoPayoutListing,
 });
 
 export { MAINNET_DEMO_BALANCE_ORIGINS } from './networks.ts';
@@ -185,7 +215,8 @@ export type DemoBridge = SodaxBridge;
 
 /**
  * Who a bridge or a swap may deliver to (sodax-deposit.ts SodaxReceivers). `wallets`: the user's own addresses, which
- * the recipient must be (the vault always passes these, and they are compared in the encoded form the hub receives).
+ * the recipient must be (the vault always passes these, its Solana and Sui addresses when the session has them, and
+ * they are compared in the encoded form the hub receives).
  * `'shown'`: only the popup, which holds the signing chain's address alone and shows the recipient; the vault has
  * already checked it. Omitted: a bridge or a swap is refused. Whichever is given, every Sodax deposit's spoke `to` must
  * be the signing address's own hub wallet (checked offline from the signing address, in both the vault and the popup).
@@ -194,8 +225,8 @@ export type DemoBridgeRecipients = SodaxReceivers;
 
 /** A checked Sodax swap, for the approval popup to say where its output goes. */
 export interface DemoSwap {
-  readonly toChain: DemoBridgeAsset['chainName'];
-  /** On the destination chain: StrKey G… or EIP-55 0x…. */
+  readonly toChain: SodaxDestinationName;
+  /** On the destination chain: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
   /** The intent's minimum output as a decimal number ("1.234"), for the popup to show. Never checked against a value. */
   readonly minimumOutput: string;

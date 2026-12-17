@@ -5076,7 +5076,9 @@ export class Vault {
     // The mainnet demo covers Stellar and EVM only (never NEAR, D726).
     const chain = subject.chain;
     if (chain !== 'stellar' && chain !== 'evm') return;
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: { stellar: s.addresses.stellar, evm: s.addresses.evm } });
+    // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
+    // Sui address is read the same way here, so it is reported.
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) });
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
     const proof = s.walletProofs?.[chain];

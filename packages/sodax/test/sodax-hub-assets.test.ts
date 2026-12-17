@@ -4,7 +4,8 @@
 // Sodax lists on that network, its hub asset is the one Sodax gives it, and its decimals are Sodax's too; each sodaUSDC
 // vault member is Sodax's USDC on its network. A @sodax/types upgrade that moves any of these fails this test, so the
 // tables are re-reviewed before they ship (docs/program-review.md "When").
-import { SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS } from '@hana-id/core/decode';
+import { SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS, SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_PAYOUT_MEMBERS } from '@hana-id/core/decode';
+import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
 import { ChainKeys, relayConfig, spokeChainConfig } from '@sodax/types';
 import { describe, expect, it } from 'vitest';
 
@@ -49,6 +50,33 @@ describe('the Sodax network table vs @sodax/types', () => {
     const connection = configOf(keyOf(n.id)).addresses.connection!.toLowerCase();
     expect((layer as { proxy: string }).proxy).toBe(connection);
     expect(net.messageLayer ?? '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed').toBe(connection);
+  });
+
+  // Stage A1: Solana and Sui, payout only (the mainnet demo's swaps and bridge to them).
+  const PAYOUT_KEYS = { solana: ChainKeys.SOLANA_MAINNET, sui: ChainKeys.SUI_MAINNET } as const;
+  it.each(SODAX_PAYOUT_NETWORKS.map((n) => [n.id, n] as const))('%s (payout only): its relay id', (_id, n) => {
+    expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[PAYOUT_KEYS[n.id]]).toBe(BigInt(n.relayChainId));
+  });
+
+  it.each(SODAX_USDC_VAULT_PAYOUT_MEMBERS.map((m) => [m.network, m] as const))('the sodaUSDC vault member on %s (payout only) is Sodax’s USDC there', (_n, m) => {
+    const usdc = tokensOf(PAYOUT_KEYS[m.network]).find((t) => t.symbol === 'USDC');
+    expect(usdc?.hubAsset.toLowerCase()).toBe(m.hubAsset.toLowerCase());
+    expect(usdc?.decimals).toBe(m.decimals);
+  });
+
+  it.each([
+    ['solana', MAINNET_DEMO.solana],
+    ['sui', MAINNET_DEMO.sui],
+  ] as const)('the mainnet demo’s payout assets on %s are the tokens Sodax lists there, with their hub assets and decimals', (network, listing) => {
+    const tokens = tokensOf(PAYOUT_KEYS[network]);
+    const native = tokens.find((t) => t.symbol === listing.native.symbol);
+    // The coin: Solana's system program id, Sui's 0x2::sui::SUI in its long form.
+    expect(native?.address).toBe(network === 'solana' ? '11111111111111111111111111111111' : `0x${'0'.repeat(63)}2::sui::SUI`);
+    expect([native?.hubAsset.toLowerCase(), native?.decimals]).toEqual([listing.native.sodaxHubAsset?.toLowerCase(), listing.native.decimals]);
+    for (const [id, a] of Object.entries(listing.tokens)) {
+      const t = tokens.find((x) => x.address === id);
+      expect([t?.symbol, t?.hubAsset.toLowerCase(), t?.decimals], id).toEqual([a.symbol, a.sodaxHubAsset?.toLowerCase(), a.decimals]);
+    }
   });
 
   it.each(SODAX_USDC_VAULT_MEMBERS.map((m) => [m.network, m] as const))('the sodaUSDC vault member on %s is Sodax’s USDC there', (_n, m) => {

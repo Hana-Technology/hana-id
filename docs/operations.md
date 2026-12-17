@@ -2568,7 +2568,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0056** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0057** now, which comes after it: next
 section and "The API cron's call budget"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2617,7 +2617,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
-  0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it.
+  0057** (`--require-migrations DB:0057_app_activity_days.sql`, the browser-counted approvals below), which comes after it.
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -2660,11 +2660,12 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054, 0055 and 0056; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
---yes`), then 0054, 0055 and 0056 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
-adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054, 0055, 0056 and 0057; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054, 0055, 0056 and 0057 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep;
+0057 one table, the browser-counted approvals below), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054, 0055 and 0056 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
+is affected), 0054, 0055, 0056 and 0057 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
 retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
 (PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
 raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
@@ -2706,6 +2707,33 @@ app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote
 platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
 minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
 copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
+
+### Browser-counted approvals (hot-DB migration 0057, D1144, the report's phase 3)
+
+**Built 2026-12-17 (`feat/sodax-usage-approvals`); deployed nowhere yet.** The vault frame counts its approval windows
+(shown, approved, rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity` (`docs/api.md`);
+the platform usage report shows them on each row under `approvals`, marked `reportedByBrowser: true`: an estimate,
+**never billed** and never a figure to act on alone (a user can raise their own app's counts, within the caps).
+
+- Hot-DB migration `apps/api/migrations/0057_app_activity_days.sql`: one table, `app_activity_days` (per app, UTC
+  day, chain, kind and outcome, a count that only grows, and the app's org), its index on `day`, and three triggers
+  (the keys never change, a count never shrinks, a delete only after 25 months or 30 days after the app's deletion, by
+  the database's clock). Additive: no other table or row changes; an older API runs on top unchanged (it never writes
+  or reads the table). No usage-ledger (Neon) migration. **Deploy order**: after 0056, before the API (the API's deploy
+  requires it, `--require-migrations DB:0057_app_activity_days.sql`); the vault page ships with the API (an older page
+  sends no reports; a newer page on an older API gets `404` and drops its counts, silently). No ledger table changes
+  (`ledger-check` compares as before).
+- Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows (60 reports an hour a session,
+  2 000 an hour and 50 000 counted events a UTC day an app) live in the existing rate limiter.
+- **Watch for**: `activity_unrecorded` (`code` `write_failed`, warn): a report's write failed (the hot DB's status);
+  that report's counts are lost (the vault never retries). Many `429`s on `/v1/vault/activity` from one app: a session
+  or a script inflating its counts; the caps hold it, and the report's figures for that app are an estimate anyway.
+- **Retention**: the admin Worker's monthly job purges them with the per-app usage copy (`AdminRpc.purgeUsageDays`,
+  step `usage_days`: `activityDaysExpired`, `activityDaysDeletedApps`; an API without 0057 answers 0).
+- **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait a minute (or
+  hide the tab), then `SELECT day, chain, kind, outcome, n FROM app_activity_days WHERE app_id = '<app id>'` (through
+  `wrangler d1 execute <db> --remote`) lists `shown` 2 and `approved` 2; the platform usage report shows them under that
+  app's `approvals` for today.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -7396,7 +7424,7 @@ block time of a settlement, so a row with more hashes than a run's 8 (up to 80) 
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
 its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
 no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
-deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+deploy requires 0056 (applied after 0055, before the API; the deploy now requires 0057, which comes after it); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -7958,7 +7986,7 @@ before the alerts, taking at most 12 of the run's 40 outbound calls (D280): `str
 `ops.purge_expired` and `retention_due` on Neon, then the deleted apps' `app_users` (`AdminRpc.deletedApps`), the
 wallet directory of scopes left without apps (`AdminRpc.purgeDirectory`, D363; with it the deleted apps' email
 consents, name shares and, D919, `end_user_apps` rows 30 days after the app's deletion), the `user_events` older than 24 months
-and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago (`AdminRpc.purgeUsageDays`, D1132; an API before it fails that step only, one without migration 0054 answers zeros) and the audit purges of the hot DB and the
+and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago, with the browser-counted approvals by the same two rules (`AdminRpc.purgeUsageDays`, D1132, D1144; an API before it fails that step only, one without migration 0054 or 0057 answers zeros for that table) and the audit purges of the hot DB and the
 console (`purgeAudit`, D364). A run that runs out of calls ends `partial` and the next run continues; a `failed` run
 is retried an hour later; a run still `running` after 30 minutes was killed and is closed as `failed` (`abandoned`).
 Every step is idempotent, so a repeat never deletes twice or more than D90 allows (each RPC also clamps its cutoff).

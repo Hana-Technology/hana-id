@@ -38,7 +38,8 @@
     "./evm-preview/permit2-pins": "./src/evm-preview/permit2-pins.ts",
     "./solana-preview": "./src/solana-preview/index.ts",
     "./sui-preview": "./src/sui-preview/index.ts",
-    "./wallet-fingerprint": "./src/wallet-fingerprint/index.ts"
+    "./wallet-fingerprint": "./src/wallet-fingerprint/index.ts",
+    "./activity": "./src/activity.ts"
   },
   "files": [
     "dist",
@@ -124,7 +125,7 @@
     "prepack": "pnpm run build:lib",
     "test": "vitest run",
     "test:anvil": "vitest run -c vitest.anvil.config.ts",
-    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-derivation-solana-vectors.mjs && node scripts/gen-derivation-sui-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-passkey-removal-vectors.mjs && node scripts/gen-passkey-signup-backup-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs",
+    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-derivation-solana-vectors.mjs && node scripts/gen-derivation-sui-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-passkey-removal-vectors.mjs && node scripts/gen-passkey-signup-backup-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs && node scripts/gen-activity-vectors.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {

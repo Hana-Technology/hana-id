@@ -1195,6 +1195,42 @@ Billing never reads it.
 failure code from `AdminRpc.systemStatus`'s `usageRollup` (times and a code only), amber after 6 hours with no good
 run.
 
+### The browser-counted approvals (D1144, the usage report's phase 3; `packages/web/src/vault/activity.ts`, `apps/api/src/vault/activity.ts`, core `activity.ts`, hot-DB migration 0057, console-core `platform-usage.ts`; tests `packages/web/test/vault/activity.test.ts`, `apps/api/test/vault-activity.test.ts`, `migration-0057.test.ts`, `platform-usage.test.ts`, `rpc-retention.test.ts`, core `activity.test.ts`, console-core `platform-usage.test.ts`; built, deployed nowhere yet)
+
+**The browser's word, labelled so everywhere.** The vault frame counts its approval windows (shown, approved,
+rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity`; the platform usage report shows them
+under `approvals` with `reportedByBrowser: true`, and the docs (`docs/api.md`, `docs/platform-guide.md`) say they are an
+estimate, never billed. A person with a session on an app can raise that app's counts, so nothing may ever be billed,
+limited or decided on them. Signatures the API itself makes or relays stay on the ledger, which these counts never touch.
+
+**What a report can do, and the abuse tests.** The app is the vault gate's (publishable key, vault origin, parent
+allowed), never the body's; the session key's signature covers the env's signer, the app, the time (±60 s), a random
+nonce and every entry, and its (key, time, nonce) is used once; the session must be live on chain in the app's scope.
+So a report counts only for the app whose gate it passed, a session of another scope counts for nothing (`403
+scope_mismatch`), a report signed for another app or env is `401`, and a replay is `409` (tested, with a forged key, a
+changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
+any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
+(tested: only the gate's app counts). A session inflating its counts is held to 60 reports an hour, 40 entries of at
+most 200 each; an app to 2 000 reports an hour and 50 000 counted events a UTC day (each cap tested, with the limiter's
+failure `503` and nothing written). These windows are the endpoint's own, so a flood of reports never uses up the app's
+vault quota for unlocks and touches.
+
+**Nothing about a person.** A report and a row hold only chain, kind, outcome and a count (the row adds the app, its
+org and the UTC day): no address, User ID, session key, message, amount or origin (tests read the row, the request log
+and the vault's report body). The report answer is built field by field through console-core's strict schema, under
+the same two filters as the rest of the row (the reach and the row's own `org_id`, tested with another org's,
+a deleted app's, an unnamed scope's and a staff-made app's rows).
+
+**It never costs a request.** In the vault, counting is a map update in a try, called after the window was sent or the
+signature made, and the send runs from a timer or the page going away, never awaited by a request: a report that fails,
+is refused or never answers changes nothing about a window or a signature (tested), its counts are dropped, and it is
+never retried. The vault holds at most 64 keys and sends at most 30 reports an hour a tab; a send is given up after
+10 s.
+
+**Kept** 25 months, or until 30 days after the app's deletion, by the database's clock (a trigger refuses an earlier
+delete; the admin Worker's monthly retention purges them through `AdminRpc.purgeUsageDays`). Counts only grow (a
+trigger refuses a smaller `n`) and a row's keys never change.
+
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
 Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one

@@ -1,0 +1,287 @@
+// POST /v1/vault/activity (D1144, phase 3 of D1132; src/vault/activity.ts): the vault frame's browser-counted approvals.
+// A report proven by a live session of the app's scope is added to `app_activity_days` for the API's UTC day, the app
+// from the gate; the closed body (an unknown chain, kind or outcome, 41 entries, n of 0 or 201, an extra key, a key
+// twice: 400, nothing written); forged reports (another session's signature, a key with no session, a session of
+// another scope, a replay, a report signed for another app: refused, nothing written); a session on app X never raising
+// app Y's counts; the per-session, per-app and per-day caps; the vault gate; and nothing in a row or a log line naming a
+// session, share, user or address.
+import { ACTIVITY_LIMITS, type ActivityEntry, activityMessage } from '@hana-id/core/activity';
+import { utcDay } from '@hana-id/console-core';
+import { env } from 'cloudflare:workers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { limiter } from '../src/handlers.ts';
+import { ACTIVITY_WINDOWS, toActivityReport } from '../src/vault/activity.ts';
+import { ORIGIN, call, chain, newSessionKey, seedApp, sessionKeyPair } from './helpers.ts';
+import { hanaHeaders } from './login-helpers.ts';
+import { spentSession, vaultSetup } from './vault-helpers.ts';
+
+const HOUR = 3_600_000;
+afterEach(() => vi.restoreAllMocks());
+
+const ENTRIES: ActivityEntry[] = [
+  { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 },
+  { chain: 'evm', kind: 'evm_tx', outcome: 'approved', n: 1 },
+  { chain: 'evm', kind: 'evm_tx', outcome: 'rejected', n: 1 },
+  { chain: 'stellar', kind: 'stellar_tx', outcome: 'auto', n: 3 },
+];
+
+interface BodyOpts {
+  entries?: unknown;
+  signWith?: number[];
+  signAsApp?: string;
+  signAsSigner?: string;
+  issuedAtMs?: number;
+  nonce?: Uint8Array;
+  mutate?: (b: Record<string, unknown>) => void;
+}
+
+/** A report as the vault signs it: the session key over the activity layout. */
+function reportBody(app: { id: string }, spk: number[], o: BodyOpts = {}): Record<string, unknown> {
+  const entries = structuredClone(o.entries ?? ENTRIES) as ActivityEntry[];
+  const nonce = o.nonce ?? crypto.getRandomValues(new Uint8Array(16));
+  const issuedAtMs = o.issuedAtMs ?? Date.now();
+  const message = activityMessage({ signer: o.signAsSigner ?? env.SIGNER_ACCOUNT, appId: o.signAsApp ?? app.id, sessionPublicKey: Uint8Array.from(spk), issuedAtMs, nonce, entries });
+  const signature = [...sessionKeyPair(o.signWith ?? spk).sign(message).signature];
+  const b: Record<string, unknown> = { sessionPublicKey: spk, issuedAtMs, nonce: [...nonce], entries, signature };
+  o.mutate?.(b);
+  return b;
+}
+
+/** A body signed over entries the core layout won't take (to reach the API's own shape check). */
+function looseBody(app: { id: string }, spk: number[], entries: unknown): Record<string, unknown> {
+  const b = reportBody(app, spk);
+  b.entries = entries;
+  return b;
+}
+
+const report = (app: { key: string }, b: unknown, headers: Record<string, string> = hanaHeaders(app), bindings?: Partial<typeof env>) => call('/v1/vault/activity', { headers, body: b, env: bindings });
+const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
+const rowsOf = async (appId: string) =>
+  (await env.DB.prepare('SELECT * FROM app_activity_days WHERE app_id = ?1 ORDER BY chain, kind, outcome').bind(appId).all<Record<string, unknown>>()).results;
+const countOf = async (appId: string) => (await rowsOf(appId)).reduce((n, r) => n + Number(r.n), 0);
+
+describe('POST /v1/vault/activity', () => {
+  it('adds a report proven by a live session to the app’s rows for the API’s UTC day; a second adds to the same rows', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const res = await report(app, reportBody(app, spk));
+    expect([res.status, (await json(res)).recorded]).toEqual([200, true]);
+    const today = utcDay(Date.now());
+    expect(await rowsOf(app.id)).toEqual([
+      { app_id: app.id, org_id: 'org_legacy', day: today, chain: 'evm', kind: 'evm_tx', outcome: 'approved', n: 1 },
+      { app_id: app.id, org_id: 'org_legacy', day: today, chain: 'evm', kind: 'evm_tx', outcome: 'rejected', n: 1 },
+      { app_id: app.id, org_id: 'org_legacy', day: today, chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 },
+      { app_id: app.id, org_id: 'org_legacy', day: today, chain: 'stellar', kind: 'stellar_tx', outcome: 'auto', n: 3 },
+    ]);
+    const again = await report(app, reportBody(app, spk, { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 5 }] }));
+    expect(again.status).toBe(200);
+    expect((await rowsOf(app.id)).find((r) => r.outcome === 'shown')!.n).toBe(7);
+  });
+
+  it('refuses a body out of its closed shape with 400 and writes nothing: an unknown chain, kind or outcome, 41 entries, n of 0 or 201, an extra key, a key twice', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const e = { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 };
+    const fortyOne = [
+      ...['stellar_tx', 'stellar_auth_entry', 'evm_tx', 'eip712'].flatMap((kind) => ['shown', 'approved', 'rejected', 'auto'].map((outcome) => ({ chain: kind.startsWith('stellar') ? 'stellar' : 'evm', kind, outcome, n: 1 }))),
+      ...['near_tx', 'near_message', 'near_delegate', 'solana_tx', 'solana_message', 'sui_tx', 'sui_message', 'evm_sponsored', 'personal_sign'].flatMap((kind) =>
+        ['shown', 'approved', 'rejected'].map((outcome) => ({ chain: kind.startsWith('near') ? 'near' : kind.startsWith('solana') ? 'solana' : kind.startsWith('sui') ? 'sui' : 'evm', kind, outcome, n: 1 })),
+      ),
+    ].slice(0, 41);
+    expect(fortyOne).toHaveLength(ACTIVITY_LIMITS.maxEntries + 1);
+    const bodies: [string, Record<string, unknown>][] = [
+      ['an unknown chain', looseBody(app, spk, [{ ...e, chain: 'bitcoin' }])],
+      ['an unknown kind', looseBody(app, spk, [{ ...e, kind: 'evm_transfer' }])],
+      ['an unknown outcome', looseBody(app, spk, [{ ...e, outcome: 'closed' }])],
+      ['a kind of another chain', looseBody(app, spk, [{ ...e, chain: 'near' }])],
+      ['auto for a kind no policy covers', looseBody(app, spk, [{ ...e, kind: 'personal_sign', outcome: 'auto' }])],
+      ['41 entries', looseBody(app, spk, fortyOne)],
+      ['no entries', looseBody(app, spk, [])],
+      ['n of 0', looseBody(app, spk, [{ ...e, n: 0 }])],
+      ['n of 201', looseBody(app, spk, [{ ...e, n: 201 }])],
+      ['n as text', looseBody(app, spk, [{ ...e, n: '1' }])],
+      ['an extra key in an entry', looseBody(app, spk, [{ ...e, address: '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826' }])],
+      ['a key twice', looseBody(app, spk, [e, { ...e, n: 2 }])],
+      ['an extra key in the body', reportBody(app, spk, { mutate: (b) => (b.userId = 'u1_x') })],
+      ['no signature', reportBody(app, spk, { mutate: (b) => delete b.signature })],
+      ['a short nonce', reportBody(app, spk, { mutate: (b) => (b.nonce = [1, 2, 3]) })],
+      ['a key of 31 bytes', reportBody(app, spk, { mutate: (b) => (b.sessionPublicKey = spk.slice(1)) })],
+      ['a negative time', reportBody(app, spk, { mutate: (b) => (b.issuedAtMs = -1) })],
+    ];
+    for (const [why, b] of bodies) {
+      const res = await report(app, b);
+      expect([res.status, (await json(res)).code], why).toEqual([400, 'bad_request']);
+    }
+    expect((await report(app, 'not json')).status).toBe(400);
+    expect((await report(app, { x: 'y'.repeat(7000) })).status).toBe(413);
+    expect(await rowsOf(app.id)).toEqual([]);
+    // The API's own shape check agrees with the core layout's: n at 200 and 40 entries are taken.
+    expect(toActivityReport(reportBody(app, spk, { entries: [{ ...e, n: ACTIVITY_LIMITS.maxN }] }))).not.toBeNull();
+    expect(toActivityReport(looseBody(app, spk, fortyOne.slice(0, 40)))).not.toBeNull();
+  });
+
+  it('refuses a forged report and writes nothing: another key’s signature, a changed count, a key with no session, a stale or replayed proof, a report signed for another app or env', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const other = newSessionKey();
+    expect((await report(app, reportBody(app, spk, { signWith: other }))).status).toBe(401);
+    // The counts changed after signing: the signature covers every entry.
+    const bumped = reportBody(app, spk, { mutate: (b) => ((b.entries as ActivityEntry[])[0]!.n = 200) });
+    expect([(await report(app, bumped)).status]).toEqual([401]);
+    expect((await report(app, reportBody(app, spk, { signAsApp: 'app_other' }))).status).toBe(401);
+    expect((await report(app, reportBody(app, spk, { signAsSigner: 'other.testnet' }))).status).toBe(401);
+    // Anyone can make a key pair: one with no session on chain.
+    const none = await report(app, reportBody(app, other));
+    // One read, no waiting: a session not visible is refused at once (the vault drops the batch).
+    expect([none.status, (await json(none)).code]).toEqual([503, 'session_not_visible']);
+    // An expired session.
+    const expired = spentSession(near, app.scope, { expiresAtMs: Date.now() - 1000 });
+    expect((await report(app, reportBody(app, expired))).status).toBe(410);
+    // Too old, too new.
+    for (const issuedAtMs of [Date.now() - 2 * ACTIVITY_LIMITS.proofWindowMs, Date.now() + 2 * ACTIVITY_LIMITS.proofWindowMs]) {
+      const stale = await report(app, reportBody(app, spk, { issuedAtMs }));
+      expect([stale.status, (await json(stale)).code]).toEqual([400, 'stale_proof']);
+    }
+    expect(await rowsOf(app.id)).toEqual([]);
+    // The same proof twice: the second is refused and adds nothing.
+    const once = reportBody(app, spk);
+    expect((await report(app, once)).status).toBe(200);
+    const replay = await report(app, once);
+    expect([replay.status, (await json(replay)).code]).toEqual([409, 'proof_replayed']);
+    expect(await countOf(app.id)).toBe(7);
+  });
+
+  it('a session on app X never raises app Y’s counts: a session of another scope is refused at Y’s gate, a report signed for X fails at Y, and the app always comes from the gate', async () => {
+    const near = chain();
+    const x = await seedApp();
+    const y = await seedApp();
+    const spkX = spentSession(near, x.scope);
+    // X's session, sent through Y's gate and signed for Y: Y's scope isn't the session's.
+    const res = await report(y, reportBody(y, spkX));
+    expect([res.status, (await json(res)).code]).toEqual([403, 'scope_mismatch']);
+    // Signed for X, sent through Y's gate: the signature doesn't cover Y.
+    expect((await report(y, reportBody(x, spkX))).status).toBe(401);
+    // Through X's own gate it counts for X only.
+    expect((await report(x, reportBody(x, spkX))).status).toBe(200);
+    expect(await countOf(x.id)).toBe(7);
+    expect(await rowsOf(y.id)).toEqual([]);
+    // A body can't name an app: an `appId` field is out of the closed shape.
+    expect((await report(x, reportBody(x, spkX, { mutate: (b) => (b.appId = y.id) }))).status).toBe(400);
+    expect(await rowsOf(y.id)).toEqual([]);
+  });
+
+  it('on a shared scope a session counts only for the app whose gate it passed', async () => {
+    const near = chain();
+    const x = await seedApp({ sharedScope: true });
+    const y = await seedApp({ scope: x.scope, sharedScope: true });
+    const spk = spentSession(near, x.scope);
+    expect((await report(x, reportBody(x, spk))).status).toBe(200);
+    expect(await countOf(x.id)).toBe(7);
+    expect(await rowsOf(y.id)).toEqual([]);
+  });
+
+  it('only from the vault page, for a parent the app allows; never with a partner’s or no origin; a suspended app refused', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    for (const headers of [hanaHeaders(app, ORIGIN), hanaHeaders(app, 'https://evil.test'), hanaHeaders(app, env.VAULT_ORIGIN!, 'https://evil.test'), hanaHeaders(app, env.VAULT_ORIGIN!, null)]) {
+      expect((await report(app, reportBody(app, spk), headers)).status).toBe(403);
+    }
+    expect((await report({ key: 'pk_test_unknownunknownunknown1234' }, reportBody(app, spk))).status).toBe(401);
+    const suspended = await seedApp({ scope: app.scope, suspendedBy: 1 });
+    expect((await report(suspended, reportBody(suspended, spk))).status).toBe(403);
+    expect(await rowsOf(app.id)).toEqual([]);
+    // The preflight answers the vault origin only.
+    const pre = await call('/v1/vault/activity', { method: 'OPTIONS', headers: { origin: env.VAULT_ORIGIN!, 'access-control-request-method': 'POST' } });
+    expect(pre.status).toBe(204);
+    expect((await call('/v1/vault/activity', { method: 'OPTIONS', headers: { origin: ORIGIN } })).status).toBe(403);
+    expect((await call('/v1/vault/activity', { method: 'GET', headers: hanaHeaders(app) })).status).toBe(405);
+  });
+});
+
+describe('its caps (a session inflating counts)', () => {
+  it('per session: 60 an hour, then 429 with retry-after and nothing more written; another session of the app still counts', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const one = [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }];
+    for (let i = 0; i < ACTIVITY_WINDOWS.perSessionPerHour; i++) expect((await report(app, reportBody(app, spk, { entries: one }))).status, `call ${i + 1}`).toBe(200);
+    const over = await report(app, reportBody(app, spk, { entries: one }));
+    expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await countOf(app.id)).toBe(ACTIVITY_WINDOWS.perSessionPerHour);
+    const second = spentSession(near, app.scope);
+    expect((await report(app, reportBody(app, second, { entries: one }))).status).toBe(200);
+    expect(await countOf(app.id)).toBe(ACTIVITY_WINDOWS.perSessionPerHour + 1);
+  });
+
+  it('per app: 2 000 reports an hour from all its sessions, then 429; another app is untouched', async () => {
+    const near = chain();
+    const app = await seedApp();
+    const other = await seedApp();
+    // The app's window filled as 1 999 earlier reports would leave it.
+    const filled = await limiter(env, `activity-app:${app.id}`).hit([{ name: 'activity:app:hour', windowMs: HOUR, max: ACTIVITY_WINDOWS.perAppPerHour }], undefined, ACTIVITY_WINDOWS.perAppPerHour - 1);
+    expect(filled.ok).toBe(true);
+    expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
+    const over = await report(app, reportBody(app, spentSession(near, app.scope)));
+    expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+    expect(await countOf(app.id)).toBe(7);
+    expect((await report(other, reportBody(other, spentSession(near, other.scope)))).status).toBe(200);
+  });
+
+  it('per app and UTC day: 50 000 counted events, then 429 for a report that would pass them (all or none)', async () => {
+    const near = chain();
+    const app = await seedApp();
+    const filled = await limiter(env, `activity-app:${app.id}`).hit([{ name: 'activity:app:events:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.eventsPerAppPerDay }], undefined, ACTIVITY_WINDOWS.eventsPerAppPerDay - 7);
+    expect(filled.ok).toBe(true);
+    // 7 fit exactly.
+    expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
+    const over = await report(app, reportBody(app, spentSession(near, app.scope), { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }] }));
+    expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+    expect(await countOf(app.id)).toBe(7);
+  });
+
+  it('a limiter that fails refuses (503) and writes nothing; a D1 write that fails is 503 with the app and a code logged, nothing else', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const idFromName = vi.spyOn(env.RATE_LIMITER, 'idFromName').mockImplementation(() => {
+      throw new Error('DO down');
+    });
+    expect((await report(app, reportBody(app, spk))).status).toBe(503);
+    idFromName.mockRestore();
+    // The vault gate's per-IP flood limit: refused (429) or down (503) before anything else.
+    const no = { limit: async () => ({ success: false }) } as unknown as RateLimit;
+    const down = { limit: async () => Promise.reject(new Error('down')) } as unknown as RateLimit;
+    expect((await report(app, reportBody(app, spk), hanaHeaders(app), { VAULT_IP_LIMIT: no })).status).toBe(429);
+    expect((await report(app, reportBody(app, spk), hanaHeaders(app), { VAULT_IP_LIMIT: down })).status).toBe(503);
+    expect(await rowsOf(app.id)).toEqual([]);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((l: unknown) => void lines.push(String(l)));
+    vi.spyOn(console, 'warn').mockImplementation((l: unknown) => void lines.push(String(l)));
+    vi.spyOn(console, 'error').mockImplementation((l: unknown) => void lines.push(String(l)));
+    const broken = { ...env, DB: { ...env.DB, prepare: (sql: string) => (sql.includes('app_activity_days') ? { bind: () => ({ run: () => Promise.reject(new Error('D1 down')) }) } : env.DB.prepare(sql)) } } as unknown as Partial<typeof env>;
+    const b = reportBody(app, spk);
+    const res = await report(app, b, hanaHeaders(app), broken);
+    expect([res.status, (await json(res)).code]).toEqual([503, 'activity_unavailable']);
+    const logged = lines.join('\n');
+    expect(logged).toContain('activity_unrecorded');
+    expect(logged).toContain(app.id);
+    // Never the session key, the nonce, the signature or a count.
+    for (const secret of [Buffer.from(spk).toString('hex'), Buffer.from(b.nonce as number[]).toString('hex'), JSON.stringify(b.sessionPublicKey), JSON.stringify(b.nonce)]) expect(logged).not.toContain(secret);
+    expect(logged).not.toContain('evm_tx');
+  });
+});
+
+describe('nothing personal', () => {
+  it('a row has the app, its org, the day, the chain, the kind, the outcome and a count: no session, share, user, address or web address; nor does the request log', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope, { sub: 'person-1' });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((l: unknown) => void lines.push(String(l)));
+    const b = reportBody(app, spk);
+    expect((await report(app, b)).status).toBe(200);
+    const stored = JSON.stringify(await rowsOf(app.id));
+    for (const s of [Buffer.from(spk).toString('hex'), JSON.stringify(spk), 'person-1', ORIGIN, '0x', '@']) expect(stored).not.toContain(s);
+    const logged = lines.join('\n');
+    expect(logged).toContain(app.id);
+    for (const s of [Buffer.from(spk).toString('hex'), JSON.stringify(spk), JSON.stringify(b.nonce), 'person-1', 'evm_tx']) expect(logged).not.toContain(s);
+  });
+});

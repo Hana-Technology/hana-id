@@ -1038,6 +1038,8 @@ export class FakeBackend {
     if (call.path === '/v1/vault/consents' || call.path === '/v1/vault/consents/revoke') return this.consentCall(call, call.path === '/v1/vault/consents');
     if (call.path === '/v1/vault/shares') return this.createShare(call);
     if (call.path === '/v1/vault/share-status') return this.shareStatusCall(call);
+    // D1144: the approval counter's report (an override answers otherwise).
+    if (call.path === '/v1/vault/activity') return json(200, { recorded: true, requestId: 'rq' });
     if (call.path.startsWith('/v1/vault/')) return this.shareAction(call, call.path.slice('/v1/vault/'.length));
     void url;
     return apiError(404, 'not_found');

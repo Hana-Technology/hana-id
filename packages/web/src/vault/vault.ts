@@ -128,6 +128,7 @@ import {
   vaultPayload,
   walletRecordEvmDigest,
   type FrameSite,
+  type ActivityOutcome,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
@@ -138,6 +139,7 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
+import { type ActivitySession, ActivityReporter } from './activity.ts';
 import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
@@ -951,6 +953,8 @@ export class Vault {
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
   private sui: SuiView | null = null;
   private approvals: Approvals | null = null;
+  /** D1144: the approval counter (activity.ts), made with the API at the handshake. */
+  private activity: ActivityReporter | null = null;
   private channel: Channel | null = null;
   private store: RecordStore | null = null;
   private storageBroken = false;
@@ -1113,6 +1117,8 @@ export class Vault {
     // sign-in's early part (its discard report, keepalive), never the sign-in.
     o.host.onPageHide?.((e) => {
       if (!e.persisted) this.pending?.pageHidden();
+      // D1144: the approval counts waiting go now (keepalive), whether or not the page comes back.
+      this.activityHidden();
     });
     // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
@@ -1216,6 +1222,15 @@ export class Vault {
     const sui = this.env.sui;
     this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
+    const api = this.api;
+    this.activity = new ActivityReporter({
+      signer: this.env.signer,
+      appId: this.config.appId,
+      timers: this.timers,
+      now: () => this.clock.now(),
+      session: () => this.activitySession(),
+      send: (body, o) => api.activity(body, o),
+    });
     this.approvals = new Approvals({
       authOrigin: this.env.authOrigin,
       parentWindow: this.host.parent,
@@ -1246,6 +1261,7 @@ export class Vault {
       onWaiting: () => {
         if (this.sdkTakesWait) this.emit('approvalWaiting', null);
       },
+      onShown: (subject) => this.countActivity(subject, 'shown'),
     });
     port.onmessage = (m) => void this.onPortMessage(m.data);
     // Before storage and the unlock: the SDK's answer deadline only covers the frame's load and this hello.
@@ -2107,6 +2123,8 @@ export class Vault {
   private onVisibilityChange(): void {
     if (this.visible()) void this.checkRecordKept().catch(() => undefined);
     if (!this.visible()) {
+      // D1144: a hidden tab may never be shown again: the approval counts waiting go now.
+      this.activityHidden();
       if (!this.statusReadWanted()) {
         this.timers.clearTimeout(this.statusTimer);
         this.statusTimer = null;
@@ -3262,6 +3280,35 @@ export class Vault {
       return null;
     }
     return s;
+  }
+
+  /** D1144: the page is hidden or going away: the approval counts waiting are reported. Never throws. */
+  private activityHidden(): void {
+    try {
+      this.activity?.pageHidden();
+    } catch {
+      // Never.
+    }
+  }
+
+  /** D1144: one outcome for the approval counter. Never throws: counting never costs a request or a signature. */
+  private countActivity(subject: { chain: unknown; kind: unknown }, outcome: ActivityOutcome): void {
+    try {
+      this.activity?.count(subject, outcome);
+    } catch {
+      // Never.
+    }
+  }
+
+  /**
+   * D1144: what the approval counter signs its report with: the session in memory while within its end and its idle
+   * limit, read without ending anything (a report never ends a session; `live()` does that for the requests).
+   */
+  private activitySession(): ActivitySession | null {
+    const s = this.session;
+    const now = this.clock.now();
+    if (!s || now >= s.expiresAtMs || now - s.lastActivityAt >= this.memoryIdleMs()) return null;
+    return { privateKey: s.keyPair.privateKey, sessionPublicKey: s.sessionPk };
   }
 
   /** The dormant session, or null (ended here once past its absolute end). */
@@ -4853,11 +4900,13 @@ export class Vault {
     // every app. They are the session's, never the page's; the window's reviewed program calls (piece C, D1078) are their only reader.
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: MAINNET_DEMO, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
+    if (outcome === 'rejected') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') throw userRejected();
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
     const result = signRequest(s.prk, request, subject);
+    this.countActivity(subject, 'approved');
     this.maybeTouch();
     if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices);
     return result;
@@ -5153,12 +5202,14 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
+      if (outcome === 'rejected') this.countActivity(approval, 'rejected');
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
       if (outcome !== 'approved') throw userRejected();
       await this.shareConfirmed(s);
       if (this.live() !== s) throw sessionEnded(s);
       const approved = approvedSubject(approval.bytes, shown, plan, this.clock.now());
       const signatures = signSponsored(s.prk, approved, this.sponsorChains.map((c) => c.chainId));
+      this.countActivity(approval, 'approved');
       this.maybeTouch();
       const body = await withSessionProof(s.keyPair.privateKey, 'send', sendBody(approved, signatures), proof());
       let sent: Record<string, unknown>;
@@ -5211,6 +5262,7 @@ export class Vault {
       return { value: { kind: 'signed', result, match }, write: withUsage(consent, usage) };
     });
     if (outcome.kind === 'signed') {
+      this.countActivity(subject, 'auto');
       this.emit('autoApproved', { kind: request.method, chain: outcome.match.chain, contract: outcome.match.contract.slice(0, 128), function: outcome.match.function.slice(0, 128) });
       this.launcher.flash(`Signed by Journear Passport under ${policy.policy.label}`, AUTO_APPROVED_FLASH_MS);
       return { kind: 'signed', result: outcome.result };

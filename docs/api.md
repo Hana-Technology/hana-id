@@ -1319,6 +1319,60 @@ still the vault's word (the API never sees it); staff see the rows as "reported 
 | 502 | `near_unavailable` | the session couldn't be read |
 | 503 | `event_unavailable`, `rate_limiter_unavailable` | the write, the directory keys or the limiter failed |
 
+### `POST /v1/vault/activity` — the vault's approval counts (D1144, the usage report's phase 3)
+
+**Built, deployed nowhere yet** (`src/vault/activity.ts`; core `packages/core/src/activity.ts`, also served on the
+workspace subpath `@hana-id/core/activity` for the API; hot-DB migration 0057). The vault frame counts its own approval
+windows by chain, kind and outcome and reports the counts here (`packages/web/src/vault/activity.ts`): about once a minute
+while there are any, and when the tab is hidden or goes away (keepalive); at most 30 reports an hour a tab; a report is
+sent once, never retried, whatever the answer. The counts are **the browser's word**: the platform usage report shows them
+under `approvals`, marked `reportedByBrowser: true` ("Platform usage report" below), and nothing is ever billed on them.
+
+From the vault page only (`Origin: VAULT_ORIGIN`, `x-hana-key`, `x-hana-parent-origin` allowed for the app, as
+`/v1/vault/*`; `OPTIONS` is the vault preflight, any other method `405`). Body, exactly:
+`{sessionPublicKey: number[32], issuedAtMs, nonce: number[16], entries: [{chain, kind, outcome, n}], signature:
+number[64]}`, at most 6 144 bytes. `entries`: 1 to 40, no (chain, kind, outcome) twice; `chain` one of `stellar`,
+`evm`, `near`, `solana`, `sui`; `kind` an approval kind of that chain (`raw` on Stellar or EVM only); `outcome`
+`shown`, `approved`, `rejected` or `auto` (`auto` never for `raw`, `evm_sponsored` or another kind no auto-approve
+policy may sign); `n` an integer 1 to 200. Nothing about a person: no address, User ID, message, amount or origin; the
+app is the gate's, never the body's.
+
+Checks, in order: the vault gate and its per-IP flood limit (never the app's vault quota: a report never uses up what
+unlocks and touches need); the shape; `issuedAtMs` within ±60 s (`400 stale_proof` with `serverTimeMs`); the session
+key's Ed25519 signature over `activityMessage` (`hana-id/activity/v1` ‖ 0 ‖ borsh(signer) ‖ borsh(appId) ‖ the key ‖
+u64le(issuedAtMs) ‖ the nonce ‖ u32le(count) ‖ per entry borsh(chain) ‖ borsh(kind) ‖ borsh(outcome) ‖ u32le(n); test
+vectors `packages/core/test/vectors/activity-v1.json` from an independent generator; `401 invalid_signature`); the
+session live on chain in the app's scope, read once (`503 session_not_visible` with `retry-after: 1` while it isn't
+visible, `410 session_ended`, `403 scope_mismatch`); the proof unused (`409 proof_replayed`, a single-use marker per
+session key); then its windows: **60 reports an hour per session**, **2 000 an hour per app** and **50 000 counted
+events (the sum of `n`) a UTC day per app** (`429 rate_limited` with `retry-after`, nothing written). Then one statement
+adds the entries to the app's rows of the API's UTC day (`app_activity_days`); a failed write logs
+`activity_unrecorded` (app and code only) and is `503 activity_unavailable`. No usage event is written and the usage
+ledger is never touched.
+
+**What a person can do with it.** A person with a session on an app can raise that app's counts, up to the caps
+above, but only that app's (the app is the gate's and the session must be of its scope). On a scope shared by several
+apps (D912), a session of the scope can count for any app of it through that app's own gate, as signing in on that app
+would let them. That is why the counts are an estimate, labelled so wherever they are read.
+
+| Status | Code | When |
+|---|---|---|
+| 200 | — | `{recorded: true}` |
+| 400 | `bad_request` | any other body (or not JSON) |
+| 400 | `stale_proof` | `issuedAtMs` more than 60 s from the API's clock, or the marker's window passed (with `serverTimeMs`) |
+| 401 | `missing_key`, `unknown_app` | no or an unknown publishable key |
+| 401 | `invalid_signature` | the session key didn't sign this report (for this env's signer and this app) |
+| 403 | `origin_not_allowed`, `app_suspended`, `scope_mismatch` | not the vault page or a parent origin the app doesn't allow; a suspended app; a session of another scope |
+| 409 | `proof_replayed` | this session proof was already used |
+| 410 | `session_ended` | the session expired or was revoked on chain |
+| 413 | `bad_request` | a body over 6 144 bytes |
+| 429 | `rate_limited` | the IP's flood limit, or one of the three windows above |
+| 503 | `session_not_visible`, `rate_limiter_unavailable`, `activity_unavailable` | the session not visible yet, the limiter or the write failed |
+
+Tests: `apps/api/test/vault-activity.test.ts` (every refusal, forgeries, cross-app and shared-scope cases, each cap, a
+session inflating its counts, no personal data in the row or the log), `migration-0057.test.ts`, core `activity.test.ts`,
+the vault's `packages/web/test/vault/activity.test.ts`.
+
 ### EVM gas sponsorship: the session proof of prepare and send (D856)
 
 **Checked by the API** (`src/evm/sponsor.ts` `proofRefusal`, `sessionBound`; tests `apps/api/test/evm-sponsor.test.ts`
@@ -3449,10 +3503,12 @@ answers 0. In the same batch (D929), up to `limit` idempotency records (`platfor
 database's clock (`platformRequests`; 0 without migration 0033; the job adds `platformRequestsDeleted`).
 
 **`AdminRpc.purgeUsageDays`** (`system` only; the admin Worker's monthly retention job, step `usage_days`, D1132):
-`{before, deletedBefore, limit ≤ 1000}` → `{expired, deletedApps}`: up to `limit` `app_usage_days` rows of a day or
-month older than min(`before`, 25 months ago by the database's clock), and up to `limit` rows of apps deleted at or
-before min(`deletedBefore`, 30 days ago); the table's delete trigger refuses younger ones whoever asks. An env without
-0054 answers 0 and 0.
+`{before, deletedBefore, limit ≤ 1000}` → `{expired, deletedApps, activityExpired, activityDeletedApps}`: up to `limit`
+`app_usage_days` rows of a day or month older than min(`before`, 25 months ago by the database's clock), and up to
+`limit` rows of apps deleted at or before min(`deletedBefore`, 30 days ago); the table's delete trigger refuses younger
+ones whoever asks. An env without 0054 answers 0 and 0. In a second batch (D1144), the same two rules on
+`app_activity_days` (the browser-counted approvals, migration 0057): `activityExpired` and `activityDeletedApps`; an env
+without 0057 answers 0 and 0 there (the job adds `activityDaysExpired` and `activityDaysDeletedApps`).
 
 ## Platform app operations (`src/platform/ops.ts`, `routes.ts`, migration 0033; D929) · P4
 
@@ -3586,6 +3642,9 @@ app and UTC day or month, counts copied hourly from the usage ledger into the ho
 roll-up" in `docs/operations.md`). **Both routes read the hot DB only, never the usage ledger: a call never wakes
 Neon.** The request format, the checks in order and the common codes are "Platform API" above. **Billing never reads
 this report**: the monthly statement is what is billed (D31, D1132 item 2); the two can differ while a period is open.
+Each row also carries **`approvals`** (phase 3, D1144): the vault frame's own count of its approval windows, reported by
+the browser (`POST /v1/vault/activity` below), always marked `reportedByBrowser: true`: **an estimate, never
+billing-grade**.
 
 | Route | Query (each at most once; anything else `400`) | Answer | Codes beyond the common ones | Cost |
 |---|---|---|---|---|
@@ -3614,11 +3673,13 @@ the table later never appears until it is added there):
 { "available": true, "from": "2026-12-01", "to": "2026-12-17", "by": "day", "asOf": 1797500000000, "stale": false,
   "rows": [ { "appId": "app_…", "environment": "test", "period": "2026-12-16", "final": false,
               "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
-              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } } } ],
+              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } },
+              "approvals": { "reportedByBrowser": true,
+                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] } } ],
   "nextCursor": null, "requestId": "…" }
 ```
 
-- `rows`: one per app and period with activity, ordered by app id then period, **500 a page**; `nextCursor` (else
+- `rows`: one per app and period with activity (the ledger's, or browser-counted approvals), ordered by app id then period, **500 a page**; `nextCursor` (else
   null) is the last row's `<appId>_<period>`: pass it as `cursor` with the same `from`, `to` and `by`. A period with no
   activity has no row (never a zero row); a day the roll-up never read is missing too.
 - `period`: a UTC day `YYYY-MM-DD` (`by=day`) or month `YYYY-MM` (`by=month`). `final`: its period ended 3 days ago
@@ -3630,6 +3691,16 @@ the table later never appears until it is added there):
   count, never the sum of its days), `identityTokens`, `failed.rejected` (4xx), `failed.error` (5xx), `failed.byCode`
   (by the API's stable code: the 30 largest, the rest summed under `other`). Requests refused before the app gate (a
   wrong key, a web address not allowed) are not counted.
+- `approvals` (phase 3, D1144; console-core `platformUsageApprovals`, strict): `reportedByBrowser: true` always, and
+  `rows`, one per chain (`stellar`, `evm`, `near`, `solana`, `sui`) and approval kind (the approval window's, e.g.
+  `evm_tx`, `eip712`, `stellar_tx`, `near_tx`, `evm_sponsored`; at most 100), ordered by chain then kind, with `shown`
+  (windows that showed a request), `approved` (approved in the window and signed), `rejected` (rejected, the window
+  closed or the request ran out) and `auto` (signed under an accepted auto-approve policy, no window). Signatures are
+  `approved + auto`. A month's are the sum of its days. `rows: []`: none reported. **The browser's word**: counted
+  and sent by the vault frame (`POST /v1/vault/activity`), so a person with a session on the app can raise their app's
+  counts up to that endpoint's caps, and a report lost on the way (a closed tab, a refusal) is never sent again: an
+  estimate of use, never billed on. A period with approvals and no ledger row has a row too, with 0 for every ledger
+  figure and `final` by the same rule (a day from D + 3, a month from the 4th).
 - **Nothing across apps** (D1132 item 4): no distinct users of several apps, no overlap, no total, no ranking. No uid,
   User ID, Support ID, address, email, token, scope or money.
 - `asOf`: when the roll-up last ran well (ms; null before its first good run): the figures are up to about an hour old.
@@ -3645,10 +3716,13 @@ refused call spends none of the key's ordinary windows and gives back its addres
 (check 1), so app operations and kill switches from the same address still work (PR 505's review). The figures change once an hour:
 one all-apps call an hour is enough. Each call is one row of `platform_calls` (the route's template; the one-app
 route's app id), as every platform call. Cost 5: the four every call costs and the one read (the roll-up's state, the
-app's reach and the page of rows, in one statement). The page is a keyset walk (PR 505's review): the org's apps in id
+app's reach and the page of rows with their approvals, in one statement). The page is a keyset walk (PR 505's review): the org's apps in id
 order down the platform's live apps' index `apps_platform_org_id` (migration 0055) from the cursor's app on, and per app only its rows of the range down
 the table's primary key, so a page reads about its own rows (measured at 40 apps over the full range: 291 to 2 707
-rows read a page, where filtering every app's range first took 4 170 to 5 888 on every page). Tests: `apps/api/test/platform-usage.test.ts`, console-core
+rows read a page, where filtering every app's range first took 4 170 to 5 888 on every page). Phase 3 (D1144) adds a
+second walk, the same way, of the periods with browser-counted approvals and no ledger row (`app_activity_days`' primary
+key), merged with the first and cut to the page, and each row's approvals by the same key (measured at 40 apps: 573 to
+4 215 rows read a page). Tests: `apps/api/test/platform-usage.test.ts`, console-core
 `platform-usage.test.ts`.
 
 ## Platform screens (`src/platform/activity.ts`; D930) · P5

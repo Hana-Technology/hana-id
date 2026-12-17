@@ -844,13 +844,15 @@ by day and 25 months by month; anything else is `400 bad_request`.
 { "available": true, "from": "2026-12-01", "to": "2026-12-17", "by": "day", "asOf": 1797500000000, "stale": false,
   "rows": [ { "appId": "app_…", "environment": "test", "period": "2026-12-16", "final": false,
               "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
-              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } } } ],
+              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } },
+              "approvals": { "reportedByBrowser": true,
+                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] } } ],
   "nextCursor": null, "requestId": "…" }
 ```
 
 | Field | Meaning |
 |---|---|
-| `rows` | One per app and period that had activity (no row: nothing happened), by app id then period, 500 a page. When `nextCursor` is there, call again with `cursor=<nextCursor>` and the same `from`, `to` and `by` |
+| `rows` | One per app and period that had activity or approvals (no row: nothing happened), by app id then period, 500 a page. When `nextCursor` is there, call again with `cursor=<nextCursor>` and the same `from`, `to` and `by` |
 | `period` | A UTC day (`YYYY-MM-DD`) or month (`YYYY-MM`) |
 | `final` | `true`: the period ended over 3 days ago (a month: on the 4th of the next) and its figures never change again. `false`: still counting, updated every hour |
 | `environment` | `test` or `live`. Every app is a test app for now |
@@ -858,6 +860,7 @@ by day and 25 months by month; anything else is `400 bad_request`.
 | `newUsers`, `activeUsers` | People new to this app in the period, and people who used it. Exact counts. A month's `activeUsers` counts each person once, so it is not the sum of its days |
 | `identityTokens` | Identity tokens your partner's app was given |
 | `failed` | Requests refused (`rejected`) or failed on our side (`error`), and by error code (the 30 most common, the rest as `other`) |
+| `approvals` | Approval windows, counted by the user's browser (`reportedByBrowser` is always `true`). One row per chain and kind of request (for example `evm` `evm_tx`): `shown` (windows that showed one), `approved` (approved and signed), `rejected` (rejected, or the window was closed), `auto` (signed by an auto-approve rule the user accepted, no window). Signatures are `approved + auto`. A month's are the sum of its days. **An estimate, never billed**: the browser sends these counts, so a user can raise their own app's counts (within limits) and a closed tab can lose some. A day with approvals and no other activity has a row too, with 0 for the other figures |
 | `asOf` | When the figures were last brought up to date (unix ms; `null` before the first time). They are up to about an hour old |
 | `stale` | `true`: they haven't been brought up to date for 6 hours. Journear is told; the figures catch up once it is fixed |
 | `available` | `false`: this environment records no usage, so there are never rows |

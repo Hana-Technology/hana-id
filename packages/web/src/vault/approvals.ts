@@ -129,6 +129,8 @@ interface SignItem extends BaseItem {
   ownAddresses?: OwnAddresses;
   /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
   labelsRead?: true;
+  /** D1144: counted as shown (only once per request). */
+  shownCounted?: true;
 }
 
 /** `item.paused()`, as a plain boolean: a check that throws shows no line. */
@@ -237,6 +239,11 @@ export interface ApprovalDeps {
   signinWait?: () => 'loading' | 'slow' | null;
   /** The waiting window said it took the wait and shows it (hana:approve-waiting). */
   onWaiting?(): void;
+  /**
+   * D1144: a sign request was sent to its window (once per request), for the approval counter. Absent: nothing, as
+   * before. What it throws is ignored.
+   */
+  onShown?(subject: ApprovalSubject): void;
 }
 
 export class Approvals {
@@ -619,6 +626,14 @@ export class Approvals {
     if (labels.texts.length > 0 && !parseWindowMessage(m, [m.t])) m = this.message(item, position, queued, true);
     if ((m.otherApps !== undefined || m.otherAppsUnknown !== undefined) && !parseWindowMessage(m, [m.t])) m = this.message(item, position, queued, true, NO_LABELS, false);
     popup.postMessage(m, this.d.authOrigin);
+    if (item.type === 'sign' && !item.shownCounted) {
+      item.shownCounted = true;
+      try {
+        this.d.onShown?.(item.subject);
+      } catch {
+        // The counter never costs the request.
+      }
+    }
     if (!this.confirmsTold) {
       // D1054: once per popup, after its first request: this vault answers every result (an older page drops it).
       this.confirmsTold = true;

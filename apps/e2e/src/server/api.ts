@@ -89,6 +89,8 @@
 //   GET  /__e2e/security-events?appId=<id>|scopeId=<id>  [{kind, detail}]: the security events the Worker wrote for
 //                                     that app (or scope: Home's have no app), oldest first (their `detail` never holds an
 //                                     address, a salt, a path or a sub)
+//   GET  /__e2e/activity?appId=<id>   [{day, chain, kind, outcome, n}]: the browser-counted approvals the Worker's own
+//                                     POST /v1/vault/activity added for that app (migration 0057, D1144)
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -407,6 +409,17 @@ export class MockApi {
     const [col, v] = 'appId' in by ? ['app_id', by.appId] : ['scope_id', by.scopeId];
     const rows = this.d1.db.prepare(`SELECT kind, detail_json AS d FROM security_events WHERE ${col} = ? ORDER BY detected_at, id`).all(v) as { kind: string; d: string }[];
     return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
+  }
+
+  /** D1144: the app's `app_activity_days` rows, by day, chain, kind and outcome. */
+  activityRows(appId: string): { day: string; chain: string; kind: string; outcome: string; n: number }[] {
+    return this.d1.db.prepare('SELECT day, chain, kind, outcome, n FROM app_activity_days WHERE app_id = ? ORDER BY day, chain, kind, outcome').all(appId) as {
+      day: string;
+      chain: string;
+      kind: string;
+      outcome: string;
+      n: number;
+    }[];
   }
 
   createApp(spec: AppSpec): { appId: string; pk: string } {
@@ -1007,6 +1020,7 @@ export class MockApi {
         return json(409, { error: String((e as Error).message) });
       }
     }
+    if (p === '/__e2e/activity' && req.method === 'GET') return json(200, this.activityRows(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/security-events' && req.method === 'GET') {
       const scopeId = url.searchParams.get('scopeId');
       return json(200, this.securityEvents(scopeId === null ? { appId: url.searchParams.get('appId') ?? '' } : { scopeId }));

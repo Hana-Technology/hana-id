@@ -4345,6 +4345,18 @@ checkpoint height, the gap, any 429 and the time. It checks the probe's `--netwo
 mainnet the view refuses a gap over 60 checkpoints and re-asks once on a split. Its tests are
 `scripts/test/sui-vault-probe.test.ts`.
 
+**Switch-on step for `solana.mainnet` (M2g, the staff demo).** Before the staff demo's manifest gets a
+`solana.mainnet` sub-block, the probe above runs with `--network mainnet --vault-origin` against exactly that
+provider. Then, after the deploy, a person makes one smoke run of the test-send check in the staff demo build:
+1. Send one Solana devnet test transaction from a test app: it must reach the popup and, after Approve, be signed.
+   The browser's network panel shows the mainnet provider asked twice (before the popup and after Approve), each time
+   `getGenesisHash`, `isBlockhashValid`, `getSlot`, `getBlockTime`.
+2. Send one built on a fresh mainnet blockhash (read from the same provider) as devnet: it must be refused before any
+   popup, `solana_is_mainnet`.
+3. If either fails, or the console says "Solana mainnet is off: its providers were refused", take the block out
+   again (with refused providers every devnet request is refused).
+Record the date, the provider and both outcomes here.
+
 **Switch-on step for `sui.mainnet` (M2g).** Before any manifest gets a `sui.mainnet` sub-block, a person runs this
 probe with `--vault-origin` on mainnet against **exactly the pair going into the manifest** and checks that both
 providers answer the held coin `valid` (and the changed ones `not_valid`). The demo build's test-send check refuses a

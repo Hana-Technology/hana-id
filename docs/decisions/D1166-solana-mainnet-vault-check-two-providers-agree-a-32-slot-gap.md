@@ -137,17 +137,21 @@
      whose "every provider says true" can't express "any says true"): `current` as soon as any mainnet provider proved
      mainnet's genesis hash and called the blockhash current (whatever the other answered, or if it failed);
      `not_current` only when every provider answered `false` (two: within 32 slots) and each "no" is proved fresh
-     (its finalized slot, no later than the answer's, with a block time within 60 s of the vault's server-corrected
+     (its finalized slot, no later than the answer's, with a block time within 30 s of the vault's server-corrected
      clock: a stuck node is unavailable); anything else unavailable. The genesis hash first every time, one round, no
      re-ask, one provider (the staff demo) or two. Asked again just before signing (`recheckSolanaMainnet`, after
      Approve), the same refusals, nothing signed on one. A 20 s budget for the whole check, the bound on up to four
      calls a provider (8 s each). Refusals `solana_is_mainnet` / `solana_mainnet_check_unavailable`, the same generic
      line. A durable nonce (its blockhash a stored nonce, current on no network) never reaches it: the signing rule
      refuses AdvanceNonceAccount in both shapes. Residual (security review, M1): a timing race, with one provider or
-     two: a mainnet blockhash valid for 60-90 s, made a slot or so ahead of a lagging but fresh provider, can read as
+     two: a mainnet blockhash valid for 60-90 s, made up to roughly 15-20 s ahead of a lagging but fresh provider (its finalized block under 30 s old), can read as
      "no" at both asks if timed, and a refusal can be retried freely; the ask before signing shrinks it to the moment
      the key is used. Rejected: a freshness rule on the vault's device clock (a wrong clock would refuse everything;
-     the server-corrected clock is used).
+     the server-corrected clock is used). Re-review round: the age is 30 s (finalized runs about 13 s behind the tip,
+     so a node may lag roughly 15-20 s); a JSON-RPC error for the latest finalized slot's block time is asked once
+     about the slot 4 before (a load-balanced node may not have it yet); a manifest's mainnet providers refused at
+     start-up fail closed (devnet requests refused as `solana_mainnet_check_unavailable`; Sui's the same); and
+     `tryAutoSign` refuses any Solana request outright.
   6. **A point in time** (security review, L1): "not held now". A coin reaching mainnet at that version seconds later,
      or seen by neither provider yet, passes. **Follow-up, not built:** require an expiry naming testnet's chain
      (`ValidDuring`) on every Sui transaction, which binds it offline and removes the timing gap.

@@ -42,9 +42,15 @@ export const SOLANA_MAINNET_CHECK_BUDGET_MS = 20_000;
  * The test-send check (M2g, L1): a provider's "no" counts only when its own state is fresh. Its finalized slot (asked
  * after its answer, and no later than the answer's slot) must have a block time within this of the vault's clock
  * (either way), so a node stuck behind, which answers "no" to everything, is unavailable. Finalized runs about 13 s
- * behind the tip. As session-check's SESSION_CHECK_BLOCK_MAX_AGE_MS.
+ * behind the tip, so 30 s lets a node lag the tip by roughly 15-20 s at most.
  */
-export const SOLANA_MAINNET_MAX_STATE_AGE_MS = 60_000;
+export const SOLANA_MAINNET_MAX_STATE_AGE_MS = 30_000;
+/**
+ * The test-send check (M2g): when a provider answers getBlockTime of its latest finalized slot with a JSON-RPC error
+ * (a load-balanced node that doesn't have that block yet, or a skipped slot), it is asked once more about the slot
+ * this many before it, under the same age rule.
+ */
+export const SOLANA_BLOCK_TIME_FALLBACK_SLOTS = 4;
 /** Mainnet (D1166): the wait before the one re-ask of both providers when exactly one said `false` (the keyless spacing). */
 export const SOLANA_MAINNET_REASK_MS = 1_200;
 
@@ -59,6 +65,14 @@ export class SolanaRpcUnavailable extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SolanaRpcUnavailable';
+  }
+}
+
+/** A well-formed JSON-RPC error answer (the provider answered, and said it couldn't): still a SolanaRpcUnavailable. */
+export class SolanaRpcErrorAnswer extends SolanaRpcUnavailable {
+  constructor(method: string) {
+    super(`Solana RPC: ${method} answered an error`);
+    this.name = 'SolanaRpcErrorAnswer';
   }
 }
 
@@ -252,6 +266,7 @@ export class SolanaView {
     } catch {
       throw new SolanaRpcUnavailable('Solana RPC: malformed response');
     }
+    if (isObj(body) && body.jsonrpc === '2.0' && body.id === id && isObj(body.error)) throw new SolanaRpcErrorAnswer(method);
     if (!isObj(body) || body.jsonrpc !== '2.0' || body.id !== id || body.error !== undefined || !('result' in body)) throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
     return body.result;
   }
@@ -318,13 +333,21 @@ export class SolanaView {
   /**
    * The freshness proof of one provider's "no" (M2g, L1): its finalized slot (a safe non-negative integer, no later
    * than `answerSlot`, the slot its "no" was read at: a load-balanced endpoint whose answering node lags is caught
-   * here) and that slot's block time, within SOLANA_MAINNET_MAX_STATE_AGE_MS of the vault's clock. Else unavailable.
+   * here) and that slot's block time, within SOLANA_MAINNET_MAX_STATE_AGE_MS of the vault's clock. A JSON-RPC error
+   * answer for the block time (the node lacks that block, or the slot was skipped) is asked once more about the slot
+   * SOLANA_BLOCK_TIME_FALLBACK_SLOTS before it, under the same rule. Else unavailable.
    */
   private async freshOn(url: string, answerSlot: number, limits: CallLimits): Promise<void> {
     const finalized = await this.call(url, 'getSlot', [{ commitment: 'finalized' }], limits);
     if (typeof finalized !== 'number' || !Number.isSafeInteger(finalized) || finalized < 0) throw new SolanaRpcUnavailable('Solana RPC: getSlot answered out of shape');
     if (finalized > answerSlot) throw new SolanaRpcUnavailable('Solana RPC: the answer was read behind the provider’s own finalized slot');
-    const time = await this.call(url, 'getBlockTime', [finalized], limits);
+    let time: unknown;
+    try {
+      time = await this.call(url, 'getBlockTime', [finalized], limits);
+    } catch (e) {
+      if (!(e instanceof SolanaRpcErrorAnswer) || finalized < SOLANA_BLOCK_TIME_FALLBACK_SLOTS) throw e;
+      time = await this.call(url, 'getBlockTime', [finalized - SOLANA_BLOCK_TIME_FALLBACK_SLOTS], limits);
+    }
     if (typeof time !== 'number' || !Number.isSafeInteger(time)) throw new SolanaRpcUnavailable('Solana RPC: getBlockTime answered no time');
     if (Math.abs(this.now() - time * 1000) > SOLANA_MAINNET_MAX_STATE_AGE_MS) throw new SolanaRpcUnavailable('Solana RPC: the provider’s state is not fresh');
   }
@@ -340,7 +363,7 @@ export class SolanaView {
    * block no older than SOLANA_MAINNET_MAX_STATE_AGE_MS, so a node stuck behind can't answer "no"). One provider (the
    * staff demo, D1173) or two. Each provider's genesis hash is asked first, every time; one round, never re-asked (a
    * split is already 'current'); the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current'
-   * means no provider calls it current now; a provider a slot or so behind may not have seen a very fresh blockhash
+   * means no provider calls it current now; a provider up to roughly 15-20 s behind the tip (its finalized block under 30 s old) may not have seen a very fresh blockhash
    * yet (the vault asks again just before signing, chain-network.ts).
    *
    * Throws SolanaRpcUnavailable (fail closed) when no provider said 'current' and any failed, timed out, answered out

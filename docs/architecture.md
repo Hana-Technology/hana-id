@@ -1690,7 +1690,7 @@ provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` 
 network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
 can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
-trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault, and then devnet requests fail closed, below),
 or one with the same refusals only when the vault tells it it is a demo build (`demoBuild: true`, the gate that builds
 the view; D1173, the staff demo on PublicNode): that one must prove mainnet's genesis hash each time and call the
 blockhash valid itself, with no re-ask ("no" is refused at once). A live app, a production build or a mainnet env
@@ -1705,7 +1705,8 @@ and data are as above.
 same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
 the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
 `isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
-answer's slot) and `getBlockTime` of it, within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (60 s) of the vault's
+answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
+`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
 server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
 within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
 as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
@@ -1714,12 +1715,16 @@ fresh with no "current" from the other, or two "no" more than 32 slots apart, is
 `solana_mainnet_check_unavailable`; only every provider answering a fresh "no" (one provider in the staff demo, or two
 within the gap) lets the request go on. After Approve, right before the key is used, the vault asks mainnet's view the
 same question once more (`chain-network.ts` `recheckSolanaMainnet`; the devnet providers aren't asked again), with
-the same refusals: a refusal then signs nothing (Solana is never auto-approved, so every Solana signature passes it). Both refusals say "The request could not be signed"
+the same refusals: a refusal then signs nothing (Solana is never auto-approved, and `tryAutoSign` refuses a Solana
+request outright, so every Solana signature passes it). In a demo build whose manifest names `solanaMainnet` but whose
+providers the view refused at start-up (`mainnetRefused` in `SolanaViews`), every devnet request is refused as
+`solana_mainnet_check_unavailable`; Sui does the same for a refused `suiMainnet` (`sui_mainnet_check_unavailable`, a
+testnet request with a coin). Both refusals say "The request could not be signed"
 (`errors.ts` `REQUEST_NOT_SIGNED`), with `chain: 'solana'`. When the devnet check refuses, its refusal is the
 answer, words and data unchanged. A durable nonce never reaches the check: the signing rule refuses its
 AdvanceNonceAccount in both shapes (a plain send's second instruction, a token send's System Program step). Without
 the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
-mainnet blockhash made a slot or so ahead of a lagging provider), which the ask before signing shrinks.
+mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
 The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer

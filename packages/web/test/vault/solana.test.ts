@@ -505,14 +505,17 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     expect(mainnetCalls(t)).toEqual([]);
   });
 
-  it('H a pair the view refuses (one host twice): the vault still starts, mainnet stays off (null), a warning, devnet still signs', async () => {
+  it('H a pair the view refuses (one host twice): the vault still starts, mainnet stays off (null), a warning; devnet requests fail closed (no popup)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const s = await session({ env: Object.freeze({ ...SOLANA_ENV, solanaMainnet: { rpc: SOLANA_MAINNET_RPC, rpcFallback: `${SOLANA_MAINNET_RPC}:8443` } }) });
       expect(mainnetView(s.t)).toBeNull();
       expect(warn.mock.calls.some((c) => String(c[0]).includes('Solana mainnet is off: its providers were refused (Solana mainnet: the two providers must be on two hosts)'))).toBe(true);
-      const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
-      expect(reply.error).toBeUndefined();
+      // The manifest asked for the test-send check and it can't run: refused, never let through unchecked.
+      const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) });
+      expect(reply.result).toBeUndefined();
+      expect(reply.error).toEqual({ code: 'api_unavailable', message: 'The request could not be signed', data: { reason: 'solana_mainnet_check_unavailable', chain: 'solana' } });
+      expect(s.t.launcher.label).toBeNull();
       expect(mainnetCalls(s.t)).toEqual([]);
     } finally {
       warn.mockRestore();
@@ -786,6 +789,21 @@ describe('the test-send check (M2g): a devnet request is also asked of mainnet',
     const s = await session({ env: ONE });
     s.t.browser.backend.solanaBlockTime.set(SOLANA_MAINNET_RPC, Math.floor(s.t.browser.backend.serverNow() / 1000) - 120);
     expect((await refused(s, tx(s)))?.data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+  });
+
+  it('H tryAutoSign refuses a Solana request outright (never auto-signed, so never past the ask before signing): nothing signed', async () => {
+    const s = await session({ env: PAIR });
+    const vault = s.t.vault as unknown as { tryAutoSign: (...a: unknown[]) => Promise<unknown> };
+    const request = { method: 'solana_signTransaction', params: { network: 'devnet', transaction: tx(s) } };
+    for (const subject of [{ chain: 'solana', kind: 'solana_tx' }, { chain: 'solana', kind: 'solana_message' }]) {
+      const e = await vault.tryAutoSign({}, request, subject, {}).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(VaultError);
+      expect((e as VaultError).data).toEqual({ reason: 'solana_never_auto_signed', chain: 'solana' });
+    }
+    // Keyed by the method too, whatever the subject says.
+    const e = await vault.tryAutoSign({}, request, { chain: 'evm', kind: 'tx' }, {}).catch((x: unknown) => x);
+    expect((e as VaultError).data?.reason).toBe('solana_never_auto_signed');
+    expect(s.t.browser.backend.solanaCalls).toEqual([]);
   });
 
   it('H a durable nonce in the token-send shape (AdvanceNonceAccount first) is refused by the signing rule: no provider asked', async () => {

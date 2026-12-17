@@ -140,7 +140,7 @@ import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet }
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
-import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
+import { REQUEST_NOT_SIGNED, VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
 import { SigninCard } from './signin-card.ts';
 import { COPY_WARNING_NOTICE, CopyWarnings } from './copy-warning.ts';
@@ -963,6 +963,8 @@ export class Vault {
    * fetched from a mainnet provider. No request reaches it in M2: the port takes only devnet.
    */
   private solanaMainnet: SolanaView | null = null;
+  /** The manifest's `solanaMainnet` was refused by the view at start-up (a demo build): fail closed, chain-network.ts. */
+  private solanaMainnetRefused = false;
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
   private sui: SuiView | null = null;
   /**
@@ -971,6 +973,8 @@ export class Vault {
    * provider. No request reaches it in M2: the port takes only testnet.
    */
   private suiMainnet: SuiGrpcView | null = null;
+  /** As solanaMainnetRefused, for `suiMainnet`. */
+  private suiMainnetRefused = false;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
   private store: RecordStore | null = null;
@@ -1245,7 +1249,10 @@ export class Vault {
       try {
         this.solanaMainnet = new SolanaView([solMainnet.rpc, ...(solMainnet.rpcFallback !== undefined ? [solMainnet.rpcFallback] : [])], fetchFn, undefined, { network: 'mainnet', demoBuild: this.demoBuild, now: () => this.clock.now() });
       } catch (e) {
-        console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
+        // Fail closed (PR 558 review): the manifest asked for the test-send check, so devnet requests are refused
+        // (`solana_mainnet_check_unavailable`) rather than let through unchecked.
+        this.solanaMainnetRefused = true;
+        console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Solana devnet requests are refused until they are fixed.`);
       }
     }
     const sui = this.env.sui;
@@ -1258,7 +1265,9 @@ export class Vault {
       try {
         this.suiMainnet = new SuiGrpcView([suiMainnet.grpc, suiMainnet.grpcFallback], fetchFn, undefined, { network: 'mainnet' });
       } catch (e) {
-        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
+        // Fail closed, as Solana's: testnet requests with a coin are refused (`sui_mainnet_check_unavailable`).
+        this.suiMainnetRefused = true;
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet requests are refused until they are fixed.`);
       }
     }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
@@ -4846,14 +4855,14 @@ export class Vault {
     // the request names (devnet: the port takes no other) on that network's providers, each first proved on it by its
     // genesis hash, before any popup (chain-network.ts).
     if (request.method === 'solana_signTransaction') {
-      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet }, subject.bytes, request.params.network);
+      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
     // coins of this address on the network the request names (testnet: the port takes no other) on that network's
     // providers, each first proved on it by its chain identifier, before any popup (chain-network.ts).
     if (request.method === 'sui_signTransaction') {
-      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet }, subject.bytes, subject.address, request.params.network);
+      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused }, subject.bytes, subject.address, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4931,7 +4940,7 @@ export class Vault {
     // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. A refusal here
     // signs nothing (chain-network.ts recheckSolanaMainnet).
     if (request.method === 'solana_signTransaction') {
-      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet }, subject.bytes, request.params.network);
+      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     const result = signRequest(s.prk, request, subject);
@@ -5204,6 +5213,12 @@ export class Vault {
     subject: ReturnType<typeof approvalSubject>,
     policy: PolicyInForce,
   ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' } | { kind: 'paused'; consentId: string }> {
+    // Solana never auto-signs (NEVER_AUTO_APPROVED_KINDS has both Solana kinds): its signature must pass the test-send
+    // check's ask again before signing (recheckSolanaMainnet), which only the popup path makes. Pinned here too, so a
+    // change to the kinds can't skip it: refused, nothing signed.
+    if (subject.chain === 'solana' || request.method.startsWith('solana_')) {
+      throw new VaultError(ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'solana_never_auto_signed', chain: 'solana' });
+    }
     type Outcome =
       | { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> }
       | { kind: 'no_consent' }

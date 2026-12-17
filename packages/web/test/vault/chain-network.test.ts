@@ -271,6 +271,36 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
     await expect(checkSolanaNetwork(v, MESSAGE, 'devnet')).rejects.toThrow('Solana: blockhashOnAny asks a mainnet view');
   });
 
+  describe('a mainnet view refused at start-up (mainnetRefused): fail closed', () => {
+    const refused = () => {
+      const r = views(devnetTx, DEVNET_ONLY);
+      return { calls: r.calls, views: { ...r.views, mainnetRefused: true } };
+    };
+
+    it('H a devnet request: api_unavailable solana_mainnet_check_unavailable, the generic line; no mainnet provider exists to ask', async () => {
+      const { views: v } = refused();
+      const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
+      expect([e.code, e.message, e.data]).toEqual(['api_unavailable', REQUEST_NOT_SIGNED, { reason: 'solana_mainnet_check_unavailable', chain: 'solana' }]);
+    });
+
+    it('H the ask before signing too', async () => {
+      const { views: v } = refused();
+      expect((await refusal(recheckSolanaMainnet(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+    });
+
+    it('devnet’s own refusal still wins, unchanged', async () => {
+      const r = views({ [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } }, DEVNET_ONLY);
+      const e = await refusal(checkSolanaNetwork({ ...r.views, mainnetRefused: true }, MESSAGE, 'devnet'));
+      expect(e.data).toEqual({ reason: 'solana_blockhash_unknown', chain: 'solana', blockhash: HASH });
+    });
+
+    it('a mainnet request still gets 4200, nothing fetched', async () => {
+      const { views: v, calls } = refused();
+      expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'mainnet'))).code).toBe(ErrorCode.unsupportedMethod);
+      expect(calls).toEqual([]);
+    });
+  });
+
   describe('recheckSolanaMainnet: asked again just before signing (M1)', () => {
     it('H the first check passes, then the blockhash is current on mainnet: refused, solana_is_mainnet', async () => {
       const per = { ...devnetTx, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false, true] as Provider['valid'] } };
@@ -398,6 +428,26 @@ describe('checkSuiNetwork', () => {
       },
     };
   }
+
+  describe('a mainnet pair refused at start-up (mainnetRefused): fail closed', () => {
+    it('H a testnet request with a coin: api_unavailable sui_mainnet_check_unavailable, the generic line', async () => {
+      const s = suiViews({ mainnet: null });
+      const e = await refusal(checkSuiNetwork({ ...s.views, mainnetRefused: true }, token, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.message, e.data]).toEqual(['api_unavailable', REQUEST_NOT_SIGNED, { reason: 'sui_mainnet_check_unavailable', chain: 'sui' }]);
+    });
+
+    it('the testnet check’s own refusal still wins', async () => {
+      const s = suiViews({ mainnet: null });
+      const down = new SuiView([GQL], (async () => new Response('', { status: 503 })) as typeof fetch);
+      const e = await refusal(checkSuiNetwork({ ...s.views, testnet: down, mainnetRefused: true }, plain, OWNER_ADDR, 'testnet'));
+      expect(e.data).toEqual({ reason: 'sui_rpc_unavailable' });
+    });
+
+    it('a fee from the address balance alone (no coin to ask about): passes, as with the view', async () => {
+      const s = suiViews({ mainnet: null });
+      await checkSuiNetwork({ ...s.views, mainnetRefused: true }, suiSend(OWNER_ADDR, { coins: [reservation(OWNER_ADDR)] }), OWNER_ADDR, 'testnet');
+    });
+  });
 
   describe('testnet without a mainnet view (Sui phase 1’s and 3’s words and data, as they were)', () => {
     it('passes coins the testnet provider holds, asking no mainnet provider', async () => {

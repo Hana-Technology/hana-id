@@ -2,7 +2,7 @@
 // hash and vouch for the blockhash; anything else fails closed.
 import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH } from '@hana-id/core';
 import { describe, expect, it, vi } from 'vitest';
-import { SOLANA_MAINNET_CHECK_BUDGET_MS, SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_BLOCK_TIME_FALLBACK_SLOTS, SOLANA_MAINNET_CHECK_BUDGET_MS, SOLANA_MAINNET_MAX_STATE_AGE_MS, SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -545,8 +545,10 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     genesis?: string | 'down';
     /** getSlot('finalized'): default the answer's slot less 32. */
     finalized?: unknown;
-    /** getBlockTime of it (unix s): default NOW less 13 s. */
+    /** getBlockTime of it (unix s): default NOW less 13 s; 'error' a JSON-RPC error answer, 'down' an HTTP failure. */
     time?: unknown;
+    /** getBlockTime of the fallback slot (the finalized one less 4): default NOW less 15 s. */
+    fallbackTime?: unknown;
   }
   const provider = (...turns: Turn[]) => turns;
   function make(per: Record<string, Turn[]>, endpoints: string[], timeoutMs?: number) {
@@ -570,7 +572,13 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
         if (t.finalized === 'down') return new Response('{}', { status: 503 });
         return ok(b.id, 'finalized' in t ? t.finalized : (typeof t.slot === 'number' ? t.slot : SLOT) - 32);
       }
-      if (b.method === 'getBlockTime') return ok(b.id, 'time' in t ? t.time : NOW / 1000 - 13);
+      if (b.method === 'getBlockTime') {
+        const fin = 'finalized' in t ? t.finalized : (typeof t.slot === 'number' ? t.slot : SLOT) - 32;
+        const v = (b.params as number[])[0] === fin ? ('time' in t ? t.time : NOW / 1000 - 13) : 'fallbackTime' in t ? t.fallbackTime : NOW / 1000 - 15;
+        if (v === 'error') return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32004, message: 'Block not available for slot' } }), { status: 200 });
+        if (v === 'down') return new Response('{}', { status: 503 });
+        return ok(b.id, v);
+      }
       if (t.valid === 'down') return new Response('{}', { status: 503 });
       if (t.valid === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
       if (t.valid === 'stuck') return new Promise<Response>(() => undefined);
@@ -646,8 +654,12 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     ['says no', { valid: false }, 'not_current'],
     ['says no a few slots behind, its state fresh (no second view to compare: the residual risk, narrowed by the re-ask before signing)', { valid: false, slot: SLOT - 3 }, 'not_current'],
     ['H says no, stuck behind (its finalized block 2 minutes old)', { valid: false, time: NOW / 1000 - 120 }, 'unavailable'],
-    ['H says no, its block time 61 s old', { valid: false, time: NOW / 1000 - 61 }, 'unavailable'],
-    ['says no, its block time 59 s old', { valid: false, time: NOW / 1000 - 59 }, 'not_current'],
+    ['H says no, its block time 31 s old', { valid: false, time: NOW / 1000 - 31 }, 'unavailable'],
+    ['says no, its block time 29 s old', { valid: false, time: NOW / 1000 - 29 }, 'not_current'],
+    ['says no, its latest finalized block not on the node (a JSON-RPC error): the slot 4 before, fresh', { valid: false, time: 'error' }, 'not_current'],
+    ['H says no, the block time an error for both slots', { valid: false, time: 'error', fallbackTime: 'error' }, 'unavailable'],
+    ['H says no, the fallback slot’s block time stale (31 s)', { valid: false, time: 'error', fallbackTime: NOW / 1000 - 31 }, 'unavailable'],
+    ['H says no, getBlockTime down (HTTP, not an error answer): no fallback, unavailable', { valid: false, time: 'down' }, 'unavailable'],
     ['H says no, its block time 2 minutes ahead of the vault’s clock', { valid: false, time: NOW / 1000 + 120 }, 'unavailable'],
     ['H says no, no block time (null)', { valid: false, time: null }, 'unavailable'],
     ['H says no, a block time that isn’t an integer', { valid: false, time: NOW / 1000 - 13.5 }, 'unavailable'],
@@ -733,8 +745,16 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     }
   });
 
-  it('the constant: 20 s, as Sui’s', () => {
+  it('the constants: 20 s, as Sui’s; a fresh state within 30 s; the fallback 4 slots back', () => {
     expect(SOLANA_MAINNET_CHECK_BUDGET_MS).toBe(20_000);
+    expect(SOLANA_MAINNET_MAX_STATE_AGE_MS).toBe(30_000);
+    expect(SOLANA_BLOCK_TIME_FALLBACK_SLOTS).toBe(4);
+  });
+
+  it('the fallback asks the slot 4 before, once, and only after an error answer', async () => {
+    const { v, calls } = one([{ valid: false, time: 'error' }]);
+    expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+    expect(calls.filter((c) => c.method === 'getBlockTime').map((c) => c.params)).toEqual([[SLOT - 32], [SLOT - 36]]);
   });
 
   it('H asked of a devnet view: a plain Error (a caller’s mistake), never "can’t answer", nothing sent', async () => {

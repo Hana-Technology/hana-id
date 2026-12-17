@@ -19,6 +19,9 @@ vi.mock('node:child_process', async (actual) => {
   };
 });
 
+// The spawners check the .env files of the app folder they run wrangler in: this checkout's are never read (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
+
 const { wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
 const { wranglerEnv } = await import('@hana-id/env/local-build');
 const { requireMigrations } = await import('../../packages/env/src/require-migrations.ts');

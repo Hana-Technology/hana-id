@@ -1771,7 +1771,11 @@ takes it only as canonical base64 of 32 bytes whose Sui address is the `sui` bes
 codec is `packages/core/src/sui/codec.ts`, our own minimal BCS reader on `@noble/hashes` and `@scure/base` (no Sui SDK
 in the vault): strict (minimal ULEB128, no trailing bytes, V1 and programmable transactions only, every enum variant
 known or refused, never skipped), tested byte for byte against `@mysten/sui` (`bcs.TransactionData.parse`, the digest
-against `TransactionDataBuilder.getDigestFromBytes`). One shape is signed (`suiPlainSend`, the same function in the
+against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keeps its id, initial shared version and
+whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
+`suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
+`length_not_canonical`, `length_past_end` or `bytes_after_end`): groundwork for reading a Sodax deposit from Sui, which
+no rule reads and nothing calls yet. One shape is signed (`suiPlainSend`, the same function in the
 vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the

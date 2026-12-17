@@ -150,7 +150,7 @@ function normalOutput(c: Cmd): RunResult {
   if (s.includes('usage-migrate')) return { code: 0, output: 'sandbox-dev is up to date (11 applied)\n' };
   if (s.includes('--skip-head')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 0db0232781b3\n' };
   if (s.includes('deploy-check')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 6576104a9541 (this checkout)\n' };
-  // What wrangler 4.151.1 prints at the end of a completed deploy; the pages step runs two.
+  // What wrangler 4.172.1 prints at the end of a completed deploy; the pages step runs two.
   const done = 'Uploaded hana-id-x (3.10 sec)\nDeployed hana-id-x triggers (0.80 sec)\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
   // The API's deploy also lists its one trigger under "Deployed … triggers" (judgeApiDeploy).
@@ -561,7 +561,7 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
 describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
   /** MANUAL with --strict: each deploy gets `--strict` (the pages their strict twin); nothing else changes. */
   const STRICT_MANUAL = MANUAL.map((c) => (c.endsWith(' run deploy:pages') ? `${c}:strict` : / run deploy$/u.test(c) ? `${c} --strict` : c));
-  /** What wrangler 4.151.1 prints when --strict stops a deploy (piped), after the wrapper's line naming the Worker. */
+  /** What wrangler 4.172.1 prints when --strict stops a deploy (piped), after the wrapper's line naming the Worker. */
   const stopped = (worker: string | null, warning: string) =>
     `Build 6576104a9541 (HEAD ${HEAD})\n${worker ? `${strictDeployLine(worker)}\n` : ''}▲ [WARNING] ${warning}\n\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the \`--strict\` flag\n`;
   const SCRIPT_API = 'You are about to upload a Worker that was last updated via the script API.\nEdits that have been made via the script API will be overridden by your local code and config.';
@@ -832,15 +832,32 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     expect(judgeStrictDeploy({ code: 1, output: stopped(null, 'something new') }, 1, fb)).toMatchObject({ strict: { reason: expect.stringContaining('step\'s log') } });
   });
 
-  it("wrangler 4.151.1, the version every app pins, has deploy's --strict and prints the texts this judge reads", () => {
+  it("wrangler 4.172.1, the version every app pins, has deploy's --strict and prints the texts this judge reads", () => {
     const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
-    expect((JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version).toBe('4.151.1');
+    expect((JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version).toBe('4.172.1');
     const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
     expect(cli).toContain('Enables strict mode, which prevents uploads when there are conflicting remote changes.');
     expect(cli).toContain('Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag');
     // Strict stops only without a terminal: on one, the same function asks instead.
-    expect(cli).toMatch(/if \(nonInteractive && strictMode\) \{/u);
+    expect(cli).toMatch(/if \(nonInteractive && strictMode\) return async \(\) => \{/u);
     for (const text of ['set via the Cloudflare Dashboard', 'last updated via the script API', 'existing remote secret', 'already exist and belong to different workers']) expect(cli, text).toContain(text);
+  });
+
+  it('wrangler 4.172.1 prints the other texts deploy:env judges by (a completed deploy, a declined rollout, the API cron, a D1 list)', () => {
+    const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
+    const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
+    // DEPLOY_DONE, DEPLOY_ABORTED, SCHEDULE_LINE (each deployed cron under "Deployed <name> triggers").
+    expect(cli).toMatch(/\.log\("Current Version ID:", versionId\)/u);
+    expect(cli).toContain('cancel("Aborting deploy...")');
+    expect(cli).toContain('targets: crons.map((trigger) => `schedule: ${trigger}`)');
+    expect(cli).toContain('.log(`Deployed ${workerName} triggers`');
+    // pendingMigrations (deploy-check, judgeD1List).
+    expect(cli).toContain('.log("✅ No migrations to apply!")');
+    expect(cli).toContain('.log("Migrations to be applied:")');
+    // Without a terminal its questions answer themselves "yes" (why the deploy steps get one).
+    expect(cli).toMatch(/async function confirm\(text, \{ defaultValue = true, fallbackValue = true \} = \{\}\) \{\n\s*if \(isNonInteractiveOrCI\(\)\) \{/u);
+    // workerNotFound (cloudflare-account): `secret list`'s words for a Worker the account doesn't have.
+    expect(cli).toContain('`Worker "${scriptName}"${args.env ? ` (env: ${args.env})` : ""} not found.');
   });
 });
 

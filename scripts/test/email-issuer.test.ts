@@ -147,7 +147,7 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     env,
     listSecrets: (worker, _cwd, e) => {
       listed.push({ worker, env: e });
-      // wrangler 4.151.1's own words (in colour) when the Worker isn't on that account.
+      // wrangler 4.172.1's own words (in colour) when the Worker isn't on that account.
       return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${worker}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
     },
   });

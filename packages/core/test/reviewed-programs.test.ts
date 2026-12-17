@@ -28,7 +28,8 @@ import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, type SummaryContext, feePercent, highFeeText, summarizeApproval, summaryString, summaryTitle } from '../src/decode/summary.ts';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
-import { MAINNET_DEMO, mainnetDemoListing, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
 import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
@@ -1101,21 +1102,19 @@ describe('Arbitrum (piece F2): the SDK’s own requests from and to Arbitrum', (
     for (const c of ALL.filter((x) => x.chain === 'arbitrum')) expect((c.tx as EvmTx).to).toBe(SODAX_NETWORKS.find((n) => n.id === 'arbitrum')!.assetManager);
   });
 
-  it.each(ALL.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('%s: unsigned, today’s window; the vault sends ownAddresses only with the reviewed listing, never the demo’s', (_n, c) => {
+  it.each(ALL.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('%s: unsigned, today’s window; the vault sends ownAddresses (the reviewed listing; the demo’s reads Arbitrum too)', (_n, c) => {
     const s = subjectOf(c);
     expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: NOW })).toBeNull();
     expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
     expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toEqual(WALLETS);
-    // The mainnet demo reads Arbitrum only once Arbitrum's entries are live (F3): as built, an Arbitrum request, or a
-    // payout on Arbitrum, isn't read with its listing.
-    expect(sodaxOwnAddresses(s, WALLETS, { listing: mainnetDemoListing(), nowMs: NOW })).toBeNull();
-    expect(sodaxOwnAddresses(s, WALLETS, { listing: mainnetDemoListing(['sodax-arbitrum-swap', 'sodax-arbitrum-bridge']), nowMs: NOW })).toEqual(WALLETS);
+    // The mainnet demo signs on Arbitrum as on Base (F3, D1143): its listing reads every Arbitrum route too.
+    expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toEqual(WALLETS);
   });
 
-  it('the demo’s listing as built (Arbitrum’s entries unsigned) reads neither direction: from Arbitrum not listed; to Arbitrum a chain or a vault member it doesn’t list', () => {
+  it('the demo’s listing before Arbitrum (Base and Stellar) reads neither direction: from Arbitrum not listed; to Arbitrum a chain or a vault member it doesn’t list', () => {
     const read = (c: Captured) => {
       const s = subjectOf(c);
-      return readSodaxDeposit(decode(s), s.address, { listing: mainnetDemoListing(), receivers: { wallets: WALLETS }, nowMs: NOW });
+      return readSodaxDeposit(decode(s), s.address, { listing: BASE_AND_STELLAR_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW });
     };
     for (const c of ALL.filter((x) => x.chain === 'arbitrum')) expect(read(c), c.name).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit on a chain Journear doesn’t list' });
     for (const c of ARB_NO_FEE.filter((x) => x.chain !== 'arbitrum')) expect(read(c), c.name).toEqual({ kind: 'unread', reason: 'wrong_destination', why: 'a swap to a chain the demo doesn’t list' });

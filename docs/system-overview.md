@@ -600,7 +600,7 @@ anything. After a forged key, the runbook retires older sessions before unpausin
 - **Page-serving trust root:** a malicious Hana page update can steal keys of users who load it. Open, unbounded.
 - **Email login is 1-of-1:** the email service alone can open any email wallet. KMS and a co-signer before mainnet; the
   co-signer's first batches are parked while partner testing comes first.
-- **The mainnet demo:** one Hana test app may sign real transactions on Base, Arbitrum (once its review is signed) and Stellar's public network, up to $9.99
+- **The mainnet demo:** one Hana test app may sign real transactions on Base, Arbitrum and Stellar's public network, up to $9.99
   each, fee included, using **keys derived on testnet**. The cap limits what a page can take per request, not what the
   testnet MPC's operators (or anyone who compromises it) can take: everything at the address. There is no balance
   cap, only a warning above $10. It is dev-only and doesn't exist in production. It runs on a public but unlisted demo

@@ -3,9 +3,8 @@
 // `@hana-id/core/mainnet-demo`; the partner client's chain check is networks.ts.
 
 /**
- * The EVM mainnets a `pk_test_` app with Hana's mainnet demo on may ever sign for: Base, and Arbitrum (42161) once
- * Journear's review of Arbitrum's Sodax entries is signed (core mainnet-demo.ts `mainnetDemoEvmChains` says which are
- * on in a build). Stellar's public network is the other one. Every other mainnet is refused.
+ * The EVM mainnets a `pk_test_` app with Hana's mainnet demo on may sign for: Base and Arbitrum (42161), under the same
+ * cap and checks. Stellar's public network is the other one. Every other mainnet is refused.
  */
 export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 42161]);
 

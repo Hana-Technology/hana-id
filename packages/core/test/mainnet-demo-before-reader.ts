@@ -4,10 +4,9 @@
 // differential test in sodax-deposit.test.ts: the old and the new `assessMainnetDemo` must agree on every fixture and
 // mutation (the plan's piece A: no behaviour change). The config (MAINNET_DEMO, the price book) is today's, imported,
 // so a price review doesn't break the comparison; only the logic is frozen. A later, deliberate change to what the
-// demo accepts deletes this file and states its change in its own tests. Piece F3 (Arbitrum, which the demo signs on
-// only once its review is signed): the config is the demo's with no review signed (mainnetDemoListing([]), Base and
-// Stellar, and Base as the one EVM chain), and the refusal rule's words are today's (the Tech Lead's wording); the
-// logic is unchanged.
+// demo accepts deletes this file and states its change in its own tests. Piece F3 (Arbitrum joins the demo): the
+// config is the demo's without Arbitrum (BASE_AND_STELLAR_DEMO, and Base as the one EVM chain), and the refusal rule's
+// words are today's (the Tech Lead's wording); the logic is unchanged. Arbitrum's own cases: mainnet-demo-arbitrum.test.ts.
 import { type ApprovalSubject } from '../src/approval.ts';
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from '../src/decode/abi.ts';
 import { DecodeError } from '../src/decode/errors.ts';
@@ -32,10 +31,10 @@ import {
   type DemoSwap,
   type UsdMicros,
   MAINNET_DEMO_RULE,
-  mainnetDemoListing,
 } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 
-const MAINNET_DEMO = mainnetDemoListing([]);
+const MAINNET_DEMO = BASE_AND_STELLAR_DEMO;
 const MAINNET_DEMO_EVM_CHAINS: readonly number[] = [8453];
 
 

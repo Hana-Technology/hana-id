@@ -61,7 +61,7 @@ test('a demo app signs a small Stellar public-network payment behind the red ban
   await expect.poll(() => books.at(-1)?.assets.XLM.source).toBe('live');
   // The page learns the exception and its rules from the vault (hana.mainnetDemo).
   const demo = await page.evaluate(() => (window as unknown as { e2e: { hana: { mainnetDemo: unknown } } }).e2e.hana.mainnetDemo);
-  expect(demo).toMatchObject({ evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsd: '9.99' });
+  expect(demo).toMatchObject({ evmChains: [8453, 42161], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsd: '9.99' });
   await runAction(page, 'sig', 'stellarSignPubnet', '2');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();

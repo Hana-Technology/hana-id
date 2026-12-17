@@ -9,7 +9,6 @@ import { AdminRpc } from '../src/rpc/admin.ts';
 import { consoleRpc, hana, member, orgApp, system } from './rpc-helpers.ts';
 import { STAFF_USER_EVENTS_MAX } from '@hana-id/console-core';
 import { identityMessage, mainnetDemoEventPayload } from '@hana-id/core/identity';
-import { mainnetDemoEvmChains } from '@hana-id/core/mainnet-demo';
 import { MAINNET_DEMO_EVENTS_PER_HOUR, toMainnetDemoEvent, toMainnetDemoReport } from '../src/mainnet-demo.ts';
 import { appHeaders, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
 import { randomPrk, walletProofs } from './identity-helpers.ts';
@@ -171,32 +170,19 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     expect(await rows(app.id)).toEqual([]);
   });
 
-  it('takes Arbitrum (piece F3) only while the vault would sign there: refused in this build, every Arbitrum entry unsigned', async () => {
-    const ev = { chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: '8000001' };
-    // The vault's own gate, this build: Base only.
-    expect(mainnetDemoEvmChains()).toEqual([8453]);
-    expect(toMainnetDemoEvent(ev)).toBeNull();
-    // With the gate open (an Arbitrum entry live), Arbitrum's reports are taken like Base's; still one decimal form.
-    const open = mainnetDemoEvmChains(['sodax-arbitrum-bridge']);
-    expect(open).toEqual([8453, 42161]);
-    expect(toMainnetDemoEvent(ev, open)).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
-    expect(toMainnetDemoEvent({ ...ev, network: '042161' }, open)).toBeNull();
-    expect(toMainnetDemoEvent({ ...ev, network: '1' }, open)).toBeNull();
-    // At the endpoint: a report proven like any other, on Arbitrum, is refused and nothing is stored.
+  it('takes a report on Arbitrum (piece F3, D1143) as on Base: proven, stored, naming network 42161', async () => {
     const { app, near } = await demoSession();
     const spk = spentSession(near, app.scope);
-    const arbitrum = await reportBody(app, spk, { event: ev });
-    const res = await report(app, arbitrum.body);
-    expect(res.status).toBe(400);
-    expect(await rows(app.id)).toEqual([]);
-    // The same session's Base report is taken.
-    expect((await report(app, (await reportBody(app, spk)).body)).status).toBe(200);
+    const arbitrum = await reportBody(app, spk, { event: { chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: '8000001' } });
+    expect((await report(app, arbitrum.body)).status).toBe(200);
+    expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '42161', address: arbitrum.address, usd_micros: 8000001 })]);
   });
 
   it('accepts exactly its fields, a demo network and a value within the cap', async () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
-    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
+    expect(toMainnetDemoEvent({ ...ev, network: '42161' })).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
+    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
       expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
     }
     const { app, near } = await demoSession();

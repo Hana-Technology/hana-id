@@ -1059,7 +1059,7 @@ function isProtocolError(v: unknown): v is ProtocolError {
 
 /** The mainnet demo's rules as the vault states them (core mainnet-demo.ts `mainnetDemoState`). */
 export interface MainnetDemoState {
-  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base, and Arbitrum once its review is signed). */
+  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base and Arbitrum). */
   evmChains: number[];
   /** Stellar's public network passphrase: the one Stellar mainnet the demo signs for. */
   stellarNetworkPassphrase: string;

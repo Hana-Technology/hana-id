@@ -1,7 +1,7 @@
 // The mainnet demo's balance line (auth/demo-balance.ts) on each EVM network the demo can sign on: read only from the
 // endpoint Hana pins for that network, counting the network's coin and the tokens the demo prices there. The popup's
-// banner tests (approve-page.test.ts) cover Base and Stellar in the page; this covers the reads, Arbitrum's included
-// (piece F3), which the popup makes only once Arbitrum's review is signed.
+// banner tests (approve-page.test.ts) cover Base, Arbitrum and Stellar in the page; this covers the reads, Arbitrum's
+// included (piece F3).
 import { describe, expect, it } from 'vitest';
 import { readDemoBalance } from '../../src/auth/demo-balance.ts';
 

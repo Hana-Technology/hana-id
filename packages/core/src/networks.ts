@@ -149,7 +149,7 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
 }
 
 // The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453), Arbitrum
-// (42161, only once Journear's review of its Sodax entries is signed; D1127) and Stellar's public network. The vault
+// (42161, the same cap and checks; D1143) and Stellar's public network. The vault
 // decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`); the partner client lets
 // the vault's chains through its own early check only while its vault says the demo is on (the `mainnetDemo` port
 // event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.

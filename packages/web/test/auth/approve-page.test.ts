@@ -3381,14 +3381,15 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
   });
 
-  it('an Arbitrum request (piece F3) gets no demo banner and no balance read while Arbitrum’s review is unsigned (the vault refuses it first)', async () => {
+  it('an Arbitrum request (piece F3, D1143) gets the banner, the value and the cap as on Base, the balance read only from Arbitrum’s pinned endpoint', async () => {
     startDemo(async () => rpcAnswer('0x0'));
     const arbitrum = { ...BASE_TX, chainId: '0xa4b1' };
     send(evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest(arbitrum)), context: { chainId: 42161 }, testApp: true, mainnetDemo: true }));
+    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
+    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
     await settle();
-    expect(document.querySelector('.mainnet-demo')).toBeNull();
-    expect(pageText()).not.toContain('This can move about');
-    expect(calls).toEqual([]);
+    expect(pageText()).toContain('This account holds about $0.00.');
+    expect(new Set(calls)).toEqual(new Set(['https://arb1.arbitrum.io/rpc']));
   });
 
   it('the test-app badge (2026-12-08) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {

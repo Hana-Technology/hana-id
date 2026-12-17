@@ -1,9 +1,8 @@
-// The mainnet demo on Arbitrum (chain 42161, Sodax relay 23; piece F3, D1127 and D1131): the demo signs there only once
-// Journear's review of Arbitrum's Sodax entries is signed. As built every entry is unsigned, so Arbitrum is exactly what
-// it was before F3 (each request compared with the logic before the reader, mainnet-demo-before-reader.ts). With the
-// entries live (the `live` argument only tests pass) it signs as on Base: the same cap and prices (ETH and USDC only),
-// the hub wallet and intent checks with relay 23, same-network swaps, and the USDC bridge between any two of Base,
-// Arbitrum and Stellar. Requests are @sodax/sdk 2.4.0's own (fixtures/sodax-sdk-requests.json, piece F2), changed one
+// The mainnet demo on Arbitrum (chain 42161, Sodax relay 23; piece F3, D1127, D1131 and D1143): the staff demo signs
+// there exactly as on Base, whatever the state of Journear's review of Arbitrum's Sodax entries (that review gates only
+// a partner app's card): the same cap and prices (ETH and USDC only), the hub wallet and intent checks with relay 23,
+// same-network swaps, and the USDC bridge between any two of Base, Arbitrum and Stellar. Base's and Stellar's own
+// requests read exactly as before (mainnet-demo-before-reader.ts). Requests are @sodax/sdk 2.4.0's own (fixtures/sodax-sdk-requests.json, piece F2), changed one
 // field at a time.
 import { Asset, Operation, xdr } from '@stellar/stellar-base';
 import { type Hex, encodeFunctionData, parseAbi, serializeTransaction } from 'viem';
@@ -15,13 +14,10 @@ import {
   type DemoAssessment,
   type DemoBridgeRecipients,
   MAINNET_DEMO,
-  MAINNET_DEMO_LIVE_ENTRIES,
   MAINNET_DEMO_RULE,
   assessMainnetDemo,
   demoNetworkOf,
   fixedMainnetDemoPrices,
-  mainnetDemoEvmChains,
-  mainnetDemoListing,
   mainnetDemoState,
 } from '../src/mainnet-demo.ts';
 import { parsePortEvent } from '../src/protocol.ts';
@@ -66,23 +62,16 @@ const WEI_PER_ETH = 10n ** 18n;
 /** The most wei the cap allows at $8,000/ETH: $9.99 / 8000 = 0.00124875 ETH. */
 const CAP_WEI = (9_990_000n * WEI_PER_ETH) / 8_000_000_000n;
 
-/** Both of Arbitrum's entries live, as they would be once the Tech Lead's signed review is built in. */
-const ARB_LIVE = ['sodax-arbitrum-swap', 'sodax-arbitrum-bridge'] as const;
-const SWAP_ONLY = ['sodax-arbitrum-swap'] as const;
-const BRIDGE_ONLY = ['sodax-arbitrum-bridge'] as const;
-/** Base's and Stellar's entries live: they turn nothing on for Arbitrum. */
-const OTHERS_LIVE = ['sodax-base-swap', 'sodax-base-bridge', 'sodax-stellar-swap', 'sodax-stellar-bridge'] as const;
-
 const MODES: readonly (DemoBridgeRecipients | undefined)[] = [{ wallets: WALLETS }, 'shown', undefined];
 /** No defaults: `recipients` undefined is the mode with no receivers. */
-const assess = (s: ApprovalSubject, live: readonly string[], recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessMainnetDemo(s, NOW, PRICES, recipients, live);
-const ok = (s: ApprovalSubject, live: readonly string[] = ARB_LIVE, recipients: DemoBridgeRecipients = { wallets: WALLETS }) => {
-  const r = assess(s, live, recipients);
+const assess = (s: ApprovalSubject, recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessMainnetDemo(s, NOW, PRICES, recipients);
+const ok = (s: ApprovalSubject, recipients: DemoBridgeRecipients = { wallets: WALLETS }) => {
+  const r = assess(s, recipients);
   if (!r.ok) throw new Error(`refused: ${r.reason} ${r.message}`);
   return r;
 };
-const refused = (s: ApprovalSubject, live: readonly string[] = ARB_LIVE, recipients: DemoBridgeRecipients = { wallets: WALLETS }) => {
-  const r = assess(s, live, recipients);
+const refused = (s: ApprovalSubject, recipients: DemoBridgeRecipients = { wallets: WALLETS }) => {
+  const r = assess(s, recipients);
   if (r.ok) throw new Error('allowed');
   return r;
 };
@@ -107,8 +96,6 @@ const SWAPS = SDK_FIXTURES.arbitrumSwaps.filter((c) => c.fee === 'none');
 const FEE_SWAPS = SDK_FIXTURES.arbitrumSwaps.filter((c) => c.fee !== 'none');
 const BRIDGES = SDK_FIXTURES.arbitrumBridges;
 const named = (list: readonly Captured[], name: string): Captured => list.find((c) => c.name === name)!;
-const FROM_ARB = [...SWAPS, ...FEE_SWAPS, ...BRIDGES].filter((c) => c.chain === 'arbitrum');
-const TO_ARB = [...SWAPS, ...FEE_SWAPS, ...BRIDGES].filter((c) => c.chain !== 'arbitrum');
 const arbSwap = (name: string, change: Parameters<typeof baseSwapWith>[1]) => evmSubject(baseSwapWith(named(SWAPS, name), change), 42161);
 
 describe('the reviewed config for Arbitrum', () => {
@@ -143,74 +130,21 @@ describe('the reviewed config for Arbitrum', () => {
   });
 });
 
-describe('as built: Arbitrum’s entries are unsigned, so the demo signs nothing on or to Arbitrum', () => {
-  it('has no live entry, so the demo’s chains are Base alone, as before', () => {
-    expect(REVIEWED_PROGRAMS.map((e) => e.id)).toContain('sodax-arbitrum-swap');
-    expect(REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-arbitrum-bridge')!.review).toBeNull();
-    expect(MAINNET_DEMO_LIVE_ENTRIES).toEqual([]);
-    expect(Object.isFrozen(MAINNET_DEMO_LIVE_ENTRIES)).toBe(true);
-    expect(mainnetDemoEvmChains()).toEqual([8453]);
-    expect(mainnetDemoState().evmChains).toEqual([8453]);
-    expect(Object.keys(mainnetDemoListing().evm)).toEqual(['8453']);
-    // Base's and Stellar's entries signed don't turn Arbitrum on.
-    expect(mainnetDemoEvmChains(OTHERS_LIVE)).toEqual([8453]);
+describe('as built: the staff demo on Arbitrum, as on Base, while Arbitrum’s reviewed entries stay unsigned', () => {
+  it('signs on Arbitrum with every reviewed entry unsigned: that review gates a partner app’s card, not the staff demo', () => {
+    for (const id of ['sodax-arbitrum-swap', 'sodax-arbitrum-bridge']) expect(REVIEWED_PROGRAMS.find((e) => e.id === id)!.review, id).toBeNull();
+    expect(ok(arbTx({ to: OTHER_EVM, value: 1n })).network).toEqual({ chain: 'evm', chainId: 42161 });
+    expect(ok(subjectOf(named(SWAPS, 'Arbitrum USDC → Base USDC'))).swap?.toChain).toBe('Base');
+    expect(demoNetworkOf(decodeApprovalRequest(arbTx({ to: OTHER_EVM, value: 1n })))).toEqual({ chain: 'evm', chainId: 42161 });
   });
 
-  it.each([
-    ['a plain ETH send', arbTx({ to: OTHER_EVM, value: 1n })],
-    ['a USDC transfer', arbTx({ to: USDC_ARB, value: 0n, data: encodeFunctionData({ abi: erc20, functionName: 'transfer', args: [OTHER_EVM, 1n] }) })],
-    ['a USDC approval of the asset manager', arbTx({ to: USDC_ARB, value: 0n, data: encodeFunctionData({ abi: erc20, functionName: 'approve', args: [ARB.sodaxAssetManager as Hex, 1_000_000n] }) })],
-    ['typed data for Arbitrum', typedData(42161)],
-  ] as const)('%s on Arbitrum: mainnet_not_allowed, with the rule, as before', (_n, s) => {
-    for (const live of [MAINNET_DEMO_LIVE_ENTRIES, [], OTHERS_LIVE]) {
-      for (const mode of MODES) {
-        const r = assess(s, live, mode);
-        expect(r).toEqual({ ok: false, reason: 'mainnet_not_allowed', network: null, message: MAINNET_DEMO_RULE });
-        expect(r).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
-      }
-    }
-    expect(demoNetworkOf(decodeApprovalRequest(s))).toBeNull();
-  });
-
-  it.each(FROM_ARB.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('the SDK’s %s: mainnet_not_allowed, as before', (_n, c) => {
-    for (const mode of MODES) {
-      expect(assess(subjectOf(c), MAINNET_DEMO_LIVE_ENTRIES, mode)).toMatchObject({ ok: false, reason: 'mainnet_not_allowed' });
-      expect(assess(subjectOf(c), OTHERS_LIVE, mode)).toEqual(assessMainnetDemoBefore(subjectOf(c), NOW, PRICES, mode));
-    }
-  });
-
-  // In F2's words for a network the demo doesn't list (reviewed-programs.test.ts pins the reader's): a swap to relay 23
-  // is a wrong destination, a bridge to Arbitrum's member a withdrawal that differs; with no receivers, as for any.
-  it.each(TO_ARB.map((c) => [`${c.name} (${c.fee ?? 'bridge'})`, c] as const))('the SDK’s %s: refused, as for a network the demo doesn’t list', (_n, c) => {
-    const s = subjectOf(c);
-    const bridge = BRIDGES.includes(c);
-    const expected = (mode: DemoBridgeRecipients | undefined): [string, string] =>
-      mode === undefined
-        ? ['mainnet_demo_unknown_call', `Journear can’t tell how much this moves (a ${bridge ? 'bridge' : 'swap'} whose recipient can’t be checked), so the mainnet demo won’t sign it`]
-        : bridge
-          ? ['mainnet_demo_unknown_call', 'Journear can’t tell how much this moves (a bridge withdrawal that differs from the deposit), so the mainnet demo won’t sign it']
-          : ['mainnet_demo_wrong_destination', 'This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it'];
-    for (const live of [MAINNET_DEMO_LIVE_ENTRIES, OTHERS_LIVE]) {
-      for (const mode of MODES) {
-        const r = assess(s, live, mode);
-        if (r.ok) throw new Error(`${c.name} allowed`);
-        expect([r.reason, r.message], `${c.name} ${String(mode && (mode === 'shown' ? mode : 'wallets'))}`).toEqual(expected(mode));
-      }
-    }
-  });
-});
-
-describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () => {
   it('lists Base and Arbitrum to the SDK, which takes them, and nothing else', () => {
-    expect(mainnetDemoEvmChains(ARB_LIVE)).toEqual([8453, 42161]);
-    expect(mainnetDemoEvmChains(SWAP_ONLY)).toEqual([8453, 42161]);
-    expect(mainnetDemoEvmChains(BRIDGE_ONLY)).toEqual([8453, 42161]);
-    const state = mainnetDemoState(ARB_LIVE);
+    const state = mainnetDemoState();
     expect(state.evmChains).toEqual([8453, 42161]);
     expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
     expect(event(state)).not.toBeNull();
-    expect(event(mainnetDemoState())).not.toBeNull();
+    expect(event({ ...state, evmChains: [8453] })).not.toBeNull();
     for (const evmChains of [[8453, 42161, 10], [42161, 1], [421614], [8453, 42161, 42161], [42170]]) expect(event({ ...state, evmChains }), JSON.stringify(evmChains)).toBeNull();
   });
 
@@ -261,11 +195,9 @@ describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () 
     expect(r.swap).toMatchObject({ toChain: toName.split(' ')[0], recipient: toName.startsWith('Stellar') ? USER : EVM_USER });
     expect(r.movements.map((m) => m.what)).toEqual(['fee', 'deposit']);
     // The popup's own reading of the same bytes.
-    expect(ok(s, ARB_LIVE, 'shown' as never).swap?.toChain).toBe(r.swap?.toChain);
-    // The swap entry alone is enough for a swap; the bridge entry alone isn't.
-    expect(ok(s, SWAP_ONLY).ok).toBe(true);
-    expect(refused(s, BRIDGE_ONLY).reason).toBe(c.chain === 'arbitrum' ? 'mainnet_demo_unknown_call' : 'mainnet_demo_wrong_destination');
-    expect(refused(s, OTHERS_LIVE).ok).toBe(false);
+    expect(ok(s, 'shown' as never).swap?.toChain).toBe(r.swap?.toChain);
+    // With no receivers (neither the vault's nor the popup's mode) a swap is refused, as on Base.
+    expect(assess(s, undefined).ok).toBe(false);
   });
 
   it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee})`, c] as const))('refuses the SDK’s %s: the demo signs no partner fee', (_n, c) => {
@@ -295,7 +227,7 @@ describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () 
     ] as const)('refuses a deposit whose spoke `to` is %s, in every mode', (_n, to) => {
       for (const c of [named(SWAPS, SWAP), named(BRIDGES, 'Arbitrum USDC → Base USDC')]) {
         const s = evmSubject(baseDepositTo(c, to as Hex), 42161);
-        for (const mode of [{ wallets: WALLETS }, 'shown'] as const) expect(refused(s, ARB_LIVE, mode as never).reason, `${c.name} ${String(mode)}`).toBe('mainnet_demo_wrong_destination');
+        for (const mode of [{ wallets: WALLETS }, 'shown'] as const) expect(refused(s, mode as never).reason, `${c.name} ${String(mode)}`).toBe('mainnet_demo_wrong_destination');
       }
     });
 
@@ -330,13 +262,13 @@ describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () 
       expect(refused(arbSwap('Arbitrum USDC → Base USDC', (i) => ({ ...i, outputToken: ARB_USDC_HUB }))).reason).toBe('mainnet_demo_unknown_call');
     });
 
-    it('a Base swap to Arbitrum and a Stellar swap to Arbitrum need Arbitrum’s swap entry; each end’s own wallet', () => {
+    it('a Base swap to Arbitrum and a Stellar swap to Arbitrum: each end’s own wallet', () => {
       const base = named(SWAPS, 'Base USDC → Arbitrum ETH');
       expect(ok(subjectOf(base)).swap).toMatchObject({ toChain: 'Arbitrum', recipient: EVM_USER });
       expect(refused(evmSubject(baseSwapWith(base, (i) => ({ ...i, dstAddress: OTHER_EVM.toLowerCase() as Hex })))).reason).toBe('mainnet_demo_wrong_destination');
       const stellar = named(SWAPS, 'Stellar XLM → Arbitrum USDC');
       expect(ok(subjectOf(stellar)).swap).toMatchObject({ toChain: 'Arbitrum', recipient: EVM_USER });
-      for (const c of [base, stellar]) expect(refused(subjectOf(c), BRIDGE_ONLY).reason).toBe('mainnet_demo_wrong_destination');
+      for (const c of [base, stellar]) expect(refused(subjectOf(c), { wallets: { evm: OTHER_EVM, stellar: USER } }).reason).toBe('mainnet_demo_wrong_destination');
     });
   });
 
@@ -345,8 +277,7 @@ describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () 
       const [from, to] = name.split(' → ').map((x) => x.split(' ')[0]) as [string, string];
       const r = ok(subjectOf(c));
       expect(r.bridge).toEqual({ symbol: 'USDC', amount: '1', fromChain: from, toChain: to, recipient: to === 'Stellar' ? USER : EVM_USER });
-      expect(ok(subjectOf(c), BRIDGE_ONLY).ok).toBe(true);
-      expect(refused(subjectOf(c), SWAP_ONLY).reason).toBe('mainnet_demo_unknown_call');
+      expect(ok(subjectOf(c), 'shown' as never).bridge?.toChain).toBe(to);
     });
 
     const VAULT = MAINNET_DEMO.sodaxBridge.vault as Hex;
@@ -375,18 +306,16 @@ describe('with Arbitrum’s entries live: the demo on Arbitrum, as on Base', () 
 
     it('refuses a bridge to someone else on the destination', () => {
       const s = named(BRIDGES, 'Stellar USDC → Arbitrum USDC');
-      expect(refused(subjectOf(s), ARB_LIVE, { wallets: { evm: OTHER_EVM, stellar: USER } }).reason).toBe('mainnet_demo_wrong_destination');
+      expect(refused(subjectOf(s), { wallets: { evm: OTHER_EVM, stellar: USER } }).reason).toBe('mainnet_demo_wrong_destination');
       const a = named(BRIDGES, 'Arbitrum USDC → Stellar USDC');
-      expect(refused(subjectOf(a), ARB_LIVE, { wallets: { evm: EVM_USER, stellar: OTHER } }).reason).toBe('mainnet_demo_wrong_destination');
+      expect(refused(subjectOf(a), { wallets: { evm: EVM_USER, stellar: OTHER } }).reason).toBe('mainnet_demo_wrong_destination');
     });
   });
 
-  it('the SDK’s Base and Stellar requests, and a Stellar payment, read exactly as before, whatever is live', () => {
+  it('the SDK’s Base and Stellar requests between Base and Stellar, and a Stellar payment, read exactly as before', () => {
     const payment = stellarSubject([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' })]);
     for (const s of [payment, ...[...SDK_FIXTURES.swaps, ...SDK_FIXTURES.bridges].map((c) => subjectOf(c))]) {
-      for (const live of [ARB_LIVE, SWAP_ONLY, BRIDGE_ONLY, OTHERS_LIVE]) {
-        for (const mode of MODES) expect(assess(s, live, mode), live.join()).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
-      }
+      for (const mode of MODES) expect(assess(s, mode)).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
     }
   });
 });

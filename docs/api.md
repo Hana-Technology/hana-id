@@ -3731,8 +3731,8 @@ the table later never appears until it is added there):
   one-app route still answers `404` outside the reach.
 
 **Limits.** Inside the key's ordinary windows (60 a minute, 2 000 a UTC day) and the org's hot-DB bucket, and **its own
-windows on top**, counted in the same hit: **10 a minute and 100 a UTC day per key** (`platform:key:report:minute`,
-`…:day`; console-core `PLATFORM_USAGE_LIMITS`). Past one: `429 rate_limited` with `limit` and `retry-after`, and the
+windows on top**, counted in the same hit: **10 a minute and 100 a UTC day per key** (D1149; `platform:key:report:minute`,
+`…:day`; console-core `PLATFORM_USAGE_LIMITS`). Partners see this limit, Sodax included: 100 calls a day per key. Past one: `429 rate_limited` with `limit` and `retry-after`, and the
 refused call spends none of the key's ordinary windows and gives back its address's slot of requests not admitted
 (check 1), so app operations and kill switches from the same address still work (PR 505's review). The figures change once an hour:
 one all-apps call an hour is enough. Each call is one row of `platform_calls` (the route's template; the one-app
@@ -3747,7 +3747,7 @@ last key, so it passes at most a page of the ledger's periods and a page of its 
 page, and each row's approvals are its period's one row (measured at 40 apps with twelve chain-and-kind approvals on
 every period: 945 to 6 866 rows read a page, about 8 to 14 a row sent; the walk once read every approval row of the
 range). So one key's day of report calls (100) reads at most about 0.7 M rows, near the 0.8 M before phase 3 at 300
-calls, against D1's free 5 M (D417); that is why the report's daily window is 100. **Answer size**: a full page
+calls, against D1's free 5 M (D417); that is why the report's daily window is 100 (D1149). **Answer size**: a full page
 measured 0.63 MB with twelve approval rows on each of its 500 rows; at most about 2 MB (every row with 32 approval
 rows, the table's cap, and 31 failure codes). Not capped by bytes: the row count bounds it. Tests: `apps/api/test/platform-usage.test.ts`, console-core
 `platform-usage.test.ts`.

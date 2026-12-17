@@ -870,7 +870,7 @@ and there is no total of people across apps, so nothing says how much two partne
 person (no User ID, Support ID, address or email), and no money. A deleted app leaves the report at once. Each
 partner's rows are about that partner's app only, so you can pass them on as they are.
 
-**Limits.** 10 a minute and 100 a UTC day per key, on top of your key's other limits (`429`,
+**Limits.** 10 a minute and 100 a UTC day per key (100 calls a day per key, for every partner), on top of your key's other limits (`429`,
 `platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits or
 count as a failed request from your address, so your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
 

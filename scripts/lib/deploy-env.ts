@@ -29,12 +29,16 @@
 // keeps the run's events beside it for the deploy console); a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
 // "placeholder" or ": off", the admin's gen without "feed and watcher: on").
 //
-// `--strict` (D1094: one rehearsal before deploy console phase 2) gives each Worker's `wrangler deploy` wrangler's
-// `--strict` and runs the deploys piped instead of on the terminal (wrangler stops on --strict only when it can't ask):
-// a Worker changed outside our deploy then stops its step with nothing uploaded (`judgeStrictDeploy`), and the resume
-// it prints has no --strict, so wrangler asks on the terminal as usual. Without the flag nothing changes.
+// `--strict` (D1094: the strict rehearsal, and the deploy console's Worker leg) gives each Worker's `wrangler deploy`
+// wrangler's `--strict` and runs the deploys piped instead of on the terminal (wrangler stops on --strict only when it
+// can't ask): a Worker changed outside our deploy then stops its step with nothing uploaded (`judgeStrictDeploy`). The
+// two questions --strict doesn't cover are checked first: before each Worker's upload its `wrangler deployments status
+// --json` must show one version at 100% (`judgeRollout`: a gradual rollout stops the step, nothing uploaded), and before
+// anything runs the Workers' web addresses and names must be those at the env's last deploy tag (`addressRefusals`; a
+// custom domain at all is refused, `strictRefusals`). The resume a stop prints has no --strict, so wrangler asks on the
+// terminal as usual. Without the flag nothing changes.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -58,8 +62,9 @@ export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes
   --only <s,…> deploy only these steps (comma-separated or repeated)
   --skip-verify-check "<reason>"  deploy without a recorded \`pnpm verify --full\` pass on this tree; the reason is
               printed and kept in the summary
-  --strict    the strict rehearsal (docs/operations.md "Strict rehearsal"): each Worker's \`wrangler deploy --strict\`,
-              run without a terminal, so a Worker changed outside our deploy stops its step, nothing uploaded
+  --strict    as the deploy console runs it (docs/operations.md "Deploy console"): each Worker's \`wrangler deploy
+              --strict\`, run without a terminal, after a check of its deployment; a Worker changed outside our
+              deploy, or a gradual rollout, stops its step, nothing uploaded
   After a pass whose check of every piece ran, it tags the commit <env>-<yyyy-mm-dd> (b, c… for the day's next) and
   pushes the tag to origin (never --force).
   Steps: ${['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
@@ -124,6 +129,17 @@ export interface Step {
   judge: (r: RunResult) => Verdict;
   /** Runs on the terminal (a deploy: wrangler must see a terminal to ask its questions, H1 of PR 188's review). */
   terminal: boolean;
+  /**
+   * With `--strict`, a deploy step's reads before its upload: each Worker's `wrangler deployments status --json`
+   * (`rolloutReads`). Any that doesn't show one version at 100% stops the step with nothing uploaded.
+   */
+  before?: RolloutRead[];
+}
+
+/** One Worker's deployment read before a strict deploy: who it is (as the stop names it) and the command. */
+export interface RolloutRead {
+  worker: string;
+  cmd: Cmd;
 }
 
 // ---- reading what a command printed ----
@@ -226,6 +242,161 @@ export function judgeStrictDeploy(r: RunResult, deploys: number, fallback: strin
   const reason = STRICT_REASONS.find(([re]) => re.test(before))?.[1] ?? 'wrangler\'s warning is just above its "Aborting the upload operation" line in the step\'s log';
   const partly = (before.match(DEPLOY_DONE) ?? []).length > 0;
   return { ok: false, why: strictStopWhy(worker), strict: { worker, reason, partly } };
+}
+
+/**
+ * With `--strict`: the message of a step stopped by the read before its upload (`judgeRollout`): a gradual rollout, or
+ * a deployment that couldn't be read. wrangler would have replaced a rollout without asking (it has no strict stop).
+ */
+export const rolloutStopWhy = (worker: string): string => `the check before the upload stopped this step (strict mode). Nothing was uploaded for ${worker}.`;
+
+/**
+ * A Worker's `wrangler deployments status --json` before a strict deploy: passes only on exactly one version at 100%.
+ * Two or more versions is a gradual rollout in progress, which a deploy without a terminal would replace without
+ * asking; a read that fails (a Worker never deployed, the login) or prints something else can't rule one out. Either
+ * stops the step before its upload, as a strict stop.
+ */
+export function judgeRollout(r: RunResult, worker: string): Verdict {
+  const stop = (reason: string): Verdict => ({ ok: false, why: rolloutStopWhy(worker), strict: { worker, reason, partly: false } });
+  if (r.code !== 0) return stop(`its deployments could not be read (wrangler deployments status, exit ${r.code}), so a gradual rollout can't be ruled out: a Worker never deployed, or the wrangler login`);
+  const from = r.output.indexOf('{');
+  const to = r.output.lastIndexOf('}');
+  let versions: unknown;
+  try {
+    versions = from >= 0 && to > from ? (JSON.parse(r.output.slice(from, to + 1)) as { versions?: unknown }).versions : undefined;
+  } catch {
+    versions = undefined;
+  }
+  const list = Array.isArray(versions) ? (versions as { percentage?: unknown }[]) : null;
+  if (!list || !list.length || !list.every((v) => v && typeof v === 'object' && typeof v.percentage === 'number')) return stop('wrangler deployments status printed something unexpected, so a gradual rollout can\'t be ruled out');
+  if (list.length > 1) return stop(`a gradual rollout is in progress: ${list.length} versions share its traffic (${list.map((v) => `${v.percentage}%`).join(', ')}). Finish it or roll it back in the dashboard first`);
+  if (list[0]!.percentage !== 100) return stop(`its one version serves ${String(list[0]!.percentage)}% of its traffic, not 100%`);
+  return { ok: true, note: 'one version at 100%' };
+}
+
+/**
+ * What a rollout read leaves in the step log: only its `versions` (id and share), not the rest wrangler prints (the
+ * deployment's author email, its message); output that isn't that JSON is kept with any email address masked.
+ */
+export function rolloutLogText(r: RunResult): string {
+  const from = r.output.indexOf('{');
+  const to = r.output.lastIndexOf('}');
+  try {
+    const versions = (JSON.parse(r.output.slice(from, to + 1)) as { versions?: unknown }).versions;
+    if (from >= 0 && Array.isArray(versions)) {
+      const kept = versions.map((v) => (v && typeof v === 'object' ? { version_id: (v as { version_id?: unknown }).version_id, percentage: (v as { percentage?: unknown }).percentage } : v));
+      return `${JSON.stringify({ versions: kept })}\n`;
+    }
+  } catch {
+    // not that JSON: kept below, masked
+  }
+  return `${r.output.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu, '[email]')}${r.output.endsWith('\n') || r.output === '' ? '' : '\n'}(exit ${r.code})\n`;
+}
+
+/** The demo's and the stamps site's Worker names (their gen-wrangler.ts `demoWorkerName`, `stampsWorkerName`): their configs are made inside their deploy. */
+export const demoWorker = (env: string): string => `hana-id-demo-${env}`;
+export const stampsWorker = (env: string): string => `hana-id-stamps-${env}`;
+
+/**
+ * The reads before each strict deploy step, by step id: `wrangler deployments status --json` of each Worker it
+ * deploys, from the config its gen made (the pages: the vault's and the sign-in Worker's), or by name for the demo and
+ * the stamps site (their configs are made inside their deploy step), each on the account the step deploys to.
+ */
+export function rolloutReads(m: Manifest, step: string, account: Readonly<Record<string, string>>): RolloutRead[] {
+  const read = (worker: string, dir: string, ...args: string[]): RolloutRead => ({ worker, cmd: cmd(pnpm('--dir', dir, 'exec', 'wrangler', 'deployments', 'status', '--json', ...args), { WRANGLER_SEND_METRICS: 'false', CI: '1', ...account }) });
+  switch (step) {
+    case 'files':
+      return [read(m.files?.workerName ?? 'the files Worker', 'apps/files')];
+    case 'api':
+      return [read(m.cloudflare.workerName, 'apps/api')];
+    case 'pages':
+      return [read('the vault Worker', 'apps/api', '-c', 'wrangler.vault.jsonc'), read('the sign-in Worker', 'apps/api', '-c', 'wrangler.auth.jsonc')];
+    case 'email-issuer':
+      return [read(m.emailIssuer?.cloudflare.workerName ?? 'the email-issuer Worker', 'apps/email-issuer')];
+    case 'console':
+      return [read(m.console?.workerName ?? 'the console Worker', 'apps/console')];
+    case 'console-auth':
+      return [read(m.console?.authWorkerName ?? 'the console-auth Worker', 'apps/console-auth')];
+    case 'admin':
+      return [read(m.admin?.workerName ?? 'the admin Worker', 'apps/admin')];
+    case 'demo':
+      return [read(demoWorker(m.name), 'apps/api', '--name', demoWorker(m.name))];
+    case 'stamps':
+      return [read(stampsWorker(m.name), 'apps/api', '--name', stampsWorker(m.name))];
+    case 'watchdog':
+      return [read(m.watchdog?.cloudflare.workerName ?? 'the watchdog Worker', 'apps/watchdog')];
+    default:
+      return [];
+  }
+}
+
+/** A strict deploy step's rollout reads: a deploy step with none is a bug (its rollout would go unchecked), never a plan. */
+export function strictReads(m: Manifest, step: string, account: Readonly<Record<string, string>>): RolloutRead[] {
+  const reads = rolloutReads(m, step, account);
+  if (!reads.length) throw new Error(`deploy:env --strict: the deploy step ${step} has no rollout read (rolloutReads), so a gradual rollout could be replaced without a question`);
+  return reads;
+}
+
+/**
+ * The manifest fields a custom-domain takeover depends on: each Worker's web address and the Worker that serves it (a
+ * hostname moved to another Worker, or new to one, is when wrangler asks to take a custom domain over).
+ */
+export const ADDRESS_FIELDS: readonly string[] = [
+  'apiUrl',
+  'cloudflare.workerName',
+  'vaultOrigin',
+  'authOrigin',
+  'emailIssuer.url',
+  'emailIssuer.cloudflare.workerName',
+  'console.origin',
+  'console.workerName',
+  'console.authOrigin',
+  'console.authWorkerName',
+  'files.origin',
+  'files.workerName',
+  'admin.origin',
+  'admin.workerName',
+  'watchdog.url',
+  'watchdog.cloudflare.workerName',
+];
+
+/** A field of a manifest's raw JSON by its dotted path, as text (undefined when absent). */
+const fieldOf = (raw: unknown, path: string): string | undefined => {
+  let v: unknown = raw;
+  for (const k of path.split('.')) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
+  return v === undefined || v === null ? undefined : typeof v === 'string' ? v : JSON.stringify(v);
+};
+
+/**
+ * With `--strict`: why a deploy can't go on without a terminal because of the Workers' web addresses, or nothing. wrangler
+ * asks before it takes a custom domain over from another Worker, and with no terminal it says yes; that happens only
+ * when an address is new to a Worker. So every ADDRESS_FIELDS value must be the same as in envs/<env>.json at the env's
+ * last deploy tag (no tag, or a manifest there that can't be read: refused). `then`: the terminal command named.
+ */
+export function addressRefusals(o: { git: GitRun; env: string; head: string | null; manifestText: string | null; then: string }): string[] {
+  const { git, env } = o;
+  const prev = o.head ? previousDeployTag(git, env, o.head) : null;
+  const terminal = `deploy from your terminal, where wrangler asks: ${o.then}`;
+  if (!prev) return [`there is no earlier ${env} deploy tag to compare the Workers' web addresses with, so a custom domain new to a Worker can't be ruled out: ${terminal}`];
+  let before: unknown;
+  let now: unknown;
+  try {
+    const r = git(['show', `${prev}:envs/${env}.json`]);
+    before = r.status === 0 ? JSON.parse(r.stdout) : undefined;
+  } catch {
+    before = undefined;
+  }
+  try {
+    now = o.manifestText === null ? undefined : JSON.parse(o.manifestText);
+  } catch {
+    now = undefined;
+  }
+  if (before === undefined || now === undefined) return [`envs/${env}.json could not be read ${before === undefined ? `at ${prev}` : 'here'}, so the Workers' web addresses can't be compared: ${terminal}`];
+  // Each as "<before> → <now>, <field>": the field last, so a name such as console.authOrigin is not read as a secret's
+  // name followed by its value when the line is redacted for the run record and the console.
+  const changed = ADDRESS_FIELDS.filter((f) => fieldOf(before, f) !== fieldOf(now, f)).map((f) => `${fieldOf(before, f) ?? '(none)'} → ${fieldOf(now, f) ?? '(none)'}, ${f}`);
+  if (!changed.length) return [];
+  return [`a Worker's web address or name changed since ${prev} (${changed.join('; ')}): wrangler may ask to take a custom domain over, and without a terminal it would say yes: ${terminal}`];
 }
 
 /**
@@ -392,7 +563,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   const strict = o.strict === true;
   // With --strict every deploy step runs piped (no terminal): wrangler's --strict stops a deploy only when it can't ask.
   const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (strict ? (r) => judgeStrictDeploy(r, 1, `the ${id} Worker`) : (r) => judgeDeploy(r, 1)) : (r) => judgeCommand(r, kind, { ledger })) =>
-    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' && !strict });
+    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' && !strict, ...(kind === 'deploy' && strict ? { before: strictReads(m, id, id === 'watchdog' ? wd : main) } : {}) });
   const missing = (what: string) => `envs/${env}.json has no ${what}`;
 
   add('install', 'install (frozen lockfile)', 'prep', cmd(pnpm('install', '--frozen-lockfile')), null);
@@ -673,6 +844,8 @@ const sh = (v: string): string => (/^[\w@%+=:,./-]+$/u.test(v) ? v : `'${v.repla
 export interface RunOptions {
   /** Run on the terminal (deploy steps): see `terminalRunner`. */
   terminal: boolean;
+  /** Only return the output: copy it to neither the terminal nor the step log (the caller logs what it keeps). */
+  quiet?: boolean;
 }
 
 export interface DeployEnvDeps {
@@ -732,18 +905,21 @@ function childEnv(base: NodeJS.ProcessEnv, c: Cmd): NodeJS.ProcessEnv {
 
 /**
  * The runner for the steps that don't deploy (install, the gens, the pre-flight, the checks): no shell (the argv as
- * given), stdin inherited, stdout and stderr teed to the terminal and the step's log and kept for the verdict. None of
- * these asks a question: the gens don't run wrangler, and the pre-flight's and the checks' wrangler runs only read.
+ * given), stdin inherited (`stdin: 'ignore'`: closed, as the deploy console runs every step), stdout and stderr teed to
+ * the terminal and the step's log and kept for the verdict. None of these asks a question: the gens don't run wrangler,
+ * and the pre-flight's and the checks' wrangler runs only read.
  */
-export function spawnRunner(c: Cmd, logPath: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; out?: NodeJS.WritableStream; err?: NodeJS.WritableStream } = {}): Promise<RunResult> {
+export function spawnRunner(c: Cmd, logPath: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; out?: NodeJS.WritableStream; err?: NodeJS.WritableStream; stdin?: 'inherit' | 'ignore'; quiet?: boolean } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     const file = createWriteStream(logPath, { flags: 'a', mode: 0o600 });
-    file.write(`$ ${showCmd(c)}\n`);
+    if (!opts.quiet) file.write(`$ ${showCmd(c)}\n`);
     const chunks: string[] = [];
-    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: ['inherit', 'pipe', 'pipe'] });
+    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: [opts.stdin ?? 'inherit', 'pipe', 'pipe'] });
     const tee = (to: NodeJS.WritableStream) => (b: Buffer) => {
-      to.write(b);
-      file.write(b);
+      if (!opts.quiet) {
+        to.write(b);
+        file.write(b);
+      }
       chunks.push(b.toString('utf8'));
     };
     child.stdout!.on('data', tee(opts.out ?? process.stdout));
@@ -851,17 +1027,18 @@ export function verifyLines(stamp: Stamp): string[] {
 export const NOTED_VARIABLES = ['HANA_STAMPS_ORIGIN', 'HANA_DEMO_ORIGIN', 'HANA_DEMO_PUBLISHABLE_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const;
 
 /**
- * What the plan says with `--strict` (D1094's rehearsal): wrangler 4.151.1's `--strict` stops a deploy only when it can't
- * ask, so the deploys run piped; two of its questions have no strict stop and are then answered yes.
+ * What the plan says with `--strict` (D1094; the deploy console's Worker leg): wrangler 4.151.1's `--strict` stops a
+ * deploy only when it can't ask, so the deploys run piped; its two questions with no strict stop are checked first.
  */
 export const STRICT_PLAN_LINES: readonly string[] = [
   '',
   '!!! --strict: every Worker deploy runs `wrangler deploy --strict` without a terminal, so wrangler asks nothing.',
   '    A Worker changed outside our deploy (in the dashboard, through the script API, a secret with the name of one of',
   '    our settings, a Workflow of another Worker) stops its step: nothing uploaded for it, the run stops there.',
-  '    Two questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is',
-  '    replaced, and a custom domain or DNS record on another Worker is taken over (so --strict is refused off',
-  '    workers.dev). Use it only as the strict rehearsal says (docs/operations.md "Strict rehearsal (D1094)").',
+  '    The two questions with no strict stop are checked first: each Worker\'s `wrangler deployments status` must show',
+  '    one version at 100% (a gradual rollout stops its step before the upload), and the Workers\' web addresses and',
+  '    names must be those of the last deploy tag (custom domains are refused anyway: every Worker on workers.dev).',
+  '    A stop is finished in a terminal without --strict, where wrangler asks (docs/operations.md "Deploy console").',
 ];
 
 /** The manifest's addresses the Worker steps deploy to (each gen makes a Custom Domain of one off workers.dev). */
@@ -925,9 +1102,10 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   const processEnv = deps.env ?? process.env;
   const stampsSelected = only.length ? only.includes('stamps') : from === undefined || SELECTABLE.indexOf(from) <= SELECTABLE.indexOf('stamps');
 
+  const manifestText = (deps.readManifestText ?? defaultManifestText)(env);
   const pre = preflight({
     env,
-    manifestText: (deps.readManifestText ?? defaultManifestText)(env),
+    manifestText,
     processEnv,
     git,
     readStamp: deps.readStamp ?? defaultReadStamp,
@@ -938,6 +1116,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   });
 
   if (strict) pre.refusals.push(...strictRefusals(env, pre.manifest, processEnv));
+  // A custom domain new to a Worker: wrangler would take it over without asking (D1094's third point).
+  if (strict && pre.manifest) pre.refusals.push(...addressRefusals({ git, env, head: pre.head, manifestText, then: `corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify })}` }));
   if (deps.expect && (pre.head !== deps.expect.head || pre.tree !== deps.expect.tree)) {
     pre.refusals.push(
       `HEAD is ${pre.head ?? '?'} (tree ${pre.tree ?? '?'}), not the commit ${deps.expect.head} (tree ${deps.expect.tree}) that was confirmed: the checkout changed since. Run deploy:all again for this commit's summary and code`,
@@ -999,7 +1179,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
 
   // The run's log folder: never a reason to stop (PR 441's review, M1): a folder that can't be made is a temp one.
   const dir = resolveLogDir(env, deps.logDir ?? (() => runLogDir(env, newRunId('deploy:env', now()))), (l) => log(`!!! ${l}`));
-  const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p)));
+  const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p, { quiet: o.quiet === true })));
   const t0 = now();
   const results = new Map<string, { result: string; ms: number }>();
   const deployed: string[] = [];
@@ -1036,13 +1216,29 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
       }
     }
     const started = now();
-    log(`\n── ${s.title}${s.cmd ? `\n$ ${showCmd(s.cmd)}` : s.shows ? `\n  ${s.shows}` : ''}`);
+    log(`\n── ${s.title}${(s.before ?? []).map((b) => `\n$ ${showCmd(b.cmd)}`).join('')}${s.cmd ? `\n$ ${showCmd(s.cmd)}` : s.shows ? `\n  ${s.shows}` : ''}`);
     emit({ type: 'step-started', step: s.id, kind: s.kind, title: s.title });
-    let v: Verdict;
+    let v: Verdict | null = null;
     const logName = `${String(i + 1).padStart(2, '0')}-${s.id}.log`;
     if (s.cmd) {
-      const r = await run(s.cmd, join(dir, logName), { terminal: s.terminal });
-      v = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : s.judge(r);
+      // --strict: each Worker's deployment read first; one that isn't a single version at 100% stops the step here.
+      for (const b of s.before ?? []) {
+        const r = await run(b.cmd, join(dir, logName), { terminal: false, quiet: true });
+        try {
+          appendFileSync(join(dir, logName), `$ ${showCmd(b.cmd)}\n${rolloutLogText(r)}`, { mode: 0o600 });
+        } catch {
+          // a log that can't be written never stops a deploy
+        }
+        const bv: Verdict = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : judgeRollout(r, b.worker);
+        if (!bv.ok) {
+          v = bv;
+          break;
+        }
+      }
+      if (!v) {
+        const r = await run(s.cmd, join(dir, logName), { terminal: s.terminal });
+        v = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : s.judge(r);
+      }
     } else v = await s.internal!({ deployed });
     const ms = now() - started;
     if (v.ok) {
@@ -1137,7 +1333,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   }
   emit(
     failed
-      ? { type: 'run-ended', verdict: 'fail', exit: 1, failedAt: failed.step.id, why: failed.why, ...(resume ? { resume } : {}), deployed: [...deployed], partly, rollback }
+      ? { type: 'run-ended', verdict: 'fail', exit: 1, failedAt: failed.step.id, why: failed.why, ...(resume ? { resume } : {}), deployed: [...deployed], partly, rollback, ...(failed.strict ? { stop: { worker: failed.strict.worker, reason: failed.strict.reason } } : {}) }
       : { type: 'run-ended', verdict: 'pass', exit: 0, deployed: [...deployed], partly: null, rollback },
   );
   return failed ? 1 : 0;

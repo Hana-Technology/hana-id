@@ -85,6 +85,11 @@ export type RunEvent =
       partly?: string | null;
       /** What the env ran before (deploy-check --skip-head's build id), when read. */
       rollback?: string | null;
+      /**
+       * A step stopped before its upload because wrangler would have asked (deploy:env --strict): the Worker and what
+       * was found. Its resume is the terminal's, where wrangler asks.
+       */
+      stop?: { worker: string; reason: string };
     };
 
 /** An event as written: the event, its time, and on run-started the process id (the console tells a dead run by it). */
@@ -434,6 +439,14 @@ const uint = (v: unknown, max: number): number | undefined => (typeof v === 'num
 const pick = <T extends string>(v: unknown, list: readonly T[]): T | undefined => (list.includes(v as T) ? (v as T) : undefined);
 const opt = <K extends string, V>(k: K, v: V | undefined): { [P in K]?: V } => (v === undefined ? {} : ({ [k]: v } as { [P in K]?: V }));
 
+/** A run-ended event's strict stop, checked: both texts redacted and cut. */
+const stopOf = (v: unknown): { worker: string; reason: string } | undefined => {
+  const o = (v ?? null) as { worker?: unknown; reason?: unknown } | null;
+  const worker = text(o?.worker)?.slice(0, 120);
+  const reason = text(o?.reason);
+  return worker && reason ? { worker, reason } : undefined;
+};
+
 /**
  * The event as it may be written: only the fields its type has, each checked (ids against their patterns, every
  * string redacted and cut, lists bounded); null for an event that isn't one. What the libraries emit already fits;
@@ -496,6 +509,7 @@ export function sanitizeEvent(e: unknown): RunEvent | null {
         ...opt('deployed', deployed),
         ...(r.partly === null || typeof r.partly === 'string' ? { partly: name(r.partly, STEP_ID) ?? null } : {}),
         ...(r.rollback === null || typeof r.rollback === 'string' ? { rollback: typeof r.rollback === 'string' ? (text(r.rollback)?.slice(0, 40) ?? null) : null } : {}),
+        ...(stopOf(r.stop) ? { stop: stopOf(r.stop)! } : {}),
       };
     }
     default:

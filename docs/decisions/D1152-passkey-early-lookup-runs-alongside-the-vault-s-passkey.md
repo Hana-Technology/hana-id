@@ -34,8 +34,10 @@
   5. **What the server counts and records before the vault's check (accepted by the Tech Lead, option A, 2026-12-17,
      through hana-id-decisions).** For the candidate whose record exists, the lookup goes through every step it went
      through after the check before: it counts against the identity's lookup budget (`LOOKUP_IDENTITY_PER_HOUR`, 30
-     an hour), the app's lookup budget and the session key's count (3), and, when the wallet has rows, inserts a
-     `wallet_lookups` row. That row is what the confirm, the discard report and the unverified report accept as proof
+     an hour), the app's lookup budget and the session key's count (3; a count of `wallet_lookups` rows, so a removed
+     passkey, which writes no row, doesn't add to it), and, for any wallet found in the directory, inserts a
+     `wallet_lookups` row (with empty `chains` when the wallet has none, and the answer is then `{known: false}`; the
+     alarm and the confirm filter on chains, so that row is harmless). That row is what the confirm, the discard report and the unverified report accept as proof
      of a lookup, and what the withdrawal alarm counts. Since this decision all of that happens before the vault has
      judged the answer, including for sign-ins the vault then refuses or holds back:
      - a waiting removal of the passkey, even after "keep" (no early part, so the row is never used);

@@ -4778,7 +4778,7 @@ the environment is switched on (with the demo's app switched on too):
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
    `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
-   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget; easy to confuse with the existing `lookup_no_record`: the new one means no passkey record on chain, for the wrong candidate key, and is expected on every passkey sign-in, while the existing one means the wallet has no rows); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per

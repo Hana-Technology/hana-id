@@ -135,7 +135,7 @@ describe('the answer never waits for the check', () => {
 });
 
 describe('a null ends the share', () => {
-  it('after an unlock: the share is revoked with its key blanked, one line is logged, and the next unlock is 410 share_revoked with no K_s', async () => {
+  it('after an unlock: the share is revoked with its key blanked, one line is logged, and the next unlock is 410 share_revoked with no K_s', { retry: 0 }, async () => {
     const { app, near, cut } = await setup();
     const s = await made(app, near);
     await due(s);
@@ -364,7 +364,7 @@ describe('the rate limit: one read per share per 15 minutes', () => {
 });
 
 describe('a race with a concurrent unlock', () => {
-  it('two unlocks at once on a due share: one read in all', async () => {
+  it('two unlocks at once on a due share: one read in all', { retry: 0 }, async () => {
     const { app, near } = await setup();
     const s = await made(app, near);
     await due(s);
@@ -375,7 +375,7 @@ describe('a race with a concurrent unlock', () => {
     expect(sessionReads(near) - before).toBe(1);
   });
 
-  it('a check that ends the share between another unlock’s read and its counter move: that unlock is 410 share_revoked with no K_s', async () => {
+  it('a check that ends the share between another unlock’s read and its counter move: that unlock is 410 share_revoked with no K_s', { retry: 0 }, async () => {
     const { app, near, cut } = await setup();
     const s = await made(app, near);
     cut.add(JSON.stringify(s.spk));

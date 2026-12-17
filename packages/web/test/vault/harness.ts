@@ -80,6 +80,12 @@ export const RPC_FALLBACK = 'https://rpc-fallback.test';
 /** Solana devnet providers of the fake (tests pass `{...ENV, solana: {network: 'devnet', rpc: SOLANA_RPC, ...}}`). */
 export const SOLANA_RPC = 'https://solana-rpc.test';
 export const SOLANA_RPC_FALLBACK = 'https://solana-rpc-fallback.test';
+/**
+ * M2d: Solana mainnet's two providers of the fake (`{...ENV, solana: {...}, solanaMainnet: {rpc: SOLANA_MAINNET_RPC,
+ * rpcFallback: SOLANA_MAINNET_RPC_FALLBACK}}`): they answer mainnet's genesis hash by default, and log into `solanaCalls`.
+ */
+export const SOLANA_MAINNET_RPC = 'https://solana-mainnet-a.test';
+export const SOLANA_MAINNET_RPC_FALLBACK = 'https://solana-mainnet-b.test';
 
 /** Sui testnet GraphQL providers of the fake (tests pass `{...ENV, sui: {network: 'testnet', graphql: SUI_GRAPHQL, ...}}`). */
 export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
@@ -828,11 +834,12 @@ export class FakeBackend {
       });
       return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID }, multiGetObjects: objects } });
     }
-    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK) {
+    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK || url.origin === SOLANA_MAINNET_RPC || url.origin === SOLANA_MAINNET_RPC_FALLBACK) {
+      const genesisDefault = url.origin === SOLANA_MAINNET_RPC || url.origin === SOLANA_MAINNET_RPC_FALLBACK ? '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' : 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
       const b = body as { id: number; method: string; params: unknown[] };
       this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
       if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
-      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });
+      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? genesisDefault });
       if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 1 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
       return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
     }

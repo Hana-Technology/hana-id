@@ -1,0 +1,55 @@
+### D1166. Solana mainnet vault check: two providers agree, a 32-slot gap limit, one re-ask after 1.2 s
+- Date 2026-12-17 · Status: **engineering choices of piece M2d (no wording, contract or product change), for the Tech Lead's review** · Branch: `feat/solsui-mainnet-m2d-vault-solana`
+- **Decision.** The vault's Solana network check takes a network (M2 plan section 1.6; D1137 point 2, D1163, D1164):
+  1. **`SolanaView` takes a network** (`options.network`, devnet when absent; anything else, `null` included, throws
+     at construction, as D1163's sources). `devnetBlockhash` becomes `currentBlockhash`. **Devnet is unchanged**:
+     every provider the build names must prove devnet and vouch; `context.slot` is not read; words, reasons and data
+     are phase 1's byte for byte.
+  2. **Mainnet: exactly two https providers on two hosts**, checked again in the constructor though the schema
+     (D1164) already requires more: the same host on another port or path, a trailing-dot host, a non-https URL (the
+     loopback's `http:` included) or credentials in the URL throw. Two registrable domains and no shared hosting
+     suffix stay the schema's rule only: they need the Public Suffix List (`tldts`, in `@hana-id/env`), which the
+     vault page doesn't carry. A pair the constructor refuses leaves `solanaMainnet` null with a console warning, so
+     the vault still starts and a mainnet request gets 4200 (fail closed); a `local*` loopback pair therefore builds no
+     mainnet view. Each provider is asked its genesis hash **every time** (the re-ask included) before anything else;
+     both must say `true`; any failure, timeout, oversize, out-of-shape answer or wrong genesis on either is
+     unavailable (`solana_rpc_unavailable`): no answer stands in for a missing one.
+  3. **Slot-gap limit `SOLANA_MAX_SLOT_GAP` = 32** (about 13 s at 400 ms a slot) between the two `isBlockhashValid`
+     answers' `context.slot` (a safe non-negative integer on mainnet, else out of shape): further apart is
+     unavailable, checked before the answers are read, so a lagging node can neither vouch nor cause a re-ask. A
+     blockhash is valid for 150 slots, so 32 leaves a fresh one well inside on both; the 2026-12-17 read-only probe
+     saw PublicNode and Tatum 0 to 3 slots apart. **The slot is self-reported**: the gap stops an honest node that
+     lags, not a lying one (a liar can report any slot); the defence against a liar is two independent providers that
+     must both prove mainnet and vouch.
+  4. **One re-ask** when exactly one says `false` and the gap is fine: both are asked again (genesis hash and
+     blockhash) after `SOLANA_MAINNET_REASK_MS` = 1,200 ms (the keyless spacing, `SOLANA_PROVIDER_SPACING_MS`); only
+     two `true` then pass, anything else is `not_valid` (4100 `solana_blockhash_unknown`). Two `false` are refused at
+     once, never re-asked: the re-ask can only cover a hash one node saw a moment before the other.
+  5. **`vault/chain-network.ts`** `checkSolanaNetwork(views, messageBytes, network)` holds the check; `vault.ts`
+     passes the request's network (devnet only, by the port's type). A network without a view is 4200 ("Solana
+     mainnet is off in this Journear Passport environment"), nothing fetched. Mainnet's refusals say "Solana mainnet"
+     and add `network: 'mainnet'` to the data; **devnet's data gains no field** (the partner sees exactly what it did).
+     The mainnet words go to the Tech Lead with M3's wording; no one can see them before then.
+  6. **The mainnet view is built only in a demo build** (`demoBuild`: a test app in a dev testnet env) whose env has
+     both `solana` and `solanaMainnet`; else null. No request reaches it in M2: the port takes only devnet (pinned by
+     a test: `mainnet`, `mainnet-beta`, `Mainnet`, `testnet` are dropped as bad requests, with no fetch).
+  7. **The probe's `--vault-origin`** runs the vault's own `SolanaView` (imported from `packages/web`) with that
+     `Origin` and the generic User-Agent `chain-provider-probe` (M2c's probe-fetch names the same one), after a pause of
+     the spacing so the probe's own calls don't count against the vault's; devnet until M2c's `--network`.
+- **Why.** A Solana message names no network and the signer's `'devnet'` only picks the token list (D1163 point 5),
+  so this provider check is the binding. Two independent providers that must both answer and agree mean one lying or
+  stale node can't make a transaction look like mainnet's (or not); the gap limit stops a node far behind from
+  vouching on a view of the chain the other no longer has; asking the genesis hash every time catches a provider
+  re-pointed mid-page or mid-check. The re-ask removes the one benign split (propagation) without ever weakening a
+  refusal.
+- **Found while building (for the Tech Lead, not decided here).** Tatum's keyless Solana gateway allows **5 requests a
+  minute** (its 429 says so; `retry-after: 60`). The vault's mainnet check is 2 calls per provider (4 with the
+  re-ask), so about two checks a minute per IP; the probe's 10 in a row fail from the third. D1137 point 2's pair
+  needs that weighed before it goes into a manifest. Separately, OnFinality's devnet endpoint (one request a second)
+  refused 9 of 10 of the vault's devnet checks from this machine, the two calls going back to back.
+- **Rejected.** Proving the genesis hash once per page and caching it (a re-pointed provider would pass); a re-ask
+  on any disagreement including a lagging one (a lagging node could then delay or tip a check); more than one re-ask
+  (a slow way to the same answer; the user retries); a wider gap such as 150 slots (a node that far behind can't
+  vouch for a hash's freshness); adding `network` to devnet's refusal data (a change partners would see, for no use
+  in M2); reading devnet's `context.slot` (devnet behaviour stays as it was).
+- Address impact: **none**. No derivation path, key, domain string or address call changes.

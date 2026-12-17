@@ -1278,11 +1278,21 @@ actor only, its input can't even name a platform actor), and staff never confirm
   makes it the prototype); it refuses `CLOUDFLARE_ENV` (which picks the config's env section, not just the account)
   and `WRANGLER_CI_OVERRIDE_NAME` (the Worker's name) when set in its environment or in a `.env`/`.env.*` file in the
   app's or the config's directory (wrangler loads `.env` and `.env.local` from the directory it runs in), and runs
-  wrangler with both removed from its environment. **What it is**: a guard against an operator's accident (a stale
+  wrangler with both removed from its environment. Since D1159 it also refuses wrangler's endpoint settings, which send
+  the API calls or the login and its token to another host: `CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`,
+  `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT` and
+  `CLOUDFLARE_COMPLIANCE_REGION`. They are refused in the same places as above. They are also refused in the deploy
+  pre-flight, which reads every app folder's files, and in the demo's and the stamps' gens, because those two deploy
+  with a plain `wrangler deploy` after the gen. Every secret uploader and wrangler read refuses them before it writes
+  anything, and so does every wrangler child process the scripts start (`wranglerChildEnv`: the shell and that
+  folder's files). For these settings, "files" means only `.env` and `.env.local`, the ones wrangler loads from the
+  folder it runs in. It adds `.env.<env>` only with `--env`, which no script passes, so a tracked `.env.example`
+  refuses nothing. One of those two files that can't be read is refused too. Each refusal names the setting and the
+  file (repo-relative), never the value. **What it is**: a guard against an operator's accident (a stale
   config, a leftover variable, a mistyped argument), not a defence against someone who can edit the deploy machine,
   its files or its environment, who can run wrangler directly. **Not covered**: a `wrangler deploy` run directly,
   outside the wrapper (it skips the guard and the migration check), and wrangler's other environment variables (the
-  account, the API base URL, logging); the deploy runbook uses only the apps' `deploy` scripts.
+  account is checked against the manifest, logging is pinned, the rest are named in the plan); the deploy runbook uses only the apps' `deploy` scripts.
 - **Migrations before code** (after PR 159's reviews, L2): the API's and the console's `deploy` scripts pass
   `--require-migrations <binding>:<file>` to the deploy wrapper, which (`packages/env/src/require-migrations.ts`, on
   the config it then deploys) refuses the deploy unless the remote D1's recorded migrations include the latest one the

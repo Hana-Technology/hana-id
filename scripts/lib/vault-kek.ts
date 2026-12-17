@@ -71,7 +71,7 @@ export function defaultVaultKekDeps(): VaultKekDeps {
   return {
     putSecret: (m, name, value, account) => {
       // stdin carries the value; wrangler's own output never contains it. On the manifest's account when it names one.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account) });
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account, apiDir) });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

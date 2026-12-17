@@ -203,6 +203,10 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).toThrow(/names another Cloudflare account/u);
     expect(listed).toEqual([]);
     expect(puts).toEqual([]);
+    // D1159: a wrangler endpoint setting in the shell, the same: refused by name before the edit or any upload.
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_API_BASE_URL: 'https://iss-secret-3.example' }))).toThrow(/^CLOUDFLARE_API_BASE_URL is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*iss-secret-3)/u);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
     expect(text).toBe(before);
   });
 });

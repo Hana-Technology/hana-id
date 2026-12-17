@@ -370,6 +370,21 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect((await s.run([ENV, '--confirm', withIt], o)).code).toBe(0);
   });
 
+  // D1159: wrangler's settings that send the API calls or the login elsewhere refuse deploy:all before its summary or code.
+  it.each(['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'])('refuses %s, in the shell or a .env file: no code, nothing changed', async (name) => {
+    const why = (where: string) => `${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+    const s = session();
+    for (const [o, where] of [[{ env: { [name]: 'https://endpoint-secret-6.example' } }, 'in the shell'], [{ dotEnv: () => [`apps/api/.env:${name}`] }, 'in apps/api/.env']] as [RunOpts, string][]) {
+      const r = await s.run([ENV], o);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(why(where));
+      expect(r.out).not.toContain('endpoint-secret-6');
+      expect(r.out).not.toMatch(/--confirm sandbox-dev-[0-9a-f]{6}/u);
+      expect(changes(r.ran)).toEqual([]);
+      expect(r.envRan).toEqual([]);
+    }
+  });
+
   // PR 528's review: an injected env alone doesn't switch the .env scan off; dotEnv: null does, for deploy:env's leg too.
   it('an injected env without dotEnv still reads the .env files (the code covers them); dotEnv: null reads none, in any leg', async () => {
     fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=someone-secret@example.com\n' });

@@ -2,7 +2,7 @@
 // WRANGLER_LOG_SANITIZE=false in the shell would make wrangler copy each request body, a `secret put`'s value
 // included, to its log file. The commands that send a secret's value also write no log file (WRANGLER_WRITE_LOGS).
 // spawnSync is replaced here so nothing runs; the runners that use spawn run a real `node -e` that reports its env.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +19,11 @@ vi.mock('node:child_process', async (actual) => {
   };
 });
 
-const { wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
+// The spawners check the .env files of the app folder they run wrangler in: this checkout's are never read (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
+
+const { shownDotEnv, wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
+const { repoRoot } = await import('@hana-id/env');
 const { wranglerEnv } = await import('@hana-id/env/local-build');
 const { requireMigrations } = await import('../../packages/env/src/require-migrations.ts');
 const { defaultEnvSecretsDeps, defaultSecretNames } = await import('../lib/env-secrets.ts');
@@ -153,5 +157,103 @@ describe('the deploy runners (real spawn)', () => {
     const f = join(dir, 'c');
     await spawnCapture(report(f), { show: false }, { env });
     expect(readFileSync(f, 'utf8')).toBe('true');
+  });
+});
+
+// D1159 (the Tech Lead's option A, 2026-12-17): wrangler's settings that send its API calls, or the login and its
+// token, elsewhere. Listed by hand, so dropping one from WRANGLER_ENDPOINT_REFUSED fails a case.
+const ENDPOINTS = ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'] as const;
+const VALUE = 'https://u:endpoint-secret-42@elsewhere.example';
+const refusal = (name: string, where: string) => `${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+/** The message `f` throws (or its promise rejects with); fails the test when it doesn't. */
+async function thrown(f: () => unknown): Promise<string> {
+  try {
+    await f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  throw new Error('expected a refusal');
+}
+
+describe("wrangler's endpoint settings: every wrangler child refuses them (D1159)", () => {
+  it('the list is exactly these seven', async () => {
+    const { WRANGLER_ENDPOINT_REFUSED } = await import('@hana-id/env/wrangler-env');
+    expect([...WRANGLER_ENDPOINT_REFUSED].sort()).toEqual([...ENDPOINTS].sort());
+  });
+
+  it.each(ENDPOINTS)('%s in the base, the command own or a .env file in its folder: refused by name, never shown', async (name) => {
+    for (const f of [() => wranglerChildEnv({ [name]: VALUE }), () => wranglerChildEnv({}, { [name]: VALUE }), () => wranglerSecretEnv({ [name]: VALUE }), () => wranglerChildEnv({ [name]: '' })]) {
+      const message = await thrown(f);
+      expect(message).toBe(refusal(name, 'in the shell'));
+      expect(message).not.toContain('endpoint-secret-42');
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'wrangler-endpoint-'));
+    try {
+      writeFileSync(join(dir, '.env.local'), `OTHER=1\nexport ${name} = ${VALUE}\n`);
+      const message = await thrown(() => wranglerSecretEnv({ PATH: '/bin' }, {}, dir));
+      // Named by the file, never its absolute path (outside the repo: its name alone; inside: repo-relative).
+      expect(message).toBe(refusal(name, 'in .env.local'));
+      expect(message).not.toContain(dir);
+      expect(message).not.toContain('endpoint-secret-42');
+      // A file wrangler doesn't load (no --env is ever passed) is no refusal.
+      rmSync(join(dir, '.env.local'));
+      writeFileSync(join(dir, '.env.example'), `${name}=${VALUE}\n`);
+      writeFileSync(join(dir, '.env.production'), `${name}=${VALUE}\n`);
+      expect(wranglerChildEnv({}, {}, dir)).toEqual({ WRANGLER_LOG_SANITIZE: 'true' });
+      // Without the folder, the file isn't read (the entry points scan the app folders themselves).
+      expect(wranglerChildEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a .env or .env.local that can't be read (no permission, a folder, a broken link) is refused; one setting other names is fine", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wrangler-endpoint-'));
+    const unreadable = (file: string) => `${file} can't be read, so it can't be checked for wrangler's endpoint settings: make it a readable file, or remove it, and run again.`;
+    try {
+      writeFileSync(join(dir, '.env'), 'CLOUDFLARE_API_TOKEN=t\n# WRANGLER_AUTH_URL=commented\n');
+      expect(wranglerChildEnv({}, {}, dir)).toEqual({ WRANGLER_LOG_SANITIZE: 'true' });
+      chmodSync(join(dir, '.env'), 0o000);
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env'));
+      chmodSync(join(dir, '.env'), 0o600);
+      mkdirSync(join(dir, '.env.local'));
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env.local'));
+      rmSync(join(dir, '.env.local'), { recursive: true });
+      symlinkSync(join(dir, 'nowhere'), join(dir, '.env.local'));
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env.local'));
+      // A file inside the repo is named repo-relative.
+      expect(shownDotEnv(join(repoRoot, 'apps', 'api', '.env'))).toBe('apps/api/.env');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Each spawner, with a different name in the shell: refused before anything is spawned.
+  const spawners: [string, () => unknown][] = [
+    ['env-secrets (secret put)', () => defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: tmpdir(), input: 'v', env: {} })],
+    ['email-issuer (secret put)', () => defaultEmailIssuerDeps().putSecret(M, 'ISSUER_SIGNING_KEY' as never, 'v', {})],
+    ['vault-kek (secret put)', () => defaultVaultKekDeps().putSecret(M, 'VAULT_KEK' as never, 'v', {})],
+    ['identity-key (secret put)', () => defaultIdentityKeyDeps().putSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {})],
+    ['identity-key (secret bulk)', () => defaultIdentityKeyDeps().putSecretsBulk!(M, { A: 'v' } as never, {})],
+    ['usage-setup (wrangler)', () => defaultUsageSetupDeps((() => undefined) as never, (() => undefined) as never).wrangler(['secret', 'put', 'X'], 'v')],
+    ['env-secrets (secret list)', () => defaultSecretNames('w', tmpdir(), {})],
+    ['cloudflare-account (secret list)', () => defaultListSecrets('w', tmpdir(), {})],
+    ['deploy-check (wrangler)', () => defaultWrangler('api', ['whoami'], {})],
+    ['deploy-check (pnpm)', () => defaultPnpm(tmpdir(), ['exec', 'wrangler', 'whoami'])],
+    ['instant-signin-check', () => defaultPending(M as never)],
+    ['d1 (issuer database)', () => defaultIssuerD1Deps().wrangler(['d1', 'list'])],
+    ['d1-move', () => defaultD1MoveDeps().wrangler(['d1', 'list'], {})],
+    ['require-migrations', () => requireMigrations({ configPath: join(tmpdir(), 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_AUTH_URL: VALUE } })],
+    ['wranglerEnv (the stamped deploy)', () => wranglerEnv({ WRANGLER_AUTH_URL: VALUE })],
+    ['deploy-env spawnRunner', () => spawnRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(tmpdir(), 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, stdin: 'ignore', quiet: true })],
+    ['deploy-env terminalRunner', () => terminalRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(tmpdir(), 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, useScript: false, stdio: 'ignore' })],
+    ['deploy-prepare spawnCapture', () => spawnCapture({ argv: [process.execPath, '-e', ''], env: {} }, { show: false }, { env: { WRANGLER_AUTH_URL: VALUE } })],
+  ];
+  it.each(spawners.map(([what, f], i) => [what, f, ENDPOINTS[i % ENDPOINTS.length]!] as const))('%s', async (_what, f, name) => {
+    vi.stubEnv(name, VALUE);
+    const message = await thrown(f);
+    expect(message).toMatch(/is set \(in the shell\): it sends wrangler's API calls or login elsewhere/u);
+    expect(message).not.toContain('endpoint-secret-42');
+    expect(calls).toEqual([]);
   });
 });

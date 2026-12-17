@@ -98,7 +98,7 @@ export function defaultEmailIssuerDeps(): EmailIssuerDeps {
   return {
     putSecret: (m, name, value, account) => {
       // On the manifest's account when it names one.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account) });
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account, issuerDir) });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

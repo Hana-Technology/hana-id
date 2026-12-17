@@ -26,7 +26,7 @@ export interface RequireMigrationsInput {
 }
 
 const runWrangler = (cwd: string, env: NodeJS.ProcessEnv | undefined) => (argv: string[]) => {
-  const r = spawnSync('pnpm', ['exec', 'wrangler', ...argv], { cwd, encoding: 'utf8', env: wranglerChildEnv(env ?? process.env) });
+  const r = spawnSync('pnpm', ['exec', 'wrangler', ...argv], { cwd, encoding: 'utf8', env: wranglerChildEnv(env ?? process.env, {}, cwd) });
   return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 };
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -67,5 +67,41 @@ describe('writeStampsWranglerConfig', () => {
   it('refuses without the key, and for an env whose manifest has no stamps contract', () => {
     expect(() => writeStampsWranglerConfig({}, { dir: tmp(), loadManifest: () => MANIFEST })).toThrow(/HANA_STAMPS_PUBLISHABLE_KEY is required/u);
     expect(() => writeStampsWranglerConfig({ HANA_STAMPS_PUBLISHABLE_KEY: PK }, { dir: tmp(), loadManifest: () => withStamps(MANIFEST, undefined) })).toThrow(/sets no near\.demoStamps/u);
+  });
+});
+
+// PR 535's security review: the stamps deploy is a plain `wrangler deploy` after this gen, outside the deploy pre-flight, so
+// the gen refuses wrangler's endpoint settings itself (D1159), from the shell or a .env file wrangler loads.
+describe('writeStampsWranglerConfig: wrangler endpoint settings (D1159)', () => {
+  const NAMES = ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'];
+  const why = (name: string, where: string) => `${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+
+  it.each(NAMES)('refuses %s in the shell, naming it, never its value; nothing is written', (name) => {
+    const dir = tmp();
+    expect(() => writeStampsWranglerConfig({ ...{ HANA_STAMPS_PUBLISHABLE_KEY: PK }, [name]: 'https://u:gen-secret-12@elsewhere.example' }, { dir, loadManifest: () => MANIFEST })).toThrow(why(name, 'in the shell'));
+    expect(() => writeStampsWranglerConfig({ ...{ HANA_STAMPS_PUBLISHABLE_KEY: PK }, [name]: 'https://u:gen-secret-12@elsewhere.example' }, { dir, loadManifest: () => MANIFEST })).not.toThrow(/gen-secret-12/u);
+    expect(existsSync(join(dir, CONFIG_FILE))).toBe(false);
+  });
+
+  it.each(NAMES)('refuses %s in .env or .env.local, the files wrangler loads; nothing is written', (name) => {
+    for (const file of ['.env', '.env.local']) {
+      const dir = tmp();
+      writeFileSync(join(dir, file), `OTHER=1\nexport ${name}=https://u:gen-secret-13@elsewhere.example\n`);
+      let message = '';
+      try {
+        writeStampsWranglerConfig({ HANA_STAMPS_PUBLISHABLE_KEY: PK }, { dir, loadManifest: () => MANIFEST });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toBe(why(name, `in ${file}`));
+      expect(message).not.toContain(dir);
+      expect(existsSync(join(dir, CONFIG_FILE))).toBe(false);
+    }
+  });
+
+  it('a .env.example (never loaded by wrangler) naming one is no refusal', () => {
+    const dir = tmp();
+    writeFileSync(join(dir, '.env.example'), 'WRANGLER_AUTH_URL=https://example\n');
+    expect(existsSync(writeStampsWranglerConfig({ HANA_STAMPS_PUBLISHABLE_KEY: PK }, { dir, loadManifest: () => MANIFEST }).path)).toBe(true);
   });
 });

@@ -44,8 +44,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // By name, not by count from the end, so later migrations on other branches merge in any order (0060 is the last the API requires).
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   before = await schema();
   sharesBefore = (await db.prepare('SELECT * FROM vault_shares ORDER BY rowid').all()).results;
@@ -80,7 +80,8 @@ describe('migration 0059_passkey_removals', () => {
   it('applying it again changes nothing', async () => {
     const was = await schema();
     const rows = (await db.prepare('SELECT * FROM passkey_removals ORDER BY scope_id').all()).results;
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again (later files have their own tests).
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(was);
     expect((await db.prepare('SELECT * FROM passkey_removals ORDER BY scope_id').all()).results).toEqual(rows);
   });

@@ -2709,8 +2709,8 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0059** now, which comes after it: the next
-section and "The API cron's call budget"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+the migration, switch or not: the API since then requires it (it **requires 0060** now, which comes after it: next
+section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
 opens Sui, nor the reverse.
@@ -2758,7 +2758,8 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
-  0059** (`--require-migrations DB:0059_passkey_removals.sql`, D1162's removal cut-off), which comes after it.
+  0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
+  since D1162 part B it requires 0060 ("A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -5345,6 +5346,50 @@ raise of `sessions_valid_from_ms` is within the longest session of any app (23 h
 if one is, don't roll back below this build. Migration 0050 stays (rows from it are harmless to an older API, and
 shares made by the older API meanwhile have no open time, so this build judges them by the safe rule again).
 
+## A share follows its session on the chain (hot-DB migration 0060, D1162 part B)
+
+**Built 2026-12-17 (`feat/cutoff-background-check`); deployed nowhere yet.** After an unlock or wake has answered, the
+API reads the share's session on the chain (`get_session` for its session key, at `final`) behind the answer, at most
+once per share per 15 minutes. The contract answers `null` for a session that can no longer derive (revoked, below
+the owner's floor, or cut off per wallet since contract layout v7: a passkey's removal in force, or an unlink); the API
+then revokes the share (key blanked), so that browser's **next** unlock is `410 share_revoked` and it shows the usual
+"signed out". The first unlock after the cut-off still succeeds (one unlock late, the Tech Lead's choice). It covers
+an unlink or removal sent straight to the contract and a revoke that failed after a change the API relayed (part A,
+D1162, ends the shares of a removal taking force from the cron). `apps/api/src/vault/session-check.ts`;
+`docs/security.md` "A share follows its session on the chain".
+
+**Cost.** One `get_session` view per share per 15 minutes at most, only for shares that are unlocked or woken in that
+time, never on the answer's path; no D1 statement of its own (the claim rides the unlock's counter move), one D1 write
+only when it ends a share. Not a cron job: it takes nothing from the cron's call budget (D1141).
+
+**Deploy.** Migration 0060 adds `vault_shares.session_checked_at` and `session_check_counter` (nullable, no backfill:
+a share never checked counts from its creation). Migration order: 0057 (`app_activity_days`, PR 515) → 0058
+(`app_usage_pilot`, PR 529) → 0059 (`passkey_removals`, D1162 part A, PR 538) → 0060 (this); the numbers are taken
+in that order whichever merges first. `pnpm deploy:prepare <env>` lists the ones not applied; `pnpm
+deploy:migrate <env>` applies them in order, 0060 before the API (the API's deploy requires it: `--require-migrations
+DB:0060_share_session_checked.sql`). Additive: an older API runs on top unchanged. Nothing to configure (no binding,
+var, secret or trigger). Existing shares are first read at their first unlock or wake from 15 minutes after their
+creation, so the hour after the deploy reads about one view per active share.
+
+**What an operator sees.**
+
+| Log line (level) | Means | Do |
+|---|---|---|
+| `share_session_ended` (warn: `requestId`, `appId`, `endpoint`, `code` `session_gone`) | The chain no longer has that share's session; the share was revoked behind the answer of `requestId`. That browser's next unlock is `410 share_revoked` (the user signs in again). No share id, key or session key is logged | Nothing: expected after an unlink, a passkey's removal taking force, a session revoked on chain, or the owner's "end every session". Many at once with none of those: a provider may be answering `null` wrongly (below) |
+| `share_session_check_failed` (warn: `code`, and `blockAgeMs` for a stale block) | Nothing changed; that share is read again at an unlock 15 minutes on. `code`: the read gave no answer (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`), the node's own error (`rpc_error`, e.g. a contract panic), `internal`; the answer was neither `null` nor a session (`malformed`); or a `null` that wasn't trusted because its block is 60 s old or more (`old_block`), not newer than the share (`block_before_share`), or its time couldn't be read (`no_block_time`, or `block_<reason>` for the block call). A timeout also has that isolate ask the provider last for 30 s | Nothing while it comes and goes. `old_block` repeating: a provider is stuck behind the chain; replace it (`apiRpcFallbacks`). `malformed` or `rpc_error` repeating: check `get_session` on each provider |
+| `share_session_check_failed` (error: `code` `storage_unavailable`) | The chain said `null` but the revoke's D1 write failed; the share is untouched | Check D1; the next due unlock reads again |
+
+A `share_revoked` refusal for such a share is the same as for any sign-out: nothing tells this cause apart in the
+answer (on purpose). The request log line of the unlock that caused it has the same `requestId`.
+
+**A provider answering `null` wrongly** signs those users out (they sign in again; nothing is exposed; accepted, as
+D1082's floor risk). Many `share_session_ended` lines with no unlink, removal or floor raise behind them: read
+`get_session` for one affected key on each provider by hand, and replace the provider that disagrees
+(`apiRpcFallbacks`, "Ending every session reaches the unlock" step 4).
+
+**Rolling the API back below this build** stops the background check, nothing else; the migration stays (an older API
+ignores the columns).
+
 ## Mainnet demo and key export events (hot-DB migration 0013, D428–D430)
 
 Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev, migration 0013 applied. Spec: `docs/mainnet-demo-and-key-export-spec.md`.
@@ -6464,7 +6509,7 @@ pace; more are read over the following hours, never lost). A `failed` that keeps
 (`near_rpc_failover` lines). With
 `PASSKEYS` off nothing writes the table; the cron finds it empty (one indexed query, no outside call).
 
-**Deploy:** the API of this build **requires 0059** (`--require-migrations DB:0059_passkey_removals.sql`), applied
+**Deploy:** the API of PR 538's build **required 0059** (`--require-migrations DB:0059_passkey_removals.sql`; now 0060), applied
 after 0056 (0057 and 0058, on their own branches, come between when they merge first; the API requires whichever is
 last). `pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel
 bookmark first), then `pnpm deploy:env <env>` (or `pnpm deploy:all <env>`). Either API runs on either schema: the
@@ -7678,7 +7723,7 @@ block time of a settlement, so a row with more hashes than a run's 8 (up to 80) 
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
 its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
 no read left for its block's time leaves the row open for the next run (never billed without the time). 0056 is
-applied after 0055, before the API (whose deploy now requires 0059, D1162); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+applied after 0055, before the API (whose deploy now requires 0060, D1162 part B; it was 0059 for part A); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.

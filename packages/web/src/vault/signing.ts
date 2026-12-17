@@ -304,13 +304,18 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   return subject;
 }
 
-/** The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap. */
-function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
+/**
+ * The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap; a Solana
+ * or Sui refusal's short line keeps its case in `detail` and the unpriced token in `token`, for developers (M3c).
+ */
+export function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
   const message = a.reason === 'mainnet_not_allowed' ? TEST_APP_NETWORK_RULE : a.message;
   return new VaultError(ErrorCode.unauthorized, message, {
     reason: a.reason,
     ...mainnet,
     ...(a.usdMicros !== undefined ? { usd: formatUsd(a.usdMicros), capUsd: formatUsd(MAINNET_DEMO.txCapUsdMicros) } : {}),
+    ...(a.detail !== undefined ? { detail: a.detail } : {}),
+    ...(a.token !== undefined ? { token: a.token } : {}),
   });
 }
 

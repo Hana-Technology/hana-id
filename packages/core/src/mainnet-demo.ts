@@ -285,7 +285,17 @@ export type DemoRefusalReason = 'mainnet_not_allowed' | 'mainnet_demo_unknown_ca
 
 export type DemoAssessment =
   | { readonly ok: true; readonly network: DemoNetwork; readonly usdMicros: UsdMicros; readonly capUsdMicros: UsdMicros; readonly movements: readonly DemoMovement[]; readonly bridge?: DemoBridge; readonly swap?: DemoSwap }
-  | { readonly ok: false; readonly reason: DemoRefusalReason; readonly message: string; readonly network: DemoNetwork | null; readonly usdMicros?: UsdMicros };
+  | {
+      readonly ok: false;
+      readonly reason: DemoRefusalReason;
+      readonly message: string;
+      readonly network: DemoNetwork | null;
+      readonly usdMicros?: UsdMicros;
+      /** For developers (error data, logs), when `message` is the short line (Solana and Sui, M3c): the case, in words. */
+      readonly detail?: string;
+      /** The token a `mainnet_demo_unpriced` refusal has no price for (a Solana mint, a Sui coin type), with `detail`. */
+      readonly token?: string;
+    };
 
 /**
  * What the vault tells the SDK about an app with the mainnet demo on (the `mainnetDemo` port event), so the page can
@@ -351,10 +361,24 @@ class Refusal extends Error {
   constructor(
     readonly reason: Exclude<DemoRefusalReason, 'mainnet_demo_over_cap' | 'mainnet_demo_prices_stale' | 'mainnet_not_allowed'>,
     message: string,
+    readonly extra: { readonly detail?: string; readonly token?: string } = {},
   ) {
     super(message);
   }
 }
+
+// The Tech Lead's approved words for Solana and Sui sends (2026-12-17, D1172): one short line each; the case stays in
+// the refusal's `detail` (and the token in `token`), for developers.
+/** A Solana or Sui send the demo can't value. */
+export const DEMO_CANT_VALUE_WORDS = 'The demo can’t value this, so it won’t sign it';
+/** A Solana or Sui token the demo has no price for. */
+export const DEMO_NO_PRICE_WORDS = 'No price for this token, so the demo won’t sign it';
+const cantValue = (detail: string): never => {
+  throw new Refusal('mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS, { detail });
+};
+const noPrice = (token: string): never => {
+  throw new Refusal('mainnet_demo_unpriced', DEMO_NO_PRICE_WORDS, { detail: 'a token the demo has no price for', token });
+};
 const unknownCall = (why: string): never => {
   throw new Refusal('mainnet_demo_unknown_call', `Journear can’t tell how much this moves (${why}), so the mainnet demo won’t sign it`);
 };
@@ -538,8 +562,8 @@ const solanaSetup = (value: Valuer): DemoMovement => {
  * subject's address: a send from any other address is refused, so a direct caller can't value someone else's.
  */
 export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoValuer): DemoMovement[] {
-  if (decoded.network !== 'mainnet') return unknownCall('a Solana request for another network');
-  if (demoSender(decoded) !== signer) return unknownCall('a send from another address');
+  if (decoded.network !== 'mainnet') return cantValue('a Solana request for another network');
+  if (demoSender(decoded) !== signer) return cantValue('a send from another address');
   const sol = MAINNET_DEMO.solana.native;
   if (decoded.send === 'sol') {
     const t = decoded.transfer;
@@ -550,8 +574,8 @@ export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoV
   }
   const t = decoded.tokenSend;
   const tokens = MAINNET_DEMO.solana.tokens;
-  const asset = Object.hasOwn(tokens, t.mint) ? (tokens[t.mint] as DemoAsset) : unpriced(`the token ${t.mint}`);
-  if (t.decimals !== asset.decimals) unknownCall('a token send that states other decimals');
+  const asset = Object.hasOwn(tokens, t.mint) ? (tokens[t.mint] as DemoAsset) : noPrice(t.mint);
+  if (t.decimals !== asset.decimals) cantValue('a token send that states other decimals');
   return [
     { what: 'fee', symbol: sol.symbol, amount: t.feeLamports, usdMicros: value(t.feeLamports, sol) },
     { what: 'token', symbol: asset.symbol, amount: t.amount, usdMicros: value(t.amount, asset) },
@@ -565,8 +589,8 @@ export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoV
  * type that is not exactly MAINNET_DEMO.sui's is unpriced. `signer` as assessSolana's.
  */
 export function assessSui(decoded: DemoSuiTx, signer: string, value: DemoValuer): DemoMovement[] {
-  if (decoded.network !== 'mainnet') return unknownCall('a Sui request for another network');
-  if (demoSender(decoded) !== signer) return unknownCall('a send from another address');
+  if (decoded.network !== 'mainnet') return cantValue('a Sui request for another network');
+  if (demoSender(decoded) !== signer) return cantValue('a send from another address');
   const sui = MAINNET_DEMO.sui.native;
   if (decoded.send === 'sui') {
     const t = decoded.transfer;
@@ -577,7 +601,7 @@ export function assessSui(decoded: DemoSuiTx, signer: string, value: DemoValuer)
   }
   const t = decoded.tokenSend;
   const tokens = MAINNET_DEMO.sui.tokens;
-  const asset = Object.hasOwn(tokens, t.coinType) ? (tokens[t.coinType] as DemoAsset) : unpriced(`the token ${t.coinType}`);
+  const asset = Object.hasOwn(tokens, t.coinType) ? (tokens[t.coinType] as DemoAsset) : noPrice(t.coinType);
   return [
     { what: 'fee', symbol: sui.symbol, amount: t.gasBudget, usdMicros: value(t.gasBudget, sui) },
     { what: 'token', symbol: asset.symbol, amount: t.amount, usdMicros: value(t.amount, asset) },
@@ -646,13 +670,13 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, signer, value, ctx);
     } else if (decoded.kind === 'solana_tx' || decoded.kind === 'sui_tx') {
       // The send must be the signer's own (the decoder checked it against the subject; a direct caller may not have).
-      if (demoSender(decoded) !== signer) unknownCall('a send from another address');
+      if (demoSender(decoded) !== signer) cantValue('a send from another address');
       movements = decoded.kind === 'solana_tx' ? assessSolana(decoded, signer, value) : assessSui(decoded, signer, value);
     }
     else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
     else movements = unknownCall('a Soroban authorization');
   } catch (e) {
-    if (e instanceof Refusal) return { ok: false, reason: e.reason, network, message: e.message };
+    if (e instanceof Refusal) return { ok: false, reason: e.reason, network, message: e.message, ...e.extra };
     return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell how much this moves, so the mainnet demo won’t sign it' };
   }
   // A mixed book after the table's expiry: refused only if this request leans on a fixed price.

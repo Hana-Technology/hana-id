@@ -137,7 +137,7 @@ export const SOLANA_TOKEN_REFUSALS: Readonly<Record<SolanaTokenRefusalReason, st
   solana_token_send_to_self: 'This Solana transaction sends tokens to your own address',
   solana_token_zero_amount: 'This Solana transaction sends no tokens',
   solana_token_check_off: 'Token sends aren’t on in this Journear Passport environment',
-  // M3c: the M3 plan's section 7 option A, proposed (the Tech Lead's sign-off on section 7 is a switch-on step).
+  // M3c: approved by the Tech Lead 2026-12-17 (D1172).
   solana_other_network: 'This token is on another Solana network',
 });
 

@@ -2114,17 +2114,19 @@ passes the approval context's, each preview source the network it proves (its ow
 expiration is testnet's), and the vault's signer (`signing.ts` `signRequest`) the **approved subject's context**,
 refusing (`invalid_request`, nothing signed) when the request names another network at signing time; every other
 caller names devnet or testnet. On Sui the network picks the reservation id and the expiry chain the rule takes
-(`SUI_CHAIN_IDENTIFIER_OF[network]`; the other network's is `sui_other_network`, its sentence naming the request's
-network, `suiRefusal`). A token send whose mint (Solana) or coin type (Sui) only the other network's list names is
-refused offline: `solana_other_network` ("This token is on another Solana network"; the M3 plan's section 7 option A,
-proposed) or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
+(`SUI_CHAIN_IDENTIFIER_OF[network]`; the other network's is `sui_other_network`, `suiRefusal`: testnet's sentence as
+before, a mainnet request's "This is for another Sui network"). A token send whose mint (Solana) or coin type (Sui) only the other network's list names is
+refused offline: `solana_other_network` ("This token is on another Solana network"; approved by the Tech Lead 2026-12-17)
+or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
 signer is still no Solana network gate: the same plain SOL bytes sign to the same signature under either name.
 `KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does, sourced from @sodax/types 2.4.0
 and the hub, not yet checked against Circle's page by a person. The demo's valuation (`mainnet-demo.ts`
 `assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
-and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`.
+and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
+reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
+sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
 a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
 `assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.

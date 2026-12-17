@@ -137,7 +137,7 @@ describe('nothing switches on (M2 plan, section 2)', () => {
     expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, 'testnet')).not.toThrow();
     expect(() => signSuiTransfer(SUI_SEED, mainnetExpiry, 'testnet')).toThrow(/Sui testnet/u);
     expect(() => signSuiTransfer(SUI_SEED, mainnetExpiry, 'mainnet')).not.toThrow();
-    expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, 'mainnet')).toThrow(/Sui mainnet/u);
+    expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, 'mainnet')).toThrow('This is for another Sui network');
     // @ts-expect-error the network is required
     expect(() => signSuiTransfer(SUI_SEED, testnetExpiry)).toThrow(TypeError);
     for (const n of ['devnet', 'Mainnet', '', null]) expect(() => signSuiTransfer(SUI_SEED, testnetExpiry, n as never)).toThrow(TypeError);

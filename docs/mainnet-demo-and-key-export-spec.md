@@ -146,7 +146,9 @@ refused, so no priority fee) and the SOL; a USDC send on Solana the fee, the USD
 2,039,280 lamports always (`setup`, the recipient's token account; not in the bytes); a plain SUI send its gas budget
 and the SUI; a USDC send on Sui its gas budget and the USDC (the type exactly the row above). At the fixed table the
 cap lets through 0.033295 SOL, 8.930205 USDC on Solana, 3.325 SUI or 9.5 USDC on Sui with the fee. A token not in the
-table is `mainnet_demo_unpriced`; after 2027-01-28 a send leaning on a fixed SOL or SUI price is
+table is `mainnet_demo_unpriced` ("No price for this token, so the demo won't sign it", the token in the error data's
+`token`), and a send the demo can't value "The demo can't value this, so it won't sign it" (the case in `detail`; the
+Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
 `mainnet_demo_prices_stale` (a Solana USDC send's fees are in SOL). A request that claims devnet or testnet is valued
 by nothing. The two USDC ids are also on Journear's token list for mainnet now (the same unchecked source), so a
 devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). No approval

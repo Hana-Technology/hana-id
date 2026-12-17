@@ -1,5 +1,5 @@
 ### D1172. Solana and Sui sends valued in the mainnet demo; the rules and signers take a required network
-- Date 2026-12-17 · Status: **engineering choice while building M3c** (the M3 plan's section 1.5; the cap's rules are its section 2; switch-on stays the Tech Lead's, after the plan's section 4 gates) · Branch: `feat/solsui-mainnet-m3c-valuation`
+- Date 2026-12-17 · Status: **engineering choice while building M3c; its wording approved by the Tech Lead 2026-12-17** (the M3 plan's section 1.5; the cap's rules are its section 2; switch-on stays the Tech Lead's, after the plan's section 4 gates) · Branch: `feat/solsui-mainnet-m3c-valuation`
 - **Decision.**
   1. **A required network everywhere a Solana or Sui rule or signer reads one.** `solanaTransaction`, `solanaTokenSend`,
      `buildSolanaTokenSend`, `signSolanaTransfer`, `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and
@@ -12,9 +12,13 @@
   2. **The offline network refusal**, both ways: a Solana token send whose mint only the other cluster lists is
      `solana_other_network`; a Sui token send whose coin type only the other network lists is `sui_other_network`. A
      mint or type both list passes on each (Circle's EURC has one address on both Solana clusters). Defence in depth
-     only: nothing about SOL, SUI or an unlisted token. The new Solana words are the plan's section 7 option A, "This
-     token is on another Solana network"; Sui's existing sentence names the request's network. Both are proposed until
-     the Tech Lead's sign-off on section 7, a switch-on step.
+     only: nothing about SOL, SUI or an unlisted token. The words were **approved by the Tech Lead on 2026-12-17**
+     (relayed by the hana-id-decisions session): `solana_other_network` "This token is on another Solana network";
+     `sui_other_network` on a mainnet request "This is for another Sui network" (testnet's sentence unchanged); the
+     demo's can't-value refusals of a Solana or Sui send (a request for another network, a token send stating other
+     decimals, a send from another address) "The demo can't value this, so it won't sign it"; a Solana or Sui token with
+     no price "No price for this token, so the demo won't sign it". Each refusal keeps its reason code, and its case in
+     `detail` (with the mint or coin type in `token` for a missing price), in the assessment and in the vault's error data.
   3. **The mainnet token list** gains Solana USDC `EPjF…Dt1v` and Sui USDC `0xdba3…00e7::usdc::USDC`, 6 decimals, equal to
      `MAINNET_DEMO`'s (pinned). The one named exception to "only an issuer's page": the source says @sodax/types 2.4.0
      and the hub, not yet checked against Circle's page by a person (switch-on step 6).

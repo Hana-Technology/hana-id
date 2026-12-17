@@ -22,6 +22,8 @@ import {
   assessMainnetDemoDecoded,
   assessSolana,
   assessSui,
+  DEMO_CANT_VALUE_WORDS,
+  DEMO_NO_PRICE_WORDS,
   demoNetworkOf,
   usdOf,
   fixedMainnetDemoPrices,
@@ -87,6 +89,16 @@ function decoded<T>(r: Read<T>): T {
   return r.decoded;
 }
 const reasonOf = (r: Read<unknown>): string => (r.ok ? 'ok' : r.reason);
+/** What an assessor throws (its internal refusal), as plain data. */
+function thrown(f: () => unknown): unknown {
+  try {
+    f();
+    return 'no error';
+  } catch (e) {
+    const r = e as { reason?: string; message: string; extra?: unknown };
+    return { reason: r.reason, message: r.message, extra: r.extra };
+  }
+}
 
 const assessSol = (message: Uint8Array, prices: MainnetDemoPriceBook = FIXED, nowMs = NOW): DemoAssessment => assessMainnetDemoDecoded(decoded(solana(message)), SOLANA_USER, nowMs, prices);
 const assessSuiTx = (bytes: Uint8Array, prices: MainnetDemoPriceBook = FIXED, nowMs = NOW): DemoAssessment => assessMainnetDemoDecoded(decoded(sui(bytes)), SUI_USER, nowMs, prices);
@@ -210,12 +222,12 @@ describe('the offline network refusal (solana_other_network, sui_other_network)'
     const unlisted = messageOf(TOKEN_SEND_LEGACY({ mint: UNLISTED_MINT, decimals: 9 }));
     expect(reasonOf(solana(unlisted, 'devnet'))).toBe('ok');
     expect(reasonOf(solana(unlisted, 'mainnet'))).toBe('ok');
-    expect(assessSol(unlisted)).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
+    expect(assessSol(unlisted)).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced', message: DEMO_NO_PRICE_WORDS, token: UNLISTED_MINT.toBase58(), detail: 'a token the demo has no price for' });
   });
 
   it('Sui: a testnet send naming mainnet USDC, and the reverse, are sui_other_network in the request’s network’s words', () => {
     expect(sui(suiUsdc(1n), 'testnet')).toEqual({ ok: false, reason: 'sui_other_network', message: 'This Sui transaction is for another network than Sui testnet' });
-    expect(sui(suiUsdc(1n, TESTNET_USDC), 'mainnet')).toEqual({ ok: false, reason: 'sui_other_network', message: 'This Sui transaction is for another network than Sui mainnet' });
+    expect(sui(suiUsdc(1n, TESTNET_USDC), 'mainnet')).toEqual({ ok: false, reason: 'sui_other_network', message: 'This is for another Sui network' });
     expect(reasonOf(sui(suiUsdc(1n), 'mainnet'))).toBe('ok');
     expect(reasonOf(sui(suiUsdc(1n, TESTNET_USDC), 'testnet'))).toBe('ok');
   });
@@ -228,7 +240,7 @@ describe('the offline network refusal (solana_other_network, sui_other_network)'
     expect(suiTokenSend(tx, SUI_USER, 'mainnet', list).ok).toBe(true);
     expect(reasonOf(sui(suiUsdc(1n, UNLISTED_TYPE), 'testnet'))).toBe('ok');
     expect(reasonOf(sui(suiUsdc(1n, UNLISTED_TYPE), 'mainnet'))).toBe('ok');
-    expect(assessSuiTx(suiUsdc(1n, UNLISTED_TYPE))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
+    expect(assessSuiTx(suiUsdc(1n, UNLISTED_TYPE))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced', message: DEMO_NO_PRICE_WORDS, token: UNLISTED_TYPE, detail: 'a token the demo has no price for' });
   });
 });
 
@@ -316,7 +328,7 @@ describe('hostile Sui requests', () => {
   });
 
   it('a reservation of the user’s testnet balance in a mainnet request, and the reverse: sui_other_network; each on its own network passes', () => {
-    expect(sui(reserved(SUI_TESTNET_CHAIN_IDENTIFIER), 'mainnet')).toMatchObject({ ok: false, reason: 'sui_other_network', message: 'This Sui transaction is for another network than Sui mainnet' });
+    expect(sui(reserved(SUI_TESTNET_CHAIN_IDENTIFIER), 'mainnet')).toMatchObject({ ok: false, reason: 'sui_other_network', message: 'This is for another Sui network' });
     expect(sui(reserved(SUI_MAINNET_CHAIN_IDENTIFIER), 'testnet')).toMatchObject({ ok: false, reason: 'sui_other_network', message: 'This Sui transaction is for another network than Sui testnet' });
     expect(reasonOf(sui(reserved(SUI_MAINNET_CHAIN_IDENTIFIER), 'mainnet'))).toBe('ok');
     expect(reasonOf(sui(reserved(SUI_TESTNET_CHAIN_IDENTIFIER), 'testnet'))).toBe('ok');
@@ -331,7 +343,7 @@ describe('hostile Sui requests', () => {
   it('a coin type one character off USDC’s is unpriced; SUI as the token is the rule’s; the library shape names no type', () => {
     const off = `${SUI_USDC.slice(0, 65)}f${SUI_USDC.slice(66)}`;
     expect(off).not.toBe(SUI_USDC);
-    expect(assessSuiTx(suiUsdc(1n, off))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
+    expect(assessSuiTx(suiUsdc(1n, off))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced', message: DEMO_NO_PRICE_WORDS, token: off });
     expect(assessSuiTx(suiUsdc(1n, SUI_USDC.replace('::USDC', '::USDc')))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
     expect(reasonOf(sui(suiUsdc(1n, `0x${'0'.repeat(63)}2::sui::SUI`)))).toBe('sui_token_is_sui');
     expect(reasonOf(sui(libraryShape()))).toBe('sui_token_no_type');
@@ -347,15 +359,31 @@ describe('only the signer’s own send is valued (a direct caller can’t value 
     const s = decoded(sui(suiSend(1n)));
     const st = decoded(sui(suiUsdc(1n)));
     for (const d of [sol, tok]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', network: { chain: 'solana', network: 'mainnet' } });
-      expect(() => assessSolana(d, OTHER_SOLANA, value)).toThrow(/a send from another address/u);
+      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'solana', network: 'mainnet' } });
+      expect(thrown(() => assessSolana(d, OTHER_SOLANA, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSolana(d, SOLANA_USER, value)).not.toThrow();
     }
     for (const d of [s, st]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', network: { chain: 'sui', network: 'mainnet' } });
-      expect(() => assessSui(d, OTHER_ADDRESS, value)).toThrow(/a send from another address/u);
+      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'sui', network: 'mainnet' } });
+      expect(thrown(() => assessSui(d, OTHER_ADDRESS, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSui(d, SUI_USER, value)).not.toThrow();
     }
+  });
+
+  it('the approved short lines; each case stays in `detail` (and the token in `token`) for developers', () => {
+    expect(DEMO_CANT_VALUE_WORDS).toBe('The demo can’t value this, so it won’t sign it');
+    expect(DEMO_NO_PRICE_WORDS).toBe('No price for this token, so the demo won’t sign it');
+    // Another network, reached only by a direct caller (the entry point refuses a test network first).
+    const devnet = decoded(solana(solSend(1n), 'devnet'));
+    const testnet = decoded(sui(suiSend(1n), 'testnet'));
+    expect(thrown(() => assessSolana(devnet, SOLANA_USER, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a Solana request for another network' } });
+    expect(thrown(() => assessSui(testnet, SUI_USER, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a Sui request for another network' } });
+    // Other decimals than the table's (the rule refuses them first on mainnet's list; a direct caller may not have).
+    const tok = decoded(solana(solUsdc(1n)));
+    if (tok.send !== 'token') throw new Error('fixture');
+    const nine = { ...tok, tokenSend: { ...tok.tokenSend, decimals: 9 } };
+    expect(thrown(() => assessSolana(nine, SOLANA_USER, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a token send that states other decimals' } });
+    expect(assessMainnetDemoDecoded(nine, SOLANA_USER, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a token send that states other decimals' });
   });
 });
 

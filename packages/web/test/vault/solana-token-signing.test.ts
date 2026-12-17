@@ -7,7 +7,8 @@ import { type PortRequest, SOLANA_TOKEN_REFUSALS, SOLANA_TRANSACTION_REFUSALS, t
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
 import { VaultError } from '../../src/vault/errors.ts';
-import { type SignRequest, type SubjectRules, approvalSubject, signRequest } from '../../src/vault/signing.ts';
+import { type SignRequest, type SubjectRules, approvalSubject, demoRefusal, signRequest } from '../../src/vault/signing.ts';
+import { DEMO_CANT_VALUE_WORDS, DEMO_NO_PRICE_WORDS } from '@hana-id/core/mainnet-demo';
 import { tokenSendMessage } from './solana-token-message.ts';
 import { suiSend } from '../sui-bytes.ts';
 
@@ -105,5 +106,26 @@ describe('the network the signer is given (M3c)', () => {
     expect(() => signRequest(prk(), r, subject)).not.toThrow();
     expect(refusal(() => signRequest(prk(), suiReq(bytes, 'mainnet'), subject))).toEqual(notSigned);
     expect(refusal(() => signRequest(prk(), r, { ...subject, context: { suiNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+  });
+});
+
+// M3c, the Tech Lead's approved short lines (2026-12-17, D1172): the page gets the short line; the error data keeps the
+// reason, the case (`detail`) and, for a missing price, the token.
+describe('a Solana or Sui demo refusal keeps its case in the error data (M3c)', () => {
+  const MINT = 'So1aNaUn1istedMint1111111111111111111111111';
+  const mainnet = { chain: 'evm' as const, chainId: 8453 };
+  it('no price: the short line, with the reason, the detail and the token', () => {
+    const e = demoRefusal({ ok: false, reason: 'mainnet_demo_unpriced', message: DEMO_NO_PRICE_WORDS, network: { chain: 'solana', network: 'mainnet' }, detail: 'a token the demo has no price for', token: MINT }, mainnet);
+    expect(e.message).toBe('No price for this token, so the demo won’t sign it');
+    expect(e.data).toMatchObject({ reason: 'mainnet_demo_unpriced', detail: 'a token the demo has no price for', token: MINT });
+  });
+  it('can’t value: the short line, with the reason and the detail; a refusal with neither gets no such fields', () => {
+    const e = demoRefusal({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, network: { chain: 'sui', network: 'mainnet' }, detail: 'a Sui request for another network' }, mainnet);
+    expect(e.message).toBe('The demo can’t value this, so it won’t sign it');
+    expect(e.data).toMatchObject({ reason: 'mainnet_demo_unknown_call', detail: 'a Sui request for another network' });
+    expect(e.data).not.toHaveProperty('token');
+    const plain = demoRefusal({ ok: false, reason: 'mainnet_demo_unknown_call', message: 'x', network: null }, mainnet);
+    expect(plain.data).not.toHaveProperty('detail');
+    expect(plain.data).not.toHaveProperty('token');
   });
 });

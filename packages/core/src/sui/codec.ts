@@ -533,13 +533,13 @@ const refuse = (reason: SuiRefusalReason): SuiRefusal => ({ ok: false, reason, m
 /** The other-network sentence, one per network (SUI_REFUSALS has testnet's). */
 const SUI_OTHER_NETWORK_WORDS: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({
   testnet: SUI_REFUSALS.sui_other_network,
-  // M3c, the M3 plan's section 7: proposed, for the Tech Lead's sign-off.
-  mainnet: 'This Sui transaction is for another network than Sui mainnet',
+  // The Tech Lead's approved words (2026-12-17, D1172).
+  mainnet: 'This is for another Sui network',
 });
 
 /**
  * A refusal in the words for the request's network (M3c): SUI_REFUSALS are testnet's; on mainnet the one sentence that
- * names a network names mainnet (the M3 plan's section 7, proposed).
+ * names a network is mainnet's own.
  */
 export function suiRefusal(reason: SuiRefusalReason, network: SuiCheckNetwork): SuiRefusal {
   return reason === 'sui_other_network' ? { ok: false, reason, message: SUI_OTHER_NETWORK_WORDS[network] } : refuse(reason);

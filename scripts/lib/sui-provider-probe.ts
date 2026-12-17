@@ -343,7 +343,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
         break;
       }
     }
-    if (!coin || from === undefined) throw new Error(o.from !== undefined ? `--from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST` : `no active validator holds a SUI coin of at least 0.05 SUI: give --from <a ${network} address holding SUI>`);
+    if (!coin || from === undefined) throw new Error(o.from !== undefined ? `--from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST` : `no active validator holds a SUI coin of at least 0.05 SUI: give --from <a ${network} address holding ${network === 'testnet' ? 'test SUI' : 'SUI'}>`);
     o.log(`the send: ${PROBE_MIST} MIST from ${from}${o.from === undefined ? ` (an active ${network} validator’s address)` : ''} to ${o.to ?? PROBE_RECIPIENT}, fee from coin ${coin.objectId} v${coin.version} (${coin.balance} MIST), gas price ${price}, budget ${PROBE_BUDGET}`);
   } catch (e) {
     fail(`${first.name}: finding the send's sender and coin failed (${(e as Error).message})`);

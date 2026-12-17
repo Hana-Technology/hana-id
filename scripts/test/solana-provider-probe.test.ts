@@ -287,6 +287,16 @@ describe('solana-provider-probe: what it sends a provider', () => {
     for (const c of reads) expect((c.params[0] as string[]).length).toBeLessThanOrEqual(MAX_ACCOUNTS_PER_CALL);
   });
 
+  it('no cap on the candidates: two funded identities after 120 unfunded ones are still found', async () => {
+    // A leading zero byte spells a leading "1", so all 120 sort before FROM ("4…") and TO ("9…").
+    const many = Array.from({ length: 120 }, (_, i) => solanaAddress(Uint8Array.from([0, i + 1, ...new Uint8Array(30).fill(7)])));
+    const h = harness({ [A]: { delinquent: [...many, FROM, TO], maxAccounts: MAX_ACCOUNTS_PER_CALL } });
+    expect(await solanaProviderProbe(h.opts), h.lines.join('\n')).toBe(0);
+    expect(h.lines.some((l) => l.includes(`1 lamport from ${FROM} to ${TO}`))).toBe(true);
+    expect(h.f.calls.filter((c) => c.origin === A && c.method === 'getMultipleAccounts' && (c.params[0] as string[]).length !== 2).length).toBe(12);
+    // The thirteenth chunk is [FROM, TO] itself (two long, so not counted above): it found the pair past the old cap of 100.
+  });
+
   it('a provider’s rate-limit refusal is described once, with its Retry-After', async () => {
     const h = harness({ 'https://solana-devnet.other.example': { limitAfter: 2, retryAfter: '60' } });
     expect(await solanaProviderProbe(h.opts)).toBe(1);

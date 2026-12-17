@@ -48,8 +48,6 @@ const SYSTEM_PROGRAM = '11111111111111111111111111111111';
  * 403, "A maximum of 10 accounts is allowed", seen 2026-12-17); the window's own run names at most 6.
  */
 export const MAX_ACCOUNTS_PER_CALL = 10;
-/** The most delinquent validators' identities read, in calls of MAX_ACCOUNTS_PER_CALL, before giving up. */
-export const MAX_QUIET_CANDIDATES = 100;
 
 /** The legacy message of a plain SOL send `from` → `to` of `lamports` under `blockhash`: what every library compiles. */
 export function plainSendMessage(from: string, to: string, lamports: bigint, blockhash: string): Uint8Array {
@@ -229,7 +227,8 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
       // Quiet accounts: a validator that votes pays a fee from its identity every slot, so two providers a few slots
       // apart read different balances and rightly disagree. A delinquent validator's identity doesn't vote.
       const votes = (await ask(transports[0], 'getVoteAccounts', [{ commitment: 'confirmed' }])) as { delinquent?: { nodePubkey?: unknown }[] };
-      const ids = [...new Set((votes.delinquent ?? []).map((v) => v.nodePubkey).filter(isSolanaAddress))].sort().slice(0, MAX_QUIET_CANDIDATES);
+      const ids = [...new Set((votes.delinquent ?? []).map((v) => v.nodePubkey).filter(isSolanaAddress))].sort();
+      // Every delinquent identity may be read (no cap, as when they were read in one call), stopping once two are found.
       const funded: string[] = [];
       for (let i = 0; i < ids.length && funded.length < 2; i += MAX_ACCOUNTS_PER_CALL) {
         const chunk = ids.slice(i, i + MAX_ACCOUNTS_PER_CALL);

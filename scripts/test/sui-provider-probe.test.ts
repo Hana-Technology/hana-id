@@ -257,7 +257,7 @@ describe('what fails', () => {
   it('no funded validator: asks for --from', async () => {
     const h = harness({ [A]: { poor: true } });
     expect(await suiProviderProbe(h.opts)).toBe(1);
-    expect(h.lines.join('\n')).toContain('give --from <a testnet address holding SUI>');
+    expect(h.lines.join('\n')).toContain('give --from <a testnet address holding test SUI>');
   });
 });
 

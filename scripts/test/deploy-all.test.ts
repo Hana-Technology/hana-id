@@ -1023,6 +1023,18 @@ describe("deploy:all's contract reads: the network checked, a timeout, and cargo
       make()(HEAD);
       expect(checks).toBe(before + 1);
     }
+    // The exact key but a list the uncached path wouldn't accept (empty, or no src/lib.rs): the check runs (L5).
+    const key = JSON.parse(files.get('/cache.json')!).key;
+    for (const reads of [[], ['contracts/hana-signer/src/registry.rs'], NON_TEST_READS.filter((r) => !r.endsWith('/lib.rs'))]) {
+      files.set('/cache.json', JSON.stringify({ format: SOURCES_READ_CACHE_FORMAT, key, reads }));
+      const before = checks;
+      expect(make()(HEAD)).toEqual(NON_TEST_READS);
+      expect(checks, JSON.stringify(reads)).toBe(before + 1);
+    }
+    // The same key and an accepted list: no check.
+    const before = checks;
+    make()(HEAD);
+    expect(checks).toBe(before);
     // A write that fails: the result still comes back; the next run checks again.
     const failing = cachedSourcesRead({ git: g, read, file: '/x', readFile: () => { throw new Error('ENOENT'); }, writeFile: () => { throw new Error('EACCES'); } });
     expect(failing(HEAD)).toEqual(NON_TEST_READS);

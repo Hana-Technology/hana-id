@@ -341,7 +341,8 @@ export function cachedSourcesRead(o: { git: GitRun; read: SourcesRead; file?: st
     if (key) {
       try {
         const c = JSON.parse(readText(file)) as { format?: unknown; key?: unknown; reads?: unknown };
-        if (c.format === SOURCES_READ_CACHE_FORMAT && JSON.stringify(c.key) === JSON.stringify(key) && Array.isArray(c.reads) && c.reads.every((r) => typeof r === 'string')) return c.reads as string[];
+        // The list as the uncached path accepts it (PR 530's re-check, L5): non-empty, only paths, lib.rs among them.
+        if (c.format === SOURCES_READ_CACHE_FORMAT && JSON.stringify(c.key) === JSON.stringify(key) && Array.isArray(c.reads) && c.reads.length > 0 && c.reads.every((r) => typeof r === 'string') && c.reads.includes(`${CONTRACT_SOURCE}/src/lib.rs`)) return c.reads as string[];
       } catch {
         // no cache, or not one this version reads: run the check
       }

@@ -1025,8 +1025,10 @@ accidents, not someone set on going ahead with access to `.secrets/`.
     of the test-only rule (below): where the answer needs it, the panel says "needs a cargo check (runs at deploy)".
   - The cargo check's result (which files the wasm build reads) is kept by commit, its `contracts/hana-signer` tree
     and cargo-near's build flags in `contracts/hana-signer/target/test-only-check/sources-read.json` (gitignored), so
-    the summary, the re-read after the question and the `--confirm` run check once. Only a successful check is kept;
-    a file that doesn't match exactly runs the check again.
+    the summary, the re-read after the question and the `--confirm` run check once. Only a successful check is kept,
+    and a kept list is used only when it lists `src/lib.rs`, as the check itself requires; a file that doesn't match
+    exactly runs the check again. The file is safe to delete: `cargo clean` in the crate removes it, and the next run
+    checks again.
   - **sandbox-dev's first `deploy:all` after this needs one `corepack pnpm contract:verify sandbox-dev`** (or the
     allocator upgrade, which ends with one): its only `contract:verify`, the v7 upgrade of 2026-12-14, ran before
     passes were noted (D1051). That pass, for the build made at `48a92ee0`, differs from today's source only in

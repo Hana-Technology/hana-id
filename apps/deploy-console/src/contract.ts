@@ -4,7 +4,7 @@
 // and where an upgrade stands with the next command (the one contract:prepare would print).
 import type { Manifest } from '@hana-id/env';
 import { contractState } from '@hana-id/scripts/lib/deploy-all.ts';
-import { type ChainState, EXECUTE_MARGIN_MS, type UpgradeRecord, type UpgradeRpc, type VerifiedRecord, chainProblems, envProblem, nextStep, readChain, recordFile, recordProblem, verifiedFile } from '@hana-id/scripts/lib/contract-upgrade.ts';
+import { type ChainState, EXECUTE_MARGIN_MS, type UpgradeRecord, type UpgradeRpc, type VerifiedRecord, chainProblems, envProblem, nextStep, readChain, recordFile, recordProblem, verifiedFile, verifiedProblem } from '@hana-id/scripts/lib/contract-upgrade.ts';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { NearRpc } from '@hana-id/scripts/lib/near.ts';
 import { redact } from '@hana-id/scripts/lib/run-record.ts';
@@ -146,6 +146,9 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   const record = tryRead(() => readRecord(recordFile(m.name)));
   const prepared = recordProblem(record, { env: m.name, now: now() }) === null ? (record as UpgradeRecord) : null;
   const verified = tryRead(() => readRecord(verifiedFile(m.name))) as Partial<VerifiedRecord> | undefined;
+  // The hint below trusts a noted pass only as deploy:all would: its format, this env's signer and network (PR 530's
+  // re-check, L6). A v1 pass, or one for another signer or network, counts as none: verify is next.
+  const noted = verified && typeof verified === 'object' && verifiedProblem(verified, { env: m.name, source: typeof verified.source === 'string' ? verified.source : '', signer: m.signer, chainId: m.network }) === null ? verified : null;
 
   // The build an upgrade is under way for: the one waiting on the contract, else the newest open upgrade proposal,
   // else the one contract:prepare built (not proposed yet); a prepared build the signer already runs whose
@@ -155,7 +158,7 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   if (pending) build = { codeHash: pending.codeHash, from: 'pending' };
   else if (proposed?.upgradeTo) build = { codeHash: proposed.upgradeTo, from: 'proposal' };
   else if (prepared && prepared.wasm.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'prepared' };
-  else if (prepared && prepared.wasm.codeHash === live.codeHash && verified?.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'executed' };
+  else if (prepared && prepared.wasm.codeHash === live.codeHash && noted?.codeHash !== live.codeHash) build = { codeHash: prepared.wasm.codeHash, from: 'executed' };
   const next = build && m.council ? nextStep(m, s, build.codeHash).map(redact) : [];
 
   let source: ContractView['source'] = null;

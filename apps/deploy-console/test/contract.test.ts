@@ -111,10 +111,17 @@ describe('readContract', () => {
     expect(new Set(reads)).toEqual(new Set([recordFile(m.name), verifiedFile(m.name)]));
   });
 
-  it('a verified build the signer runs: settled', async () => {
-    const readRecord = (f: string) => (f === recordFile(m.name) ? record(LIVE) : { codeHash: LIVE });
-    const v = await readContract(m, { git: noGit, rpc: () => chain().rpc, readRecord, now: () => BLOCK });
+  it('a verified build the signer runs: settled; a pass the gate would refuse (v1, another signer or network) counts as none: verify next (L6)', async () => {
+    const pass = { format: 'hana-id/contract-verified/v2', env: m.name, commit: 'a'.repeat(40), source: 'b'.repeat(40), codeHash: LIVE, stateVersion: 7, verifiedAt: new Date(BLOCK).toISOString(), signer: m.signer, chainId: 'testnet' };
+    const withPass = (p: unknown) => (f: string) => (f === recordFile(m.name) ? record(LIVE) : p);
+    const v = await readContract(m, { git: noGit, rpc: () => chain().rpc, readRecord: withPass(pass), now: () => BLOCK });
     expect(v.build).toBeNull();
+    const { signer: _s, chainId: _c, ...bare } = pass;
+    for (const bad of [{ ...bare, format: 'hana-id/contract-verified/v1' }, { ...pass, signer: 'other.testnet' }, { ...pass, chainId: 'mainnet' }, { ...pass, env: 'sandbox-other' }, { codeHash: LIVE }]) {
+      const r = await readContract(m, { git: noGit, rpc: () => chain().rpc, readRecord: withPass(bad), now: () => BLOCK });
+      expect(r.build, JSON.stringify(bad)).toEqual({ codeHash: LIVE, from: 'executed' });
+      expect(r.next.join('\n')).toContain('corepack pnpm contract:verify sandbox-dev');
+    }
   });
 
   it("the next deploy:all's contract line: unchanged since the tag but no noted pass, refused with why; a pass for this source whose code is live: not (D1157)", async () => {

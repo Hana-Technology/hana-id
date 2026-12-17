@@ -4385,6 +4385,13 @@ checkpoint height, the gap, any 429 and the time. It checks the probe's `--netwo
 mainnet the view refuses a gap over 60 checkpoints and re-asks once on a split. Its tests are
 `scripts/test/sui-vault-probe.test.ts`.
 
+**Switch-on step for `sui.mainnet` (M2g).** Before any manifest gets a `sui.mainnet` sub-block, a person runs this
+probe with `--vault-origin` on mainnet against **exactly the pair going into the manifest** and checks that both
+providers answer the held coin `valid` (and the changed ones `not_valid`). The demo build's test-send check refuses a
+Sui testnet request when either mainnet provider holds its coins, and lets it go when neither does: a provider that
+answers "not there" for every coin would make that check pass everything, so the pair must first be seen to find a
+coin that is there.
+
 **2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
 Mysten `https://fullnode.mainnet.sui.io` and Suiscan `https://rpc-mainnet.suiscan.xyz`, on a validator's SUI coin:
 CORS ok on both (preflight, and `grpc-status`/`grpc-message` exposed); the coin `valid`; its digest changed, another

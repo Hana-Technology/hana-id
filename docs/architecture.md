@@ -2077,6 +2077,35 @@ only when it is exact again (a coin spent in another tab meanwhile turns it ambe
 A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
 docs/operations.md) checks it on testnet by hand.
 
+### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163; nothing uses it yet)
+
+Core names both mainnets so later pieces can check that a provider is on one; nothing can ask for, approve or sign a
+mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
+`SUI_MAINNET_CHAIN_IDENTIFIER` (`4btiuiMP…`, exported now) sit beside the test networks' in frozen maps,
+`SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
+`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
+`isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
+request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; `signSolanaTransfer`
+still re-checks against devnet and `suiTransaction` still refuses a mainnet reservation or expiry
+(`test/solsui-mainnet-pins.test.ts` pins each).
+
+The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` by default, or
+`mainnet`) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})` (`testnet` by
+default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
+is built. The asking and the agreement rules are unchanged, and no window passes a network yet (M2f).
+
+For the vault's Sui mainnet check (M2e), `sui-preview/messages.ts` has `LedgerService/BatchGetObjects`:
+`batchGetObjectsRequest(refs)` asks 1 to `SUI_MAX_BATCH_OBJECTS` (64, every coin a token send may name) distinct
+objects, each at its version, with the read mask `SUI_COIN_REF_READ_MASK` (`object_id, version, digest, owner`), byte
+for byte what `@mysten/sui`'s encoder writes and what went to both mainnet providers
+(`test/sui-preview/recordings-batch-mainnet.json`, recorded 2026-12-17). `parseBatchGetObjects(bytes, refs)` gives,
+per object in the order asked, `{there: true, version, digest, ownerKind, ownerAddress}` or `{there: false, code}`
+(the per-object gRPC status). A node answers `NOT_FOUND` (5) for a version past the object's latest and `OUT_OF_RANGE`
+(11, now in `GRPC`) for one below what it holds and for an id that was never an object (and, seen once while
+recording, for a version just past one the object had moved on from), so both mean "not there"; the caller decides. More or fewer results, another order, another id, an
+id twice, a result that is both an object and an error or neither, a missing version, digest or owner, a digest that
+isn't base58 of 32 bytes, or an error code outside 1 to 16 is `SuiAnswerError`.
+
 ### EVM sponsored actions: core module (D833, D846)
 
 Built and tested; the approval popup decodes its subject and the vault builds and signs with it (next sections);

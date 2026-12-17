@@ -259,3 +259,54 @@ describe('the module in the package', () => {
     for (const f of outside.filter((x) => x.endsWith('.ts'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/solana-preview/u);
   });
 });
+
+describe('the network the source is asked for (M2a, D1163): devnet by default, or mainnet; each provider must prove it', () => {
+  const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  const on = (network: 'devnet' | 'mainnet' | undefined, a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => {
+    const c = clock();
+    const ta = scripted('https://a.example', a, c.now);
+    const tb = scripted('https://b.example.net', b, c.now);
+    return { ta, tb, source: solanaTestRunSource({ endpoints: [ta, tb], now: c.now, sleep: c.sleep, ...(network === undefined ? {} : { network }) }) };
+  };
+  const mainnetAnswers = () => ({ ...goodAnswers(), getGenesisHash: [{ result: MAINNET }] });
+
+  it('mainnet: two providers that answer mainnet-beta’s genesis hash run, as devnet’s do', async () => {
+    const { ta, source } = on('mainnet', mainnetAnswers());
+    expect(await source.run(REQUEST(), live())).toMatchObject({ kind: 'run' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction']);
+    expect(await source.recheck(REQUEST(), live())).not.toBe('cannot');
+  });
+
+  it.each([
+    ['devnet’s', GENESIS],
+    ['an empty string', ''],
+    ['a number', 5],
+    ['the hash in an object', { hash: MAINNET }],
+  ])('mainnet asked, a provider answers %s: unavailable (chain), nothing else asked of it, and no re-check', async (_, genesis) => {
+    const { ta, source } = on('mainnet', { ...goodAnswers(), getGenesisHash: [{ result: genesis }] }, mainnetAnswers());
+    expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
+    expect(await source.recheck(REQUEST(), live())).toBe('cannot');
+  });
+
+  it('both on devnet the same way, mainnet asked: unavailable', async () => {
+    const { source } = on('mainnet', goodAnswers());
+    expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+  });
+
+  it('devnet (said or left out): a mainnet provider is unavailable (chain), the reverse rule; the default is unchanged', async () => {
+    for (const network of ['devnet', undefined] as const) {
+      const { ta, source } = on(network, mainnetAnswers(), goodAnswers());
+      expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+      expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
+      expect(await on(network, goodAnswers()).source.run(REQUEST(), live())).toMatchObject({ kind: 'run' });
+    }
+  });
+
+  it.each([['mainnet-beta'], ['Mainnet'], ['testnet'], [''], ['MAINNET'], [null], ['toString'], ['__proto__']])('a network that isn’t one (%s) throws at once, before any provider is asked', (network) => {
+    const ta = scripted('https://a.example', goodAnswers());
+    const tb = scripted('https://b.example.net', goodAnswers());
+    expect(() => solanaTestRunSource({ endpoints: [ta, tb], network: network as never })).toThrow(TypeError);
+    expect([...ta.calls, ...tb.calls]).toEqual([]);
+  });
+});

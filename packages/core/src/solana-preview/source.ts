@@ -4,8 +4,8 @@
 // error such as 429, a refusal, a fetch the browser blocked, as when a preflight took the second's one request) is
 // tried once more after the spacing; a malformed or unsupported answer is not. Per provider:
 //
-//   1. getGenesisHash, once per provider per page: it must be devnet's (SOLANA_DEVNET_GENESIS_HASH), else that
-//      provider is unavailable (`chain`);
+//   1. getGenesisHash, once per provider per page: it must be the asked network's (`network`, devnet by default:
+//      SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`);
 //   2. getMultipleAccounts of the watched accounts (the user, the recipient) at `confirmed`, base64;
 //   3. simulateTransaction of the unsigned send (an all-zero signature): sigVerify false, replaceRecentBlockhash false
 //      (so a blockhash the cluster doesn't know fails the run: a second check of the network, for free), `confirmed`,
@@ -17,7 +17,7 @@
 import { base64Encode } from '../bytes.ts';
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import type { PreviewTransport } from '../evm-preview/types.ts';
-import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
+import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, decodeSolanaMessage, isSolanaCheckNetwork, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
 import { base58 } from '@scure/base';
 import { agreeSolanaReads } from './agree.ts';
 import { SolanaReadError, parseAccounts, parseSimulation, rpcResult } from './parse.ts';
@@ -37,6 +37,11 @@ export const SOLANA_TEST_RUN_COMMITMENT = 'confirmed';
 export interface SolanaTestRunSourceOptions {
   /** The two providers (two companies outside `local*` envs: the manifest's rule). */
   readonly endpoints: readonly [PreviewTransport, PreviewTransport];
+  /**
+   * The network both providers must prove they are on (their genesis hash, SOLANA_GENESIS_HASH_OF); default `devnet`.
+   * Anything else throws at once. A check only: what may be signed is the port's and the signer's rule, not this.
+   */
+  readonly network?: SolanaCheckNetwork;
   /** Default SOLANA_PROVIDER_SPACING_MS. */
   readonly spacingMs?: number;
   /** The clock (tests inject one). */
@@ -82,8 +87,8 @@ interface Endpoint {
   readonly t: PreviewTransport;
   /** When the last call to it started (null: none yet). */
   lastStart: number | null;
-  /** Its genesis hash was devnet's (asked once per source). */
-  devnet: boolean;
+  /** Its genesis hash was the asked network's (asked once per source). */
+  proved: boolean;
   /** The previous call's end: calls to one provider never overlap. */
   tail: Promise<void>;
 }
@@ -152,10 +157,13 @@ const sameSend = (a: SolanaTokenSend, b: SolanaTokenSend): boolean => (Object.ke
 export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
   const [ta, tb] = o.endpoints;
   if (ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
+  const network = o.network === undefined ? 'devnet' : o.network;
+  if (!isSolanaCheckNetwork(network)) throw new TypeError('solana-preview: network must be devnet or mainnet');
+  const genesisHash = SOLANA_GENESIS_HASH_OF[network];
   const spacing = o.spacingMs ?? SOLANA_PROVIDER_SPACING_MS;
   const now = o.now ?? (() => Date.now());
   const sleep = o.sleep ?? defaultSleep;
-  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, lastStart: null, devnet: false, tail: Promise.resolve() }));
+  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, lastStart: null, proved: false, tail: Promise.resolve() }));
   let nextId = 1;
 
   /**
@@ -203,10 +211,10 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
 
   async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaProviderRead> {
     try {
-      if (!ep.devnet) {
+      if (!ep.proved) {
         const genesis = await call(ep, 'getGenesisHash', [], signal);
-        if (genesis !== SOLANA_DEVNET_GENESIS_HASH) return { kind: 'unavailable', why: 'chain' };
-        ep.devnet = true;
+        if (genesis !== genesisHash) return { kind: 'unavailable', why: 'chain' };
+        ep.proved = true;
       }
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const sim = parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0)), signal), watched.length, SOLANA_PLAIN_SEND_KEYS);
@@ -221,7 +229,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   async function tokenRead(ep: Endpoint, wire: string, keys: number, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaTokenProviderRead> {
     try {
       const genesis = await call(ep, 'getGenesisHash', [], signal);
-      if (genesis !== SOLANA_DEVNET_GENESIS_HASH) return { kind: 'unavailable', why: 'chain' };
+      if (genesis !== genesisHash) return { kind: 'unavailable', why: 'chain' };
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const back = watched.slice(0, TOKEN_WATCHED_AFTER);
       const sim = parseTokenSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, back, Math.max(before.slot, minContextSlot ?? 0)), signal), back.length, keys);
@@ -234,7 +242,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
 
   async function simulateOnly(ep: Endpoint, wire: string, watched: readonly string[], signal: AbortSignal): Promise<SolanaSimulation | null> {
     try {
-      if (!ep.devnet) return null;
+      if (!ep.proved) return null;
       return parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, null), signal), watched.length, SOLANA_PLAIN_SEND_KEYS).simulation;
     } catch {
       return null;

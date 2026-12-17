@@ -141,3 +141,31 @@ describe('agreement through the source', () => {
     expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'would_fail', recipient: 'wallet', err: '{"InstructionError":[1,{"Custom":1}]}' });
   });
 });
+
+describe('the network asked for (M2a, D1163): the token check proves it every time', () => {
+  const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  const on = (network: 'devnet' | 'mainnet', a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => {
+    let t = 0;
+    const now = () => t;
+    const ta = scripted('https://a.example', a, now);
+    const tb = scripted('https://b.example.net', b, now);
+    const sleep = async (ms: number, signal: AbortSignal) => {
+      if (signal.aborted) throw new Error('aborted');
+      t += ms;
+    };
+    return { ta, source: solanaTestRunSource({ endpoints: [ta, tb], now, sleep, network }) };
+  };
+
+  it('mainnet: both on mainnet-beta check as on devnet; a devnet provider is unavailable (chain) and nothing more is asked of it', async () => {
+    const main = { ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] };
+    expect(await on('mainnet', main).source.tokenCheck(TOKEN_REQUEST(), live())).toMatchObject({ kind: 'exact' });
+    const { ta, source } = on('mainnet', tokenAnswers(), main);
+    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
+  });
+
+  it('devnet: a mainnet provider is unavailable (chain)', async () => {
+    const main = { ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] };
+    expect(await on('devnet', main, tokenAnswers()).source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+  });
+});

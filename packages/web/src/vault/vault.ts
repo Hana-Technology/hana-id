@@ -1865,6 +1865,11 @@ export class Vault {
     else this.rawSign = 'off';
   }
 
+  /** A raw request, or a message that is a blind hash (which follows raw signing's rule): it needs raw signing on. */
+  private static needsRawSign(request: SignRequest): boolean {
+    return request.method === 'hana_signRaw' || isBlindHashRequest(request);
+  }
+
   /**
    * The raw-signing setting a raw request, or a blind hash message, may use: 'approval' only when GET /v1/app
    * confirmed it within POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (raw
@@ -2249,7 +2254,7 @@ export class Vault {
   private async dispatch(r: PortRequest): Promise<unknown> {
     const usesKey = isSignMethod(r.method) || Vault.KEY_METHODS.has(r.method);
     if (usesKey) {
-      this.refuseEarly(r);
+      await this.refuseEarly(r);
       if (r.method === 'hana_requestAutoApprove') {
         // Counts as activity only when it shows the consent screen (requestAutoApprove); one already in force that a
         // dormant session knows of is answered without waking it.
@@ -3294,13 +3299,15 @@ export class Vault {
 
   /**
    * The refusals a key request gets before it may unlock a dormant session or count as activity (sweep VAUL-1, D112):
-   * checks that need no key. A sign request is checked as approvalSubject would with raw signing allowed (another
-   * address, a malformed request, a mainnet for a test app, a raw request or a blind hash message from a test app); a
-   * second export is busy;
+   * checks that need no key. A sign request is checked as approvalSubject would (another address, a malformed request,
+   * a mainnet for a test app, a raw request or a blind hash message from a test app), raw signing's setting included:
+   * a raw request or a blind hash message from a live app whose raw signing is off is refused here, the setting
+   * re-read first when the last confirmation is older than POLICY_FRESH_MS (GET /v1/app needs no key), so nothing
+   * wakes, no key is read and no window opens for it; a second export is busy;
    * revoke-other-devices on a share that isn't fresh (an unlocked share never is) is share_not_fresh. Logged out, it
    * does nothing: the handler answers.
    */
-  private refuseEarly(r: PortRequest): void {
+  private async refuseEarly(r: PortRequest): Promise<void> {
     const addresses = this.addresses();
     if (!addresses) return;
     if (r.method === 'evm_sendSponsored') {
@@ -3308,10 +3315,16 @@ export class Vault {
       return;
     }
     if (isSignMethod(r.method)) {
+      const request = r as SignRequest;
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
-      const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      const deferMainnet = this.demoBuild && Vault.namesMainnet(request);
+      const rules = (rawSign: RawSign) => ({ rawSign, testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
+      // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
+      if (this.rawSign === 'approval' && Vault.needsRawSign(request) && !this.testApp && (await this.freshRawSign()) !== 'approval') {
+        approvalSubject(request, this.signingAddresses(addresses), rules('off'));
+      }
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -4762,8 +4775,8 @@ export class Vault {
     if (!s) throw notLoggedIn();
     // Raw signing is re-read before every raw request and every message that is a blind hash, which follows the same
     // rule (setting it to 'off' takes effect in open tabs). A test app's is refused outright (approvalSubject), with no
-    // API read.
-    const rawSign: RawSign = (request.method === 'hana_signRaw' || isBlindHashRequest(request)) && !this.testApp ? await this.freshRawSign() : 'off';
+    // API read. refuseEarly read it already, before any wake; read again here only when that is no longer fresh.
+    const rawSign: RawSign = Vault.needsRawSign(request) && !this.testApp ? await this.freshRawSign() : 'off';
     if (this.live() !== s) throw sessionEnded(s);
     // A test app's mainnet request (D39) is signed only under the mainnet demo (D428), confirmed fresh.
     const demo = this.testApp && Vault.namesMainnet(request);

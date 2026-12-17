@@ -356,6 +356,36 @@ describe('POST /v1/link/retire', () => {
     expect(usageOf(app.id).map((e) => [e.endpoint, e.outcome, e.relayed])).toEqual([['link_unlink', 'ok', true]]);
   });
 
+  it('D1162: a request that succeeded leaves its due time for the cron (one row per wallet, the contract’s time); a refused one, or a cancel, writes none', async () => {
+    const rowsOf = () => env.DB.prepare('SELECT scope_id, root_ik, provider, sub, due_at, next_check_at, state FROM passkey_removals WHERE scope_id = ?1').bind(scope).all();
+    const dueAt = Date.now() + WEEK + 123;
+    near.contract.retire_root = () => {
+      throw new Error('A removal is already waiting');
+    };
+    expect((await send(LINK_RETIRE_ENDPOINT, 'google')).status).toBe(422);
+    expect((await rowsOf()).results).toEqual([]);
+    near.contract.retire_root = () => dueAt;
+    fresh();
+    const r = await send(LINK_RETIRE_ENDPOINT, 'google');
+    expect(await json(r)).toMatchObject({ result: { effectiveAtMs: dueAt } });
+    expect((await rowsOf()).results).toEqual([{ scope_id: scope, root_ik: rootIk(), provider: 'passkey', sub: passkey.sub, due_at: dueAt, next_check_at: dueAt, state: 'waiting' }]);
+    retirement = waiting();
+    fresh();
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
+    expect((await rowsOf()).results).toHaveLength(1);
+    // A D1 failure on the write is logged and changes no answer (the shares then end at their own limits, as before).
+    retirement = null;
+    passkey = es256Passkey();
+    wallet();
+    const lines: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((l: string) => void lines.push(l));
+    const real = env.DB;
+    const db = new Proxy(real, { get: (t, k) => (k === 'prepare' ? (q: string) => (q.includes('passkey_removals') ? { bind: () => ({ run: () => Promise.reject(new Error('D1 down')) }) } : t.prepare(q)) : Reflect.get(t, k).bind?.(t) ?? Reflect.get(t, k)) });
+    const failed = await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), DB: db as D1Database } });
+    expect(failed.status).toBe(200);
+    expect(lines.some((l) => l.includes('passkey_removal_record_failed'))).toBe(true);
+  });
+
   it('an email backup asks, and the passkey itself asks with its ordinary proof (sent on exactly as it came)', async () => {
     expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
     const salt = newSalt();

@@ -18,12 +18,12 @@ const accepted = async (sql: string, ...binds: unknown[]): Promise<boolean> =>
 beforeAll(async () => {
   // Rows written before 0003 (as a deployed env has them), then 0003 (and later migrations) on top.
   const migrations = env.TEST_MIGRATIONS;
-  // Every file to 0056 by name; after it only the name order and D1162 part B's 0060 (0057 to 0059 come from other
+  // Every file to 0056 by name; after it only the name order and D1162's 0059 and part B's 0060 (0057 and 0058 come from other
   // branches, in any merge order).
   const names = migrations.map((m) => m.name);
   const through0056 = names.indexOf('0056_evm_sponsor_polls.sql') + 1;
   expect(names.slice(through0056)).toEqual([...names.slice(through0056)].sort());
-  expect(names.slice(through0056)).toContain('0060_share_session_checked.sql');
+  expect(names.slice(through0056)).toEqual(expect.arrayContaining(['0059_passkey_removals.sql', '0060_share_session_checked.sql']));
   expect(names.slice(0, through0056)).toEqual(['0001_init.sql', '0002_issuer_key_missing.sql', '0003_vault.sql', '0004_issuer_key_observations.sql', '0005_issuer_key_sync.sql', '0006_dashboard_expand.sql', '0008_identity_token.sql', '0009_session_markers.sql', '0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql', '0047_empty_revoked_shares.sql', '0048_passkey_login_method.sql',
       // D1060's migration, on a line of its own (gitleaks' generic rule reads a name after `…key…sql', ` as a key).
       '0049_removal_burst_alarm.sql',

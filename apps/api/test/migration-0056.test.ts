@@ -78,6 +78,8 @@ describe('migration 0056_evm_sponsor_polls', () => {
   });
 
   it('applying the migrations again changes nothing', async () => {
+    // Up to this file again (the later files have their own tests).
+    const upTo = env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1);
     const before = await schema();
     const kept = (await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results;
     // Up to this file: later ones (0057 to 0060) change the schema.

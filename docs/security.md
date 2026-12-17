@@ -2147,8 +2147,8 @@ provider name can't contain `#`.
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
     `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
     owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
-    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is not deployed
-    yet, and the deploy is the Tech Lead's). A partner's console member can still raise their own app's length
+    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is live since the
+    `sandbox-dev-2026-12-15c` deploy). A partner's console member can still raise their own app's length
     (audited, `apps/api/src/rpc/console.ts`), and the idle limit can go as high as the session length. Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
@@ -2861,16 +2861,49 @@ disagreement or an unread account keeps the older line.
 Known limits: the removal's notice is not shown when the follow-up channel has no room left for it and what must
 follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
-(D1042, D1046). A signed-in browser is not signed out at once when its contract session is cut off: the vault uses
-no contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off. The API ends
-the wallet's shares itself when it relays the change (`revokeAccountShares`, best effort). Since D1162 part B the
-other cases end **one unlock late**: an unlink or removal sent straight to the contract, and a revoke that failed after
-a change the API relayed. After an unlock or wake has answered, the API reads the share's session on the chain
-(`get_session`, at most once per share per 15 minutes, behind the answer); the contract answers `null` for a cut-off
-session, and the API then revokes the share, so the next unlock is `410 share_revoked` (the usual "signed out", no
-new wording). The first unlock after the cut-off still hands back `K_s` (the Tech Lead's choice, 2026-12-17: nothing
-is added to the unlock's path). See "A share follows its session on the chain" under "How long a browser stays
-unlocked".
+(D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
+contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off. What reaches
+the browser instead is its vault share ending:
+
+- **A change the API relays** (a removal request or cancel, an unlink, a link cancel) ends every share of the wallet
+  at once (`links.ts` `revokeAccountShares`), best effort.
+- **A removal taking force (D1162 part A; not merged, not deployed).** The request ends every share, but the passkey
+  keeps working through the 7-day wait, so a device signed in during the wait held a share whose session the contract
+  cuts off the moment the removal takes force, and nothing reached the API then. Now the API writes the removal's due
+  time when it relays a `retire_root` that succeeded (migration 0059, `passkey_removals`; the root's provider and
+  `sub` as the wallet directory holds them, never logged), and the minute's cron (`removal-cutoff.ts`) reads
+  `get_account` at `final` once it is due. In force (recorded or not, as the contract's `removal_at`): the wallet's
+  shares opened before the moment it took force end, wrapped keys blanked (`revokeAccountShares` with `openedBefore`:
+  `session_opened_at <` that moment, the contract's own boundary; with no open time, made before it plus 7 days 2
+  minutes, D1077's safe rule). A backup's sign-in after it keeps its share. **A pause across the due time** (PR 538's
+  review, M1): a removal in force but not yet recorded on chain can go back to waiting when an unpause raises the
+  unlock floor (`retire.rs` `removal_at`, `governance.rs`), and the passkey then signs in again. So on `recorded:
+  false` the shares end but the row stays waiting, read again hourly until the chain records it, goes back to waiting
+  (read again at its new time) or 14 days pass; each later in-force read ends the shares opened before its own moment,
+  so a sign-in made after the unpause ends when the removal takes force again. A moment past the API's clock + 2
+  minutes is no answer, and no row's next read is put off more than a day (a provider's far-off time). Every row write
+  is conditional on the `recorded_at` the run read, so a re-request relayed during the read is never closed by it.
+  Still waiting, no removal (cancelled,
+  voided, or an account of another root) or no answer: nothing ends, so a wallet whose removal was cancelled is never
+  signed out here; a failed read tries again a minute on (14 days past due the row gives up: every share it could end
+  has run out). The device's next unlock is `410 share_revoked` ("signed out"), within 3 minutes of the removal taking
+  force (the job skips the quarter hours, the minute after each, and :05), plus a run per 2 removals due at once. Tests:
+  `removal-cutoff.test.ts`, `retire.test.ts` "D1162", `migration-0059.test.ts`, `cron-budget.test.ts`.
+- **Not covered by part A, ended one unlock late by part B (D1162 part B)**: an unlink or removal sent straight to the
+  contract, and a revoke that failed after a change the API relayed (or a removal request whose relay outcome was
+  unknown, so no due time was written). After an unlock or wake has answered, the API reads the share's session on the
+  chain (`get_session`, at most once per share per 15 minutes, behind the answer); the contract answers `null` for a
+  cut-off session, and the API then revokes the share, so the next unlock is `410 share_revoked` (the usual "signed
+  out", no new wording). The first unlock after the cut-off still hands back `K_s` (the Tech Lead's choice, 2026-12-17:
+  nothing is added to the unlock's path). See "A share follows its session on the chain" under "How long a browser
+  stays unlocked". Also left: a removal still unrecorded 14 days past its time, whose row then closes, and that a
+  later unpause sends back to waiting (no share it could end is left by then; a new sign-in after it is part B's). A
+  pause across the due time, followed by an unpause, is covered (above).
+
+A lying RPC provider can make the job sign one wallet's devices out once (they sign in again; D1082's class), or say
+"no removal" and leave those shares to their own end, which is how it was before. Whoever already unlocked on a
+device they control has the wallet key: this binds a profile that has not unlocked since (a stolen profile, a device
+picked up later).
 
 **A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
 as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active
@@ -3595,6 +3628,37 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
   removed passkey or a refused proof. A sign-up carrying its backup counts as a link
   (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
+- **A passkey's lookup is sent beside the check, but held (D1152, amends D1088).** Only the lookup moves earlier:
+  it leaves when the answer reaches the vault, one per key the ES256 signature verifies under (at most two: an
+  ordinary proof names the key, and only the check's chain read says which). So the proofs leave the browser, and the
+  session key signs the lookup, before the vault has judged the answer. It is the same API and the same
+  domain-separated lookup message as before, and a lookup signature can't stand in for `/v1/login`'s own (the
+  counter-1 signature over the CKD payload). The answers stay inside the vault (`early-held.ts`) until the check has
+  passed, and only the answer for the proof that passed, character for character, goes to the early part. A failed
+  check, a refused, removed or retried answer, a waiting removal (even after `keep`), a sign-up or an abort drops them
+  unseen: no mark, hook, event or timing. A test shows the page sees exactly what it sees with instant sign-in off. In
+  the vault, the early check, its reads, the release, the confirm, the withdrawal, the reports and the record write
+  all still start only after the check. Tests: `early-passkey.test.ts` (the D1152 describe, with mutation checks run
+  by hand), `early-held.test.ts`.
+- **What the server counts and records before the vault's check (D1152 point 5, accepted by the Tech Lead, option A,
+  2026-12-17).** The early lookup is not free of effects at the API. For the candidate whose record exists, it counts
+  against the identity's lookup budget (30 an hour), the app's lookup budget and the session key's count (3; a count of `wallet_lookups` rows, so a removed passkey,
+  which writes no row, doesn't add to it), and, for any wallet found in the directory, it inserts a `wallet_lookups`
+  row (with empty `chains` when the wallet has none, and the answer is then `{known: false}`; the alarm and the
+  confirm filter on chains, so that row is harmless). The confirm, the discard report and the unverified report
+  accept that row as proof of a lookup, and the withdrawal alarm counts it. All of this now happens before the vault
+  has judged the answer, including for sign-ins the vault then refuses or holds back: a waiting removal (even after
+  `keep`), a removed passkey (budgets only: its removal is read after them, and it gets no row), the vault-only
+  refusals (`origin_not_this_env`, `identity_unexpected`, the two providers disagreeing or failing), a refused
+  sign-up backup, a first answer the window retried, and an abort. The vault uses none of it, and misusing the row
+  would need this sign-in's session key, which never leaves the vault. The cost is that such a sign-in uses a little
+  more of its budgets, so a later early lookup may be refused sooner. That only means no early addresses.
+- **The wrong candidate is answered quietly (D1152).** An ordinary proof whose key has no record on chain gets
+  `{known: false}` from the lookup (`lookup_passkey_no_record`), not `/v1/login`'s `409 passkey_not_set_up`. It is
+  answered after the proof's own checks and the session signature, before any budget, path read or row, and it
+  reveals nothing: a (credential, key) pair's record is public chain data, and `{known: false}` is already the answer
+  for a sign-up, a removed passkey or a wallet with no record. `/v1/login` is unchanged. Test:
+  `apps/api/test/passkey-lookup.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider
@@ -4193,26 +4257,36 @@ both limits).
   pass. Raw requests are refused for test apps whatever `raw_sign` says (4100 `raw_not_allowed_for_test_apps`): a
   raw digest could be a mainnet transaction's hash. The partner client refuses switching to or sending on such a chain
   too (not a security boundary).
-- A message that is a blind hash follows the raw-signing rule (D1145; design D1139). A `personal_sign` or
-  `stellar_signMessage` of exactly 32 bytes (whatever they read as), or of readable text that, trimmed, is only a
-  32-byte hash in hex, can authorise anything a verifier ties to it (`toEthSignedMessageHash(bytes32)`: a Safe owner's
-  signature, an ERC-4337 account's operation, Sodax's MPC relay withdrawing or borrowing on Monad) and names no
-  network, so the window can't say what it does. The vault refuses it, before any popup or policy and with no API
-  read, for every test app, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a
-  live app unless its `raw_sign` is `'approval'` (4100 `hash_message_off`; re-read before the request when the last
-  check is 10 s old, failing closed, as for a raw request). With it on, the window classes the message again from its
-  own bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
+- A message that is a blind hash follows the raw-signing rule (D1145; design D1139; D1147). A `personal_sign`,
+  `stellar_signMessage`, `solana_signMessage` or `sui_signPersonalMessage` of exactly 32 bytes (whatever they read as),
+  or of readable text that, trimmed, is only a 32-byte hash in hex, can authorise anything a verifier ties to it
+  (`toEthSignedMessageHash(bytes32)`: a Safe owner's signature, an ERC-4337 account's operation, Sodax's MPC relay
+  withdrawing or borrowing on Monad) and names no network, so the window can't say what it does. A Stellar message
+  also when its text is exactly a 32-byte hash in canonical standard base64 (44 characters ending in "=", the
+  standard alphabet, the unused bits zero, not trimmed); a Solana or Sui message also when its text is canonical
+  base58 (the Bitcoin alphabet) of exactly 32 bytes, not trimmed, so a bare Solana address is treated as a hash. Solana and Sui sign only readable text, so the rule reads the
+  text the window shows (a Solana off-chain message's body, else the whole message) after the chain's own message
+  rule. The vault refuses it, before any popup or policy and with no API read, for every test app, the real-money
+  demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a live app unless its `raw_sign` is
+  `'approval'` (4100 `hash_message_off`; re-read before the request when the last check is 10 s old, failing closed,
+  as for a raw request). With raw signing off, that refusal (and a raw request's, `raw_sign_off`) comes before a
+  dormant session wakes: no unlock, no key read, no popup (D1147, `refuseEarly`); the re-read of a stale setting and
+  its fail-closed refusal come before the wake too, and `sign` reads it again when the wake took the check past 10 s. With it on, the window classes the message again from its own
+  bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
   "Reject first" layout of the red window is off (its build switch is off everywhere, D1070), so a blind hash gets the
-  same red window as raw signing, with "Approve" as the main button. Length decides, not
-  readability: an app picks the hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per
-  try, extrapolated), so a readable 32-byte message is a hash too. Not caught, by design: a hash in base64 or base58 text, one padded
-  to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or in UTF-16;
-  a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which names its
-  recipient) is out of this rule. Solana and Sui are not covered yet: a 32-byte hash written as readable text, or its hex
-  as text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
-  Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. Code:
-  `isHashMessage` (`packages/core/src/decode/message.ts`), `isBlindHashRequest` (`networks.ts`), `approvalSubject`
-  (`vault/signing.ts`); tests: `packages/core/test/hash-message.test.ts`, `packages/web/test/vault/blind-hash.test.ts`,
+  same red window as raw signing, with "Approve" as the main button. Length decides, not readability: an app picks the
+  hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per try, extrapolated), so a
+  readable 32-byte message is a hash too, on Solana and Sui as well. Not caught, by design: a hash in base58 text on EVM or Stellar,
+  in base64 for a chain other than Stellar, in any non-canonical base64 (whitespace, URL-safe, other padding) or base58
+  (whitespace, a character outside the alphabet, 31 or 33 bytes), one
+  padded to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or
+  in UTF-16; a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which
+  names its recipient) is out of this rule. Code: `isHashMessage`, `isStellarHashMessage`, `isBase58HashText` (`packages/core/src/decode/message.ts`),
+  `solanaMessageText` (`solana/message.ts`), `isBlindHashRequest`, `isSolanaHashMessage`, `isSuiHashMessage`
+  (`networks.ts`), `approvalSubject` (`vault/signing.ts`), `refuseEarly` (`vault/vault.ts`); tests:
+  `packages/core/test/hash-message.test.ts`, `packages/core/test/hash-message-followups.test.ts`,
+  `packages/core/test/hash-message-base58-spelling.test.ts`,
+  `packages/web/test/vault/blind-hash.test.ts`, `packages/web/test/vault/blind-hash-followups.test.ts`,
   `packages/web/test/auth/blind-hash-window.test.ts`, `packages/web/test/client/blind-hash.test.ts`, and the e2e
   `approval.spec.ts` "a message that is a blind hash". The partner client refuses a test app's blind hash too, before
   any window opens (not a security boundary).
@@ -4220,8 +4294,8 @@ both limits).
   revoke-other-devices, an auto-approve consent request; D55, `goIdle`). Status, address and auto-approve-status reads
   don't count and don't unlock a dormant session, so a page polling them can't keep the key in memory. Neither do key
   requests refused by a check that needs no key (another address, a malformed request, a mainnet for a test app, a
-  raw request or a blind hash message from a test app, a second export, revoke-other-devices on a share that isn't
-  fresh), nor an auto-approve consent request answered from
+  raw request or a blind hash message from a test app, or from a live app whose raw signing is off (D1147), a second
+  export, revoke-other-devices on a share that isn't fresh), nor an auto-approve consent request answered from
   a consent already in force (D112, sweep VAUL-1; `vault.ts` `refuseEarly`). A `'session'` record is unlocked again
   before the next request that uses the key, only for the same share. Residual: a hostile partner page can still
   keep PRK in memory with requests it can get signed (an accepted policy) or by reloading the vault frame, which
@@ -6841,8 +6915,18 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   - navigate it to a page of its own that imitates Hana: the address bar then shows the partner's origin, and the
     imitation can't post as `authOrigin`, so the vault never takes an answer from it. A malicious page could already
     open its own fake popup at any time; holding this handle adds nothing to that. The request in the vault waits
-    until the window closes or 5 min pass (4001), as when a user walks away;
-  - close it: the vault sees the window closed and rejects the request on show (4001), as when the user closes it;
+    until the window closes or 5 min pass (4001), as when a user walks away, or sooner in Safari, where the vault's
+    handle reads closed after a navigation to another site (4001 within about 2 s);
+  - close it: the vault sees the window closed and rejects the request on show (4001), as when the user closes it
+    (the vault's 0.5 s poll of the window's `closed`; the window itself answers nothing as it goes, D1155). The poll
+    is a timer of the vault's frame, which browsers slow or pause in a background tab: on a phone the 4001 may come
+    only once the app's tab is in front again. That delays the end, never approves anything;
+  - reload it, or navigate it to `/approve` again: as a user's reload, the new page says hello and the vault shows the
+    same request again, its guard started over. That can only delay an approval: the answer still needs a guarded
+    Approve in that window, and a result counts once, by id and digest. The going page sends nothing at `pagehide`
+    (D1155: before it, its Reject there reached the vault in WebKit only, so in Safari a reload ended the request),
+    and clears its guard, so it can approve nothing once gone; a page the browser shows again from its back/forward
+    cache reloads at once (`pageshow` with `persisted`), says hello and gets a fresh guard;
   - focus or blur it: each focus and blur resets the Approve guard (D36), so this can only delay an approval;
   - post messages to it: the popup takes none (below).
 - **The popup accepts nothing from the partner page.** It accepts requests, consent screens and `hana:approve-close`
@@ -6863,6 +6947,12 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   signs under the user's accepted policy, or refuses, it is told to close (`hana:approve-close`); it shows nothing for
   its first 0.6 s and nothing to approve at any time, since only the vault's requests render an Approve button. A
   popup no request reaches closes itself after 8 s.
+- **Why a request ended, told to the partner page (D1156).** The page learns which of three ends happened
+  (`rejected`, `window_closed`, `timed_out`) in the 4001's `data.reason`, only for the request on show. `rejected`
+  only ever comes from the auth-origin approval window in use, with a matching id, so a page can't forge it. A page
+  could already see its own popup close. Queued requests end only by their own 5 minutes (`timed_out`) or a logout
+  (4900). The SDK version in the hello is chosen by the page and gates nothing secret: it only decides whether the
+  additive reason is sent. On a 0.9.0 SDK, a 4001 with no reason means a digest mismatch, which is not sensitive.
 - **A request that ends while its window shows it (D1053, D1054, D1055).** At 5 min the vault rejects it (4001, a consent
   `{granted: false}`) and, with nothing after it to show, tells the window to close (`hana:approve-close`). The window
   says "Approved" / "Allowed" only on the vault's `hana:approve-answered` `approved` for that id (the vault sends one
@@ -8543,6 +8633,15 @@ Fixed:
   `rust-toolchain.toml`), so no contract's lockfile, toolchain or wasm moved: hana-signer's
   `cargo near build non-reproducible-wasm` gives the same SHA-256 before and after (`b8132468…`). The audit then
   read 16 advisories, 16 triaged, 0 failing.
+  2026-12-17 (D1150, built, not deployed): hana-signer's wasm no longer uses wee_alloc (RUSTSEC-2022-0054,
+  unmaintained, no fix; Dependabot alert #10). It was near-sdk 5.30.2's default `#[global_allocator]`; the crate now
+  sets `default-features = false` on near-sdk and gets Rust's standard allocator. wee_alloc is gone from
+  `contracts/hana-signer/Cargo.lock` (`cargo audit` there no longer names it), from the wasm build's feature tree
+  (`cargo tree --target wasm32-unknown-unknown -e features -i wee_alloc` finds no such package) and from the built
+  wasm (no `wee_alloc` string; `dlmalloc` instead). The audit never listed it: cargo-audit reports unmaintained crates
+  as warnings, which `dep-audit.mjs` ignores, so the allow list is unchanged. Alert #10 stays open until the next
+  contract upgrade puts this build on sandbox-dev (`operations.md` "Upgrading the signer to the standard allocator").
+  hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

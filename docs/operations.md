@@ -995,13 +995,44 @@ accidents, not someone set on going ahead with access to `.secrets/`.
 
 - a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
   be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
-- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
-  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
-  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
-  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
-  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
-  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
-  upgrade comes after this deploy).
+- no `contract:verify` pass noted for this env, its signer account and network, and this checkout's
+  `contracts/hana-signer` source, whose code hash the signer runs now (`contract:verify` notes each pass in
+  `.secrets/<env>/contract-verified.json`, "Upgrading the contract"; a pass for another signer account or network, or
+  one noted before passes named them, is refused with `contract:verify` to run again). `deploy:all` reads the signer's
+  live code hash from the manifest's RPC, a public `view_account`, when such a pass is noted, after checking the RPC's
+  chain id is the manifest's network (testnet), each request cut off after 15 s; a hash it can't read, another
+  network, or no such account is a refusal too. **This holds whether the source changed since
+  the env's last deploy tag or not** (since 2026-12-17, D1157, PR 526's security review L1): after a release that put
+  the upgrade off (`--contract-after`, or a deploy step by step), the next deploy tag carries the new source, so "no
+  change since the tag" says nothing about the live code.
+  - **Changed since the tag** (or no earlier deploy tag to compare with, so a change can't be ruled out): upgrade the
+    contract first, or, when the release's own section puts the contract after the Workers (the v5 → v7 upgrade
+    does), run it with `--contract-after` (the summary then says the upgrade comes after this deploy).
+  - **Unchanged since the tag** (or changed only in test-only files, below): the refusal lists what to run, one choice
+    a line: nothing owed (the signer already runs this source's build): `corepack pnpm contract:verify <env>`, which
+    only reads and notes the pass; if `.secrets/<env>/contract-upgrade.json` is gone, `corepack pnpm contract:prepare
+    <env>` at this commit first (it says the signer "already runs this build"), then `contract:verify`; the upgrade
+    owed: `contract:prepare` and the steps it prints; or `--contract-after` from a terminal. When the noted pass is for
+    other source and the signer still runs that pass's code, the refusal says so first: "An earlier release put the
+    contract upgrade off …, or this source's change since builds to the same code" when that pass's commit is in this
+    checkout's history (`git merge-base --is-ancestor`), neutral words naming the commit otherwise. Its one remedy
+    then is `contract:prepare <env>` at this commit: if it says the signer already runs this build, `contract:verify`
+    notes it; if not, the steps it prints are the upgrade. With a pass, the summary says
+    `unchanged since <tag>: no contract upgrade in this release; contract:verify passed on <env> for this source …, and
+    <signer> runs that code (<hash>)`.
+  - The deploy console can't pass `--contract-after`: its run is refused the same way, and its log shows the
+    refusal, one choice a line. Its Contract panel shows the same reason, line by line, but never runs the cargo check
+    of the test-only rule (below): where the answer needs it, the panel says "needs a cargo check (runs at deploy)".
+  - The cargo check's result (which files the wasm build reads) is kept by commit, its `contracts/hana-signer` tree
+    and cargo-near's build flags in `contracts/hana-signer/target/test-only-check/sources-read.json` (gitignored), so
+    the summary, the re-read after the question and the `--confirm` run check once. Only a successful check is kept,
+    and a kept list is used only when it lists `src/lib.rs`, as the check itself requires; a file that doesn't match
+    exactly runs the check again. The file is safe to delete: `cargo clean` in the crate removes it, and the next run
+    checks again.
+  - **sandbox-dev's first `deploy:all` after this needs one `corepack pnpm contract:verify sandbox-dev`** (or the
+    allocator upgrade, which ends with one): its only `contract:verify`, the v7 upgrade of 2026-12-14, ran before
+    passes were noted (D1051). That pass, for the build made at `48a92ee0`, differs from today's source only in
+    `src/tests/`, so the same-build rule below takes it.
 
   **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
   wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
@@ -1046,7 +1077,8 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   `deploy:migrate`, `deploy:env`) still works.
 
   Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
-  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. Otherwise the
+  contract: no contract upgrade in this release`, and the gate asks the same as for an unchanged source: a noted pass
+  whose code the signer runs (D1157; before 2026-12-17 none was needed). Otherwise the
   refusal names why. Any file off the list, alone or with test-only files, is refused exactly as before. A noted pass
   for a build this checkout differs from only in test-only files (the same three points, and the pass's commit has the
   source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
@@ -1240,7 +1272,10 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
-  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`), with the gate's own
+  reason and commands, one a line (since 2026-12-17, D1157: also when the source is unchanged but no `contract:verify`
+  pass shows the signer runs it). It never runs a cargo check: when the test-only rule would need one, it says "needs
+  a cargo check (runs at deploy)".
 - **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
   waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
   restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
@@ -1281,7 +1316,8 @@ before its upload, and nothing after it runs. The box:
   `deploy:prepare` or `deploy:migrate` started, not ended, its process alive; not only the newest record), the
   buttons are off: "A deploy is running in a terminal." The check is one-way (D1094 point 4): a deploy started in a
   terminal while the console runs one is **not** blocked, so don't start one.
-- What it can't do from the page: `--contract-after`, `--only` and `--skip-verify-check` (use the terminal), an env
+- What it can't do from the page: `--contract-after` (a deploy the contract gate refuses without it is refused here,
+  its log showing the gate's lines; D1157), `--only` and `--skip-verify-check` (use the terminal), an env
   that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
   console's terminal does that).
 
@@ -1330,7 +1366,10 @@ is not a secret name. Only after a KEY or AUTH name (`relayer key`, `auth worker
 ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words), a grammar word, an env
 name or a `<placeholder>`, and never in quotes or after `=`. After any other secret name (PASS, PWD, SECRET, TOKEN,
 CRED, …) every value is cut, as a password is often words: `PASSWORD: correct horse battery staple` is cut to the
-comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. A line is looked at up to 4,000 characters (cut at
+comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. The bare words `pass` and
+`passes` (any case) before a space are the commands' own verdicts, not a secret's name (since 2026-12-17, PR 530's
+review L4): `no contract:verify pass is noted`, `Code: PASS  <signer> runs …` stay as they are, while `pass=x`, `pass:
+x`, `--pass x`, `passphrase x`, `password x` and `db_pass x` are still cut. A line is looked at up to 4,000 characters (cut at
 a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
 slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
@@ -1955,11 +1994,16 @@ layout version (`STATE_VERSION` of the recorded commit), no pending upgrade, the
 as before; `true` means links are refused until the council's `accept_unrecorded_wallets`) and the balance; it also
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
-git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
-test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the non-test wasm build doesn't read
-them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks.
+git tree of `contracts/hana-signer` there, the code hash, the time, and since 2026-12-17 the signer account and the
+chain id its RPC answered, format `hana-id/contract-verified/v2`; an older pass is refused until `contract:verify`
+runs again) for `deploy:all`, which goes ahead only with a pass
+for this checkout's contract source whose code hash the signer still runs, or with `--contract-after` (D1051), whether
+the source changed since the last deploy tag or not (D1157: an upgrade an earlier release put off is not forgotten). A
+pass for a build the checkout differs from only in test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`,
+the test fixtures, the crate's `tests/`; "Simpler deploy", D1117) counts for it when the non-test wasm build doesn't
+read them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks. Running
+`contract:verify` again after a pass, with the same `contract-upgrade.json`, only notes the pass again: that is how an
+env whose live code was never noted (sandbox-dev's v7 upgrade predates the record) gets one.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -3976,7 +4020,7 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
-**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive.** It is committed so the probe can run the
+**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive (parked with the chain, D1161: not run for now).** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
 a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the pinned code (<hash>), awaiting the Tech Lead's re-derive …` (a pass of that check, never "the known code"), and
 the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_TECH_LEAD`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
@@ -4005,6 +4049,11 @@ and an explorer, in a PR the Tech Lead re-derives before it merges (the only sig
 the pin is a check, never the re-derive).
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
+
+**Parked (D1161, the Tech Lead 2026-12-17).** Switching on OP Sepolia and Arbitrum Sepolia waits until the Sodax work is done or a
+partner asks (Sodax runs on mainnets, where the preview doesn't run). Nothing below is owed now: not the OP Sepolia probe run
+and pin re-derive, not Arbitrum Sepolia's gates A1 to A4 or its Permit2 re-derive. The steps stay as the way to do it when it is
+unparked; both chains stay probe-only candidates. Polygon Amoy, BNB testnet and Sonic testnet are added only when a partner asks.
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -4831,6 +4880,17 @@ the environment is switched on (with the demo's app switched on too):
      arrived; **`window-left` to `wallet-ready`** is the wait with no window ("Timing the load after the window
      closed" above). `hana-early:card-lines` is gone with the card's lines.
 
+   **A passkey sign-in (D1152):** its lookup leaves when the passkey's answer reaches the vault, beside the vault's
+   own check, and is held until that check passes. So `hana-early:start` (set when the check has passed) comes after
+   the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
+   lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
+   from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
+   one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
+   request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`
+   limit (60 a minute); none of the lookup budgets.
+
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
    No `released` with `looked-up` after `settled` means the lookup is what kept the display away.
@@ -4863,7 +4923,8 @@ the environment is switched on (with the demo's app switched on too):
 5. **The API's side of the lookup.** While signing in, keep
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
-   `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget; easy to confuse with the existing `lookup_no_record`: the new one means no passkey record on chain, for the wrong candidate key, and is expected on every passkey sign-in, while the existing one means the wallet has no rows); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
@@ -5077,7 +5138,7 @@ environment.
 
 ## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
 
-**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); live on sandbox-dev since the `sandbox-dev-2026-12-15c` deploy.** The owner's
 `set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
 not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
 end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,
@@ -6344,6 +6405,45 @@ corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remo
 
 Rollback: an older API ignores the table; it can stay.
 
+**A passkey removal taking force ends the wallet's shares (hot-DB migration 0059, D1162 part A; not merged, not
+deployed).** `apps/api/migrations/0059_passkey_removals.sql` creates `passkey_removals` and two indexes, empty; no other
+table or row changes. The API writes one row per wallet when it relays a `retire_root` that succeeded (the contract's
+due time); a write that fails logs `passkey_removal_record_failed` (error) and changes no answer. The cron's removal
+cut-off (`apps/api/src/removal-cutoff.ts`; the late outcomes' minutes but :05, the first backlog job, at most 2 rows a
+run, 8 calls worst: "The API cron's call budget") reads `get_account` at `final` for each row that has come due: in
+force, the wallet's shares opened before it took force end (`link_shares_revoked`, endpoint `cron:removal_cutoff`,
+with the count) and the row closes `ended`. In force but not yet recorded on chain (during a pause: an unpause that
+raises the unlock floor can send it back to waiting, PR 538's review M1), the shares end the same way but the row stays
+`waiting`, read again hourly until the chain records it or 14 days pass (`unrecorded` in the line; past the 14 days
+`passkey_removal_cutoff_unrecorded` `gave_up`, warn, and the row closes `ended`). No removal: `cancelled` (nothing
+ends). Still waiting: read again at the chain's own time, a day on at most. No answer (or a moment of taking force past
+the API's clock + 2 minutes): read again a minute on, and 14 days past due `expired` (`passkey_removal_cutoff_expired`,
+error). A row whose D1 writes fail is moved on the same way, as best it can be (`passkey_removal_cutoff_failed`, warn,
+with `what`: the error's class and first line, so `no such table` tells apart from a D1 outage). Hourly at :10, rows
+closed 30 days ago are deleted. **Its line:** `passkey_removal_cutoff` with `removalCutoff: {read, ended, unrecorded,
+cancelled, waiting, failed, deferred, expired}`, only on a run that had a row due; `info`, `warn` when a read failed
+or a row gave up. **Capacity:** 2 rows a run × 51 runs an hour = **102 rows an hour**. A `deferred` above 0 run after
+run means more removals come due than that: tell the developer team. **After an unpause** every removal that came due
+during the pause shows as in force unrecorded, then (if the unlock floor moved) waiting again; each such row is read
+hourly, so a pause over N due removals adds about N reads an hour (at 102 an hour, up to about 100 such wallets keep
+pace; more are read over the following hours, never lost). A `failed` that keeps coming back is the RPC
+(`near_rpc_failover` lines). With
+`PASSKEYS` off nothing writes the table; the cron finds it empty (one indexed query, no outside call).
+
+**Deploy:** the API of PR 538's build **required 0059** (`--require-migrations DB:0059_passkey_removals.sql`; now 0060), applied
+after 0056 (0057 and 0058, on their own branches, come between when they merge first; the API requires whichever is
+last). `pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel
+bookmark first), then `pnpm deploy:env <env>` (or `pnpm deploy:all <env>`). Either API runs on either schema: the
+older one never names the table. A removal requested before this build has no row: its wait-time sign-ins end at their
+own limit, as before. To see the rows (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_removals GROUP BY state"
+```
+
+Rollback: an older API neither writes nor reads the table; it can stay (waiting rows are read again by the next API
+of this build or later).
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -7518,7 +7618,8 @@ phases:
    (4), the relay funds (4), the billing nonce check (one read per relay key, at most 10), then the issuer keys (23).
    They run side by side (the D1-only hourly jobs start with them).
 2. When they are all done, what they did not use goes back to the pool. Then the **backlog jobs** get their ceiling
-   or what is left, in this order: late outcomes (21), the billing reads and copy (10 less the nonce reads, + 1),
+   or what is left, in this order: the passkey removals that came due (8, D1162), late outcomes (21), the billing
+   reads and copy (10 less the nonce reads, + 1),
    usage (partitions and the two copies, 5), the roll-up (1), the EVM relay check (5 for its copy, + 8 a sponsored
    chain).
 
@@ -7542,8 +7643,8 @@ whose chain has no read left stays open, never settled or lost on a refused read
 block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
 its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
-no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
-deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+no read left for its block's time leaves the row open for the next run (never billed without the time). 0056 is
+applied after 0055, before the API (whose deploy now requires 0060, D1162 part B; it was 0059 for part A); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -7559,6 +7660,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Sessions floor (`vault/floor.ts`) | every minute | 2 a provider + 2 retries a run (`FLOOR_RUN_RETRIES`) | 10 |
 | Issuer keys (`issuer-keys.ts`) | :00 :15 :30 :45 | 3 JWKS fetches + 3 views + **8 for the transactions** (`ISSUER_TX_FETCHES`: the nonce read, sends, polls) | 23 |
 | Late outcomes (`passkey/late.ts`) | every minute but the 8 below | `lateCallBudget`: 20, or one row's worst case (2 × endpoints + 13) | 21 |
+| Removal cut-off (`removal-cutoff.ts`, D1162) | the late outcomes' minutes but :05 (51 an hour) | `REMOVALS_PER_RUN` 2 rows, one `get_account` each (× endpoints); a row starts only when its whole view fits | 8 |
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements (its retries included); on: + 8 reads a chain (`EVM_RELAY_CHECK_CHAIN_CALLS`), the run's last share | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (`ROLLUP_CALLS`, D1132) | 6 |
@@ -7571,12 +7673,16 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
 | :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
 | :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
-| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest) |
-| :10 | floor + late outcomes + the hourly D1 jobs | 31 |
-| every other minute | floor + late outcomes | 31 |
+| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest, with the 51 below) |
+| :10 | floor + late outcomes + removal cut-off + the hourly D1 jobs | 39 |
+| every other minute | floor + late outcomes + removal cut-off | 39 |
 
-Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes and 2 to the safety
-minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
+So **52 of the 60 minutes are now at 39 of 40** (every late-outcome minute: :05 and the 51 removal cut-off minutes);
+only the 8 quarter-hour and billing minutes have more room (33, 32, 26). A job added to those 52 minutes must take
+from an existing cap first.
+
+Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes, 2 to the removal cut-off
+and 2 to the safety minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
 outcomes ran at :00 (69 calls worst, 57 at the other quarter hours, and an issuer-key change with no bound at all).
 
 What moved, and what it costs: a late outcome waits up to 2 more minutes on the 8 busy minutes an hour; the billing
@@ -12622,6 +12728,51 @@ removals and backups).
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
 
+## Upgrading the signer to the standard allocator (v7 → v7, D1150)
+
+**Built 2026-12-17, not run on any env.** hana-signer's wasm drops wee_alloc (unmaintained, RUSTSEC-2022-0054;
+Dependabot alert #10) for Rust's standard allocator: `default-features = false` on near-sdk in
+`contracts/hana-signer/Cargo.toml`, no source change. Figures (size, code hash, gas before and after) are in
+`contract-interface.md` "Changed in the removal upgrade". Testnet only, never mainnet.
+
+- **It is an ordinary upgrade**: "Upgrading the contract" above, the five commands, nothing else. The layout stays 7,
+  so `migrate` changes no byte (`state_migrated` 7 → 7), `contract:verify` expects layout 7, and the migration flag
+  doesn't move. No method is added or removed, so the session pool's relay keys stay as they are (nothing to
+  replace, unlike the v7 upgrade). No env setting, API or site change goes with it, and no address changes.
+- **The code hash changes** (on the dev Mac `HFWuVq9J…` → `FU7KVxU2…`, 724,329 → 730,648 bytes; another machine may
+  build other bytes, so trust `contract:prepare`'s figure). `execute_upgrade` burnt about 119 Tgas of its 300 in the
+  sandbox, 1 Tgas more than before (a bigger wasm). The balance check needs about 0.08 NEAR more than the code
+  already locks.
+- **`deploy:all` after this merges**: the contract's `Cargo.toml` and `Cargo.lock` changed, so this is a contract
+  change (not a test-only one), and `deploy:all` goes ahead only with a `contract:verify` pass for this source, or
+  with `--contract-after` ("Upgrading the contract", D1051).
+- **Upgrade first (recommended).** After one release goes out with `--contract-after`, the next `deploy:all` no longer
+  reminds you: the deploy tag carries the new source (`scripts/lib/deploy-all.ts:166`), so the upgrade is then tracked
+  only by this section and Dependabot alert #10.
+- **The deploy console is refused until the upgrade is verified.** Once this reaches `develop`, the console's Deploy
+  fails the contract gate, because it can't pass `--contract-after` (`apps/deploy-console/src/deploy.ts:310` calls
+  `deployAll([r.env])`). The step-by-step commands (`deploy:prepare`, `deploy:migrate`, `deploy:env`) have no
+  contract gate.
+- **The operator's steps (option A, upgrade first):**
+  1. Release `next` into `develop`, check out its head clean, and pass `verify --full`.
+  2. `pnpm contract:prepare sandbox-dev` (expect layout 7, "the same: no layout change", a new code hash).
+  3. `contract:propose`, `contract:approve`, `contract:execute` after 60 s, `contract:verify`.
+  4. `pnpm deploy:all sandbox-dev`.
+  5. Update "What sandbox-dev runs" and `contract-interface.md`, then close alert #10.
+- **When it is live on sandbox-dev**: update "What sandbox-dev runs" and `contract-interface.md`, then close
+  Dependabot alert #10 (the other contracts' wee_alloc alerts stay: guestbook, stamps, mock-mpc and webauthn-probe
+  keep it). `pnpm deps:audit` never listed wee_alloc (it ignores cargo-audit's unmaintained warnings,
+  `scripts/dep-audit.mjs`), so its allow list has nothing to remove.
+- **Rollback**: the old build goes back the same way (propose, wait, execute); the sandbox test does it and finds no
+  byte changed (`contracts/integration-tests/tests/allocator.rs`). `contract:prepare` runs only at `origin/develop`'s
+  head or a `sandbox-dev-*` tag, so a rollback is built from a tag with the old source, such as `sandbox-dev-2026-12-17`.
+  It is a new proposal, approval and governance delay (60 s on sandbox-dev), so pausing is the instant control. After
+  it, `deploy:all` at develop's head is blocked again unless `--contract-after` is passed.
+- **Before mainnet: a reproducible build.** The figures here come from `non-reproducible-wasm`. A mainnet build still
+  needs `[package.metadata.near.reproducible_build]` with a pinned image digest, a running Docker, a
+  `reproducible-wasm` build with its hash in `CONTRACT_RELEASES`, and the size and gas figures re-taken on that
+  build. The metadata table also needs `CARGO_ALLOWED` updated.
+
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
@@ -13031,7 +13182,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `403 origin_not_allowed` from a loopback origin | `pk_live_` key or a non-dev env name; or no `x-hana-parent-origin` from a Hana page | use `pk_test_` in `sandbox*`/`local*`; list the origin |
 | `403 scope_conflict` | a `pk_test_` app shares its scope with a `pk_live_` app | separate scopes |
 | 4100 `raw_not_allowed_for_test_apps` / `mainnet_not_allowed` from the vault | a `pk_test_` app asked for a raw signature (whatever `raw_sign` says), or for a mainnet Stellar passphrase or an EVM chain outside the testnet allowlist (D39) | expected for test apps; use a test network |
-| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign` or Stellar message that is a bare 32-byte hash (or only its hex as text): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
+| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign`, Stellar, Solana or Sui message that is a bare 32-byte hash (or only its hex as text; for Stellar also its canonical base64; for Solana and Sui also 32 bytes in base58, a bare address included; for Solana an off-chain message's body too): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145, D1147; refused before a dormant session wakes) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
 | `429 rate_limited` "(per IP per minute)" or "(share per minute)" on `/v1/vault/*` with `retry-after: 60` | the vault's per-location flood limits (60/min per IP per app, 10/min per share; D95), counted per Cloudflare location and approximate | wait; not visible in the dashboard, so count the 429s in the request logs |
 | `429 rate_limited` "Too many key exports" on `/v1/login` from the export window | more than 3 exports in an hour for one user path in one app (D59) | wait for `retry-after` |
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
@@ -13169,7 +13320,10 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    (`packages/core/src/protocol.ts`, `0.8.0`) is the first release whose SDK takes a passkey (`login({method:
    'passkey'})`, `passkeyRemoval`, `'passkey'` as a provider); 0.8.0 carries all of it, checked at that release
    (D1050). A version below it is never offered a passkey, so never cut a release at or above it from a commit
-   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Say what changed for partners in the PR. Merge it
+   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
+   first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
+   `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the

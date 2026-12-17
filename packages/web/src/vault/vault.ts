@@ -96,6 +96,7 @@ import {
   unsupportedMethodId,
   SUPPORT_ID_SDK_MIN,
   API_REQUEST_ID_SDK_MIN,
+  REJECT_REASON_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
   SOLANA_SDK_MIN,
@@ -139,7 +140,7 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -630,6 +631,14 @@ class ConsentRegisterTimeout extends Error {
   }
 }
 
+/**
+ * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
+ * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
+ */
+function notApproved(outcome: NotApproved): VaultError {
+  return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
+}
+
 function sessionEnded(s: Session | null | undefined, message?: string): VaultError {
   if (s?.signedOut) return new VaultError(ErrorCode.disconnected, message ?? 'This session was signed out', { reason: 'signed_out' satisfies DisconnectReason });
   return disconnected(message);
@@ -865,6 +874,8 @@ export class Vault {
    * API_REQUEST_ID_SDK_MIN or later): an older SDK gets exactly the error shapes it was built against.
    */
   private sdkTakesRequestId = false;
+  /** D1156: whether the SDK on the port takes a 4001's `data.reason` (REJECT_REASON_SDK_MIN or later). */
+  private sdkTakesRejectReason = false;
   /** D411: whether the SDK on the port knows `emailSharingChanged` (EMAIL_SHARING_SDK_MIN or later). */
   private sdkTakesEmailSharing = false;
   /**
@@ -1193,6 +1204,7 @@ export class Vault {
     this.parentOrigin = e.origin;
     this.sdkTakesSupportId = sdkAtLeast(hello.sdk, SUPPORT_ID_SDK_MIN);
     this.sdkTakesRequestId = sdkAtLeast(hello.sdk, API_REQUEST_ID_SDK_MIN);
+    this.sdkTakesRejectReason = sdkAtLeast(hello.sdk, REJECT_REASON_SDK_MIN);
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
     this.sdkTakesSolana = sdkAtLeast(hello.sdk, SOLANA_SDK_MIN);
@@ -1865,6 +1877,11 @@ export class Vault {
     else this.rawSign = 'off';
   }
 
+  /** A raw request, or a message that is a blind hash (which follows raw signing's rule): it needs raw signing on. */
+  private static needsRawSign(request: SignRequest): boolean {
+    return request.method === 'hana_signRaw' || isBlindHashRequest(request);
+  }
+
   /**
    * The raw-signing setting a raw request, or a blind hash message, may use: 'approval' only when GET /v1/app
    * confirmed it within POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (raw
@@ -2199,7 +2216,7 @@ export class Vault {
   }
 
   private replyError(id: string, e: unknown): void {
-    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId) });
+    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId, this.sdkTakesRejectReason) });
   }
 
   private async onPortMessage(data: unknown): Promise<void> {
@@ -2249,7 +2266,7 @@ export class Vault {
   private async dispatch(r: PortRequest): Promise<unknown> {
     const usesKey = isSignMethod(r.method) || Vault.KEY_METHODS.has(r.method);
     if (usesKey) {
-      this.refuseEarly(r);
+      await this.refuseEarly(r);
       if (r.method === 'hana_requestAutoApprove') {
         // Counts as activity only when it shows the consent screen (requestAutoApprove); one already in force that a
         // dormant session knows of is answered without waking it.
@@ -3011,7 +3028,9 @@ export class Vault {
       // D1009: `loading` only while the record has room (the port's limit; a released SDK refuses a longer one).
       const withLoading = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
       // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
-      result.timings = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      const withEarly = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      // D1152: `earlyLead`, a passkey sign-in's held lookup sent this long before its check ended; likewise only with room.
+      result.timings = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
     }
     return result;
   }
@@ -3294,13 +3313,15 @@ export class Vault {
 
   /**
    * The refusals a key request gets before it may unlock a dormant session or count as activity (sweep VAUL-1, D112):
-   * checks that need no key. A sign request is checked as approvalSubject would with raw signing allowed (another
-   * address, a malformed request, a mainnet for a test app, a raw request or a blind hash message from a test app); a
-   * second export is busy;
+   * checks that need no key. A sign request is checked as approvalSubject would (another address, a malformed request,
+   * a mainnet for a test app, a raw request or a blind hash message from a test app), raw signing's setting included:
+   * a raw request or a blind hash message from a live app whose raw signing is off is refused here, the setting
+   * re-read first when the last confirmation is older than POLICY_FRESH_MS (GET /v1/app needs no key), so nothing
+   * wakes, no key is read and no window opens for it; a second export is busy;
    * revoke-other-devices on a share that isn't fresh (an unlocked share never is) is share_not_fresh. Logged out, it
    * does nothing: the handler answers.
    */
-  private refuseEarly(r: PortRequest): void {
+  private async refuseEarly(r: PortRequest): Promise<void> {
     const addresses = this.addresses();
     if (!addresses) return;
     if (r.method === 'evm_sendSponsored') {
@@ -3308,10 +3329,16 @@ export class Vault {
       return;
     }
     if (isSignMethod(r.method)) {
+      const request = r as SignRequest;
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
-      const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      const deferMainnet = this.demoBuild && Vault.namesMainnet(request);
+      const rules = (rawSign: RawSign) => ({ rawSign, testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
+      // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
+      if (this.rawSign === 'approval' && Vault.needsRawSign(request) && !this.testApp && (await this.freshRawSign()) !== 'approval') {
+        approvalSubject(request, this.signingAddresses(addresses), rules('off'));
+      }
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -4762,8 +4789,8 @@ export class Vault {
     if (!s) throw notLoggedIn();
     // Raw signing is re-read before every raw request and every message that is a blind hash, which follows the same
     // rule (setting it to 'off' takes effect in open tabs). A test app's is refused outright (approvalSubject), with no
-    // API read.
-    const rawSign: RawSign = (request.method === 'hana_signRaw' || isBlindHashRequest(request)) && !this.testApp ? await this.freshRawSign() : 'off';
+    // API read. refuseEarly read it already, before any wake; read again here only when that is no longer fresh.
+    const rawSign: RawSign = Vault.needsRawSign(request) && !this.testApp ? await this.freshRawSign() : 'off';
     if (this.live() !== s) throw sessionEnded(s);
     // A test app's mainnet request (D39) is signed only under the mainnet demo (D428), confirmed fresh.
     const demo = this.testApp && Vault.namesMainnet(request);
@@ -4862,7 +4889,7 @@ export class Vault {
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-    if (outcome !== 'approved') throw userRejected();
+    if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
     const result = signRequest(s.prk, request, subject);
@@ -5164,7 +5191,7 @@ export class Vault {
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-      if (outcome !== 'approved') throw userRejected();
+      if (outcome !== 'approved') throw notApproved(outcome);
       await this.shareConfirmed(s);
       if (this.live() !== s) throw sessionEnded(s);
       const approved = approvedSubject(approval.bytes, shown, plan, this.clock.now());

@@ -482,6 +482,11 @@ describe('nextActions: which buttons after the latest deploy', () => {
 
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
 const TREE = '266ac008bdae0000000000000000000000000000';
+/** contracts/hana-signer's git tree at HEAD, and the code the signer runs. */
+const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
+/** contract:verify's noted pass for this source and that code (deploy:all asks for it even with the source unchanged, D1157). */
+const PASSED = { format: 'hana-id/contract-verified/v2', env: ENV, commit: '0db0232781b3000000000000000000000000abcd', source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z', signer: loadEnv(ENV).signer, chainId: 'testnet' };
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const DONE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
 const ONE_VERSION = '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n';
@@ -499,6 +504,7 @@ function fakeGit(o: { shown?: string } = {}): GitRun {
     if (k.startsWith('tag --list')) return ok(k.includes('2026-12-17') || k.includes('2026-12-16') || k.includes('2026-12-18') ? '' : 'sandbox-dev-2026-12-11');
     if (k.startsWith('diff ')) return ok('');
     if (k.startsWith('log ')) return ok('');
+    if (k === `rev-parse --verify ${HEAD}:contracts/hana-signer`) return ok(SOURCE);
     if (k.startsWith('show sandbox-dev-2026-12-11:envs/sandbox-dev.json')) return ok(o.shown ?? MANIFEST);
     throw new Error(`unexpected git ${k}`);
   };
@@ -539,7 +545,7 @@ function envOutput(c: Cmd): RunResult {
 }
 
 /** A console on a temp folder's .secrets/, running the real deployAll. */
-function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string } = {}) {
+function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string; verified?: unknown } = {}) {
   const root = tempDir();
   mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
   const disk = new Map<string, string>();
@@ -559,7 +565,8 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
     },
     writeRecord: (file, value) => disk.set(file, JSON.stringify(value)),
     readRecord: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
-    readVerified: () => undefined,
+    readVerified: () => ('verified' in o ? o.verified : PASSED),
+    liveCodeHash: async () => LIVE,
     envDeps: {
       fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
       sleep: async () => undefined,
@@ -646,6 +653,17 @@ describe('the real deployAll through the console', () => {
     const lines = k.c.state(ENV).run!.lines.join('\n');
     expect(lines).toContain("REFUSED: a Worker's web address or name changed since sandbox-dev-2026-12-11 (https://old-auth.tingtc.workers.dev → https://hana-id-console-auth-sandbox-dev.tingtc.workers.dev, console.authOrigin)");
     expect(lines).toContain('deploy from your terminal, where wrangler asks: corepack pnpm deploy:all sandbox-dev');
+    expect(k.view().latest).toMatchObject({ status: 'refused' });
+  });
+
+  it('the contract unchanged since the tag but no contract:verify pass for its live code (D1157): refused before the question, the page shows why and the commands', { timeout: 20_000 }, async () => {
+    const k = realConsole({ verified: undefined });
+    expect(await k.deploy()).toBe(1);
+    expect(k.envRan).toEqual([]);
+    const lines = k.c.state(ENV).run!.lines.join('\n');
+    expect(lines).toContain('REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but no contract:verify pass shows');
+    expect(lines).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and notes the pass)');
+    expect(lines).toContain("run deploy:all with --contract-after from a terminal (the deploy console can't pass it)");
     expect(k.view().latest).toMatchObject({ status: 'refused' });
   });
 });

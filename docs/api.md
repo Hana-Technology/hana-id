@@ -410,13 +410,21 @@ with:
     "ETH": { "usdMicros": "2251798500", "source": "live" },
     "XLM": { "usdMicros": "155400", "source": "live" },
     "USDC": { "usdMicros": "1048950", "source": "live" },
-    "EURC": { "usdMicros": "1165500", "source": "live" } } }
+    "EURC": { "usdMicros": "1165500", "source": "live" },
+    "SOL": { "usdMicros": "56112000", "source": "live" },
+    "SUI": { "usdMicros": "1617000", "source": "live" } } }
 ```
+
+Exactly these six assets (SOL and SUI since M3a, D1167; the vault refuses a book with any other set, so a four-asset
+answer from an older API is the fixed table). CoinGecko is asked for all six in one call; each asset falls back to the
+fixed table on its own. The vault tells the SDK's page only the four-asset view (ETH, XLM, USDC, EURC): a 0.9.0 SDK
+drops any other book.
 
 `usdMicros` is USD × 10⁶ in decimal. `source` is `live` (`src/mainnet-demo-prices.ts`: CoinGecko's price × 1.05, rounded
 up, clamped per asset to its floor and ceiling) or `fixed` (`@hana-id/core`'s table, per asset, when no live price is
 usable); `atMs` is the oldest live price's own time, or `null` when every asset is fixed. Prices are fetched at most
-once per isolate per 5 minutes (Cache API too, so per colo where it is available) and a price older than 15 minutes
+once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v2` since the six-asset
+book, so an entry cached by an older build is never read) and a price older than 15 minutes
 isn't used; a request with nothing cached waits at most 1.2 s for a refresh, then answers the table with the refresh
 continuing in the background. CoinGecko isn't called for any other request, or outside a dev env on testnet. The
 vault re-checks a book with `parseMainnetDemoPrices` (band and age) and treats anything it refuses as the fixed table.
@@ -1560,7 +1568,11 @@ signature}` (the sign-in's own session parameters: `salt` 16 to 64 bytes, `maxUs
 the gate and per-IP limit → the body (`400 bad_request`; `stale_lookup` with `serverTimeMs`) → the switch (off:
 `{known: false}`) → the token as `/v1/login` checks it (its refusals as there) → the token's nonce is these session
 parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`).
-**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries) takes these
+**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries; since D1152
+the vault sends it while its own check of the answer runs, once per key the ES256 signature verifies under, usually
+two, so one candidate per sign-in has no record: it gets `200 {known: false}` at the proof check below, not
+`/v1/login`'s 409; the budgets and the `wallet_lookups` row of the real candidate are then counted before the vault's
+own check ends, D1152 point 5) takes these
 three steps in its own order, each refusal the one `/v1/login` gives: passkeys on in the env and the app's
 `login_methods` naming `passkey` (`403 login_method_disabled`; `503 config_unavailable` when the app's methods can't
 be read) → the app's passkey stop and the address's block after a verifier mismatch, as `/v1/login` has them (each,
@@ -1569,7 +1581,8 @@ or its read failing, `200 {known: false}`) → the proof read with no chain read
 (`400 nonce_mismatch`) → the signature over the lookup message, the proof's text in the token's place (`401
 invalid_signature`) → a registering proof (a sign-up: no record) is `200 {known: false}` here, before any chain read
 or budget → only then the proof verified as `/v1/login` verifies it (the passkey settings, an ordinary
-proof's record on both RPC providers agreeing; its refusals as there, with no relay margin). From the next step on a
+proof's record on both RPC providers agreeing; its refusals as there, with no relay margin, except that an ordinary
+proof whose key has no record is `200 {known: false}`, code `lookup_passkey_no_record`, D1152). From the next step on a
 passkey is a token whose identity is `("passkey", sub)` and whose path is `{scope}#passkey#{sub}#0`; one more "no"
 of its own: its removal in the scope (`get_identity` on the first two providers, agreeing, never cached) in force or
 due, or unread, is `{known: false}`

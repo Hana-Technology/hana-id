@@ -10,7 +10,9 @@ rust-version = "1.95"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-near-sdk = "=5.30.2"
+# default-features = false drops near-sdk's only default feature, wee_alloc (unmaintained, RUSTSEC-2022-0054): the
+# wasm then uses Rust's standard allocator (D1150). No other near-sdk feature is on by default.
+near-sdk = { version = "=5.30.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 borsh = { version = "1.3.1", features = ["unstable__schema"] }
 schemars = "0.8.16"
@@ -18,7 +20,7 @@ base64 = "0.22"
 num-bigint = { version = "0.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-near-sdk = { version = "=5.30.2", features = ["unit-testing"] }
+near-sdk = { version = "=5.30.2", default-features = false, features = ["unit-testing"] }
 ed25519-dalek = "2"
 # Test passkeys: ES256 signatures for proofs the shared vectors do not hold (other sessions, audiences and times).
 # Already in Cargo.lock at this version (near-sdk's unit-testing runtime uses it); never in the wasm.

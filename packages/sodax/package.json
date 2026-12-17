@@ -1,6 +1,6 @@
 {
   "name": "@hana-id/sodax",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider, ISolanaWalletProvider, ISuiWalletProvider) over @hana-id/web, with Solana and Sui entry points.",
   "private": true,
   "license": "Apache-2.0",
@@ -81,7 +81,7 @@
     "@wallet-standard/features": "1.1.1",
     "bs58": "6.0.0",
     "esbuild": "0.28.2",
-    "happy-dom": "21.0.3",
+    "happy-dom": "21.0.4",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "4.1.12"

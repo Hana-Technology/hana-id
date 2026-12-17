@@ -6,8 +6,8 @@
 //    allowance and the NEAR relay account's funds (:05), the billing nonce check (:01, :16, :31, :46: one read per
 //    relay key), then the issuer keys (:00, :15, :30, :45). The D1-only jobs start with them (no outside call).
 // 2. When every safety job is done, what they did not use goes back to the pool, and the backlog jobs get theirs in
-//    order, each its ceiling or what is left: late outcomes, the billing reads and copy, usage (partitions, then the
-//    copies), the roll-up, the EVM relay check.
+//    order, each its ceiling or what is left: the passkey removals that came due (D1162), late outcomes, the billing
+//    reads and copy, usage (partitions, then the copies), the roll-up, the EVM relay check.
 //
 // A job past its share is refused before the call is sent (OutOfBudget: never a failover, never a provider marked down,
 // never a lost try; its work waits for its next run). Each job's ceiling is its declared worst case (cron-schedule.ts),
@@ -18,7 +18,7 @@
 // Not exported from the entry (index.ts): workerd takes every named export of a Worker's entry for an entrypoint.
 import { CronBudget, type CallBudget } from './call-limit.ts';
 import { detectDrift } from './changes/drift.ts';
-import { CRON_CALL_BUDGET, CRON_TRIGGER, ROLLUP_CALLS, USAGE_PARTITION_CALLS, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isRollupStaleRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
+import { CRON_CALL_BUDGET, CRON_TRIGGER, ROLLUP_CALLS, USAGE_PARTITION_CALLS, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isRemovalCutoffRun, isRollupStaleRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 import type { Env } from './env.ts';
 import { checkEvmSponsorRelay, evmRelayCheckCalls } from './evm/sponsor.ts';
 import { pruneFingerprintLogs, pruneLogLine } from './fingerprints/store.ts';
@@ -35,6 +35,7 @@ import { rpcEndpoints } from './near/rpc.ts';
 import { checkOwnerPoolAllowance, ownerAllowanceRunCalls } from './owner-pool.ts';
 import { lateCallBudget, pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from './passkey/late.ts';
 import { platformKeysMaintenance } from './platform/cron.ts';
+import { endDueRemovals, pruneRemovals, removalCutoffLogLine, removalCutoffRunCalls } from './removal-cutoff.ts';
 import { EMAIL_SYNC_MAX_CALLS, syncEmailUsage } from './usage/email-sync.ts';
 import { IDENTITY_SYNC_MAX_CALLS, syncIdentityUsage } from './usage/identity-sync.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
@@ -45,7 +46,7 @@ import { floorRunCalls, refreshSessionsFloor } from './vault/floor.ts';
 /** The jobs whose shares are reserved before any backlog's, in the order they are given (phase 1). */
 export const SAFETY_JOBS = ['sessions_floor', 'owner_allowance', 'relay_funds', 'near_billing_nonces', 'issuer_keys'] as const;
 /** The backlog jobs, given what is left after phase 1, in this order (phase 2). */
-export const BACKLOG_JOBS = ['late_outcomes', 'near_billing', 'usage', 'usage_rollup', 'evm_relay_check'] as const;
+export const BACKLOG_JOBS = ['removal_cutoff', 'late_outcomes', 'near_billing', 'usage', 'usage_rollup', 'evm_relay_check'] as const;
 
 /** The usage copies' share: the partitions' statement, then the identity and email copies' (D1141). */
 export const USAGE_CALLS = USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS;
@@ -118,6 +119,7 @@ export async function runScheduled(env: Env, at: number, cron: string, budget: C
   budget.settle();
 
   // ---- Phase 2: the backlogs, each its ceiling or what is left, in BACKLOG_JOBS' order. ----
+  const removalShare = isRemovalCutoffRun(at) ? budget.share('removal_cutoff', removalCutoffRunCalls(endpoints)) : undefined;
   const lateShare = isLateOutcomesRun(at) ? budget.share('late_outcomes', lateCallBudget(endpoints)) : undefined;
   const billingShare = nonceCheck ? budget.share('near_billing', nearBillingBacklogCalls(nonceCheck)) : undefined;
   const usageShare = isUsageRun(at) ? budget.share('usage', USAGE_CALLS) : undefined;
@@ -139,6 +141,18 @@ export async function runScheduled(env: Env, at: number, cron: string, budget: C
   )
     .then(() => (hourly ? pruneLatePasskeyOutcomes(env) : undefined))
     .catch(() => log({ event: 'passkey_late_outcomes_prune', outcome: 'error', code: 'internal' }, 'warn'));
+  // D1162 part A: passkey removals that came due, read from the chain; in force, the wallet's cut-off shares end
+  // (removal-cutoff.ts). Logs its own line, never fails the run; nothing before migration 0059, no line while none is
+  // due. Hourly, rows closed 30 days ago are deleted.
+  const removals = (
+    removalShare
+      ? endDueRemovals(env, Date.now(), removalShare)
+          .then(removalCutoffLogLine)
+          .catch((e: unknown) => log({ event: 'passkey_removal_cutoff', outcome: 'error', code: 'internal', what: e instanceof Error ? e.name : typeof e }, 'error'))
+      : Promise.resolve()
+  )
+    .then(() => (hourly ? pruneRemovals(env) : undefined))
+    .catch(() => log({ event: 'passkey_removal_cutoff_prune', outcome: 'error', code: 'internal' }, 'warn'));
   // D863: the billing records read at FINAL, copied to the usage ledger, lateness checked. Never fails the run.
   const nearBilling = nonceCheck && billingShare ? nearBillingBacklog(env, Date.now(), nonceCheck, billingShare).catch(() => undefined) : undefined;
   // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
@@ -151,7 +165,7 @@ export async function runScheduled(env: Env, at: number, cron: string, budget: C
   const evmRelayCheck = evmShare ? checkEvmSponsorRelay(env, undefined, evmShare).catch(() => undefined) : undefined;
 
   const [vault, identity, guarded, drift, labels, labelDrift] = await hourlyJobs;
-  await Promise.all([lateOutcomes, usage, fingerprintLogs, recordVolume, evmRelayCheck, nearBilling, platformKeys, rollupStale]);
+  await Promise.all([removals, lateOutcomes, usage, fingerprintLogs, recordVolume, evmRelayCheck, nearBilling, platformKeys, rollupStale]);
   logCronBudget(budget);
   if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
   if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');

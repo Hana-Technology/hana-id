@@ -5,12 +5,13 @@
 //   is the fallback when the browser blocks it or the call isn't in a click, D959), else asks the vault (silent).
 // - signTransaction, signAuthEntry: the network passphrase is the call's, else `stellar.networkPassphrase` from
 //   createHana; the vault shows it on the approval screen and binds it into the approval digest.
-// - signMessage: SEP-53, approval every time. A message that is a blind hash (32 bytes, or text that is only a 32-byte
-//   hash in hex) follows the raw-signing rule: a test app's is 4100 `hash_message_not_allowed_for_test_apps` here.
+// - signMessage: SEP-53, approval every time. A message that is a blind hash (32 bytes, text that is only a 32-byte
+//   hash in hex, or text that is exactly a 32-byte hash in canonical base64) follows the raw-signing rule: a test
+//   app's is 4100 `hash_message_not_allowed_for_test_apps` here.
 // - Each sign method sends its request synchronously in the call, so a call from a click opens the approval popup in
 //   that click (client.ts, D99).
 // - getNetwork(): from `stellar.networkPassphrase`.
-import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_HASH_RULE, isHashMessage, utf8 } from '@hana-id/core';
+import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_HASH_RULE, isStellarHashMessage, utf8 } from '@hana-id/core';
 import { HanaError, RpcCode } from './errors.ts';
 import { serviceUrl } from './urls.ts';
 
@@ -76,8 +77,8 @@ export class HanaStellarSigner {
   }
 
   async signMessage(message: string | Uint8Array, opts: Pick<StellarSignOptions, 'address'> = {}): Promise<{ signedMessage: string; signerAddress: string }> {
-    // A test app's blind hash (32 bytes, or text that is only a 32-byte hash in hex): refused before any window opens.
-    if (this.#host.testApp === true && (typeof message === 'string' || message instanceof Uint8Array) && isHashMessage(typeof message === 'string' ? utf8(message) : message)) {
+    // A test app's blind hash (32 bytes, a 32-byte hash's hex, or its canonical base64): refused before any window opens.
+    if (this.#host.testApp === true && (typeof message === 'string' || message instanceof Uint8Array) && isStellarHashMessage(typeof message === 'string' ? utf8(message) : message)) {
       throw new HanaError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
     }
     return this.#host.request('stellar_signMessage', withAddress({ message }, opts));

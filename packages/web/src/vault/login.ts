@@ -168,7 +168,8 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath, retryAfterPause } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, type HeldAnswer, earlyStop, signedLookup, startEarlySignin } from './early-signin.ts';
+import { HELD_CANDIDATES_MAX, HeldLookup } from './early-held.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
@@ -185,6 +186,7 @@ import {
   type SettingsRead,
   backupRemovalOffer,
   checkPasskeyAnswer,
+  passkeyCandidateProofs,
   checkRemovalAnswer,
   passkeyOffered,
   passkeyWalletsOpen,
@@ -763,6 +765,12 @@ export interface LoginSuccess {
    * the early part letting a returning wallet's result through; absent when nothing was let through before the key.
    */
   earlyMs?: number;
+  /**
+   * D1152: the `earlyLead` timing (core timings.ts, pk_test_ apps only), a passkey sign-in's only: how long before the
+   * end of the vault's own passkey check (`verify`) its early lookup was sent; absent unless the early part took that
+   * held lookup (instant sign-in off, a retried answer, an RS256 passkey, a removal waiting: none).
+   */
+  earlyLeadMs?: number;
 }
 
 /**
@@ -2536,7 +2544,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * Instant sign-in (D1088, option A of the passkey study): the same early part as a token's (early-signin.ts), started
    * once the answer passed step 7 and every notice it led to was answered (decision 4: nothing early while a removal
    * of the passkey waits, even after "keep", and then no record write; a removed passkey never gets this far), from the passkey's own
-   * identity and the exact proof text /v1/login gets. The one rule at `chain` as for a token: the passkey's own path, no
+   * identity and the exact proof text /v1/login gets; since D1152 its lookup alone leaves with the answer, beside the
+   * check, held until the check passes for that exact proof (early-held.ts; dropped unseen otherwise). The one rule at `chain` as for a token: the passkey's own path, no
    * link (a sign-up carrying its backup counts as a link: nothing early, no record write); the key compared and, on a
    * mismatch the page was sent, the sign-in stopped (decision 15); the record written after the key (early-write.ts).
    * No email: a passkey sign-in has none.
@@ -2550,6 +2559,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // Nothing of the email sharing sheet: a passkey sign-in has no address to share, so the window may leave at the chain.
     this.emailShareOffered = false;
     const nonce = passkeySessionNonce(x.session);
+    // D1152 (amends D1088): the early lookup leaves now, beside the vault's own check of this answer, and is held: its
+    // answer goes to the early part only once that check passed for the very proof it carries; otherwise it is dropped
+    // unseen. Only the lookup moves (its server-side budgets and `wallet_lookups` row with it, D1152 point 5): the early
+    // check, the release, the confirm and every write wait as before. Started inside the `try` that zeroes the nonce.
+    let heldLookup: HeldLookup | null = null;
     let signIn: PasskeySignIn;
     /** The answer that signed in (piece 6-4 reads its flags and id for the later backup). */
     let used: RelayPasskeyAnswer = first;
@@ -2559,6 +2573,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let backup: string | null = x.firstBackup ?? null;
     let signupBackup: string | null = null;
     try {
+      heldLookup = this.holdEarlyLookup(x.app, first, nonce, x);
       const input = {
         env,
         scopeId: config.scopeId,
@@ -2594,6 +2609,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
               break;
             }
           }
+          // D1152: the first answer did not pass as it is: its held lookup can never be used (a retried answer carries
+          // another proof; a waiting removal gets nothing early, D1088 decision 4), so it is dropped unseen now.
+          heldLookup?.drop();
           const follow = this.follow;
           if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw backupRefused !== null ? fail('login_cancelled', 'The backup chosen at sign-up was refused') : passkeyStop(outcome as PasskeyRefused);
           dropOffer();
@@ -2647,16 +2665,26 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       } finally {
         dropOffer();
       }
+    } catch (e) {
+      // A refused, removed or switched sign-in, an abort: the held lookup is dropped unseen.
+      heldLookup?.drop();
+      throw e;
     } finally {
       nonce.fill(0);
     }
     const who: Who = { ref: { provider: PASSKEY_PROVIDER, sub: signIn.sub }, token: signIn.proof, expMs: signIn.expiresAtMs };
+    // D1152: the check passed. The held answer is taken only for the exact proof that passed (a retried answer, a sign-up
+    // and anything else: dropped), and never while a removal of this passkey waits (D1088 decision 4).
+    const kept: HeldAnswer | null = heldLookup === null ? null : removalWaits ? (heldLookup.drop(), null) : heldLookup.take(signIn.proof);
     // D1088: the early part starts now, beside the rest of the sign-in: the check passed and no notice waits for an
     // answer (every one was answered in the loop above). Off unless this sign-in's GET /v1/app said `instantSignin`.
     // Never while a removal of this passkey waits, even after "keep" (the Tech Lead, 2026-12-16): nothing early and,
     // with no early part, no record write either; the full addresses come with the key as today.
-    this.instant = removalWaits ? null : this.startEarly(x.app, who, sessionKey, x.session);
+    this.instant = removalWaits ? null : this.startEarly(x.app, who, sessionKey, x.session, kept);
     const instant = this.instant;
+    if (instant === null) kept?.abort();
+    /** D1152: how long before the check's end the held lookup left (`earlyLead`), when the early part took it. */
+    const earlyLeadMs = instant !== null && kept !== null && heldLookup !== null ? Math.max(0, ctx.perfNow() - heldLookup.startedAt) : null;
     x.mark('verify');
 
     // Step 8: the app's scope as the registry has it, then the passkey identity's own path.
@@ -2770,6 +2798,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       return {
         earlyWrite,
         ...(earlyMs !== null ? { earlyMs } : {}),
+        ...(earlyLeadMs !== null ? { earlyLeadMs } : {}),
         prk,
         addresses,
         path,
@@ -2967,11 +2996,41 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D1152: a passkey sign-in's early lookup, sent now, beside the vault's own check of `answer` (early-held.ts), or
+   * null: where `startEarly` would start nothing (no `early` host, instant sign-in off for the app, this page stopped
+   * after a mismatch, no second provider, an aborted sign-in), and for an answer with no candidate proof (a sign-up, an
+   * RS256 passkey, more than HELD_CANDIDATES_MAX keys). Signed by this sign-in's session key with the same messages as
+   * the early part's own lookup. Never throws.
+   */
+  private holdEarlyLookup(app: AppConfig, answer: RelayPasskeyAnswer, nonce: Uint8Array, x: PasskeyRun): HeldLookup | null {
+    const { ctx } = this;
+    try {
+      const host = ctx.early;
+      if (!host || !earlySwitches(app).check || this.aborted || host.page.stopped) return null;
+      if (ctx.near.independent(this.abortCtl.signal) === null) return null;
+      const proofs = passkeyCandidateProofs(answer, { scopeId: ctx.config.scopeId, expiresAtMs: x.passkeyExpiresAtMs, nonce }, HELD_CANDIDATES_MAX);
+      if (proofs.length === 0) return null;
+      const { sessionKey } = x;
+      const session = { publicKey: Array.from(sessionKey.publicKey), expiresAtMs: x.session.expiresAtMs, salt: Array.from(x.session.salt), maxUses: x.session.maxUses };
+      const msg = { env: ctx.env.name, signer: ctx.env.signer, appId: ctx.config.appId, scopeId: ctx.config.scopeId, sessionPublicKey: Uint8Array.from(sessionKey.publicKey) };
+      const sign = async (message: Bytes) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, sessionKey.keyPair.privateKey, message));
+      return new HeldLookup(proofs, {
+        send: (token, signal) => signedLookup({ ctx: msg, token, session, sign, now: () => ctx.clock.now(), api: ctx.api }, signal),
+        signal: this.abortCtl.signal,
+        perfNow: () => ctx.perfNow(),
+        ...(host.track ? { track: host.track } : {}),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * D982 piece 4a: starts instant sign-in's early check for this sign-in, or null: no `early` host, the app's GET
    * /v1/app answer without `earlyAddresses: true`, this page stopped after a mismatch, or any failure here (swallowed:
    * the sign-in never depends on it). Its two-provider reads are shared with D980's early path reads (startEarlyPath).
    */
-  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Uint8Array }): EarlySignin | null {
+  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Uint8Array }, held: HeldAnswer | null = null): EarlySignin | null {
     const { ctx } = this;
     const host = ctx.early;
     const switches = earlySwitches(app);
@@ -2997,6 +3056,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
           signal: this.abortCtl.signal,
           page: switches.page,
+          ...(held ? { held } : {}),
         },
         { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0), perfNow: () => ctx.perfNow() },
       );

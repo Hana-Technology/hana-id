@@ -88,7 +88,10 @@ export const OTHER_APP_NAME_MAX = 128;
 
 /** Numeric codes (EIP-1193 style). */
 export const ErrorCode = {
-  /** User rejected (approval Reject, popup closed, approval timeout). */
+  /**
+   * User rejected (approval Reject, popup closed, approval timeout). From REJECT_REASON_SDK_MIN on, `data.reason` says
+   * which, when it is known (USER_REJECTED_REASONS); absent means unknown, never a Reject.
+   */
   userRejected: 4001,
   /** Not logged in, address mismatch, or method not allowed for this app (for example raw signing off). */
   unauthorized: 4100,
@@ -98,6 +101,23 @@ export const ErrorCode = {
   /** EVM chain not configured. */
   chainNotConfigured: 4902,
 } as const;
+
+/**
+ * Why a request ended 4001 (`data.reason`), when that is known:
+ * - `rejected`: the user pressed Reject in the approval window;
+ * - `window_closed`: the window closed or went away with the request on show, without an answer;
+ * - `timed_out`: the request reached its 5 minutes without an answer (whatever came after them).
+ * A 4001 without one (an older vault or SDK, or a cause none of these names) is unknown: never read it as a Reject.
+ */
+export const USER_REJECTED_REASONS = ['rejected', 'window_closed', 'timed_out'] as const;
+export type UserRejectedReason = (typeof USER_REJECTED_REASONS)[number];
+export const isUserRejectedReason = (v: unknown): v is UserRejectedReason => (USER_REJECTED_REASONS as readonly unknown[]).includes(v);
+
+/**
+ * The first SDK version that takes `data.reason` on a 4001 (USER_REJECTED_REASONS). The vault adds it only for an SDK
+ * whose `hana:hello` names this version or later: an older SDK gets exactly the 4001 it was built against.
+ */
+export const REJECT_REASON_SDK_MIN = '0.9.0';
 
 /** String codes. */
 export const STRING_ERROR_CODES = [

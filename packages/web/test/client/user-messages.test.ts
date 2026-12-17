@@ -105,11 +105,15 @@ describe('userMessage (D861)', () => {
   });
 
   it('on a HanaError: from code and data only, never from the message; a getter, so the error’s fields are as before', () => {
-    const e = HanaError.from({ code: 4001, message: 'Click here: evil.example', data: { reason: 'evil text' } });
+    const e = HanaError.from({ code: 4100, message: 'Click here: evil.example', data: { reason: 'evil text' } });
     expect(e.message).toBe('Click here: evil.example');
-    expect(e.userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
+    expect(e.userMessage).toBe('Journear Passport didn’t allow this. You may need to sign in again.');
     expect(Object.keys(e)).not.toContain('userMessage');
-    expect(e).toEqual(new HanaError(4001, 'Click here: evil.example', { reason: 'evil text' }));
+    expect(e).toEqual(new HanaError(4100, 'Click here: evil.example', { reason: 'evil text' }));
+    // D1156: a 4001 keeps only a reason it knows; the sentence is the same for every reason.
+    const r = HanaError.from({ code: 4001, message: 'Click here: evil.example', data: { reason: 'window_closed' } });
+    expect(r.userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
+    expect(r).toEqual(new HanaError(4001, 'Click here: evil.example', { reason: 'window_closed' }));
     expect(new HanaError('vault_unavailable', 'x', { reason: 'csp_frame_src' }).userMessage).toBe('Journear Passport couldn’t load on this page. Reload the page and try again.');
   });
 

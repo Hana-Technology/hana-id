@@ -387,6 +387,9 @@ describe('quiet sign-in piece 2: signing while the wallet loads waits for the wa
       await tick();
       expect((await a).code).toBe(4001);
       expect((await b).code).toBe(4001);
+      // D1156: the waiting window the person closed is window_closed.
+      expect((await a).data).toEqual({ reason: 'window_closed' });
+      expect((await b).data).toEqual({ reason: 'window_closed' });
       await succeed();
       await login;
       expect(s.client.status).toBe('logged_in');

@@ -2,7 +2,7 @@
 // (deploy-check's observeWrangler: `wrangler deployments status`, then `wrangler versions view`, reading only the
 // HANA_BUILD var) and each database's waiting migrations (deploy-check's readD1Migrations: `wrangler d1 migrations list
 // <db> --remote`). The same calls `deploy-check <env> --d1` and `--only watchdog` make: the first two read; the list
-// may, in wrangler 4.151.1, `CREATE TABLE IF NOT EXISTS` the migrations table (a no-op on a deployed database).
+// may, in wrangler 4.172.1, `CREATE TABLE IF NOT EXISTS` the migrations table (a no-op on a deployed database).
 //
 // They spawn wrangler and wait for it (spawnSync), so the server runs this file as a child process
 // (`node <this file> <env>`, with tsx's loader) and reads the JSON it prints: the page stays live meanwhile.

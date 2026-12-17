@@ -18,8 +18,8 @@ export function mainAccountEnv(m: Pick<Manifest, 'name' | 'cloudflare'>, env: Re
 /**
  * `{CLOUDFLARE_ACCOUNT_ID}` for a wrangler command on the watchdog's own account (`watchdog.cloudflare.accountId`,
  * D86), or `{}` when the env has no watchdog or its account is still `UNSET`. wrangler's `d1 migrations list
- * --remote` asks its login before it reads the config's `account_id`, so the config alone isn't enough on a login
- * that sees two accounts (PR 273's review). Throws, as `mainAccountEnv`, when the shell's CLOUDFLARE_ACCOUNT_ID names
+ * --remote` asked its login before it read the config's `account_id` (until 4.158.0, which reads it), so the config
+ * alone wasn't enough on a login that sees two accounts (PR 273's review); the variable stays, as for every other read. Throws, as `mainAccountEnv`, when the shell's CLOUDFLARE_ACCOUNT_ID names
  * another account: each command checks the shell against its own account, so a run on both accounts (when they
  * differ) needs the shell's unset, and a watchdog-only run may have it set to the watchdog's account.
  */
@@ -93,7 +93,7 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/gu;
 
 /**
- * Whether wrangler 4.151.1's `secret list` said the Worker doesn't exist on the account it asked: its own words are
+ * Whether wrangler 4.172.1's `secret list` said the Worker doesn't exist on the account it asked: its own words are
  * `Worker "<name>" not found.` (also with ` (env: …)` after the name), in colour or not, any quote style.
  */
 export function workerNotFound(output: string, worker: string): boolean {

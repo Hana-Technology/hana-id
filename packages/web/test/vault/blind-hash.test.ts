@@ -263,14 +263,14 @@ describe('approvalSubject: the rule over every message kind', () => {
     }
   });
 
-  it('NEAR (NEP-413), Solana and Sui messages are untouched: a 32-character text, or a hash’s hex, from a test app is their own rule’s', () => {
+  it('NEAR (NEP-413) messages are untouched; Solana and Sui follow the rule too (D1147: blind-hash-followups.test.ts)', () => {
     const nonce = base64Encode(new Uint8Array(32).fill(5));
     for (const text of [READABLE_32, `0x${HASH_HEX}`]) {
       expect(approvalSubject(req('near_signMessage', { message: text, recipient: 'app.example', nonce }), ADDRESSES, TEST).kind).toBe('near_message');
-      expect(approvalSubject(req('solana_signMessage', { message: base64Encode(utf8(text)) }), ADDRESSES, TEST).kind).toBe('solana_message');
-      expect(approvalSubject(req('sui_signPersonalMessage', { message: base64Encode(utf8(text)) }), ADDRESSES, TEST).kind).toBe('sui_message');
+      expect(refusal(() => approvalSubject(req('solana_signMessage', { message: base64Encode(utf8(text)) }), ADDRESSES, TEST))).toMatchObject({ reason: 'hash_message_not_allowed_for_test_apps' });
+      expect(refusal(() => approvalSubject(req('sui_signPersonalMessage', { message: base64Encode(utf8(text)) }), ADDRESSES, TEST))).toMatchObject({ reason: 'hash_message_not_allowed_for_test_apps' });
     }
-    // 32 bytes that aren't text: Solana and Sui refuse them by their own rule (text only), never by this one.
+    // 32 bytes that aren't text: Solana and Sui refuse them by their own rule (text only), which comes first.
     expect(refusal(() => approvalSubject(req('solana_signMessage', { message: base64Encode(HASH) }), ADDRESSES, TEST))).toMatchObject({ reason: 'solana_message_not_text' });
     expect(refusal(() => approvalSubject(req('sui_signPersonalMessage', { message: base64Encode(HASH) }), ADDRESSES, TEST))).toMatchObject({ reason: 'sui_message_not_text' });
   });

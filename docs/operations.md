@@ -4847,6 +4847,17 @@ the environment is switched on (with the demo's app switched on too):
      arrived; **`window-left` to `wallet-ready`** is the wait with no window ("Timing the load after the window
      closed" above). `hana-early:card-lines` is gone with the card's lines.
 
+   **A passkey sign-in (D1152):** its lookup leaves when the passkey's answer reaches the vault, beside the vault's
+   own check, and is held until that check passes. So `hana-early:start` (set when the check has passed) comes after
+   the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
+   lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
+   from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
+   one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
+   request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`
+   limit (60 a minute); none of the lookup budgets.
+
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
    No `released` with `looked-up` after `settled` means the lookup is what kept the display away.
@@ -4879,7 +4890,8 @@ the environment is switched on (with the demo's app switched on too):
 5. **The API's side of the lookup.** While signing in, keep
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
-   `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget; easy to confuse with the existing `lookup_no_record`: the new one means no passkey record on chain, for the wrong candidate key, and is expected on every passkey sign-in, while the existing one means the wallet has no rows); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
@@ -12594,6 +12606,51 @@ removals and backups).
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
 
+## Upgrading the signer to the standard allocator (v7 → v7, D1150)
+
+**Built 2026-12-17, not run on any env.** hana-signer's wasm drops wee_alloc (unmaintained, RUSTSEC-2022-0054;
+Dependabot alert #10) for Rust's standard allocator: `default-features = false` on near-sdk in
+`contracts/hana-signer/Cargo.toml`, no source change. Figures (size, code hash, gas before and after) are in
+`contract-interface.md` "Changed in the removal upgrade". Testnet only, never mainnet.
+
+- **It is an ordinary upgrade**: "Upgrading the contract" above, the five commands, nothing else. The layout stays 7,
+  so `migrate` changes no byte (`state_migrated` 7 → 7), `contract:verify` expects layout 7, and the migration flag
+  doesn't move. No method is added or removed, so the session pool's relay keys stay as they are (nothing to
+  replace, unlike the v7 upgrade). No env setting, API or site change goes with it, and no address changes.
+- **The code hash changes** (on the dev Mac `HFWuVq9J…` → `FU7KVxU2…`, 724,329 → 730,648 bytes; another machine may
+  build other bytes, so trust `contract:prepare`'s figure). `execute_upgrade` burnt about 119 Tgas of its 300 in the
+  sandbox, 1 Tgas more than before (a bigger wasm). The balance check needs about 0.08 NEAR more than the code
+  already locks.
+- **`deploy:all` after this merges**: the contract's `Cargo.toml` and `Cargo.lock` changed, so this is a contract
+  change (not a test-only one), and `deploy:all` goes ahead only with a `contract:verify` pass for this source, or
+  with `--contract-after` ("Upgrading the contract", D1051).
+- **Upgrade first (recommended).** After one release goes out with `--contract-after`, the next `deploy:all` no longer
+  reminds you: the deploy tag carries the new source (`scripts/lib/deploy-all.ts:166`), so the upgrade is then tracked
+  only by this section and Dependabot alert #10.
+- **The deploy console is refused until the upgrade is verified.** Once this reaches `develop`, the console's Deploy
+  fails the contract gate, because it can't pass `--contract-after` (`apps/deploy-console/src/deploy.ts:310` calls
+  `deployAll([r.env])`). The step-by-step commands (`deploy:prepare`, `deploy:migrate`, `deploy:env`) have no
+  contract gate.
+- **The operator's steps (option A, upgrade first):**
+  1. Release `next` into `develop`, check out its head clean, and pass `verify --full`.
+  2. `pnpm contract:prepare sandbox-dev` (expect layout 7, "the same: no layout change", a new code hash).
+  3. `contract:propose`, `contract:approve`, `contract:execute` after 60 s, `contract:verify`.
+  4. `pnpm deploy:all sandbox-dev`.
+  5. Update "What sandbox-dev runs" and `contract-interface.md`, then close alert #10.
+- **When it is live on sandbox-dev**: update "What sandbox-dev runs" and `contract-interface.md`, then close
+  Dependabot alert #10 (the other contracts' wee_alloc alerts stay: guestbook, stamps, mock-mpc and webauthn-probe
+  keep it). `pnpm deps:audit` never listed wee_alloc (it ignores cargo-audit's unmaintained warnings,
+  `scripts/dep-audit.mjs`), so its allow list has nothing to remove.
+- **Rollback**: the old build goes back the same way (propose, wait, execute); the sandbox test does it and finds no
+  byte changed (`contracts/integration-tests/tests/allocator.rs`). `contract:prepare` runs only at `origin/develop`'s
+  head or a `sandbox-dev-*` tag, so a rollback is built from a tag with the old source, such as `sandbox-dev-2026-12-17`.
+  It is a new proposal, approval and governance delay (60 s on sandbox-dev), so pausing is the instant control. After
+  it, `deploy:all` at develop's head is blocked again unless `--contract-after` is passed.
+- **Before mainnet: a reproducible build.** The figures here come from `non-reproducible-wasm`. A mainnet build still
+  needs `[package.metadata.near.reproducible_build]` with a pinned image digest, a running Docker, a
+  `reproducible-wasm` build with its hash in `CONTRACT_RELEASES`, and the size and gas figures re-taken on that
+  build. The metadata table also needs `CARGO_ALLOWED` updated.
+
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
@@ -13003,7 +13060,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `403 origin_not_allowed` from a loopback origin | `pk_live_` key or a non-dev env name; or no `x-hana-parent-origin` from a Hana page | use `pk_test_` in `sandbox*`/`local*`; list the origin |
 | `403 scope_conflict` | a `pk_test_` app shares its scope with a `pk_live_` app | separate scopes |
 | 4100 `raw_not_allowed_for_test_apps` / `mainnet_not_allowed` from the vault | a `pk_test_` app asked for a raw signature (whatever `raw_sign` says), or for a mainnet Stellar passphrase or an EVM chain outside the testnet allowlist (D39) | expected for test apps; use a test network |
-| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign` or Stellar message that is a bare 32-byte hash (or only its hex as text): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
+| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign`, Stellar, Solana or Sui message that is a bare 32-byte hash (or only its hex as text; for Stellar also its canonical base64; for Solana and Sui also 32 bytes in base58, a bare address included; for Solana an off-chain message's body too): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145, D1147; refused before a dormant session wakes) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
 | `429 rate_limited` "(per IP per minute)" or "(share per minute)" on `/v1/vault/*` with `retry-after: 60` | the vault's per-location flood limits (60/min per IP per app, 10/min per share; D95), counted per Cloudflare location and approximate | wait; not visible in the dashboard, so count the 429s in the request logs |
 | `429 rate_limited` "Too many key exports" on `/v1/login` from the export window | more than 3 exports in an hour for one user path in one app (D59) | wait for `retry-after` |
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |

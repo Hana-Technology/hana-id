@@ -153,6 +153,13 @@ export const LOGIN_TIMING_DETAILS = [
    * LOGIN_TIMING_IF_ROOM: never past the port's limit.
    */
   'early',
+  /**
+   * D1152, a passkey sign-in only: how long before the end of the vault's own passkey check (`verify`) its early lookup
+   * was sent (it leaves with the answer and is held until the check passes), on the vault's clock: the lookup's overlap
+   * with the check. Present only when the early part took that held lookup (not for a retried answer, an RS256 passkey,
+   * a removal waiting, or instant sign-in off). One of LOGIN_TIMING_IF_ROOM: never past the port's limit.
+   */
+  'earlyLead',
   /** The vault's own time, hana_login received → reply sent (the partner client takes it from its round trip). */
   'vault',
 ] as const;
@@ -233,7 +240,7 @@ export const TIMINGS_MAX_KEYS = 48;
  * together (test/timings.test.ts); these come on top, so they are left out of a record that is already full rather
  * than make it one a released SDK refuses (its `isTimings` has the same limit, and a refused record fails the reply).
  */
-export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading', 'early'];
+export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading', 'early', 'earlyLead'];
 /** `record` with `name: ms` added if it has room for one more entry (or has the entry already); else `record` as it is. */
 export function timingIfRoom(record: Record<string, number>, name: (typeof LOGIN_TIMING_IF_ROOM)[number], ms: number): Record<string, number> {
   if (!(name in record) && Object.keys(record).length >= TIMINGS_MAX_KEYS) return record;

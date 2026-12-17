@@ -267,7 +267,8 @@ describe('solana_signMessage', () => {
 
   it('shows a solana_message request with no network and signs exactly the bytes, as they are', async () => {
     const s = await session();
-    const bytes = utf8('Sign in to Partner App\nNonce: 42');
+    // 34 bytes: a 32-byte message would be a blind hash (refused for a test app, D1147).
+    const bytes = utf8('Sign in to Partner App\nNonce: 4242');
     const { m, reply } = await approvedMessage(s, m64(bytes));
     expect(m).toMatchObject({ kind: 'solana_message', chain: 'solana', address: s.addresses.solana, context: {} });
     expect(Buffer.from(m.bytes as Uint8Array).equals(Buffer.from(bytes))).toBe(true);

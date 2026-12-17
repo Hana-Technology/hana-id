@@ -3016,7 +3016,9 @@ export class Vault {
       // D1009: `loading` only while the record has room (the port's limit; a released SDK refuses a longer one).
       const withLoading = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
       // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
-      result.timings = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      const withEarly = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      // D1152: `earlyLead`, a passkey sign-in's held lookup sent this long before its check ended; likewise only with room.
+      result.timings = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
     }
     return result;
   }

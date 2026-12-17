@@ -24,7 +24,7 @@ import { chainAddress } from '@hana-id/core/derivation';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { APP_ID, Browser, ENV, type Google, SCOPE, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, Browser, ENV, type Google, SCOPE, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK, type Tab, REJECT_ENDS, answer, endUnapproved, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { type SuiCoin, type SuiTxOver, coin, reservation, suiSend } from '../sui-bytes.ts';
 
@@ -183,6 +183,24 @@ describe('sui_signTransaction', () => {
   it('a rejection signs nothing (4001)', async () => {
     const s = await session();
     expect((await approved(s, { network: 'testnet', transaction: tx(s) }, false)).reply.error?.code).toBe(4001);
+  });
+
+  it('D1156: every unapproved end says why in data.reason, for sui_signTransaction and sui_signPersonalMessage (an SDK of 0.9.0)', async () => {
+    const s = await session();
+    for (const [method, params] of [
+      ['sui_signTransaction', () => ({ network: 'testnet', transaction: tx(s) })],
+      ['sui_signPersonalMessage', () => ({ message: base64Encode(utf8('Hello')) })],
+    ] as const) {
+      for (const [end, reason] of REJECT_ENDS) {
+        const reply = s.t.request(method, params());
+        await waitLauncher(s.t, 'Review in Journear Passport');
+        const popup = openApproval(s.t);
+        const m = await popup.next('hana:approve-request');
+        endUnapproved(s.t, popup, m, end);
+        expect((await reply).error, `${method} ${end}`).toEqual({ code: 4001, message: 'The user rejected the request', data: { reason } });
+        popup.closed = true;
+      }
+    }
   });
 
   it('the same for a live app: testnet only, the same checks', async () => {

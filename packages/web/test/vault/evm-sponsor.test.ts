@@ -6,7 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { checkEvmSponsorSessionProof, parsePortRequest } from '@hana-id/core';
 import { decodeSponsoredAction } from '@hana-id/core/decode';
-import { APP_ID, type ApiCall, Browser, apiError, deliverToken, persisted, ENV, type Google, PK, popupHello, sleepReal, type Tab, START_MS, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, type ApiCall, Browser, apiError, deliverToken, persisted, ENV, type Google, PK, popupHello, sleepReal, type Tab, START_MS, REJECT_ENDS, answer, endUnapproved, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 import { SPONSOR_DELEGATES, decodeSponsorSubject, recoverAuthorization, recoverExecuteSigner } from '@hana-id/core/evm-sponsor';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { SPONSOR_TEXT, approvedSubject, setupNonce, sponsorChains, sponsorPreflight, sponsoredApproval } from '../../src/vault/evm-sponsor.ts';
@@ -351,6 +351,20 @@ describe('the first action: one window with the setup, then the authorization an
     answer(t, popup, m, false);
     expect((await reply).error?.code).toBe(4001);
     expect(api.sends).toHaveLength(0);
+  });
+
+  it('D1156: an SDK of 0.9.0 is told why in data.reason (Reject, a closed window, 5 min); 0.8.0 is not', async () => {
+    for (const sdk of ['0.9.0', '0.8.0']) {
+      for (const [end, reason] of REJECT_ENDS) {
+        const { t, api } = await session({ sdk });
+        const reply = send(t);
+        const { popup, m } = await windowOf(t);
+        endUnapproved(t, popup, m, end);
+        const want = sdk === '0.9.0' ? { code: 4001, message: 'The user rejected the request', data: { reason } } : { code: 4001, message: 'The user rejected the request' };
+        expect((await reply).error, `${sdk} ${end}`).toEqual(want);
+        expect(api.sends).toHaveLength(0);
+      }
+    }
   });
 
   it('an approval of other bytes (a forged digest) signs nothing', async () => {

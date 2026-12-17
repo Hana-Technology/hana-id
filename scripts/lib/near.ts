@@ -111,13 +111,18 @@ export interface TxSigner {
 }
 
 export class NearRpc {
-  constructor(readonly url: string) {}
+  /** `timeoutMs`: each request is aborted after it (none by default). */
+  constructor(
+    readonly url: string,
+    readonly timeoutMs?: number,
+  ) {}
 
   async call<T>(method: string, params: unknown): Promise<T> {
     const res = await fetch(this.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 'hana-id-scripts', method, params }),
+      ...(this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}),
     });
     if (!res.ok && res.status !== 400 && res.status !== 500) throw new Error(`NEAR RPC HTTP ${res.status}`);
     const body = (await res.json()) as { result?: T & { error?: string }; error?: RpcErrorBody };

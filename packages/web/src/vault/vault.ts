@@ -96,6 +96,7 @@ import {
   unsupportedMethodId,
   SUPPORT_ID_SDK_MIN,
   API_REQUEST_ID_SDK_MIN,
+  REJECT_REASON_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
   SOLANA_SDK_MIN,
@@ -135,7 +136,7 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -209,7 +210,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -627,6 +628,14 @@ class ConsentRegisterTimeout extends Error {
   }
 }
 
+/**
+ * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
+ * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
+ */
+function notApproved(outcome: NotApproved): VaultError {
+  return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
+}
+
 function sessionEnded(s: Session | null | undefined, message?: string): VaultError {
   if (s?.signedOut) return new VaultError(ErrorCode.disconnected, message ?? 'This session was signed out', { reason: 'signed_out' satisfies DisconnectReason });
   return disconnected(message);
@@ -862,6 +871,8 @@ export class Vault {
    * API_REQUEST_ID_SDK_MIN or later): an older SDK gets exactly the error shapes it was built against.
    */
   private sdkTakesRequestId = false;
+  /** D1156: whether the SDK on the port takes a 4001's `data.reason` (REJECT_REASON_SDK_MIN or later). */
+  private sdkTakesRejectReason = false;
   /** D411: whether the SDK on the port knows `emailSharingChanged` (EMAIL_SHARING_SDK_MIN or later). */
   private sdkTakesEmailSharing = false;
   /**
@@ -1202,6 +1213,7 @@ export class Vault {
     this.parentOrigin = e.origin;
     this.sdkTakesSupportId = sdkAtLeast(hello.sdk, SUPPORT_ID_SDK_MIN);
     this.sdkTakesRequestId = sdkAtLeast(hello.sdk, API_REQUEST_ID_SDK_MIN);
+    this.sdkTakesRejectReason = sdkAtLeast(hello.sdk, REJECT_REASON_SDK_MIN);
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
     this.sdkTakesSolana = sdkAtLeast(hello.sdk, SOLANA_SDK_MIN);
@@ -1982,12 +1994,15 @@ export class Vault {
   private announceMainnetDemo(): void {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
-    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436).
+    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
+    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
+    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
     if (on) {
-      const book = JSON.stringify(this.mainnetDemoPrices);
+      const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
+      const book = JSON.stringify(view);
       if (book !== this.announcedDemoPrices) {
         this.announcedDemoPrices = book;
-        this.emit('mainnetDemoPrices', this.mainnetDemoPrices);
+        this.emit('mainnetDemoPrices', view);
       }
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {
@@ -2235,7 +2250,7 @@ export class Vault {
   }
 
   private replyError(id: string, e: unknown): void {
-    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId) });
+    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId, this.sdkTakesRejectReason) });
   }
 
   private async onPortMessage(data: unknown): Promise<void> {
@@ -4910,7 +4925,7 @@ export class Vault {
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-    if (outcome !== 'approved') throw userRejected();
+    if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
     const result = signRequest(s.prk, request, subject);
@@ -5154,7 +5169,7 @@ export class Vault {
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-      if (outcome !== 'approved') throw userRejected();
+      if (outcome !== 'approved') throw notApproved(outcome);
       await this.shareConfirmed(s);
       if (this.live() !== s) throw sessionEnded(s);
       const approved = approvedSubject(approval.bytes, shown, plan, this.clock.now());

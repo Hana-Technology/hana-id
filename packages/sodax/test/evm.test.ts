@@ -323,6 +323,16 @@ describe('sendTransaction', () => {
     await expect(base.sendTransaction({ from: EVM, to: USDC, value: 0n, data: APPROVE })).resolves.toBe(HASH);
   });
 
+  it('D1156: a 4001 reaches the caller with its data.reason as the vault sent it', async () => {
+    const { base } = setup();
+    for (const reason of ['rejected', 'window_closed', 'timed_out']) {
+      port.handlers.eth_signTransaction = () => {
+        throw new HanaError(4001, 'The user rejected the request', { reason });
+      };
+      expect(await rejection(base.sendTransaction({ from: EVM, to: USDC, value: 0n, data: APPROVE }))).toMatchObject({ code: 4001, data: { reason } });
+    }
+  });
+
   it('a partner page switching chains while the transaction is filled gets a refusal, never a send on another chain', async () => {
     const { hana, base } = setup();
     const adapterSwitched = new Promise<void>((resolve) => hana.ethereum.on('chainChanged', (c) => c === '0x2105' && resolve()));

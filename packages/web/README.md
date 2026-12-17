@@ -26,7 +26,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together (`@hana-id/core` too, from its tarball, never from a registry):
 
 ```sh
-npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz
+npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with

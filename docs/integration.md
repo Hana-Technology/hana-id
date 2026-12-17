@@ -2539,7 +2539,8 @@ A blockhash is good for about a minute: build the transaction again if the user 
 
 **Messages.** `hana.solana.signMessage({ message })` signs `message` (a `Uint8Array`, or a string signed as its UTF-8)
 exactly as given: Journear adds no prefix, as every Solana wallet signs a message, and `signedMessage` is always
-exactly the bytes you sent. On Solana a message is signed the same way as a transaction, so Journear signs only two
+exactly the bytes you sent. A message whose text (an off-chain message's body) is 32 bytes, or only a 32-byte hash in
+hex, counts as raw signing ("A message that is a hash counts as raw signing", below). On Solana a message is signed the same way as a transaction, so Journear signs only two
 kinds, 1 to 65,535 bytes:
 
 - **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
@@ -2722,7 +2723,8 @@ message (Sui's personal-message intent, so the signature can never be a transact
 or a string signed **as its UTF-8 text** (unlike `signTransaction`, where a string is base64), 1 to 65,535 bytes. It
 resolves `{ bytes, signature }`, both base64, the Wallet Standard's `sui:signPersonalMessage` shape: `bytes` is always
 exactly what you sent; check it with `verifyPersonalMessageSignature(message, signature)` from `@mysten/sui/verify`.
-Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
+A message of 32 bytes, or only a 32-byte hash in hex, counts as raw signing ("A message that is a hash counts as raw
+signing", below). Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
 Hindi, Thai and Arabic included). Not text that holds invisible or direction-changing characters, blank-looking
 spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or four or more accent
 marks on one letter. Anything else is refused before the window opens (`4100`, `data.reason` says why):
@@ -2765,15 +2767,17 @@ wallet-proof digest on EVM, are `4100` (`data.reason: 'raw_reserved_domain'`) be
 confirm the setting with Journear Passport's API (it re-reads it at most every 10 s), the request fails with `api_unavailable`
 rather than going ahead.
 
-**A message that is a hash counts as raw signing.** A `personal_sign` or `hana.stellar.signMessage` of exactly 32
-bytes (whatever they read as), or of text that is only a 32-byte hash in hex (`0x` and 64 hex digits, or the 64 digits
-alone, any case, spaces around it ignored), can authorise anything a contract ties to that hash, so it follows the
-rule above: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_test_apps'`) whatever its settings
+**A message that is a hash counts as raw signing.** A `personal_sign`, `hana.stellar.signMessage`,
+`hana.solana.signMessage` or `hana.sui.signPersonalMessage` of exactly 32 bytes (whatever they read as), or of text
+that is only a 32-byte hash in hex (`0x` and 64 hex digits, or the 64 digits alone, any case, spaces around it
+ignored), can authorise anything a contract ties to that hash, so it follows the rule above. So does a Stellar message
+that is exactly a 32-byte hash in standard base64 (44 characters ending in `=`), and a Solana off-chain message whose
+text is one: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_test_apps'`) whatever its settings
 (Journear Passport refuses it for every SDK release; releases after 0.8.0 refuse it before any window opens); a live app gets `4100` (`data.reason: 'hash_message_off'`) unless raw signing is set to
 `'approval'`, and then the user approves it under raw signing's red warning. The signature itself doesn't change. Any
 other message signs as before: sign readable text (an EIP-4361 sign-in message, say) rather than a bare hash.
 
-A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a `personal_sign` caller can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
+A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, on every chain above, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a `personal_sign` caller can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
 
 ## 9. Auto-approve policies
 

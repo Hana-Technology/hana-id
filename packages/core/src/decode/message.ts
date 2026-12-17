@@ -3,6 +3,7 @@
 // message read differently from what is signed. A message that is a blind hash (`isHashMessage`: 32 bytes, or text
 // that is only a 32-byte hash in hex) follows the raw-signing rule and is shown as raw signing is.
 import { isDisplaySafeText } from '../display-safe.ts';
+import { utf8 } from '../bytes.ts';
 import { toHex0x } from './hex.ts';
 
 /**
@@ -54,4 +55,37 @@ export function isHashDecodedMessage(m: DecodedMessage): boolean {
 /** `isHashDecodedMessage` of the message's bytes. */
 export function isHashMessage(bytes: Uint8Array): boolean {
   return isHashDecodedMessage(decodeMessage(bytes));
+}
+
+/**
+ * `isHashMessage` of a text's UTF-8 bytes: for Solana's and Sui's messages, which are signed only as readable text, of
+ * the text the window shows (a Solana off-chain message's body, else the whole message).
+ */
+export function isHashMessageText(text: string): boolean {
+  return isHashMessage(utf8(text));
+}
+
+/**
+ * Canonical standard base64 of exactly 32 bytes: 43 characters of the standard alphabet (A–Z, a–z, 0–9, "+", "/"),
+ * the last with its two unused low bits zero, then one "=". Nothing else: no URL-safe alphabet, no other padding, no
+ * whitespace anywhere (not trimmed).
+ */
+const BASE64_HASH_TEXT = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/u;
+
+/** Text that is exactly a 32-byte hash in canonical standard base64 (44 characters ending in "="), untrimmed. */
+export function isBase64HashText(text: string): boolean {
+  return BASE64_HASH_TEXT.test(text);
+}
+
+/**
+ * A Stellar message (SEP-53) that is a blind hash: `isHashDecodedMessage`, or text that is exactly a 32-byte hash in
+ * canonical standard base64 (`isBase64HashText`: Stellar tools print hashes in base64).
+ */
+export function isStellarHashDecodedMessage(m: DecodedMessage): boolean {
+  return isHashDecodedMessage(m) || (m.text !== null && isBase64HashText(m.text));
+}
+
+/** `isStellarHashDecodedMessage` of the message's bytes. */
+export function isStellarHashMessage(bytes: Uint8Array): boolean {
+  return isStellarHashDecodedMessage(decodeMessage(bytes));
 }

@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isHashMessageText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1044,13 +1044,16 @@ export const SOLANA_MESSAGE_DETAILS = Object.freeze({ title: 'Solana message', k
 function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
   const m = decoded.signable;
   const words = SOLANA_MESSAGE_DETAILS;
+  // A blind hash (the text is 32 bytes, or only a 32-byte hash in hex), classed from these very bytes: shown as raw
+  // signing is (the summary's red line, raw signing's note), never as text, its bytes only in the details.
+  const hash = isBlindHashText(decoded.message);
   return {
     alerts: NO_ALERTS,
     network: null,
-    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    visible: hash ? [noNetworkNote(d, 'raw', ctx)] : [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
     details: [
       d.h('h3', {}, words.title),
-      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      ...[hash ? null : noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
       facts(d, [
         row(d, words.kind, m.form === 'text' ? words.text : words.offchain),
         m.form === 'offchain' && m.applicationDomain !== null && row(d, words.appId, mono(d, m.applicationDomain)),
@@ -1062,6 +1065,9 @@ function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana
   };
 }
 
+/** A Solana or Sui message whose text (all they sign) is a blind hash: `isHashMessageText`, as the vault's rule reads it. */
+const isBlindHashText = (m: { readonly text: string | null }): boolean => m.text !== null && isHashMessageText(m.text);
+
 /** The fold's title for a Sui personal message (approved with the phase's other wording). */
 export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });
 
@@ -1072,13 +1078,15 @@ export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });
  * hashes them under its personal-message intent; there is one form, so no "Kind" row).
  */
 function suiMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'sui_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
+  // A blind hash, as Solana's above.
+  const hash = isBlindHashText(decoded.message);
   return {
     alerts: NO_ALERTS,
     network: null,
-    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    visible: hash ? [noNetworkNote(d, 'raw', ctx)] : [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
     details: [
       d.h('h3', {}, SUI_MESSAGE_DETAILS.title),
-      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      ...[hash ? null : noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
       facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]),
       d.h('p', {}, 'The message’s bytes:'),
       mono(d, decoded.message.hex),
@@ -1831,8 +1839,9 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
     case 'stellar_message':
     case 'personal_sign':
       // A blind hash (32 bytes, or text that is only a 32-byte hash in hex), classed from these very bytes: shown as raw
-      // signing is (the summary's red line, raw signing's note), never as text, its bytes only in the details.
-      if (isHashDecodedMessage(decoded.message)) {
+      // signing is (the summary's red line, raw signing's note), never as text, its bytes only in the details. A Stellar
+      // message also when it is a 32-byte hash in canonical base64.
+      if (decoded.kind === 'stellar_message' ? isStellarHashDecodedMessage(decoded.message) : isHashDecodedMessage(decoded.message)) {
         return {
           alerts: NO_ALERTS,
           network: null,

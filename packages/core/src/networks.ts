@@ -11,7 +11,8 @@
 //   the request says which network it is for.
 // The partner client applies the same rules to eth_sendTransaction and wallet_switchEthereumChain/addEthereumChain,
 // for a clear error before anything is filled or switched; the vault's check is the one that counts.
-import { isHashMessage } from './decode/message.ts';
+import { isHashMessage, isHashMessageText, isStellarHashMessage } from './decode/message.ts';
+import { readableText, solanaMessageText } from './solana/message.ts';
 import { type PortRequest, type SignMethod, approvalContent } from './protocol.ts';
 import { normalizeTypedData, typedDataChainId } from './typed-data.ts';
 
@@ -181,24 +182,49 @@ export const TEST_APP_HASH_RULE = 'Test apps (pk_test_ keys) can’t sign a hash
 /** Why a live app's message that is a blind hash is refused while the app's raw signing is off, reason `hash_message_off`. */
 export const HASH_MESSAGE_OFF_RULE = 'Signing a hash is off for this app';
 
+/** The sign methods whose message the blind-hash rule reads. */
+const HASH_RULE_METHODS: ReadonlySet<SignMethod> = new Set<SignMethod>(['personal_sign', 'stellar_signMessage', 'solana_signMessage', 'sui_signPersonalMessage']);
+
 /**
- * Whether a sign request is a message that is a blind hash (`isHashMessage` of the bytes signed): a `personal_sign`
- * or a `stellar_signMessage` whose message is exactly 32 bytes, or text that is only a 32-byte hash in hex. Such a
- * message follows the raw-signing rule: refused for every test app, and for a live app unless its raw signing is
- * `approval`. False for every other method, and for a message that doesn't parse (refused as malformed elsewhere).
+ * Whether a sign request is a message that is a blind hash: a `personal_sign`, `stellar_signMessage`,
+ * `solana_signMessage` or `sui_signPersonalMessage` whose message is exactly 32 bytes, or text that is only a 32-byte
+ * hash in hex (`isHashMessage`); for Stellar also text that is exactly a 32-byte hash in canonical standard base64
+ * (`isStellarHashMessage`). For EVM and Stellar, of the bytes signed. For Solana and Sui, of the text the window
+ * shows (their own rule signs only readable text): a Solana off-chain message's body, else the bytes as text, so 32
+ * bytes that aren't text are their own rule's refusal, never this one's. Such a message follows the raw-signing rule:
+ * refused for every test app, and for a live app unless its raw signing is `approval`. False for every other method,
+ * and for a message that doesn't parse (refused as malformed elsewhere).
  */
 export function isBlindHashRequest(request: Extract<PortRequest, { method: SignMethod }>): boolean {
-  if (request.method !== 'personal_sign' && request.method !== 'stellar_signMessage') return false;
+  if (!HASH_RULE_METHODS.has(request.method)) return false;
   let bytes: Uint8Array;
   try {
     bytes = approvalContent(request).bytes;
   } catch {
     return false;
   }
+  if (request.method === 'solana_signMessage') return isSolanaHashMessage(bytes);
+  if (request.method === 'sui_signPersonalMessage') return isSuiHashMessage(bytes);
+  if (request.method === 'stellar_signMessage') return isStellarHashMessage(bytes);
   return isHashMessage(bytes);
 }
 
-export { isHashMessage };
+/**
+ * A Solana message (the bytes signed) that is a blind hash: the text it shows, an off-chain message's body or else the
+ * whole message, is 32 bytes, or only a 32-byte hash in hex. False when it shows no readable text.
+ */
+export function isSolanaHashMessage(bytes: Uint8Array): boolean {
+  const text = solanaMessageText(bytes);
+  return text !== null && isHashMessageText(text);
+}
+
+/** A Sui personal message (its bytes) that is a blind hash: readable text of 32 bytes, or only a 32-byte hash in hex. */
+export function isSuiHashMessage(bytes: Uint8Array): boolean {
+  const text = readableText(bytes);
+  return text !== null && isHashMessageText(text);
+}
+
+export { isHashMessage, isStellarHashMessage };
 
 /** A mainnet a test app may not sign for, as the request names it. */
 export type MainnetRefusal = { chain: 'stellar'; networkPassphrase: string } | { chain: 'evm'; chainId: number } | { chain: 'near'; network: string };

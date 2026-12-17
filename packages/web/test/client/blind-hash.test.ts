@@ -3,8 +3,11 @@
 // in hex): a test app's (pk_test_) personal_sign or Stellar signMessage is refused before any window opens and before
 // the vault is asked, with the vault's own 4100, its approved words and reason. A live app's goes to the vault, whose
 // answer is the one that counts (it depends on the app's raw-signing setting). Messages that aren't hashes are
-// untouched; the user-facing sentence is raw signing's.
-import { HASH_MESSAGE_OFF_RULE, TEST_APP_HASH_RULE, toHex, utf8 } from '@hana-id/core';
+// untouched; the user-facing sentence is raw signing's. Solana's signMessage and Sui's signPersonalMessage the same
+// (their text: a Solana off-chain message's body, else the whole message), and a Stellar message that is a 32-byte
+// hash in canonical base64 (D1147).
+import { HASH_MESSAGE_OFF_RULE, TEST_APP_HASH_RULE, base64Encode, encodeSolanaOffchainMessageV1, toHex, utf8 } from '@hana-id/core';
+import { base58 } from '@scure/base';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HanaError, ProviderRpcError } from '../../src/client/errors.ts';
 import { userMessageFor } from '../../src/client/user-messages.ts';
@@ -17,6 +20,10 @@ const SIG64 = btoa(String.fromCharCode(...new Uint8Array(64).fill(1)));
 const HASH_HEX = toHex(Uint8Array.from({ length: 32 }, (_, i) => (i * 29 + 3) & 0xff));
 const READABLE_32 = 'Sign in to Partner App, please.!';
 const hex0x = (s: string) => `0x${toHex(utf8(s))}`;
+const HASH_B64 = base64Encode(Uint8Array.from({ length: 32 }, (_, i) => (i * 29 + 3) & 0xff));
+const SOLANA_KEY = new Uint8Array(32).fill(7);
+const SOLANA = base58.encode(SOLANA_KEY);
+const SUI = `0x${'05'.repeat(32)}`;
 
 let s: Setup;
 afterEach(() => {
@@ -99,6 +106,8 @@ describe('hana.stellar.signMessage', () => {
     ['a 32-character string', READABLE_32],
     ['the hash’s hex as a string', `0x${HASH_HEX}`],
     ['the hash’s hex as bytes', utf8(HASH_HEX)],
+    ['the hash in canonical base64 as a string', HASH_B64],
+    ['the hash in canonical base64 as bytes', utf8(HASH_B64)],
   ];
 
   it.each(STELLAR_HASHES)('a test app, %s: 4100 hash_message_not_allowed_for_test_apps before the vault is asked', async (_, message) => {
@@ -114,11 +123,56 @@ describe('hana.stellar.signMessage', () => {
   it('a test app’s message that isn’t a hash, and every live app’s, go to the vault', async () => {
     await loggedIn();
     await expect(s.client.stellar.signMessage(`${READABLE_32}!`)).resolves.toEqual({ signedMessage: SIG64, signerAddress: STELLAR });
+    // Base64 near misses are not hashes: 43 characters, a newline after, 31 bytes' base64.
+    for (const near of [HASH_B64.slice(0, 43), `${HASH_B64}\n`, base64Encode(new Uint8Array(31).fill(9))]) await s.client.stellar.signMessage(near);
+    expect(s.vault.seen('stellar_signMessage')).toHaveLength(4);
     s.client.destroy();
     await loggedIn(LIVE_PK);
     for (const [, message] of STELLAR_HASHES) await s.client.stellar.signMessage(message);
     expect(s.vault.seen('stellar_signMessage')).toHaveLength(STELLAR_HASHES.length);
   });
+});
+
+describe('hana.solana.signMessage and hana.sui.signPersonalMessage', () => {
+  async function chainIn(chain: 'solana' | 'sui', publishableKey?: string): Promise<void> {
+    s = setup({ config: { ...(publishableKey ? { publishableKey } : {}) } });
+    await s.vault.connect({ ...LOGGED_IN, addresses: { stellar: STELLAR, evm: EVM, near: 'ab'.repeat(32), ...(chain === 'solana' ? { solana: SOLANA } : { sui: SUI }) } });
+    s.vault.handle('solana_signMessage', () => ({ result: { address: SOLANA, signature: base58.encode(new Uint8Array(64).fill(1)) } }));
+    s.vault.handle('sui_signPersonalMessage', () => ({ result: { address: SUI, signature: btoa(String.fromCharCode(...new Uint8Array(97))) } }));
+  }
+  const sign = (chain: 'solana' | 'sui', message: string | Uint8Array) => (chain === 'solana' ? s.client.solana.signMessage({ message }) : s.client.sui.signPersonalMessage({ message }));
+  const method = (chain: 'solana' | 'sui') => (chain === 'solana' ? 'solana_signMessage' : 'sui_signPersonalMessage');
+  const HASHES = (chain: 'solana' | 'sui'): [string, string | Uint8Array][] => [
+    ['a 32-character string', READABLE_32],
+    ['32 readable characters as bytes', utf8(READABLE_32)],
+    ['the hash’s hex as a string', `0x${HASH_HEX}`],
+    ['the hash’s hex with a newline, as bytes', utf8(`${HASH_HEX}\n`)],
+    ...(chain === 'solana' ? ([['an off-chain message whose body is the hash’s hex', encodeSolanaOffchainMessageV1([SOLANA_KEY], HASH_HEX)]] as [string, Uint8Array][]) : []),
+  ];
+
+  for (const chain of ['solana', 'sui'] as const) {
+    it(`${chain}, a test app: every blind hash is 4100 hash_message_not_allowed_for_test_apps; nothing opens, the vault is never asked`, async () => {
+      await chainIn(chain);
+      for (const [name, message] of HASHES(chain)) {
+        const e = await errorOf(sign(chain, message));
+        expect(e, name).toBeInstanceOf(HanaError);
+        expect(e, name).toMatchObject({ code: 4100, message: TEST_APP_HASH_RULE, data: { reason: 'hash_message_not_allowed_for_test_apps' } });
+      }
+      await flush();
+      expect(s.open).not.toHaveBeenCalled();
+      expect(s.vault.seen(method(chain))).toHaveLength(0);
+    });
+
+    it(`${chain}: a test app’s message that isn’t a hash, and every live app’s, go to the vault`, async () => {
+      await chainIn(chain);
+      for (const text of [READABLE_32.slice(0, 31), `${READABLE_32}!`, `Sign this: 0x${HASH_HEX}`]) await sign(chain, text);
+      expect(s.vault.seen(method(chain))).toHaveLength(3);
+      s.client.destroy();
+      await chainIn(chain, LIVE_PK);
+      for (const [, message] of HASHES(chain)) await sign(chain, message);
+      expect(s.vault.seen(method(chain))).toHaveLength(HASHES(chain).length);
+    });
+  }
 });
 
 describe('the sentence the partner shows the user', () => {

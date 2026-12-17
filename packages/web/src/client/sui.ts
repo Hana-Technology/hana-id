@@ -28,7 +28,10 @@
 //   `sui:signPersonalMessage` shape: `bytes` is always exactly what was sent; check it with @mysten/sui
 //   `verifyPersonalMessageSignature`. A message whose first line ends " wants you to sign in with your Sui account:"
 //   shows the site it signs in to; its second line must be exactly the user's address (0x and 64 lowercase hex),
-//   otherwise it is refused (4100, `sui_sign_in_other_address`).
+//   otherwise it is refused (4100, `sui_sign_in_other_address`). A message that is a blind hash (32 bytes of text, or
+//   text that is only a 32-byte hash in hex) follows the raw-signing rule: a test app's is 4100
+//   `hash_message_not_allowed_for_test_apps` here, before any window; a live app's needs its raw signing on (else
+//   4100 `hash_message_off`, from the vault).
 //
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click
 // (client.ts). Inputs are checked here only for shape; the vault decides.
@@ -46,8 +49,10 @@ import {
   base64Decode,
   base64Encode,
   buildSuiTokenSend,
+  isSuiHashMessage,
 } from '@hana-id/core';
 import { HanaError, RpcCode, hanaError } from './errors.ts';
+import { hashEarly } from './solana.ts';
 
 export interface SuiHost {
   /** The vault's Sui address (the session's), or null. */
@@ -57,6 +62,8 @@ export interface SuiHost {
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** Quiet sign-in (as for NEAR): null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
+  /** A pk_test_ app: a message that is a blind hash is refused before any window opens (the vault refuses it too). */
+  testApp?: boolean;
 }
 
 /** Bytes, or their standard base64 (as Sui SDKs and wallets print a transaction). */
@@ -259,6 +266,8 @@ export class HanaSui {
 
   /** Signs a personal message (readable text) after the user approves it in Journear's window. */
   async signPersonalMessage(p: SuiSignPersonalMessageParams): Promise<SuiSignPersonalMessageResult> {
+    // Before any window opens (the waiting one included): a test app's blind hash is refused here too.
+    hashEarly(this.#host.testApp === true, p, isSuiHashMessage);
     return this.#afterWallet(async () => {
       this.#ready();
       if (typeof p !== 'object' || p === null || !('message' in p)) throw invalid('signPersonalMessage takes { message }');

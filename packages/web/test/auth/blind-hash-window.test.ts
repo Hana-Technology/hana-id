@@ -2,8 +2,11 @@
 // The approval window for a message that is a blind hash (32 bytes, or text that is only a 32-byte hash in hex): it
 // is shown exactly as raw signing is, in raw signing's approved words (its title, red box and note), with "Reject" as
 // the main button and "Approve anyway" under the build's reject-first switch. The window classes the message from
-// the bytes it is given, never from anything else the vault says, and never shows such a message as text.
-import { type ApprovalDigestInput, approvalDigest, toHex, utf8 } from '@hana-id/core';
+// the bytes it is given, never from anything else the vault says, and never shows such a message as text. Solana and
+// Sui messages too (their text: a Solana off-chain message's body, else the whole message), and a Stellar message that
+// is a 32-byte hash in canonical base64 (D1147).
+import { type ApprovalDigestInput, approvalDigest, base64Encode, encodeSolanaOffchainMessageV1, toHex, utf8 } from '@hana-id/core';
+import { base58 } from '@scure/base';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
@@ -13,11 +16,16 @@ import { ENV, FakeWindow, type RemoteWindow, asWindow, pageText, remoteWindow, r
 import { type Req, evmRequest } from './reject-first-fixtures.ts';
 
 const T0 = 1_800_000_000_000;
-const ON: HanaEnv = Object.freeze({ ...ENV, rejectMainOnRed: true as const });
+// The Solana and Sui switches on (the window reads their messages only then); nothing else differs from ENV.
+const WIN: HanaEnv = Object.freeze({ ...ENV, solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' }, sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } });
+const ON: HanaEnv = Object.freeze({ ...WIN, rejectMainOnRed: true as const });
+const SOLANA_ME = new Uint8Array(32).fill(5);
+const SUI_ME = `0x${'05'.repeat(32)}`;
 const STELLAR = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
 const HASH = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + 11) & 0xff);
 const HASH_HEX = toHex(HASH);
 const READABLE_32 = 'Sign in to Partner App, please.!';
+const HASH_B64 = base64Encode(HASH);
 
 const RAW_TITLE = 'Sign something Journear can’t read';
 const RAW_RED = 'Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.';
@@ -34,7 +42,7 @@ function start(env: HanaEnv): void {
   page = startApprovePage({ win, env, isGesture: () => true });
   win.dispatch('focus');
 }
-function show(r: Req, env: HanaEnv = ENV): Req {
+function show(r: Req, env: HanaEnv = WIN): Req {
   resetDom();
   start(env);
   win.message(r, ENV.vaultOrigin, vault);
@@ -44,6 +52,9 @@ function show(r: Req, env: HanaEnv = ENV): Req {
 const personal = (bytes: Uint8Array, over: Record<string, unknown> = {}): Req => evmRequest({ kind: 'personal_sign', context: {}, bytes, ...over });
 const stellar = (bytes: Uint8Array, over: Record<string, unknown> = {}): Req => evmRequest({ kind: 'stellar_message', chain: 'stellar', address: STELLAR, context: {}, bytes, ...over });
 const raw = (bytes: Uint8Array, over: Record<string, unknown> = {}): Req => evmRequest({ kind: 'raw', context: {}, bytes, ...over });
+const solana = (bytes: Uint8Array, over: Record<string, unknown> = {}): Req => evmRequest({ kind: 'solana_message', chain: 'solana', address: base58.encode(SOLANA_ME), context: {}, bytes, ...over });
+const sui = (bytes: Uint8Array, over: Record<string, unknown> = {}): Req => evmRequest({ kind: 'sui_message', chain: 'sui', address: SUI_ME, context: {}, bytes, ...over });
+const offchain = (text: string): Uint8Array => encodeSolanaOffchainMessageV1([SOLANA_ME], text);
 
 const request = () => document.querySelector<HTMLElement>('.request');
 const row = () => document.querySelector<HTMLElement>('.actions.decide');
@@ -71,6 +82,13 @@ const HASHES: [string, () => Req, Uint8Array][] = [
   ['personal_sign, the hash’s hex in upper case without 0x, with a newline', () => personal(utf8(`${HASH_HEX.toUpperCase()}\n`)), utf8(`${HASH_HEX.toUpperCase()}\n`)],
   ['a Stellar message, 32 bytes', () => stellar(HASH), HASH],
   ['a Stellar message, the hash’s hex as text', () => stellar(utf8(HASH_HEX)), utf8(HASH_HEX)],
+  ['a Stellar message, the hash in canonical base64', () => stellar(utf8(HASH_B64)), utf8(HASH_B64)],
+  ['a Solana message, 32 readable characters', () => solana(utf8(READABLE_32)), utf8(READABLE_32)],
+  ['a Solana message, the hash’s hex as text', () => solana(utf8(`0x${HASH_HEX}`)), utf8(`0x${HASH_HEX}`)],
+  ['a Solana off-chain message whose body is the hash’s hex', () => solana(offchain(HASH_HEX)), offchain(HASH_HEX)],
+  ['a Solana off-chain message whose body is 32 readable characters', () => solana(offchain(READABLE_32)), offchain(READABLE_32)],
+  ['a Sui message, 32 readable characters', () => sui(utf8(READABLE_32)), utf8(READABLE_32)],
+  ['a Sui message, the hash’s hex in upper case, with a newline', () => sui(utf8(`${HASH_HEX.toUpperCase()}\n`)), utf8(`${HASH_HEX.toUpperCase()}\n`)],
 ];
 
 describe('a blind hash message is shown as raw signing is', () => {
@@ -118,9 +136,26 @@ describe('a blind hash message is shown as raw signing is', () => {
   });
 
   it('32 readable characters are never shown as text, anywhere (nobody “reads” a hash)', () => {
-    show(personal(utf8(READABLE_32)));
+    for (const make of [personal, solana, sui]) {
+      show(make(utf8(READABLE_32)));
+      expect(pageText()).not.toContain(READABLE_32);
+      expect(details()?.textContent).toContain(`0x${toHex(utf8(READABLE_32))}`);
+    }
+    show(solana(offchain(READABLE_32)));
     expect(pageText()).not.toContain(READABLE_32);
-    expect(details()?.textContent).toContain(`0x${toHex(utf8(READABLE_32))}`);
+  });
+
+  it('Solana and Sui: the same red box, title and note, element for element, as raw signing', () => {
+    show(raw(HASH));
+    const rawBox = redBox()?.outerHTML;
+    const rawTitle = document.querySelector('.summary-headline')?.outerHTML;
+    const rawNote = inView('.no-network')[0]?.outerHTML;
+    for (const make of [() => solana(utf8(`0x${HASH_HEX}`)), () => sui(utf8(`0x${HASH_HEX}`)), () => stellar(utf8(HASH_B64))]) {
+      show(make());
+      expect(redBox()?.outerHTML).toBe(rawBox);
+      expect(document.querySelector('.summary-headline')?.outerHTML).toBe(rawTitle);
+      expect(inView('.no-network')[0]?.outerHTML).toBe(rawNote);
+    }
   });
 
   it('with the reject-first switch on: "Reject" is the main button and the other reads "Approve anyway"', () => {
@@ -176,6 +211,16 @@ describe('every other message keeps today’s window', () => {
     ['33 readable characters', () => personal(utf8(`${READABLE_32}!`))],
     ['a sentence holding a hash', () => personal(utf8(`Sign this: 0x${HASH_HEX}`))],
     ['a Stellar message of 33 characters', () => stellar(utf8(`${READABLE_32}!`))],
+    ['a Stellar message, base64 of 32 bytes without its "="', () => stellar(utf8(HASH_B64.slice(0, 43)))],
+    ['a Stellar message, base64 of 32 bytes with a newline after', () => stellar(utf8(`${HASH_B64}\n`))],
+    ['a Stellar message, base64 of 31 bytes', () => stellar(utf8(base64Encode(HASH.subarray(0, 31))))],
+    ['a Stellar message, base64 of 33 bytes', () => stellar(utf8(base64Encode(Uint8Array.from([...HASH, 1]))))],
+    ['personal_sign, base64 of 32 bytes (only Stellar reads base64)', () => personal(utf8(HASH_B64))],
+    ['a Solana message of 31 characters', () => solana(utf8(READABLE_32.slice(0, 31)))],
+    ['a Solana message of 33 characters', () => solana(utf8(`${READABLE_32}!`))],
+    ['a Solana off-chain message whose body is 33 characters', () => solana(offchain(`${READABLE_32}!`))],
+    ['a Sui message of 33 characters', () => sui(utf8(`${READABLE_32}!`))],
+    ['a Sui message holding a hash in a sentence', () => sui(utf8(`Sign this: 0x${HASH_HEX}`))],
   ])('%s: the text, the blue note, no red box', (_, make) => {
     show(make(), ON);
     expect(redBox()).toBeNull();

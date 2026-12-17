@@ -1126,23 +1126,31 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
 
-Blind hash messages (D1145, design D1139): a `personal_sign` or `stellar_signMessage` whose message is a blind hash
-follows the raw-signing rule. `isHashMessage` (`packages/core/src/decode/message.ts`) says a message is one when it is
-exactly 32 bytes, whatever they read as, or readable text that, trimmed, is only a 32-byte hash in hex
-(`(0x|0X)?` and 64 hex digits, any case). That is the form on-chain EIP-191 checks take (`toEthSignedMessageHash`:
-Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad withdrawals and borrows). Every other message, readable or
-not, keeps its window (other unreadable bytes the amber one). A test app's blind hash is refused before any popup and
-with no API read, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`);
-a live app's needs its `raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault
-re-reads the setting as for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in
-`vault/signing.ts`). With it on, the approval window classes the message again from its own bytes and shows it
-exactly as raw signing (its title, red box and note; the bytes only in the details; never as text); it is never
-auto-approved, and the signature is unchanged (`personal_sign`'s or SEP-53's of the bytes). `mainnetOfRequest` still
-answers null for it: a hash names no network. The partner client refuses a test app's blind hash itself before any
-window opens (`client/ethereum.ts`, `client/stellar.ts`); the vault's answer is the one that counts. NEAR (NEP-413),
-Solana and Sui messages are not covered yet (an open point): a 32-byte hash written as readable text, or its hex as
-text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
-Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. NEAR
+Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
+`sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
+(`packages/core/src/decode/message.ts`) says a message is one when it is exactly 32 bytes, whatever they read as, or
+readable text that, trimmed, is only a 32-byte hash in hex (`(0x|0X)?` and 64 hex digits, any case). That is the form
+on-chain EIP-191 checks take (`toEthSignedMessageHash`: Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad
+withdrawals and borrows). A Stellar message is one also when its text is exactly a 32-byte hash in canonical standard
+base64 (`isBase64HashText`, `isStellarHashMessage`: 44 characters, the standard alphabet, the last data character's
+unused bits zero, one "="; not trimmed, so whitespace, 43 or 45 characters, the URL-safe alphabet, other padding and
+base64 of 31 or 33 bytes are not). Solana and Sui sign only readable text, so for them the rule reads the text the
+window shows: a Solana off-chain message's body, else the whole message (`solanaMessageText` in `solana/message.ts`,
+`isSolanaHashMessage`, `isSuiHashMessage`); their own message rule refuses first (32 bytes that aren't text stay
+`solana_message_not_text` / `sui_message_not_text`). Every other message, readable or not, keeps its window (other
+unreadable bytes the amber one). A test app's blind hash is refused before any popup and with no API read, the
+real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`); a live app's needs its
+`raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault re-reads the setting as
+for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in `vault/signing.ts`). With raw signing
+off, a raw request or a blind hash message is refused before a dormant session wakes (`refuseEarly` in `vault.ts`,
+D1147): no unlock, no key read, no popup; a setting last known as on but checked more than 10 s ago is re-read first
+(GET /v1/app needs no key), and a failed re-read refuses there too; `sign` reuses that read while it is fresh. With it
+on, the approval window classes the message again from its own bytes and shows it exactly as raw signing (its title,
+red box and note; the bytes only in the details; never as text); it is never auto-approved, and the signature is
+unchanged (`personal_sign`'s, SEP-53's, Solana's or Sui's of the bytes). `mainnetOfRequest` still answers null for it:
+a hash names no network. The partner client refuses a test app's blind hash itself before any window opens
+(`client/ethereum.ts`, `client/stellar.ts`, `client/solana.ts`, `client/sui.ts`); the vault's answer is the one that
+counts. NEAR (NEP-413, which names its recipient) is not covered. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or

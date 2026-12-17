@@ -37,7 +37,7 @@ import type { DecodedApproval } from './request.ts';
 import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
-import { isHashDecodedMessage } from './message.ts';
+import { isHashDecodedMessage, isHashMessageText, isStellarHashDecodedMessage } from './message.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
 import { MuxedAccount } from '@stellar/stellar-base';
 import type { StellarContractCall, StellarInvocation, StellarOperation, StellarScVal } from './stellar.ts';
@@ -2584,7 +2584,7 @@ function nearMovements(actions: readonly NearAction[], receiverId: string, signe
   return attached > 0n ? [...rows, native(attached, false)] : rows;
 }
 
-/** Raw signing's summary: the request's bytes can't be read, and signing them could do anything. Also a blind hash message's. */
+/** Raw signing's summary: the request's bytes can't be read, and signing them could do anything. Also a blind hash message's, on every chain the rule covers. */
 function rawSigning(): ApprovalSummary {
   return {
     headline: [APP, ' wants you to sign something Journear can’t read'],
@@ -2608,13 +2608,14 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'stellar_message':
       // A blind hash (32 bytes, or text that is only a 32-byte hash in hex) is said as raw signing is: Journear can't
       // tell what it authorises, and it is raw signing's rule that lets it through at all. Worked out from these bytes.
-      if (isHashDecodedMessage(decoded.message)) return rawSigning();
+      // A Stellar message also when it is a 32-byte hash in canonical base64.
+      if (decoded.kind === 'stellar_message' ? isStellarHashDecodedMessage(decoded.message) : isHashDecodedMessage(decoded.message)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'solana_message':
-      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
-      return message(decoded.kind, decoded.message.text, ctx);
     case 'sui_message':
-      // Always readable (the message rule refused anything else).
+      // Always readable (the message rule refused anything else); the text, or a Solana off-chain message's body. A
+      // blind hash (that text is 32 bytes, or only a 32-byte hash in hex) is said as raw signing is, as above.
+      if (decoded.message.text !== null && isHashMessageText(decoded.message.text)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);

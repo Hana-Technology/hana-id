@@ -4617,6 +4617,14 @@ into one). Off,
   unlike this run, a failing provider must then stop the signature, not hide a line). No rate limit was seen on
   either endpoint (plan probe, 2026-12-16), so no spacing is used; if one starts limiting, the run goes silent, as
   Solana's (row 7.27's pattern).
+  **By network (M2f; nothing reaches it yet):** the window picks the run's source by the request's own network (the
+  decoded context, which the digest binds). Testnet's is the `sui.preview` pair, as above. Mainnet's is only the
+  `sui.mainnet.preview` pair (`HanaEnv.suiMainnetPreview`, D1164), told `mainnet`, so both providers must name
+  mainnet's chain identifier on every run (D1163). It is built only when a mainnet request first asks. The testnet
+  pair is never used for mainnet, nor the other way round. Without the mainnet pair, or for any other network name,
+  there is no source (fail closed): a plain send runs nothing and a token send's check holds Approve ("couldn't
+  check"). Only testnet reaches a window today (gate 2 under "Solana and Sui on mainnet" below), so the mainnet
+  source is never built (`packages/web/test/auth/window-sources.test.ts`).
 - Sui token sends, phase 3a (D1122; built; signed only where phase 3b's check runs, below). The second Sui shape, read
   by `suiTokenSend` (`packages/core/src/sui/token.ts`); `suiTransaction` picks phase 1's rule or this one (this one when
   the transaction has a Move call, a coin object input or a `FundsWithdrawal` input) and is the one function the vault
@@ -4715,6 +4723,11 @@ into one). Off,
   silent there). Token sends (phase 3b, above) close row 7.27 for themselves: their check holds Approve, so a silenced
   check blocks the send in plain sight ("couldn't check") instead of hiding anything; what stays open is that a page
   can block token sends (row 7.29).
+  **By network (M2f; nothing reaches it yet):** as Sui's, above. Devnet's source is the `solana.preview` pair;
+  mainnet's is only the `solana.mainnet.preview` pair (`HanaEnv.solanaMainnetPreview`), told `mainnet`, so both
+  providers must answer mainnet-beta's genesis hash on every run (D1163). It is built only when a mainnet request first
+  asks. Without the pair, or for any other name (`mainnet-beta`, `Mainnet`, `testnet`), there is none, fail closed.
+  Only devnet reaches a window today.
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new
@@ -7884,6 +7897,47 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 | The sponsored action's account read (D855; not live) | When a sponsored action is prepared, the vault asks the sponsored chain's public endpoints in the build (`rpc`, `rpcFallback`) for the account's code and transaction count: those providers see the account's address and the user's IP address, as with the balance read above (public data; the partner's own RPC sees the same when the page reads the account). No key or signature is sent | `vault/evm-sponsor.ts` `readAccount`, the vault page's CSP |
 | Fake usage reports | The API takes a report only for a network the vault signs on (`MAINNET_DEMO_EVM_CHAINS`, Stellar's public network). Each report is proven by a live session (its key's signature over the event, single use) and by the address's own wallet proof for that session and app, so no one can report for another user or address; the row names the session's user. That the signature happened is still the vault's word: rate-limited per app, labelled "reported by the vault", nothing acts on them | `src/mainnet-demo.ts` |
 | Hiding a key export from staff | Each user's events are capped per kind in the staff view, so no number of signature reports can push an export out; exports are written by the API itself | `src/directory/read.ts` `withEvents` |
+
+**Solana and Sui on mainnet (M2, D1137, D1163, D1164; built in parts, none reachable).** Nothing can ask for or get a
+mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
+- **Two providers from two companies, both answering, agreeing.** On mainnet the vault's check (M2d for Solana, built and off, D1166;
+  M2e for Sui, not built) needs exactly two providers with two origins (`solana.mainnet`, `sui.mainnet`).
+  Each must prove mainnet first, asked every time (Solana's genesis hash, Sui's chain identifier). A provider that
+  fails, times out, is over the size cap or answers out of shape makes the check unavailable: one answer never stands
+  in for a missing one. The window's test run (M2f) follows the same rule with its own pair (`mainnet.preview`) and
+  backs no signature (it does hold Approve for token sends).
+- **The lag rule** (the window's runs today; the vault's Solana check in M2d, Sui's in M2e). Both providers' heights must be close
+  (Solana's slots within `SOLANA_MAX_SLOT_GAP`, 32; Sui's checkpoints within `SUI_MAX_CHECKPOINT_GAP`, 60), else
+  unavailable: a provider far behind can't vouch.
+- **One re-ask** (Solana's is built, M2d, D1166; Sui's is planned, M2e). The re-ask happens only when exactly one
+  provider says no; two noes are refused at once. It asks both again after a pause (Solana 1,200 ms; Sui planned at
+  1,000 ms) and repeats the genesis proof and the slot-gap check (Sui: 60 checkpoints, planned). Still split:
+  refused (Solana `not_valid`; Sui the stricter answer). A re-ask can never turn two "no" answers into a pass.
+- **What it does not prove.** Solana: that the blockhash is mainnet's and still valid, not what the transaction will
+  do. Sui: that each coin exists at that version and digest, owned by the sender, not that it is unspent (two
+  pending transactions can name the same coin; the chain refuses the second).
+- **Two names are not always two fleets** (row 7.23). The keyless pairs (D1137 point 2: PublicNode and Tatum for
+  Solana, Mysten and Suiscan for Sui) are two companies by name; who runs their nodes is the Tech Lead's probe to
+  check. **Tatum's keyless Solana mainnet endpoint allows only about 5 requests a minute** (D1166, `docs/operations.md`):
+  with a 1,200 ms re-ask and a genesis hash asked every time, a few requests in a minute exhaust it, and the check
+  then fails closed (unavailable, nothing signed). The Solana provider pair is under review with the Tech Lead; it is
+  unchanged here.
+- **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
+  `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
+- **Accepted on the test networks (D1137 point 3).** A demo build keeps one provider for Solana devnet and Sui
+  testnet. Before D1165 the real bound was the wallet's mainnet balance (D1170 corrected D1137 point 3); the cap M3 will
+  add is not built, and no Solana or Sui valuer exists yet.
+
+What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
+schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`
+(`isSolanaNetwork`, `isSuiNetwork` in `packages/core/src/approval.ts`; the request and approval-context validators in
+`protocol.ts` refuse anything else before the vault's signing code or the window's sources run); (3) the SDK version
+gates (`SOLANA_SDK_MIN`, `SUI_SDK_MIN`) and the SDK client and `@hana-id/sodax` take only the test networks; (4) the
+Solana mainnet view is built only in a demo build (Sui's is planned in M2e); (5) the D428 staff switch does not route Solana or Sui
+(`mainnetOfRequest` returns null for both) and `assessMainnetDemo` has no Solana or Sui valuer, so such a request is
+refused; (6) the signers' own rules are unchanged (`signSolanaTransfer`'s `'devnet'`, `suiTransaction`'s testnet-only
+reservation and expiry); (7) no API change. M3 (the cap, prices, the signature event), M4 (SDK names), the Tech
+Lead's probes, a manifest change, a deploy and the staff switch come before any real money.
 
 Not bounded by any of this: the testnet MPC itself (D39's reason). Whoever can make the testnet MPC derive a user's key
 (its operators, a compromise of it) can take everything at the address, cap or not. That is why the balance warning is

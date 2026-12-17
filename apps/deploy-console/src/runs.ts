@@ -61,6 +61,8 @@ export interface RunView {
   partly: string | null;
   rollback: string | null;
   tag: { name: string | null; pushed: boolean; why?: string } | null;
+  /** A step stopped before its upload because wrangler would have asked (deploy:env --strict): finished in a terminal. */
+  stop: { worker: string; reason: string } | null;
   /** A contract step's upgrade (D1093); null for the deploy commands. */
   upgrade: UpgradeInfo | null;
 }
@@ -271,6 +273,7 @@ export function runView(id: string, events: readonly RecordedEvent[], o: { now: 
     partly: end?.partly ?? openApply,
     rollback: end?.rollback ?? null,
     tag: tagE ? { name: tagE.tag, pushed: tagE.pushed, ...(tagE.why ? { why: tagE.why } : {}) } : null,
+    stop: end?.stop ?? null,
     upgrade: isContractCommand(start.command) ? (upgradeOf(events) ?? { codeHash: null, proposal: null, member: null, layout: null }) : null,
   };
 }
@@ -446,6 +449,11 @@ export function history(runs: readonly RunView[], tags: readonly DeployTag[], li
 export interface RunsView {
   /** The newest deploy run (deploy:all, deploy:env, deploy:prepare, deploy:migrate): in progress, or the last one (latestDeploy). */
   latest: RunView | null;
+  /**
+   * Every deploy run still in progress (its record has no end and its process is alive), newest first: a newer run
+   * that ended (a deploy:migrate or deploy:prepare in another terminal) can be `latest` while an older one still runs.
+   */
+  running: RunView[];
   /** The contract upgrades run on this machine, newest activity first (at most 10). */
   upgrades: UpgradeView[];
   history: HistoryRow[];
@@ -477,7 +485,7 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
   }
   const deploys = views.filter((v) => !isContractCommand(v.command));
   const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
-  return { latest: latestDeploy(deploys), upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
+  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
 }
 
 /** The statuses whose run shows "What stopped" and how to go on. */

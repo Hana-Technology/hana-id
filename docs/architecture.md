@@ -1012,7 +1012,7 @@ counter moves) → one atomic `UPDATE … WHERE counter = n AND now < idle_until
 IS NULL` that re-checks persistence and the TTL cap in the same statement, caps `abs_expires_at`, slides `idle_until`
 to `min(now + current idle_ttl_ms, the cap)` and re-wraps under the current KEK if needed
 (`apps/api/src/vault/shares.ts`, `advanceShare`) → `{ks, counter, idleUntilMs, absExpiresAtMs}`. No chain RPC on the
-request while the floor row is fresh. Errors: 404 `unknown_share`, 409 `bad_counter {expected}`, 410 `share_expired`
+request while the floor row is fresh (D1162 part B's session read, when due, starts after the answer). Errors: 404 `unknown_share`, 409 `bad_counter {expected}`, 410 `share_expired`
 / `share_revoked`, 503 `sessions_floor_unavailable`. A 410 means a full login, never a derive.
 
 The owner's "end every session" (D1077, migration 0050; `apps/api/src/vault/floor.ts`, `floor-sql.ts`): the share row
@@ -1029,6 +1029,24 @@ and refreshed behind the answer (`waitUntil`); a row older than 15 minutes, or n
 itself (its own `floorRead` phase, 1.5 s in all) and with no good read answers 503 and changes nothing.
 `share-status`, Passport Home's device list, a consent's register and its status read the same condition. Share creation reads `get_session_opened` beside `get_session` and refuses (404 `unknown_session`) a
 session the stored floor already cuts off.
+
+A share follows its session on the chain (D1162 part B, migration 0060; `apps/api/src/vault/session-check.ts`): the
+unlock's or wake's `advanceShare` claims a background read when none was claimed for 15 minutes
+(`SESSION_CHECK_EVERY_MS`; `vault_shares.session_checked_at`, and `session_check_counter` naming the claiming move, so
+of moves that see the same clock only one claims; a share never claimed counts from its `created_at`). The claim is a
+SET of that one statement: no added statement and no chain call before the answer. Once the answer is given
+(`waitUntil`), `checkShareSession` reads `get_session` for the share's session key at `final` (3 s per provider,
+through the env's failover client). A well-formed `null` (revoked, below the owner's floor, or cut off per wallet:
+contract layout v7; also a session pruned after its expiry), read in a block under 60 s old and newer than the
+share's `created_at` (the block's time read from the same provider, only on this path), revokes the share with
+`markRevoked` (its key blanked), so the next unlock, `share-status` and the
+share's consents read it as revoked; a live session changes nothing; a failed or malformed read changes nothing and
+keeps its claim. One `get_session` view per share per 15 minutes at most, behind unlocks and wakes only. Logs:
+`share_session_ended` (warn), `share_session_check_failed` (warn; `code` the transport's reason, `rpc_error`, `internal`, `malformed`,
+`old_block`, `block_before_share`, `no_block_time` or `block_<reason>`; `error` with `storage_unavailable`). The claim is
+made only when the request has an execution context to hand the read to. Keep `get_session`'s
+`null` meaning "can't derive": the API ends a vault share on it (no comment in the contract's source, since any
+`contracts/hana-signer/src` change makes `deploy:all` ask for an upgrade).
 
 `/v1/vault/touch` follows the same settings rules and slides `idle_until` without returning `K_s` (the vault sends it
 at most every 10 min after an approved signature, `TOUCH_EVERY_MS`). The hourly cron deletes shares past
@@ -1652,9 +1670,14 @@ and no checked-in manifest does). The build turns it into `HanaEnv.solana` (`gen
 `SOLANA_RPC_ORIGINS` var (`gen-wrangler.ts`), which the vault page's CSP `connect-src` adds (`apps/api/src/vault/
 page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no address is derived or reported, every
 Solana request and export is refused (4200), no provider is asked. The block may also carry a `mainnet` sub-block
-(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, both required, which become
+(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, which become
 `HanaEnv.solanaMainnet` (and `solanaMainnetPreview` for the window's test run) and join `SOLANA_RPC_ORIGINS` (and
-`EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only `devnet` (M3 opens mainnet).
+`EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
+(a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
+(D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
+app in a dev testnet env; else none, and no mainnet provider is ever asked), and no mainnet request reaches it: the
+port still takes only `devnet` (M3 opens mainnet). In such a build each devnet request is also asked of it (M2g, the
+test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1681,7 +1704,46 @@ provider that isn't devnet): `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_
 `isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
 referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB) and refused past it; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
 (`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
-provider is enough (D1098 point 4). The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
+provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` (`checkSolanaNetwork(views, message,
+network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
+Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
+can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
+trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault, and then devnet requests fail closed, below),
+or one with the same refusals only when the vault tells it it is a demo build (`demoBuild: true`, the gate that builds
+the view; D1173, the staff demo on PublicNode): that one must prove mainnet's genesis hash each time and call the
+blockhash valid itself, with no re-ask ("no" is refused at once). A live app, a production build or a mainnet env
+gets no mainnet view, one provider or two, so a mainnet request there is 4200. With two:
+both proving mainnet's genesis hash each time,
+both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
+exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
+two "no" are refused at once. The slots are each provider's own word: the gap stops honest lag, not a liar. Mainnet refusals name "Solana mainnet" and carry `network: 'mainnet'`; devnet's words
+and data are as above.
+**The test-send check (M2g, Solana's half).** In a build with the mainnet view (a demo build whose env has
+`solanaMainnet`), every devnet request is also asked of mainnet's view about the same recent blockhash, started at the
+same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
+the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
+`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
+answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
+`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
+server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
+within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
+as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
+(whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
+fresh with no "current" from the other, or two "no" more than 32 slots apart, is `api_unavailable`
+`solana_mainnet_check_unavailable`; only every provider answering a fresh "no" (one provider in the staff demo, or two
+within the gap) lets the request go on. After Approve, right before the key is used, the vault asks mainnet's view the
+same question once more (`chain-network.ts` `recheckSolanaMainnet`; the devnet providers aren't asked again), with
+the same refusals: a refusal then signs nothing (Solana is never auto-approved, and `tryAutoSign` refuses a Solana
+request outright, so every Solana signature passes it). In a demo build whose manifest names `solanaMainnet` but whose
+providers the view refused at start-up (`mainnetRefused` in `SolanaViews`), every devnet request is refused as
+`solana_mainnet_check_unavailable`; Sui does the same for a refused `suiMainnet` (`sui_mainnet_check_unavailable`, a
+testnet request with a coin). Both refusals say "The request could not be signed"
+(`errors.ts` `REQUEST_NOT_SIGNED`), with `chain: 'solana'`. When the devnet check refuses, its refusal is the
+answer, words and data unchanged. A durable nonce never reaches the check: the signing rule refuses its
+AdvanceNonceAccount in both shapes (a plain send's second instruction, a token send's System Program step). Without
+the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
+mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
+The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
@@ -1771,8 +1833,10 @@ Without the block nothing changes anywhere: no address is derived or reported, e
 (4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`). The
 block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/README.md "sui.mainnet"): two mainnet
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
-run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only
-`testnet` (M3).
+run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
+`suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
+and no mainnet request reaches it: the port still takes only `testnet` (M3 opens mainnet). In such a build each
+testnet request is also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1793,8 +1857,9 @@ known or refused, never skipped), tested byte for byte against `@mysten/sui` (`b
 against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keeps its id, initial shared version and
 whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
 `suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
-`length_not_canonical`, `length_past_end` or `bytes_after_end`): groundwork for reading a Sodax deposit from Sui, which
-no rule reads and nothing calls yet. One shape is signed (`suiPlainSend`, the same function in the
+`length_not_canonical`, `length_past_end` or `bytes_after_end`): what the Sodax Sui deposit reader reads
+(`readSodaxSuiDeposit`, below), which no signing rule reads and nothing calls yet. A rule that pins a shared object a
+Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). One shape is signed (`suiPlainSend`, the same function in the
 vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
@@ -1816,7 +1881,39 @@ chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` 
 that they are unspent; with the reservation alone, the chain identifier only, `SUI_CHAIN_QUERY`), with no credentials, no referrer and no redirects, 8 s each,
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
-testnet (Mysten's; mainnet-readiness 7.25). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+testnet (Mysten's; mainnet-readiness 7.25). The check lives in `vault/chain-network.ts` (`checkSuiNetwork(views, bytes,
+owner, network)`, the network the request names; a network without a view is 4200 "Sui mainnet is off in this
+Journear Passport environment", nothing fetched; M2e, D1166's Sui note). Mainnet, which no request can name yet, has
+its own reader, `vault/sui-grpc.ts` `SuiGrpcView`, on gRPC-web: exactly two https origins on two hosts (no port, path,
+query, credentials, trailing-dot host, IP literal or `localhost`, letter case normalised; a pair it refuses leaves mainnet
+off with a console warning, not the vault). Per provider, one call after the other and the two side by side, every
+time, one provider's failure stopping the other's calls: `LedgerService/GetServiceInfo` (its chain identifier must be
+mainnet's, else nothing more is asked of it; its checkpoint height kept), then one `LedgerService/BatchGetObjects` of the gas and token coins at their versions (core
+`parseBatchGetObjects`, strict). A coin stands only with the transaction's digest, owner kind address and the sender as
+owner; a per-object `NOT_FOUND` (5) or `OUT_OF_RANGE` (11) is "not there", any other status or call failure is
+unavailable. The two heights must be at most core's `SUI_MAX_CHECKPOINT_GAP` (60) apart, checked before the answers
+are read (each height is the provider's own word: the gap stops honest lag, not a liar). The same answer from both is
+the answer; exactly one `valid` is asked again of both after `SUI_MAINNET_REASK_MS` (1,000 ms) and passes only as two
+`valid`, else the strictest refusal of either round; two refusals are the stricter at once, never re-asked. Each call
+has 8 s (the body's read included, whatever the fetch does with the abort), the whole check `SUI_GRPC_CHECK_BUDGET_MS`
+(20 s), answers up to 64 KiB, with the window transport's rules (no credentials, referrer, cache or redirect). With no
+coin (the address balance alone) both must still answer mainnet's chain identifier within the gap. A transaction the signing rule refuses (`suiTransaction`, testnet's in M2) is refused in its words before any
+provider is asked. Mainnet refusals
+say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are as above.
+**The test-send check (M2g).** In a build with the mainnet view (a demo build whose env has `suiMainnet`), a testnet
+request with any coin object (gas or a token send's) is also asked of mainnet's pair, started at the same time as the
+testnet check (`chain-network.ts` `withMainnetCheck`, the coins from the same single `suiTransaction` evaluation):
+`SuiGrpcView.anyCoinOn`, one round of the same calls with the same gap check and 20 s budget, no re-ask, aborted as
+soon as the testnet check refuses. Either provider holding any one coin at its id, version and digest (whoever owns
+it) is 4100 `sui_is_mainnet`; either failing,
+out of time, out of shape, not on mainnet, the two more than 60 checkpoints apart, or a coin named twice is
+`api_unavailable` `sui_mainnet_check_unavailable`; only both answering that they hold none lets the request go on.
+Both refusals say signing.ts's generic "The request could not be signed", with `chain: 'sui'`. Both checks are
+settled before answering: when the testnet check refuses, its refusal is the answer, words and data unchanged. The
+one shape with no coin object, a plain SUI send paid by the address balance's reservation alone, asks nothing of
+mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
+with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path asks mainnet the same way
+("Solana requests" above). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
@@ -1950,7 +2047,21 @@ raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-c
 only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
 through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
-(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair.
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand; with `--network mainnet` (M2c), a mainnet pair,
+or one endpoint in the staff demo's one-provider mode (D1173, said on its first and last lines).
+
+**By network (M2f).** The window keeps one source per network (`solanaWindowSources`): devnet's from
+`solanaPreview`, built when the window opens, as before; mainnet's only from `solanaMainnetPreview` (manifest
+`solana.mainnet.preview`), told `mainnet` (so both providers must answer mainnet-beta's genesis hash), built when a
+mainnet request first asks and then kept. The request's decoded network picks it, for the plain send's run and the
+token send's check alike. No mainnet pair, or any other name: no source (the plain send runs nothing, the token check
+holds Approve). D1173: mainnet's may rest on one provider (`solanaMainnetPreview` without `rpcFallback`; any one
+https host meeting the rules, PublicNode the chosen one) only for a test app's request in a demo build (`devEnv` on
+testnet and the request's `testApp: true`, `solanaWindowDemoBuild`, checked on every request, as the vault's
+`demoBuild`): core's source then takes one endpoint with `oneProvider:
+true` (mainnet only), and its one reading stands for both sides of the agreement, so every shape, slot and
+exact-change rule holds but no second company is asked. One provider for a live app's request, in any other build,
+or for devnet, gives no source, a given one included; so does a second that isn't a URL string. Only devnet reaches the window today (the port), so the mainnet source is never built.
 
 ### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
 
@@ -2002,6 +2113,11 @@ guard. Approve's re-check, only after a run older than `RECHECK_AFTER_MS` (10 s)
 within 3 s; only both now failing stops the press, and the next press goes through. The digest and what is signed are
 never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand;
 with `--network mainnet` (M2c), a mainnet pair.
+
+**By network (M2f).** As Solana's (`suiWindowSources`): testnet's from `suiPreview`, built when the window opens;
+mainnet's only from `suiMainnetPreview` (manifest `sui.mainnet.preview`), told `mainnet` (both must name mainnet's
+chain identifier), built when a mainnet request first asks. No mainnet pair, or any other name: no source. Only testnet
+reaches the window today.
 
 ### Solana token-send check (phase 3b, D1113; built, switched off in every env)
 
@@ -2373,8 +2489,26 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
    network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
    Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
-   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
-   no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1) are destinations only: no asset manager, no
+   reviewed entry, and nothing signed on them is read. Sui (relay id 21) is a Sodax spoke network since piece M5b
+   (stage A2, D1137): its `SODAX_NETWORKS` row pins Sui mainnet's chain identifier, the one reviewed asset manager package
+   (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
+   id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
+   and SUI and Circle's USDC are in `SODAX_HUB_ASSETS` (Circle's mainnet USDC on the token list). As a destination it
+   counts exactly as before (only when the receivers can receive on Sui), and the demo's bridge still names it a
+   delivery-only member. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
+   unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
+   live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
+   of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
+   coin: optional merge, the call on the coin), every input used once and every coin its own object; one listed coin type, the amount one u64 above
+   0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
+   signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
+   Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
+   caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
+   `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries, the reviewed listing and the
+   upgrade watch leave Sui out until pieces M5c and M5d. Fixtures: real deposits from two providers
+   (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
+   (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a, which nothing reads yet: the deposit on the source chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
@@ -5634,7 +5768,7 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
 |---|---|---|
 | `hana-signer` state (public) | Config (owner, mpc, domain, sponsors, console audiences, shared clients, change delay), issuers and Google RSA public keys, scopes (owners, clients, pending changes, `action_nonce`), client index, quarantine / retired-client records, sessions (`path`, `scope_id`, `expires_at_ms`, `max_uses`, `used`), revoke tombstones, expiry FIFO | Keys, S, PRK |
 | NEAR transaction args (public forever) | Google ID tokens used in `create_session*`, register proofs, owner tokens; session signatures; BLS `pk1`/`pk2`; MPC responses (encrypted to `a`) | Anything usable without the session key or `a` |
-| D1 `DB` | `platform_keys` and `platform_orgs` (0028, D918: a network's backends' public keys with their life, and staff's per-org switch and freeze mirror; never a private key), `platform_calls` (0032, D927: one row per platform API request authenticated and admitted: time, org, key, method, route template, status, code, request id, IP prefix; append-only, 13 months), `platform_requests` and `platform_origin_waits` (0033, D929: which key sent which write under an Idempotency-Key, 7 days; each platform-proposed web address's wait and earliest time), `origin_confirmations` and `staff_origin_waits` (0034, D931: who confirmed a waiting web address and when, with the step-up token's sha256 and the removal link's hash; a four-eyes staff proposal's wait), `apps.partner_bit_by` (0033: who holds the partner suspension), `plans`, `hana_held_clients` (H2, the Google clients Hana holds for a scope), `scopes` (org, environment, `first_session_at`, `home_quiet`), `apps` (`first_login_at`, 0016; + 0003 settings: `persistence`, `session_ttl_ms`, `idle_ttl_ms`, `raw_sign*`, `auto_approve_*`, `google_web_client_id`; + 0006: `org_id`, `suspended_by`, the two versions, `logo_key`, `deleted_at`), `app_keys` (publishable keys, public), `app_origins` (+ `active_from`, `change_id`), `guarded_changes`, `app_changes` (append-only ledger of every app write, actors as staff ids or `cli:<login>`; the actor's kind `member`, `hana`, `system`, `link` or `platform`, a network's platform key (its self-revoke, D927, and its app operations, D929), held by a trigger since migration 0027, D916), `security_events`, `org_security_contacts` (staff-set emails; none yet), `session_markers` (the first session-pool relay per app, the waiver's sign), the legacy `usage` (`sessions`, `derives`, `unlocks` per app per UTC day; not written since batch C4), `issuer_key_missing`, `vault_shares` (`share_enc` under `VAULT_KEK`, `session_pk`, `path_hash`, `partner_origin`, counter, times, `device_label`), `vault_consents` (0017: auto-approve consents, narrow-only), `identity_issuance_hourly` (tokens per signing key and hour), `identity_usage` (tokens per app and day); with migration 0011 (branch `feat/wallet-directory`), the wallet directory: `end_users` (internal id `hu_…` from the uid, User ID `token_sub` = the identity token's `sub`, Support code, scope, created, last seen; D346), `end_user_wallets` (chain, address, key index, first seen, last used), `end_user_identities` (scope, identity key, user, provider, `sub`, role, status, `effective_at`, times), `end_user_apps` (0030, D919: on a scope marked as shared, which apps the user signed in on, with that app's User ID and Support code, first and last seen): personal data, read by staff (`AdminRpc`, the CLI) and, without internal ids, subs or keys, by partners for their own scopes (`ConsoleRpc`); with migration 0013 (D428, D430), `apps.mainnet_demo` (staff's switch) and `user_events` (`key_exported` with the internal id, `mainnet_signature` with the wallet address, chain, network, USD value and time; staff only; kept 24 months and erased with the user, D433); with migration 0014 (D411, D439): `apps.identity_email` and `email_consents` (app, User ID, the address's MAC under `EMAIL_CONSENT_KEY`, `granted`/`declined`, and the address itself only while granted: the copy the partner console shows; deleted by `uid-erase` and 30 days after the app's deletion); with migration 0021 (D714): `home_profiles` (a sign-in identity's own first and last name, set in Hana Home) and `name_shares` (app, User ID, the identity whose name is shared, `own`/`member`, time; no copy of the name; deleted with the name, by "Stop sharing", by `uid-erase` and 30 days after the app's deletion) | Plaintext `K_s`, tokens, signatures, identity tokens, `sid`, a sealed address, an address the user didn't share; before 0011 also no `sub`, user id or address (only `sha256(path)`) |
+| D1 `DB` | `platform_keys` and `platform_orgs` (0028, D918: a network's backends' public keys with their life, and staff's per-org switch and freeze mirror; never a private key), `platform_calls` (0032, D927: one row per platform API request authenticated and admitted: time, org, key, method, route template, status, code, request id, IP prefix; append-only, 13 months), `platform_requests` and `platform_origin_waits` (0033, D929: which key sent which write under an Idempotency-Key, 7 days; each platform-proposed web address's wait and earliest time), `origin_confirmations` and `staff_origin_waits` (0034, D931: who confirmed a waiting web address and when, with the step-up token's sha256 and the removal link's hash; a four-eyes staff proposal's wait), `apps.partner_bit_by` (0033: who holds the partner suspension), `plans`, `hana_held_clients` (H2, the Google clients Hana holds for a scope), `scopes` (org, environment, `first_session_at`, `home_quiet`), `apps` (`first_login_at`, 0016; + 0003 settings: `persistence`, `session_ttl_ms`, `idle_ttl_ms`, `raw_sign*`, `auto_approve_*`, `google_web_client_id`; + 0006: `org_id`, `suspended_by`, the two versions, `logo_key`, `deleted_at`), `app_keys` (publishable keys, public), `app_origins` (+ `active_from`, `change_id`), `guarded_changes`, `app_changes` (append-only ledger of every app write, actors as staff ids or `cli:<login>`; the actor's kind `member`, `hana`, `system`, `link` or `platform`, a network's platform key (its self-revoke, D927, and its app operations, D929), held by a trigger since migration 0027, D916), `security_events`, `org_security_contacts` (staff-set emails; none yet), `session_markers` (the first session-pool relay per app, the waiver's sign), the legacy `usage` (`sessions`, `derives`, `unlocks` per app per UTC day; not written since batch C4), `issuer_key_missing`, `vault_shares` (`share_enc` under `VAULT_KEK`, `session_pk`, `path_hash`, `partner_origin`, counter, times, `device_label`; 0050 `session_opened_at`; 0060 `session_checked_at`, `session_check_counter`, D1162 part B's background check), `vault_consents` (0017: auto-approve consents, narrow-only), `identity_issuance_hourly` (tokens per signing key and hour), `identity_usage` (tokens per app and day); with migration 0011 (branch `feat/wallet-directory`), the wallet directory: `end_users` (internal id `hu_…` from the uid, User ID `token_sub` = the identity token's `sub`, Support code, scope, created, last seen; D346), `end_user_wallets` (chain, address, key index, first seen, last used), `end_user_identities` (scope, identity key, user, provider, `sub`, role, status, `effective_at`, times), `end_user_apps` (0030, D919: on a scope marked as shared, which apps the user signed in on, with that app's User ID and Support code, first and last seen): personal data, read by staff (`AdminRpc`, the CLI) and, without internal ids, subs or keys, by partners for their own scopes (`ConsoleRpc`); with migration 0013 (D428, D430), `apps.mainnet_demo` (staff's switch) and `user_events` (`key_exported` with the internal id, `mainnet_signature` with the wallet address, chain, network, USD value and time; staff only; kept 24 months and erased with the user, D433); with migration 0014 (D411, D439): `apps.identity_email` and `email_consents` (app, User ID, the address's MAC under `EMAIL_CONSENT_KEY`, `granted`/`declined`, and the address itself only while granted: the copy the partner console shows; deleted by `uid-erase` and 30 days after the app's deletion); with migration 0021 (D714): `home_profiles` (a sign-in identity's own first and last name, set in Hana Home) and `name_shares` (app, User ID, the identity whose name is shared, `own`/`member`, time; no copy of the name; deleted with the name, by "Stop sharing", by `uid-erase` and 30 days after the app's deletion) | Plaintext `K_s`, tokens, signatures, identity tokens, `sid`, a sealed address, an address the user didn't share; before 0011 also no `sub`, user id or address (only `sha256(path)`) |
 | D1 `DB`: `app_usage_days`, `usage_rollup_state` (0054, D1132; built, deployed nowhere yet) | The per-app usage roll-up: per platform-made app and UTC day or month, the ledger's counts (sign-ins, wallet opens, unlocks, sign-outs, new and active users, identity tokens, rejected and failed requests, failure codes with counts) and whether the row is final (a day from D + 3, a month from the 4th; never changed after), copied hourly (at most 40 apps a run; only rows just recomputed are made final) so the platform usage report (phase 2, `GET /v1/platform/usage`) never wakes Neon; kept 25 months or until 30 days after the app's deletion; and the job's last good run and failure | A uid, User ID, sub, address, token, email or message; anything billing reads (statements read the ledger) |
 | D1 `DB`: `passkey_removals` (0059, D1162 part A; built, not merged, deployed nowhere) | Per wallet whose passkey removal this API relayed: the scope, the root's identity key, provider and `sub` (as the wallet directory holds them), when the removal takes force by the chain, the cron's next check, and what came of it (`waiting`, `ended` with the moment, `cancelled`, `expired`); closed rows deleted 30 days on | A token, proof, key or address; the `sub` is never logged |
 | D1 `DB`: `app_activity_days` (0057, D1144; built, deployed nowhere yet) | The browser-counted approvals: one row per app and period (a UTC day or month), holding the period's counts as a JSON object `{"<chain>:<kind>": [shown, approved, rejected, auto]}` (each 0 to 10^12, checked by triggers, its characters by the CHECK), counts that only grow (by UPDATE and by REPLACE alike), and the app's org; written by `POST /v1/vault/activity`, read by the platform usage report (marked `reportedByBrowser`); kept 25 months or until 30 days after the app's deletion (`AdminRpc.purgeUsageDays`, by the database's clock) | A uid, User ID, session key, address, message, amount, origin or anything billing reads |

@@ -11,6 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, accountIdFields, customDomainPlacement, dnsNameProblem, isDevEnv, loadEnv } from '@hana-id/env';
+import { wranglerEndpointProblem } from '@hana-id/env/wrangler-env';
 import { COMPATIBILITY_DATE } from '../../api/scripts/gen-wrangler.ts';
 import { workersDevHost } from '../../api/scripts/pages-wrangler.ts';
 import { type DemoConfig, type DemoVars, demoConfigFromVars, demoEnvName } from '../src/config.ts';
@@ -76,6 +77,11 @@ export function writeDemoWranglerConfig(
   vars: DemoVars,
   opts: { dir?: string; loadManifest?: (name: string) => Manifest } = {},
 ): { path: string; origin: string; config: DemoConfig } {
+  // The deploy script runs a plain `wrangler deploy` after this gen, outside the deploy pre-flight: wrangler's endpoint
+  // settings (D1159), in the shell or a .env file wrangler loads from the folder it deploys from, are refused here, so
+  // the deploy never starts (PR 535's security review).
+  const endpoint = wranglerEndpointProblem(vars as Readonly<Record<string, string | undefined>>, [opts.dir ?? demoDir]);
+  if (endpoint) throw new Error(endpoint);
   const load = opts.loadManifest ?? loadEnv;
   const m = load(demoEnvName(vars));
   const config = demoConfigFromVars(vars, () => m);

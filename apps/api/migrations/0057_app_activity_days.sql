@@ -29,7 +29,8 @@
 -- An API from before this build neither reads nor writes the table, so it runs unchanged on top of this file. Nothing
 -- else changes.
 --
--- Order: before the API of this build (its `deploy` requires this file's name in `d1_migrations`), after 0056. Applied
+-- Order: after 0056. Added later and out of order (0059 and 0060 came first), and needs nothing from the others; the API's
+-- `deploy` does not require this file's name. Applied
 -- by a person on a deployed env, with `ledger-check`'s snapshot before and comparison after; `deploy:prepare` lists it.
 -- Running it twice fails on the CREATE TABLE ("already exists"), which `d1_migrations` prevents.
 CREATE TABLE app_activity_days (

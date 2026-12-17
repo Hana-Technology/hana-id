@@ -60,9 +60,22 @@ import {
   tagEvent,
   tagMessage,
   terminalRunner,
+  NOTED_VARIABLES,
+  NO_DOTENV_SCAN,
+  DOTENV_SCANNED,
+  defaultDotEnvScan,
+  dotEnvScanOf,
+  notedNames,
+  shellLine,
 } from '../lib/deploy-env.ts';
+import { dotEnvAssigned } from '@hana-id/env/local-build';
+import { redact } from '../lib/run-record.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
+
+// This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -150,7 +163,7 @@ function normalOutput(c: Cmd): RunResult {
   if (s.includes('usage-migrate')) return { code: 0, output: 'sandbox-dev is up to date (11 applied)\n' };
   if (s.includes('--skip-head')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 0db0232781b3\n' };
   if (s.includes('deploy-check')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 6576104a9541 (this checkout)\n' };
-  // What wrangler 4.151.1 prints at the end of a completed deploy; the pages step runs two.
+  // What wrangler 4.172.1 prints at the end of a completed deploy; the pages step runs two.
   const done = 'Uploaded hana-id-x (3.10 sec)\nDeployed hana-id-x triggers (0.80 sec)\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
   // The API's deploy also lists its one trigger under "Deployed … triggers" (judgeApiDeploy).
@@ -199,7 +212,7 @@ interface Harness {
   events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: (() => string[]) | 'files' } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const events: RunEvent[] = [];
   const ran: string[] = [];
@@ -217,6 +230,8 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
+    // The test's scan, or none (`null`, the only opt-out; dotEnvScanOf); 'files': the real scan (on dotenv-fs.ts's fakes).
+    ...(o.dotEnv === 'files' ? {} : { dotEnv: o.dotEnv ?? null }),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       fetched.push({ url, method: init?.method ?? 'GET', headers: { ...(init?.headers as Record<string, string>) }, redirect: init?.redirect });
@@ -561,7 +576,7 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
 describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
   /** MANUAL with --strict: each deploy gets `--strict` (the pages their strict twin); nothing else changes. */
   const STRICT_MANUAL = MANUAL.map((c) => (c.endsWith(' run deploy:pages') ? `${c}:strict` : / run deploy$/u.test(c) ? `${c} --strict` : c));
-  /** What wrangler 4.151.1 prints when --strict stops a deploy (piped), after the wrapper's line naming the Worker. */
+  /** What wrangler 4.172.1 prints when --strict stops a deploy (piped), after the wrapper's line naming the Worker. */
   const stopped = (worker: string | null, warning: string) =>
     `Build 6576104a9541 (HEAD ${HEAD})\n${worker ? `${strictDeployLine(worker)}\n` : ''}▲ [WARNING] ${warning}\n\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the \`--strict\` flag\n`;
   const SCRIPT_API = 'You are about to upload a Worker that was last updated via the script API.\nEdits that have been made via the script API will be overridden by your local code and config.';
@@ -832,15 +847,32 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     expect(judgeStrictDeploy({ code: 1, output: stopped(null, 'something new') }, 1, fb)).toMatchObject({ strict: { reason: expect.stringContaining('step\'s log') } });
   });
 
-  it("wrangler 4.151.1, the version every app pins, has deploy's --strict and prints the texts this judge reads", () => {
+  it("wrangler 4.172.1, the version every app pins, has deploy's --strict and prints the texts this judge reads", () => {
     const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
-    expect((JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version).toBe('4.151.1');
+    expect((JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version).toBe('4.172.1');
     const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
     expect(cli).toContain('Enables strict mode, which prevents uploads when there are conflicting remote changes.');
     expect(cli).toContain('Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag');
     // Strict stops only without a terminal: on one, the same function asks instead.
-    expect(cli).toMatch(/if \(nonInteractive && strictMode\) \{/u);
+    expect(cli).toMatch(/if \(nonInteractive && strictMode\) return async \(\) => \{/u);
     for (const text of ['set via the Cloudflare Dashboard', 'last updated via the script API', 'existing remote secret', 'already exist and belong to different workers']) expect(cli, text).toContain(text);
+  });
+
+  it('wrangler 4.172.1 prints the other texts deploy:env judges by (a completed deploy, a declined rollout, the API cron, a D1 list)', () => {
+    const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
+    const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
+    // DEPLOY_DONE, DEPLOY_ABORTED, SCHEDULE_LINE (each deployed cron under "Deployed <name> triggers").
+    expect(cli).toMatch(/\.log\("Current Version ID:", versionId\)/u);
+    expect(cli).toContain('cancel("Aborting deploy...")');
+    expect(cli).toContain('targets: crons.map((trigger) => `schedule: ${trigger}`)');
+    expect(cli).toContain('.log(`Deployed ${workerName} triggers`');
+    // pendingMigrations (deploy-check, judgeD1List).
+    expect(cli).toContain('.log("✅ No migrations to apply!")');
+    expect(cli).toContain('.log("Migrations to be applied:")');
+    // Without a terminal its questions answer themselves "yes" (why the deploy steps get one).
+    expect(cli).toMatch(/async function confirm\(text, \{ defaultValue = true, fallbackValue = true \} = \{\}\) \{\n\s*if \(isNonInteractiveOrCI\(\)\) \{/u);
+    // workerNotFound (cloudflare-account): `secret list`'s words for a Worker the account doesn't have.
+    expect(cli).toContain('`Worker "${scriptName}"${args.env ? ` (env: ${args.env})` : ""} not found.');
   });
 });
 
@@ -1299,12 +1331,192 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(tagged.out).toContain('since sandbox-dev-2026-12-01'); // the tag on HEAD itself isn't the last deploy
   });
 
+  const SHELL = 'shell:    set here or in a .env file wrangler loads (file:NAME), passed to every command, values not shown; check they are meant for sandbox-dev: ';
+
   it('names the shell variables that change where a deploy goes, never their values', async () => {
     const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', HANA_STAMPS_ORIGIN: 'https://elsewhere.example', PATH: '/bin' } });
-    expect(h.out).toContain('shell:    set here, and passed to every command: HANA_STAMPS_ORIGIN, CLOUDFLARE_API_TOKEN (values not shown)');
+    expect(h.out).toContain(`${SHELL}HANA_STAMPS_ORIGIN, CLOUDFLARE_API_TOKEN\n`);
     expect(h.out).not.toContain('cf-token-value-123');
     expect(h.out).not.toContain('elsewhere.example');
     expect((await harness([ENV, '--dry-run'])).out).not.toContain('shell:');
+  });
+
+  // PR 527's review, LOW-3, and PR 528's security review (L2-L4): what changes the account, the API endpoint, the
+  // login, the credentials, the connection or the built code. Listed here by hand, so dropping one from
+  // NOTED_VARIABLES fails its case.
+  const ADDED = [
+    'CF_ACCOUNT_ID',
+    'CF_API_TOKEN',
+    'CLOUDFLARE_API_KEY',
+    'CF_API_KEY',
+    'CLOUDFLARE_EMAIL',
+    'CF_EMAIL',
+    'CLOUDFLARE_AUTH_PROFILE',
+    'CLOUDFLARE_AUTH_USE_KEYRING',
+    'CLOUDFLARE_API_HEADERS',
+    'WRANGLER_CLIENT_ID',
+    'WRANGLER_CF_AUTHORIZATION_TOKEN',
+    'CLOUDFLARE_ACCESS_CLIENT_ID',
+    'CLOUDFLARE_ACCESS_CLIENT_SECRET',
+    'WRANGLER_BUILD_CONDITIONS',
+    'WRANGLER_BUILD_PLATFORM',
+    'NODE_ENV',
+    'HTTPS_PROXY',
+    'https_proxy',
+    'HTTP_PROXY',
+    'http_proxy',
+    'NODE_EXTRA_CA_CERTS',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+  ];
+  it.each(ADDED)('names %s when it is set, never its value', async (name) => {
+    const value = name === 'CLOUDFLARE_API_HEADERS' ? '{"authorization":"Bearer hdr-secret-77"}' : `value-of-${name.toLowerCase()}-77`;
+    const h = await harness([ENV, '--dry-run'], { env: { [name]: value, PATH: '/bin' } });
+    expect(h.out).toContain(`${SHELL}${name}\n`);
+    expect(h.out).not.toContain(value);
+    expect(h.out).not.toContain('-77');
+  });
+
+  it.each(ADDED)('names %s when a .env file wrangler loads sets it', async (name) => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => [`apps/api/.env:${name}`] });
+    expect(h.out).toContain(`${SHELL}apps/api/.env:${name}\n`);
+  });
+
+  it('names CLOUDFLARE_AUTH_PROFILE and CLOUDFLARE_API_HEADERS together, with the token and a .env file, and no value of any', async () => {
+    const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-99"}', PATH: '/bin' }, dotEnv: () => ['apps/demo/.env.local:HTTPS_PROXY'] });
+    expect(h.out).toContain(`${SHELL}CLOUDFLARE_API_TOKEN, CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, apps/demo/.env.local:HTTPS_PROXY\n`);
+    for (const v of ['cf-token-value-123', 'other-login', 'hdr-secret-99']) expect(h.out).not.toContain(v);
+  });
+
+  // PR 528's review, N1: the run record's redact must leave the line whole whatever the last name is.
+  it.each([...NOTED_VARIABLES])('the shell line naming %s alone, or from a .env file, passes the run record\'s redact unchanged', (name) => {
+    for (const names of [[name], [`apps/api/.env:${name}`], [...NOTED_VARIABLES, name]]) {
+      const line = shellLine(names, ENV)!;
+      expect(redact(line)).toBe(line);
+    }
+  });
+
+  it('notedNames: the shell first, in NOTED_VARIABLES order, then the files', () => {
+    expect(notedNames({ NODE_ENV: 'x', CLOUDFLARE_API_TOKEN: 'y', OTHER: 'z' }, () => ['apps/api/.env:CF_EMAIL'])).toEqual(['CLOUDFLARE_API_TOKEN', 'NODE_ENV', 'apps/api/.env:CF_EMAIL']);
+    expect(shellLine([], ENV)).toBeNull();
+  });
+
+  // D1159 (the Tech Lead's option A, 2026-12-17): wrangler's settings that send the API calls or the login elsewhere
+  // are refused, from the shell or a .env file, named and never shown. Listed by hand, so dropping one fails its case.
+  const ENDPOINTS = ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'];
+  const endpointRefusal = (name: string, where: string) => `REFUSED: ${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+
+  it.each(ENDPOINTS)('refuses %s set in the shell, naming it, never its value; nothing runs', async (name) => {
+    const h = await harness([ENV, '--yes'], { env: { [name]: 'https://u:endpoint-secret-77@elsewhere.example', PATH: '/bin' } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(endpointRefusal(name, 'in the shell'));
+    expect(h.out).not.toContain('endpoint-secret-77');
+    expect(h.out).not.toContain('elsewhere.example');
+    // Refused, not noted: the shell line doesn't name it.
+    expect(h.out).not.toMatch(new RegExp(`shell: .*${name}`, 'u'));
+  });
+
+  it.each(ENDPOINTS)('refuses %s set in a .env file wrangler loads, naming the file; nothing runs', async (name) => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => [`apps/api/.env.local:${name}`, 'apps/api/.env:HTTPS_PROXY'] });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(endpointRefusal(name, 'in apps/api/.env.local'));
+  });
+
+  it('the real scan finds each of them in a .env file, never printing the value', async () => {
+    for (const name of ENDPOINTS) {
+      fakeDotEnv({ 'apps/api/.env': `${name}=https://u:file-secret-88@elsewhere.example\n` });
+      try {
+        const h = await harness([ENV, '--yes'], { env: { PATH: '/bin' }, dotEnv: 'files' });
+        expect(h.code, name).toBe(1);
+        expect(h.ran, name).toEqual([]);
+        expect(h.out).toContain(endpointRefusal(name, 'in apps/api/.env'));
+        expect(h.out).not.toContain('file-secret-88');
+      } finally {
+        fakeDotEnv();
+      }
+    }
+  });
+
+  it("a .env file that can't be read is refused (it could set one); the noted-only names still only note", async () => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => ['apps/api/.env:(unreadable)'] });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain("REFUSED: apps/api/.env can't be read, so it can't be checked for wrangler's endpoint settings: make it a readable file, or remove it, and run again.");
+    // Only the files wrangler loads (.env, .env.local) refuse: a tracked .env.example naming one never does.
+    for (const entry of ['apps/api/.env.example:WRANGLER_AUTH_URL', 'apps/api/.env.production:CLOUDFLARE_API_BASE_URL', 'apps/api/.env.example:(unreadable)']) {
+      const other = await harness([ENV, '--dry-run'], { dotEnv: () => [entry] });
+      expect(other.code, entry).toBe(0);
+      expect(other.out).not.toContain('REFUSED');
+    }
+    const ok = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_HEADERS: '{"a":"b"}', WRANGLER_CLIENT_ID: 'x', CLOUDFLARE_ACCESS_CLIENT_SECRET: 'y', PATH: '/bin' } });
+    expect(ok.code).toBe(0);
+  });
+
+  it('the lists: refused names are scanned for and never noted; the headers, token, key and Access variables stay noted', () => {
+    for (const name of ENDPOINTS) {
+      expect(NOTED_VARIABLES as readonly string[]).not.toContain(name);
+      expect(DOTENV_SCANNED).toContain(name);
+    }
+    for (const name of ['CLOUDFLARE_API_HEADERS', 'CLOUDFLARE_API_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CF_API_KEY', 'WRANGLER_CLIENT_ID', 'WRANGLER_CF_AUTHORIZATION_TOKEN', 'CLOUDFLARE_ACCESS_CLIENT_ID', 'CLOUDFLARE_ACCESS_CLIENT_SECRET']) {
+      expect(NOTED_VARIABLES as readonly string[]).toContain(name);
+    }
+    expect(notedNames({}, () => ['apps/api/.env:WRANGLER_AUTH_URL', 'apps/api/.env:HTTPS_PROXY'])).toEqual(['apps/api/.env:HTTPS_PROXY']);
+  });
+
+  // PR 528's review: an injected environment alone no longer turns the scan off; only `dotEnv: null` does.
+  it('dotEnvScanOf: the given scan; none only for dotEnv: null; otherwise the files, an injected env or not', () => {
+    const given = () => ['x'];
+    const injected: DeployEnvDeps[] = [{ env: {} }, { env: { PATH: '/bin' } }, { env: {}, readManifestText: () => null }];
+    const givenWithEnv: DeployEnvDeps = { env: {}, dotEnv: given };
+    const noneWithEnv: DeployEnvDeps = { env: {}, dotEnv: null };
+    expect(dotEnvScanOf({ dotEnv: given })).toBe(given);
+    expect(dotEnvScanOf(givenWithEnv)).toBe(given);
+    expect(dotEnvScanOf({})).toBe(defaultDotEnvScan);
+    for (const deps of injected) expect(dotEnvScanOf(deps)).toBe(defaultDotEnvScan);
+    expect(dotEnvScanOf({ dotEnv: null })).toBe(NO_DOTENV_SCAN);
+    expect(dotEnvScanOf(noneWithEnv)).toBe(NO_DOTENV_SCAN);
+    expect(NO_DOTENV_SCAN()).toEqual([]);
+  });
+
+  it('deploy:env with an injected env but no dotEnv still reads the .env files, names only', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=someone-secret@example.com\nOTHER=1\n' });
+    try {
+      const h = await harness([ENV, '--dry-run'], { env: { PATH: '/bin' }, dotEnv: 'files' });
+      expect(h.out).toContain(`${SHELL}apps/api/.env:CF_EMAIL\n`);
+      expect(h.out).not.toContain('someone-secret');
+      expect([...new Set(dotEnvFiles.read)]).toEqual(['apps/api/.env']);
+    } finally {
+      fakeDotEnv();
+    }
+  });
+
+  it('deploy:env with dotEnv: null reads no .env file', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=x@example.com\n' });
+    try {
+      const h = await harness([ENV, '--dry-run'], { env: { PATH: '/bin' } });
+      expect(h.out).not.toContain('apps/api/.env');
+      expect(dotEnvFiles.read).toEqual([]);
+    } finally {
+      fakeDotEnv();
+    }
+  });
+
+  it('dotEnvAssigned: the noted names each .env file sets, never a value; an unreadable file is named', () => {
+    const files: Record<string, string> = {
+      '/a/.env': 'CLOUDFLARE_API_TOKEN=tok-secret-1\nexport HTTPS_PROXY = http://user:pw-secret-2@proxy\nOTHER=x\n# CF_EMAIL=commented\nCLOUDFLARE_API_TOKEN=again\n',
+      '/a/.env.local': 'CLOUDFLARE_AUTH_PROFILE: other\n',
+      '/a/README.md': 'CLOUDFLARE_EMAIL=nope\n',
+    };
+    const listDir = (d: string) => (d === '/a' ? ['.env', '.env.local', 'README.md', '.env.broken'] : d === '/b' ? [] : (() => { throw new Error('no dir'); })());
+    const read = (f: string) => { if (f in files) return files[f]!; throw new Error('EACCES'); };
+    const out = dotEnvAssigned(NOTED_VARIABLES, ['/a', '/b', '/missing'], listDir, read);
+    expect(out).toEqual([
+      { file: '/a/.env', name: 'CLOUDFLARE_API_TOKEN' },
+      { file: '/a/.env', name: 'HTTPS_PROXY' },
+      { file: '/a/.env.broken', name: null },
+      { file: '/a/.env.local', name: 'CLOUDFLARE_AUTH_PROFILE' },
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/secret|other|again/u);
   });
 
   it('shows the steps the recorded verify run skipped', async () => {

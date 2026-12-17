@@ -12,7 +12,9 @@ import { Address, Keypair, StrKey, nativeToScVal, xdr } from '@stellar/stellar-b
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, type SodaxNetwork } from '@hana-id/core/decode';
+// The watch records EVM and Stellar networks only until Sui's records come (piece M5c): these are its tables.
+import { WATCHED_SODAX_HUB_ASSETS as SODAX_HUB_ASSETS, WATCHED_SODAX_NETWORKS as SODAX_NETWORKS } from '../lib/reviewed-programs-check.ts';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import {
@@ -1442,9 +1444,9 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
       tweak(h);
     });
   // Sodax's network table with Testchain in it, as a table with a third network would be.
-  const TABLE3: readonly SodaxNetwork[] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
+  const TABLE3: readonly (typeof SODAX_NETWORKS)[number][] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
   const TESTCHAIN_PROGRAMS = ['sodax-asset-manager-testchain', 'sodax-asset-manager-settings-testchain', 'sodax-rate-limit-testchain', 'sodax-message-layer-testchain', 'sodax-message-validators-testchain', 'sodax-owner-safe-testchain'];
-  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly SodaxNetwork[] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
+  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly (typeof SODAX_NETWORKS)[number][] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
 
   it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
     const w = world3();

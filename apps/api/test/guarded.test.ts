@@ -11,7 +11,7 @@ import { ANNOUNCE_WITHIN_MS, guardedChangesMaintenance } from '../src/guarded/cr
 import { MAX_APP_CHANGE_DELAY_MS, MIN_APP_CHANGE_DELAY_MS, changeConfig } from '../src/guarded/config.ts';
 import worker from '../src/index.ts';
 import { preflightAllows } from '../src/origins.ts';
-import { ORIGIN, type SeededApp, appHeaders, call, chain, deriveBody, newKey, newSessionKey, seedApp, sessionBody, uid } from './helpers.ts';
+import { ORIGIN, type SeededApp, appHeaders, bindingMember, call, chain, deriveBody, newKey, newSessionKey, seedApp, sessionBody, uid } from './helpers.ts';
 import { panic } from './near-mock.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { autoApprovePolicy, vaultHeaders } from './vault-helpers.ts';
@@ -237,7 +237,7 @@ describe('first_session_at', () => {
     const real = env.DB;
     const failing = new Proxy(real, {
       get(target, prop) {
-        if (prop !== 'prepare') return Reflect.get(target, prop);
+        if (prop !== 'prepare') return bindingMember(target, prop);
         return (q: string) => (q.startsWith('UPDATE scopes SET first_session_at') ? { bind: () => ({ run: () => Promise.reject(new Error('D1 down')) }) } : target.prepare(q));
       },
     });

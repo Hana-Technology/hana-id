@@ -1340,11 +1340,21 @@ actor only, its input can't even name a platform actor), and staff never confirm
   makes it the prototype); it refuses `CLOUDFLARE_ENV` (which picks the config's env section, not just the account)
   and `WRANGLER_CI_OVERRIDE_NAME` (the Worker's name) when set in its environment or in a `.env`/`.env.*` file in the
   app's or the config's directory (wrangler loads `.env` and `.env.local` from the directory it runs in), and runs
-  wrangler with both removed from its environment. **What it is**: a guard against an operator's accident (a stale
+  wrangler with both removed from its environment. Since D1159 it also refuses wrangler's endpoint settings, which send
+  the API calls or the login and its token to another host: `CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`,
+  `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT` and
+  `CLOUDFLARE_COMPLIANCE_REGION`. They are refused in the same places as above. They are also refused in the deploy
+  pre-flight, which reads every app folder's files, and in the demo's and the stamps' gens, because those two deploy
+  with a plain `wrangler deploy` after the gen. Every secret uploader and wrangler read refuses them before it writes
+  anything, and so does every wrangler child process the scripts start (`wranglerChildEnv`: the shell and that
+  folder's files). For these settings, "files" means only `.env` and `.env.local`, the ones wrangler loads from the
+  folder it runs in. It adds `.env.<env>` only with `--env`, which no script passes, so a tracked `.env.example`
+  refuses nothing. One of those two files that can't be read is refused too. Each refusal names the setting and the
+  file (repo-relative), never the value. **What it is**: a guard against an operator's accident (a stale
   config, a leftover variable, a mistyped argument), not a defence against someone who can edit the deploy machine,
   its files or its environment, who can run wrangler directly. **Not covered**: a `wrangler deploy` run directly,
   outside the wrapper (it skips the guard and the migration check), and wrangler's other environment variables (the
-  account, the API base URL, logging); the deploy runbook uses only the apps' `deploy` scripts.
+  account is checked against the manifest, logging is pinned, the rest are named in the plan); the deploy runbook uses only the apps' `deploy` scripts.
 - **Migrations before code** (after PR 159's reviews, L2): the API's and the console's `deploy` scripts pass
   `--require-migrations <binding>:<file>` to the deploy wrapper, which (`packages/env/src/require-migrations.ts`, on
   the config it then deploys) refuses the deploy unless the remote D1's recorded migrations include the latest one the
@@ -2951,10 +2961,14 @@ the browser instead is its vault share ending:
   has run out). The device's next unlock is `410 share_revoked` ("signed out"), within 3 minutes of the removal taking
   force (the job skips the quarter hours, the minute after each, and :05), plus a run per 2 removals due at once. Tests:
   `removal-cutoff.test.ts`, `retire.test.ts` "D1162", `migration-0059.test.ts`, `cron-budget.test.ts`.
-- **Not covered by part A**: an unlink or removal sent straight to the contract, and a revoke that failed after a
-  change the API relayed (or a removal request whose relay outcome was unknown, so no due time was written). Those
-  shares end at their own limit (23 h 50 min, or 7 days on a raised app), until part B (the background check after an
-  unlock, D1162) lands. Also left: a removal still unrecorded 14 days past its time, whose row then closes, and that a
+- **Not covered by part A, ended one unlock late by part B (D1162 part B)**: an unlink or removal sent straight to the
+  contract, and a revoke that failed after a change the API relayed (or a removal request whose relay outcome was
+  unknown, so no due time was written). After an unlock or wake has answered, the API reads the share's session on the
+  chain (`get_session`, at most once per share per 15 minutes, behind the answer); the contract answers `null` for a
+  cut-off session, and the API then revokes the share, so the next unlock is `410 share_revoked` (the usual "signed
+  out", no new wording). The first unlock after the cut-off still hands back `K_s` (the Tech Lead's choice, 2026-12-17:
+  nothing is added to the unlock's path). See "A share follows its session on the chain" under "How long a browser
+  stays unlocked". Also left: a removal still unrecorded 14 days past its time, whose row then closes, and that a
   later unpause sends back to waiting (no share it could end is left by then; a new sign-in after it is part B's). A
   pause across the due time, followed by an unpause, is covered (above).
 
@@ -4022,6 +4036,47 @@ What still limits a person at an unlocked browser:
     days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
     sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
     `apps/api/scripts/test/floor-sources.test.ts`.
+- **A share follows its session on the chain** (D1162 part B; `apps/api/src/vault/session-check.ts`, migration 0060).
+  The contract's `get_session` answers `null` for a session that can no longer derive: revoked, opened before the
+  owner's floor, or cut off per wallet (contract layout v7: opened before a passkey's removal took force, or at or
+  before an unlink on that wallet). After an unlock or wake has answered, the API reads `get_session` for the share's
+  session key behind the answer (`waitUntil`, read at `final`, 3 s per provider), and a well-formed `null` revokes the
+  share with its wrapped key blanked (`markRevoked`, D1008). The next unlock or wake is `410 share_revoked`;
+  `share-status`, Passport Home and the share's consents (the auto-approve status, a new Allow) read it as revoked at
+  once, so an open tab ends within its minute. How it holds:
+  - **One unlock late, by design**: the unlock that triggers the read has already answered with `K_s`. Nothing is
+    added to the unlock's path (no chain call, no added D1 statement: the claim below is a SET of the counter move it
+    already makes). Whoever unlocked once on a device they control has the wallet key anyway; this binds a profile that
+    has not unlocked since the cut-off (a stolen profile, a device picked up later).
+  - **At most one read per share per 15 minutes** (`SESSION_CHECK_EVERY_MS`). The unlock's or wake's counter move
+    claims it (`vault_shares.session_checked_at`, and `session_check_counter`, the counter of the claiming move, so two
+    moves that see the same clock can't both claim); a share counts from its creation (which read the session live),
+    so a provider that has not seen a new session yet is never asked about it. A touch, a refused unlock and a
+    sign-out claim nothing. A failed read keeps its claim: the next try is 15 minutes on.
+  - **Only a well-formed `null` ends anything.** A failed read (a timeout, a network error, the node's error) or an
+    answer that is neither `null` nor a session changes nothing. So the case it covers ends at the first unlock or
+    wake at least 15 minutes after the share was made or last checked, plus one more unlock.
+  - **One provider's answer decides** (the env's failover client, D435). A provider that lies `null` signs out every
+    user whose check lands on it while it lies (each signs in again; nothing is exposed), not just one; one that lies
+    "live" leaves the share as it was before this check. Considered and not built: asking a second provider to agree
+    before ending a share. It would narrow that risk, but not the larger one already accepted in D1082 (any listed
+    provider can raise the floor and sign everyone out), it adds a second read and per-provider plumbing, and a second
+    provider lying "live" still blocks the end. List only providers trusted like `rpc` (as for the floor).
+  - **A provider behind the chain ends nothing** (PR 539's review). A stuck provider answers a genuine-looking `null`
+    for every session opened after its last block. So a `null` ends a share only when the block it was read in (read
+    from the same provider, only on that path: one more call) is under 60 s old and newer than the share's
+    `created_at`; otherwise nothing changes (`share_session_check_failed`, `old_block`, `block_before_share` or
+    `no_block_time`). The first read coming 15 minutes after the share was made guards only against short lag.
+  - **`null` also means a session pruned after its expiry** (`get_session` in `contracts/hana-signer/src/sessions.rs`
+    hides it once gone). Such a share is at or past its own end, so the only effect is `410 share_revoked` instead of
+    `share_expired` in the last seconds of a share.
+  - The read's 3 s bound counts as a provider failure like any other: a provider that times out is asked after the
+    others for 30 s by that isolate's requests (`RPC_DOWN_MS`, `rpcHealth`), as for any API view.
+  - **Covers** an unlink or a removal sent straight to the contract, a revoke that failed after a change the API
+    relayed, a passkey's removal taking force (part A, D1162, ends those shares at once from the cron; this is its
+    back-stop), and any future contract rule that makes `get_session` answer `null`. **Not covered**: a tab that
+    already holds the key ends at its next API contact (`share-status`); a share whose browser never unlocks again
+    ends at its own limits, as before. Tests: `apps/api/test/share-session-check.test.ts`, `migration-0060.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour
@@ -4420,7 +4475,41 @@ handshake removes the frame and closes its port, as `destroy()` does.
   for a mainnet send, gets the user a mainnet signature of a send they saw and approved in the window (the window shows
   "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
   both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
-  requiring both). The address reaches only an SDK of
+  requiring both). The vault's half is built (M2d, D1166) and has no caller yet: a mainnet `SolanaView` takes
+  exactly two https providers on two hosts, neither an IP literal nor `localhost` (else it throws, and the vault leaves mainnet off: 4200, and devnet requests fail closed, below; the schema's
+  two-registrable-domain rule needs the Public Suffix List, which the vault page doesn't carry, so it holds at build
+  time only), asks each its genesis hash every time before anything else,
+  needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
+  slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
+  defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
+  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no mainnet
+  request reaches it. **The test-send check (M2g) narrows the one-lying-provider gap in a demo build to a timing
+  race:** with that view built, every devnet request is also asked of mainnet's view about the same recent blockhash,
+  at the same time as the devnet providers, and refused before any popup if any mainnet provider calls it current (4100
+  `solana_is_mainnet`) or if the view can't answer (down, out of time, out of shape, not on mainnet, a "no" not proved
+  fresh, two "no" more than 32 slots apart: `api_unavailable` `solana_mainnet_check_unavailable`, fail closed); only
+  every mainnet provider answering "no" passes (`SolanaView.blockhashOnAny`: the genesis hash first every time, one
+  round, never re-asked). **A "no" counts only when the provider's state is fresh:** its finalized slot, no later than
+  the slot its answer was read at, must have a block time within 30 s of the vault's server-corrected clock
+  (`SOLANA_MAINNET_MAX_STATE_AGE_MS`), so a node stuck behind, which answers "no" to everything, is unavailable, and so
+  is a load-balanced endpoint whose answering node lags its own finalized slot. **The same question is asked again
+  just before signing** (`recheckSolanaMainnet`, after Approve, right before the key is used), with the same refusals,
+  and a refusal then signs nothing. Each provider asks up to four calls in turn (8 s each); the 20 s budget for the
+  whole check is what bounds them. If the provider answers `getBlockTime` of its latest finalized slot with a JSON-RPC
+  error (a load-balanced node without that block yet, or a skipped slot), it is asked once about the slot 4 before,
+  under the same 30 s rule; any other failure is unavailable. In a demo build whose manifest names `solana.mainnet` but
+  whose providers the view refused at start-up, every devnet request is refused (`solana_mainnet_check_unavailable`),
+  never let through unchecked. Solana never auto-signs: `tryAutoSign` refuses a Solana request outright, so no
+  signature skips the ask before signing. Both refusals say "The request could not be signed", the reason in the data. A
+  devnet refusal stops the mainnet calls and is the answer unchanged; without the view nothing changes. A durable
+  nonce (whose "blockhash" is a stored nonce, current on no network, so this check could never catch it) is refused by
+  the signing rule before any provider is asked, in both shapes. **Left, with one provider or two:** a timing race. A
+  mainnet blockhash stays valid for 60-90 s; a provider up to roughly 15-20 s behind the tip (fresh by the rule: its finalized block under 30 s old) can answer "no"
+  for one made just before, at both asks if the attacker times it, and a refusal can be retried freely. The ask before
+  signing shrinks the window to the moment before the key is used: when there is a popup, seconds have passed and a
+  real mainnet blockhash is visible to a fresh provider by then. A user's clock is not used (the vault's clock follows
+  the API's). A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
+  provider check, with the port's network names, is Solana's network gate (D1163 point 5). The address reaches only an SDK of
   0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
@@ -4569,7 +4658,37 @@ into one). Off,
   (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
   lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
   and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
-  different companies, both required to agree.** The fee shown is the gas budget, a true upper bound, with no cap or
+  different companies, both required to agree.** The vault's half is built (M2e, D1166's Sui note) and has no caller
+  yet: a mainnet `SuiGrpcView` (gRPC-web) takes exactly two https origins on two hosts, neither an IP literal nor
+  `localhost` (else it throws, and the vault
+  leaves mainnet off: 4200, and testnet requests with a coin fail closed as `sui_mainnet_check_unavailable`, since the
+  test-send check can't run; the schema's two-registrable-domain rule needs the Public Suffix List, which the vault page
+  doesn't carry, so it holds at build time only), asks each its chain identifier every time before anything else,
+  needs both to hold every gas and token coin at its version and digest as the sender's (owner kind address, exactly;
+  only per-object statuses 5 and 11 mean "not there", any other is unavailable), refuses (unavailable) two checkpoint
+  heights more than 60 apart (each height is the provider's own word, so this stops an honest node that lags, not a
+  lying one; the defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1 s
+  when exactly one vouched, passing only two `valid` and otherwise giving the strictest refusal of either round (a
+  re-ask never softens a refusal; two refusals are never re-asked). The whole check has 20 s. As on testnet, it proves
+  the coins exist on mainnet, not that they are unspent. It is built only in a demo build whose env has `sui.mainnet`,
+  the port still takes only `testnet` and `suiTransaction` still refuses a mainnet reservation or expiry, so no mainnet
+  request reaches it and the signer refuses a mainnet send. **The test-send check (M2g) closes the one-lying-provider
+  gap in a demo build:** with that view built, every testnet request with a coin object is also asked of mainnet's
+  pair, at the same time as testnet's providers, and refused before any popup if either mainnet provider holds any
+  one of its coins at its id, version and digest, whoever owns it (4100 `sui_is_mainnet`), or if the pair can't answer
+  (down, out of time, out of shape, not on mainnet, more than 60 checkpoints apart: `api_unavailable`
+  `sui_mainnet_check_unavailable`, fail closed); a disagreement is a refusal, never re-asked. A Sui transaction runs
+  only when every object it names exists at exactly its version and digest, so both honest mainnet providers saying
+  none is there means it can't run on mainnet. A lying testnet provider now needs a mainnet provider to lie as well,
+  and one honest mainnet provider is enough to refuse. **The check is a point in time** ("not held now"): a coin that
+  reaches mainnet at that version seconds later, or that neither provider has seen yet (each height is
+  self-reported), passes, and the signature could then run on mainnet. Also left: a build without the view (one
+  testnet provider, as above). A later fix that removes the timing gap: require an expiry naming testnet's chain
+  (`ValidDuring`) on every Sui transaction, which binds it offline (follow-up, not built). A testnet refusal stops
+  the mainnet calls at once, so it is never held up by them. The one shape with no coin object, a plain SUI send paid
+  by the address balance's reservation alone, needs no ask: the reservation's mask binds it to testnet offline.
+  Before a manifest gets `sui.mainnet`, the pair must be probed finding a held coin (operations.md, "Switch-on step
+  for `sui.mainnet`"). Solana's devnet path doesn't ask mainnet yet (mainnet-readiness 7.24). The fee shown is the gas budget, a true upper bound, with no cap or
   warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.26). The address reaches only an SDK of 0.9.0 or later, and only such an
   SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
@@ -4625,6 +4744,14 @@ into one). Off,
   unlike this run, a failing provider must then stop the signature, not hide a line). No rate limit was seen on
   either endpoint (plan probe, 2026-12-16), so no spacing is used; if one starts limiting, the run goes silent, as
   Solana's (row 7.27's pattern).
+  **By network (M2f; nothing reaches it yet):** the window picks the run's source by the request's own network (the
+  decoded context, which the digest binds). Testnet's is the `sui.preview` pair, as above. Mainnet's is only the
+  `sui.mainnet.preview` pair (`HanaEnv.suiMainnetPreview`, D1164), told `mainnet`, so both providers must name
+  mainnet's chain identifier on every run (D1163). It is built only when a mainnet request first asks. The testnet
+  pair is never used for mainnet, nor the other way round. Without the mainnet pair, or for any other network name,
+  there is no source (fail closed): a plain send runs nothing and a token send's check holds Approve ("couldn't
+  check"). Only testnet reaches a window today (gate 2 under "Solana and Sui on mainnet" below), so the mainnet
+  source is never built (`packages/web/test/auth/window-sources.test.ts`).
 - Sui token sends, phase 3a (D1122; built; signed only where phase 3b's check runs, below). The second Sui shape, read
   by `suiTokenSend` (`packages/core/src/sui/token.ts`); `suiTransaction` picks phase 1's rule or this one (this one when
   the transaction has a Move call, a coin object input or a `FundsWithdrawal` input) and is the one function the vault
@@ -4723,6 +4850,11 @@ into one). Off,
   silent there). Token sends (phase 3b, above) close row 7.27 for themselves: their check holds Approve, so a silenced
   check blocks the send in plain sight ("couldn't check") instead of hiding anything; what stays open is that a page
   can block token sends (row 7.29).
+  **By network (M2f; nothing reaches it yet):** as Sui's, above. Devnet's source is the `solana.preview` pair;
+  mainnet's is only the `solana.mainnet.preview` pair (`HanaEnv.solanaMainnetPreview`), told `mainnet`, so both
+  providers must answer mainnet-beta's genesis hash on every run (D1163). It is built only when a mainnet request first
+  asks. Without the pair, or for any other name (`mainnet-beta`, `Mainnet`, `testnet`), there is none, fail closed.
+  Only devnet reaches a window today.
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new
@@ -5843,6 +5975,22 @@ call, so it rests on gates that all fail closed:
   whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
   that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
   listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
+- **The Sui deposit reader (piece M5b, stage A2 of D1137; no caller).** `readSodaxSuiDeposit` reads a Sodax deposit on Sui
+  mainnet from the signed bytes alone and is called by nothing: no entry, signing rule or window reads it, and the
+  whole-request reader still returns `not_sodax` for a Sui request. It pins one immutable package (version 11; any
+  other version, or the same bytes on another chain, is `not_sodax`), the `Config` and connection `State` by id,
+  initial shared version and `&mut` access (`mutable === true` only: `Immutable` and `NonExclusiveWrite` are refused),
+  so a look-alike Config naming another hub can't be passed; one of three exact command lists with every input used
+  once and every coin its own object (no transfer of a remainder, no second call); the sender as the signer and gas owner; `to` as exactly the
+  signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
+  rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
+  hub asset manager, which the multisig can change with no upgrade: the upgrade watch's job, piece M5c), and a whole
+  coin's amount (`whole_coin`, never guessed, and refused by any caller until it is read again with an amount: piece
+  M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
+  deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
+  the reader before and after were run side by side over every recorded request, listing and receivers mode
+  (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
+  watch leave Sui out until pieces M5c and M5d.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check
@@ -7892,6 +8040,65 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 | The sponsored action's account read (D855; not live) | When a sponsored action is prepared, the vault asks the sponsored chain's public endpoints in the build (`rpc`, `rpcFallback`) for the account's code and transaction count: those providers see the account's address and the user's IP address, as with the balance read above (public data; the partner's own RPC sees the same when the page reads the account). No key or signature is sent | `vault/evm-sponsor.ts` `readAccount`, the vault page's CSP |
 | Fake usage reports | The API takes a report only for a network the vault signs on (`MAINNET_DEMO_EVM_CHAINS`, Stellar's public network). Each report is proven by a live session (its key's signature over the event, single use) and by the address's own wallet proof for that session and app, so no one can report for another user or address; the row names the session's user. That the signature happened is still the vault's word: rate-limited per app, labelled "reported by the vault", nothing acts on them | `src/mainnet-demo.ts` |
 | Hiding a key export from staff | Each user's events are capped per kind in the staff view, so no number of signature reports can push an export out; exports are written by the API itself | `src/directory/read.ts` `withEvents` |
+
+**Solana and Sui on mainnet (M2, D1137, D1163, D1164, D1173; built in parts, none reachable).** Nothing can ask for or get a
+mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
+- **Two providers from two companies, both answering, agreeing.** On mainnet the vault's check (M2d for Solana, built and off, D1166;
+  M2e for Sui, not built) needs exactly two providers with two origins (`solana.mainnet`, `sui.mainnet`).
+  Each must prove mainnet first, asked every time (Solana's genesis hash, Sui's chain identifier). A provider that
+  fails, times out, is over the size cap or answers out of shape makes the check unavailable: one answer never stands
+  in for a missing one. The window's test run (M2f) follows the same rule with its own pair (`mainnet.preview`) and
+  backs no signature (it does hold Approve for token sends).
+- **Solana in the staff mainnet demo: one provider, PublicNode (D1173; built, off).** Where the env's mainnet use is
+  the staff demo (a testnet `local*`/`sandbox*` env), `solana.mainnet` and `solana.mainnet.preview` may name one
+  provider; the schema refuses one anywhere else. The code takes any one https host that meets the rules below;
+  PublicNode is the provider the Tech Lead chose (D1173), and no manifest names it yet. The vault's `SolanaView` takes one only when the vault says it is a
+  demo build (`demoBuild: true`, the gate that builds the view), with the same refusals (https only, no IP literal or
+  `localhost`, no credentials, the genesis hash asked every time); that provider alone must say valid, never re-asked.
+  The window's source takes one only for a test app's request in a demo build (`devEnv` on testnet and the request's
+  `testApp: true`, the vault's `pk_test_` mark, as the vault's `demoBuild`), checked on every request, its one reading
+  standing for both sides of the agreement. A live app, a production build or a mainnet env gets no mainnet view and
+  no one-provider source: its mainnet request is 4200. The one-provider view is built for any `pk_test_` app in a
+  testnet dev env, not only the staff demo's: until M3, no request reaches it (the port takes only devnet), and from M3
+  on the demo's scope rests on the staff switch (`freshMainnetDemo`) and the request's subject being checked before
+  `checkSolanaNetwork` asks the provider. **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
+  swap's test run, the only check on swaps out of Solana (D1135), so the cap does not bound it; the loss is limited to
+  what the demo wallet holds on Solana. A second independent provider is a must before live apps sign on Solana mainnet
+  (`docs/mainnet-readiness.md` row 7.31). Sui is unchanged: two providers.
+- **The lag rule** (the window's runs today; the vault's Solana check in M2d, Sui's in M2e). Both providers' heights must be close
+  (Solana's slots within `SOLANA_MAX_SLOT_GAP`, 32; Sui's checkpoints within `SUI_MAX_CHECKPOINT_GAP`, 60), else
+  unavailable: a provider far behind can't vouch.
+- **One re-ask** (Solana's is built, M2d, D1166; Sui's is planned, M2e). The re-ask happens only when exactly one
+  provider says no; two noes are refused at once. It asks both again after a pause (Solana 1,200 ms; Sui planned at
+  1,000 ms) and repeats the genesis proof and the slot-gap check (Sui: 60 checkpoints, planned). Still split:
+  refused (Solana `not_valid`; Sui the stricter answer). A re-ask can never turn two "no" answers into a pass.
+- **What it does not prove.** Solana: that the blockhash is mainnet's and still valid, not what the transaction will
+  do. Sui: that each coin exists at that version and digest, owned by the sender, not that it is unspent (two
+  pending transactions can name the same coin; the chain refuses the second).
+- **Two names are not always two fleets** (row 7.23). The keyless Sui pair (D1137 point 2: Mysten and Suiscan) is two
+  companies by name; who runs their nodes is the Tech Lead's probe to check. For Solana there is no keyless pair:
+  Tatum, D1137 point 2's second, was dropped (D1173: its keyless endpoint allows about 5 requests a minute, PRs 545
+  and 548), so the staff demo runs on PublicNode alone (above) and live apps wait for a second independent provider.
+- **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
+  `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
+- **Accepted on the test networks (D1137 point 3), narrowed in a demo build by the test-send check (M2g).** A demo
+  build keeps one provider for Solana devnet and Sui testnet, but every test-network request is also asked of the
+  mainnet view and refused if it is mainnet's or the view can't answer ("Solana, phase 1", "Sui, phase 1"). For
+  Solana what is left is a timing race, with one provider or two: a mainnet blockhash fresh enough that a provider up to
+  roughly 15-20 s behind the tip (its finalized block under 30 s old) hasn't seen it; the ask again just before signing shrinks it. For Sui the check is a point in time.
+  Before this check, the real bound was the wallet's mainnet balance; the cap M3 will add is not built, and no Solana
+  or Sui valuer exists yet.
+
+What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
+schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`
+(`isSolanaNetwork`, `isSuiNetwork` in `packages/core/src/approval.ts`; the request and approval-context validators in
+`protocol.ts` refuse anything else before the vault's signing code or the window's sources run); (3) the SDK version
+gates (`SOLANA_SDK_MIN`, `SUI_SDK_MIN`) and the SDK client and `@hana-id/sodax` take only the test networks; (4) the
+Solana mainnet view is built only in a demo build (Sui's is planned in M2e); (5) the D428 staff switch does not route Solana or Sui
+(`mainnetOfRequest` returns null for both) and `assessMainnetDemo` has no Solana or Sui valuer, so such a request is
+refused; (6) the signers' own rules are unchanged (`signSolanaTransfer`'s `'devnet'`, `suiTransaction`'s testnet-only
+reservation and expiry); (7) no API change. M3 (the cap, prices, the signature event), M4 (SDK names), the Tech
+Lead's probes, a manifest change, a deploy and the staff switch come before any real money.
 
 Not bounded by any of this: the testnet MPC itself (D39's reason). Whoever can make the testnet MPC derive a user's key
 (its operators, a compromise of it) can take everything at the address, cap or not. That is why the balance warning is

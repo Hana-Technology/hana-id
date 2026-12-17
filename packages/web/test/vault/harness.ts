@@ -40,6 +40,7 @@ import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } 
 import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud, passkeyCkdPayload, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { identityKey as linkIdentityKey, linkAccountNonce, sessionMessage as signedSessionMessage, signupBackupNonceFor, verifyEd25519 as verifySessionEd25519 } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
+import { type GrpcProvider, grpcFake } from './sui-grpc-fake.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
@@ -80,10 +81,25 @@ export const RPC_FALLBACK = 'https://rpc-fallback.test';
 /** Solana devnet providers of the fake (tests pass `{...ENV, solana: {network: 'devnet', rpc: SOLANA_RPC, ...}}`). */
 export const SOLANA_RPC = 'https://solana-rpc.test';
 export const SOLANA_RPC_FALLBACK = 'https://solana-rpc-fallback.test';
+/**
+ * M2d: Solana mainnet's two providers of the fake (`{...ENV, solana: {...}, solanaMainnet: {rpc: SOLANA_MAINNET_RPC,
+ * rpcFallback: SOLANA_MAINNET_RPC_FALLBACK}}`): they answer mainnet's genesis hash by default, and log into `solanaCalls`.
+ */
+export const SOLANA_MAINNET_RPC = 'https://solana-mainnet-a.test';
+export const SOLANA_MAINNET_RPC_FALLBACK = 'https://solana-mainnet-b.test';
 
 /** Sui testnet GraphQL providers of the fake (tests pass `{...ENV, sui: {network: 'testnet', graphql: SUI_GRAPHQL, ...}}`). */
 export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
 export const SUI_GRAPHQL_FALLBACK = 'https://sui-graphql-fallback.test/graphql';
+/**
+ * M2e: Sui mainnet's two gRPC-web providers of the fake (`{...ENV, sui: {...}, suiMainnet: {grpc: SUI_MAINNET_GRPC,
+ * grpcFallback: SUI_MAINNET_GRPC_FALLBACK}}`). No mainnet request reaches them in M2; M2g's test-send check asks
+ * them about each testnet request in a demo build. Every call is logged into `suiMainnetCalls`; each answers as
+ * `suiMainnet` scripts it (by default: on mainnet, holding no coin), and one in `suiMainnetDown` fails as a network
+ * failure.
+ */
+export const SUI_MAINNET_GRPC = 'https://sui-mainnet-a.test';
+export const SUI_MAINNET_GRPC_FALLBACK = 'https://sui-mainnet-b.test';
 /** Sui testnet's chain identifier (its genesis checkpoint's digest), as the fake answers it by default. */
 const SUI_TESTNET_ID = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
@@ -316,6 +332,8 @@ export class FakeBackend {
   readonly solanaBlockhashes = new Map<string, Set<string>>();
   readonly solanaGenesis = new Map<string, string>();
   readonly solanaDown = new Set<string>();
+  /** M2g: the finalized block time (unix seconds) each Solana provider answers; default the API's clock less 13 s. */
+  readonly solanaBlockTime = new Map<string, number>();
   readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
   /**
    * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
@@ -325,6 +343,12 @@ export class FakeBackend {
   readonly suiChain = new Map<string, string>();
   readonly suiDown = new Set<string>();
   readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] } | undefined; init: RequestInit | undefined }[] = [];
+  /** M2e: every call to a Sui mainnet gRPC-web provider of the fake (M2g: only the test-send check's). */
+  readonly suiMainnetCalls: { url: string; init: RequestInit | undefined }[] = [];
+  /** M2g: what each Sui mainnet provider of the fake answers (sui-grpc-fake.ts; a test may replace an entry). */
+  readonly suiMainnet: Record<string, GrpcProvider> = { [SUI_MAINNET_GRPC]: {}, [SUI_MAINNET_GRPC_FALLBACK]: {} };
+  readonly suiMainnetDown = new Set<string>();
+  private readonly suiMainnetFake = grpcFake(this.suiMainnet).fetchFn;
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -815,6 +839,11 @@ export class FakeBackend {
       headers[k] = v;
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    if (url.origin === SUI_MAINNET_GRPC || url.origin === SUI_MAINNET_GRPC_FALLBACK) {
+      this.suiMainnetCalls.push({ url: url.href, init });
+      if (this.suiMainnetDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      return this.suiMainnetFake(input, init);
+    }
     if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
       const b = body as { query: string; variables?: { keys: { address: string; version: number }[] } };
       this.suiCalls.push({ endpoint: url.href, query: b.query, variables: b.variables, init });
@@ -828,12 +857,15 @@ export class FakeBackend {
       });
       return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID }, multiGetObjects: objects } });
     }
-    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK) {
+    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK || url.origin === SOLANA_MAINNET_RPC || url.origin === SOLANA_MAINNET_RPC_FALLBACK) {
+      const genesisDefault = url.origin === SOLANA_MAINNET_RPC || url.origin === SOLANA_MAINNET_RPC_FALLBACK ? '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' : 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
       const b = body as { id: number; method: string; params: unknown[] };
       this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
       if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
-      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });
-      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 1 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? genesisDefault });
+      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 100 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      if (b.method === 'getSlot') return json(200, { jsonrpc: '2.0', id: b.id, result: 68 });
+      if (b.method === 'getBlockTime') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaBlockTime.get(url.origin) ?? Math.floor(this.serverNow() / 1000) - 13 });
       return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
     }
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {

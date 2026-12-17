@@ -22,6 +22,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // Followed by 0056 (D1141), the last migration, which the API's deploy requires (package.json `deploy`).
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
   expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   await db.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES ('sa', 'org_a', 'test', NULL, 1, 1), ('sb', 'org_b', 'test', NULL, 1, 1)").run();

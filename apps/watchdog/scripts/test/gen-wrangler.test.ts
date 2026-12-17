@@ -117,7 +117,7 @@ describe('wranglerConfig', () => {
     expect(wranglerConfig(TEST_MANIFEST, D1)).not.toHaveProperty('routes');
     // The main account's id in the shell (the move's other half) refuses the watchdog's config.
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', CUSTOM_DOMAIN.accountId);
-    expect(() => wranglerConfig(m, D1)).toThrow(/CLOUDFLARE_ACCOUNT_ID is 0123.* but watchdog.cloudflare.accountId/u);
+    expect(() => wranglerConfig(m, D1)).toThrow(/^CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than watchdog\.cloudflare\.accountId \((?!0123)/u);
     vi.unstubAllEnvs();
   });
 

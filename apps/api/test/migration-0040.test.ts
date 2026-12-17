@@ -61,6 +61,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // 0041 (the alerts piece's) and every later one come after it.
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
   expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();

@@ -280,7 +280,7 @@ Versions as pinned on 2026-11-13 (the `package.json` and `Cargo.toml` files; the
 | `pg`, `@electric-sql/pglite` | 8.23.1, 0.5.11 | `apps/api`, `apps/admin`, `scripts` | the Neon usage ledger; PGlite in tests |
 | `pdf-lib` | 1.17.1 | `apps/admin` | statements |
 | `react`, `react-dom`, `react-router-dom` | 18.3 / 19.3, 6.30.6 | `packages/react`, `apps/console` | React bindings, the partner console |
-| `wrangler`, `@cloudflare/vitest-plugin`, `@cloudflare/workers-types` | 4.151.1, 1.4.4, 5.20261016.1 | every `apps/*` Worker | Cloudflare Workers, Durable Objects, D1, R2 |
+| `wrangler`, `@cloudflare/vitest-plugin`, `@cloudflare/workers-types` | 4.172.1, 1.11.1, 5.20261016.1 | every `apps/*` Worker | Cloudflare Workers, Durable Objects, D1, R2 |
 | `@playwright/test` | 1.64.1 | `apps/e2e` | browser tests |
 | `@wagmi/core`, Stellar Wallets Kit 1.9.5 and 2.7.1 | 3.6.5 | `apps/e2e` | partner-library compatibility tests |
 | `vitest`, `happy-dom`, `fake-indexeddb` | 4.1.12, 21.0.3, 6.2.5 | tests | unit tests |

@@ -318,7 +318,8 @@ describe('every crafted case reads the same before and after', () => {
   });
 
   // The bridge one call at a time: every member and asset as the withdrawal and the delivery, other amounts.
-  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
+  // Sui's hub assets joined the table in piece M5b; what they change is pinned by sodax-m5b-differential.test.ts.
+  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui').map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
   const changes = [
     ['the withdrawal of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 2 ? ([c[0], c[1], encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [h, 1_000_000_000_000_000_000n] })] as const) : c))],
     ['the approval of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 0 ? ([h, c[1], c[2]] as const) : c))],

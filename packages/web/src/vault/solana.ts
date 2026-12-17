@@ -13,6 +13,9 @@
 //   builds the view): the staff mainnet demo runs on PublicNode alone. That provider must prove mainnet every time and
 //   say `true` itself: no re-ask, no second word. The accepted risk (D1173 point 2): a lying provider could fake it,
 //   bounded by the demo wallet's Solana balance. Every other build still needs two (mainnet-readiness row 7.31).
+// - the test-send check (M2g, chain-network.ts): in a demo build a devnet request's blockhash is also asked of the
+//   mainnet view, the reverse question (blockhashOnAny): refused if any mainnet provider calls it current, or if the
+//   view can't answer. One provider (the demo) or two, within SOLANA_MAINNET_CHECK_BUDGET_MS.
 import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaCheckNetwork } from '@hana-id/core';
 
 type Fetch = typeof fetch;
@@ -28,6 +31,11 @@ export const SOLANA_RPC_MAX_BYTES = 16 * 1024;
  * 150 slots, so a fresh one is well inside it on both.
  */
 export const SOLANA_MAX_SLOT_GAP = 32;
+/**
+ * The test-send check (M2g): the whole of blockhashOnAny's time, every provider's two calls included, as Sui's
+ * SUI_GRPC_CHECK_BUDGET_MS (each call still has its own SOLANA_RPC_TIMEOUT_MS); past it, unavailable.
+ */
+export const SOLANA_MAINNET_CHECK_BUDGET_MS = 20_000;
 /** Mainnet (D1166): the wait before the one re-ask of both providers when exactly one said `false` (the keyless spacing). */
 export const SOLANA_MAINNET_REASK_MS = 1_200;
 
@@ -100,6 +108,12 @@ export interface SolanaViewOptions {
   readonly demoBuild?: boolean;
 }
 
+/** blockhashOnAny's limits on one call: the check's deadline (performance.now()) and its stop signal. */
+interface CallLimits {
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+}
+
 /** One provider's answer: whether it called the blockhash current, and the slot its answer was read at. */
 interface ProviderAnswer {
   readonly valid: boolean;
@@ -161,40 +175,72 @@ export class SolanaView {
     this.sleep = options.sleep ?? ((ms) => new Promise<void>((r) => globalThis.setTimeout(r, ms)));
   }
 
-  /** The `result` of one JSON-RPC call to `url`; throws SolanaRpcUnavailable on any failure or error answer. */
-  private async call(url: string, method: string, params: unknown[]): Promise<unknown> {
+  /**
+   * The `result` of one JSON-RPC call to `url`; throws SolanaRpcUnavailable on any failure or error answer. With
+   * `limits` (the test-send check only), the call is given up after the smaller of the call limit and what is left of
+   * the check's deadline, or as soon as `limits.signal` aborts, its whole answer included (body and all), whatever the
+   * fetch does with the abort; without them it is exactly as before.
+   */
+  private async call(url: string, method: string, params: unknown[], limits?: CallLimits): Promise<unknown> {
+    let limit = this.timeoutMs;
+    if (limits) {
+      if (limits.signal.aborted) throw new SolanaRpcUnavailable(`Solana RPC: ${method} stopped`);
+      limit = Math.min(limit, limits.deadline - performance.now());
+      if (limit <= 0) throw new SolanaRpcUnavailable(`Solana RPC: ${method} out of time`);
+    }
     const id = this.nextId++;
     const ctl = new AbortController();
-    const timer = globalThis.setTimeout(() => ctl.abort(), this.timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stop: (() => void) | undefined;
+    const ended = new Promise<never>((_, reject) => {
+      timer = globalThis.setTimeout(() => {
+        ctl.abort();
+        if (limits) reject(new SolanaRpcUnavailable(`Solana RPC: ${method} timed out`));
+      }, limit);
+      if (limits) {
+        stop = () => {
+          ctl.abort();
+          reject(new SolanaRpcUnavailable(`Solana RPC: ${method} stopped`));
+        };
+        limits.signal.addEventListener('abort', stop, { once: true });
+      }
+    });
     try {
-      let res: Response;
-      try {
-        res = await this.fetchFn(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          signal: ctl.signal,
-        });
-      } catch {
-        throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
-      }
-      if (!res.ok) throw new SolanaRpcUnavailable(`Solana RPC HTTP ${res.status}`);
-      const text = await readCapped(res, SOLANA_RPC_MAX_BYTES);
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        throw new SolanaRpcUnavailable('Solana RPC: malformed response');
-      }
-      if (!isObj(body) || body.jsonrpc !== '2.0' || body.id !== id || body.error !== undefined || !('result' in body)) throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
-      return body.result;
+      const work = this.exchange(url, method, params, id, ctl.signal);
+      return limits ? await Promise.race([work, ended]) : await work;
     } finally {
       globalThis.clearTimeout(timer);
+      if (stop) limits?.signal.removeEventListener('abort', stop);
     }
+  }
+
+  /** One JSON-RPC exchange with `url` under `signal`: call's body. */
+  private async exchange(url: string, method: string, params: unknown[], id: number, signal: AbortSignal): Promise<unknown> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        signal,
+      });
+    } catch {
+      throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
+    }
+    if (!res.ok) throw new SolanaRpcUnavailable(`Solana RPC HTTP ${res.status}`);
+    const text = await readCapped(res, SOLANA_RPC_MAX_BYTES);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new SolanaRpcUnavailable('Solana RPC: malformed response');
+    }
+    if (!isObj(body) || body.jsonrpc !== '2.0' || body.id !== id || body.error !== undefined || !('result' in body)) throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
+    return body.result;
   }
 
   /**
@@ -205,10 +251,10 @@ export class SolanaView {
    * first, and nothing else is asked of a provider that isn't on the view's network. On mainnet the answer's
    * `context.slot` is read too (a safe non-negative integer, else out of shape), for the slot-gap rule.
    */
-  private async validOn(url: string, blockhash: string): Promise<ProviderAnswer> {
-    const genesis = await this.call(url, 'getGenesisHash', []);
+  private async validOn(url: string, blockhash: string, limits?: CallLimits): Promise<ProviderAnswer> {
+    const genesis = await this.call(url, 'getGenesisHash', [], limits);
     if (genesis !== this.genesisHash) throw new SolanaRpcUnavailable(`Solana RPC: the provider is not on ${this.network}`);
-    const r = await this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed' }]);
+    const r = await this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed' }], limits);
     if (!isObj(r) || typeof r.value !== 'boolean') throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered out of shape');
     if (this.network !== 'mainnet') return { valid: r.value, slot: null };
     const slot = isObj(r.context) ? r.context.slot : undefined;
@@ -254,6 +300,50 @@ export class SolanaView {
     await this.sleep(SOLANA_MAINNET_REASK_MS);
     const again = await this.mainnetAnswers(blockhash);
     return again.every((a) => a.valid) ? 'valid' : 'not_valid';
+  }
+
+  /**
+   * The test-send check (M2g; a demo build: a Solana devnet request is also asked of the mainnet view, so a lying
+   * devnet provider can't get a mainnet transaction signed as a test one): whether `blockhash` is current on the
+   * view's network on any of its providers. The reverse of currentBlockhash, so its agreement is the reverse too:
+   * 'current' as soon as any provider proved the network by its genesis hash and called the blockhash current
+   * (whatever the other answered, or if it failed: no answer can soften it); 'not_current' only when every provider
+   * proved the network and answered `false` (two: within SOLANA_MAX_SLOT_GAP slots of each other, as a provider that
+   * far behind may not have seen a fresh blockhash). One provider (the staff demo, D1173) or two. Each provider's
+   * genesis hash is asked first, every time; one round, never re-asked (a split is already 'current'); the whole check
+   * within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current' means no provider calls it current now, and a
+   * lagging provider may not have seen a very fresh blockhash yet.
+   *
+   * Throws SolanaRpcUnavailable (fail closed) when no provider said 'current' and any failed, timed out, answered out
+   * of shape or is not on the network, or the two are too far apart; also when `signal` aborts (every call in flight
+   * stopped; the caller no longer needs the answer). Asked of a devnet view, it throws a plain Error (a caller's
+   * mistake, never "can't answer").
+   */
+  async blockhashOnAny(blockhash: string, signal?: AbortSignal): Promise<'current' | 'not_current'> {
+    // A mainnet view's question (each answer carries its slot): asked of another view, it is a caller's mistake.
+    if (this.network !== 'mainnet') throw new Error('Solana: blockhashOnAny asks a mainnet view');
+    const deadline = performance.now() + SOLANA_MAINNET_CHECK_BUDGET_MS;
+    const stop = new AbortController();
+    const onAbort = (): void => stop.abort();
+    if (signal?.aborted) stop.abort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const settled = await Promise.allSettled(this.endpoints.map((url) => this.validOn(url, blockhash, { deadline, signal: stop.signal })));
+      if (stop.signal.aborted) throw new SolanaRpcUnavailable('Solana RPC: the check was stopped');
+      if (settled.some((r) => r.status === 'fulfilled' && r.value.valid)) return 'current';
+      const answers: ProviderAnswer[] = [];
+      for (const r of settled) {
+        if (r.status === 'rejected') throw r.reason;
+        answers.push(r.value);
+      }
+      if (answers.length === 2) {
+        const [a, b] = answers as [ProviderAnswer, ProviderAnswer];
+        if (a.slot === null || b.slot === null || Math.abs(a.slot - b.slot) > SOLANA_MAX_SLOT_GAP) throw new SolanaRpcUnavailable('Solana RPC: the two providers are too many slots apart');
+      }
+      return 'not_current';
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   /**

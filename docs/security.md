@@ -4328,8 +4328,21 @@ handshake removes the frame and closes its port, as `destroy()` does.
   needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
   slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
   defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
-  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no request
-  reaches it. A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
+  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no mainnet
+  request reaches it. **The test-send check (M2g) closes the one-lying-provider gap in a demo build:** with that view
+  built, every devnet request is also asked of mainnet's view about the same recent blockhash, at the same time as the
+  devnet providers, and refused before any popup if any mainnet provider calls it current (4100 `solana_is_mainnet`)
+  or if the view can't answer (down, out of time, out of shape, not on mainnet, two "no" more than 32 slots apart:
+  `api_unavailable` `solana_mainnet_check_unavailable`, fail closed); only every mainnet provider answering "no" passes,
+  one round, never re-asked (`SolanaView.blockhashOnAny`: the genesis hash first every time, 20 s for the whole check).
+  Both refusals say "The request could not be signed", the reason in the data. A lying devnet provider now needs a
+  mainnet provider to lie as well, and one honest mainnet provider calling the blockhash current is enough to refuse.
+  A devnet refusal stops the mainnet calls and is the answer unchanged; without the view nothing changes. A durable
+  nonce (whose "blockhash" is a stored nonce, current on no network, so this check could never catch it) is refused by
+  the signing rule before any provider is asked, in both shapes. **Left:** with one mainnet provider (the staff demo,
+  PublicNode), a lagging node can miss a very fresh mainnet blockhash and answer "no", with no second view to catch
+  it; with two, both "no" within 32 slots is required, so one lagging node alone can't pass it. **The check is a point
+  in time:** "no provider calls it current now"; nothing later is re-checked. A Solana message names no network and the signer's `'devnet'` only picks the token list, so this
   provider check, with the port's network names, is Solana's network gate (D1163 point 5). The address reaches only an SDK of
   0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
@@ -7885,9 +7898,12 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   and 548), so the staff demo runs on PublicNode alone (above) and live apps wait for a second independent provider.
 - **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
   `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
-- **Accepted on the test networks (D1137 point 3).** A demo build keeps one provider for Solana devnet and Sui
-  testnet. Before D1165 the real bound was the wallet's mainnet balance (D1170 corrected D1137 point 3); the cap M3 will
-  add is not built, and no Solana or Sui valuer exists yet.
+- **Accepted on the test networks (D1137 point 3), now closed in a demo build by the test-send check (M2g).** A demo
+  build keeps one provider for Solana devnet and Sui testnet, but every test-network request is also asked of the
+  mainnet view and refused if it is mainnet's or the view can't answer ("Solana, phase 1", "Sui, phase 1"), so a lying
+  test-network provider alone can no longer get a mainnet signature. What is left: the check is a point in time, and
+  for Solana a lagging single mainnet provider can miss a very fresh blockhash. Before this check, the real bound was
+  the wallet's mainnet balance; the cap M3 will add is not built, and no Solana or Sui valuer exists yet.
 
 What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
 schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`

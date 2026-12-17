@@ -6,10 +6,10 @@
 // with the manifest's `solana.mainnet` / `sui.mainnet` (none has them). The mainnet branches are here so the checks
 // are written, and tested, once.
 //
-// The test-send check (M2g): in a build with a mainnet view, a Sui testnet request is also asked of mainnet's
-// providers, at the same time as testnet's (withMainnetCheck): refused if they say it is mainnet's or can't answer.
-// It closes the gap one lying test-network provider leaves (it could vouch for a mainnet transaction). Solana's devnet
-// path doesn't ask yet: its half reuses withMainnetCheck.
+// The test-send check (M2g): in a build with a mainnet view, a Solana devnet or Sui testnet request is also asked of
+// mainnet's providers, at the same time as the test network's (withMainnetCheck): refused if they say it is mainnet's
+// or can't answer. It closes the gap one lying test-network provider leaves (it could vouch for a mainnet
+// transaction).
 import { ErrorCode, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
@@ -78,6 +78,11 @@ export interface SolanaViews {
  * - `api_unavailable`, reason `solana_rpc_unavailable`, when any provider fails (fail closed);
  * - 4100, reason `solana_blockhash_unknown`, when a provider doesn't vouch for the blockhash (another network's, or a
  *   stale one).
+ * - in a build with mainnet's view, for a devnet request, the test-send check (withMainnetCheck), each only when the
+ *   devnet check itself passed: `api_unavailable`, reason `solana_mainnet_check_unavailable`, when the mainnet view
+ *   can't answer; 4100, reason `solana_is_mainnet`, when any mainnet provider calls the blockhash current
+ *   (SolanaView.blockhashOnAny). A durable-nonce transaction (its blockhash a nonce, current on no network) never
+ *   gets here: the signing rule refuses AdvanceNonceAccount in both shapes (core solanaTransaction).
  * The devnet words and data are phase 1's, as they were; mainnet's name the network and carry `network: 'mainnet'`.
  */
 export async function checkSolanaNetwork(views: SolanaViews, messageBytes: Uint8Array, network: SolanaNetworkName): Promise<void> {
@@ -88,21 +93,31 @@ export async function checkSolanaNetwork(views: SolanaViews, messageBytes: Uint8
   const name = mainnet ? 'Solana mainnet' : 'Solana devnet';
   const extra = mainnet ? { network } : {};
   const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
-  let answer: 'valid' | 'not_valid';
-  try {
-    answer = await view.currentBlockhash(blockhash);
-  } catch (e) {
-    if (!(e instanceof SolanaRpcUnavailable)) throw e;
-    throw new VaultError('api_unavailable', `Journear couldn’t check this transaction on ${name}, try again`, { reason: 'solana_rpc_unavailable', ...extra });
-  }
-  if (answer !== 'valid') {
-    throw new VaultError(ErrorCode.unauthorized, `This transaction’s recent blockhash is not a current ${name} one: use a fresh one from a ${mainnet ? 'mainnet' : 'devnet'} RPC`, {
-      reason: 'solana_blockhash_unknown',
-      chain: 'solana',
-      blockhash,
-      ...extra,
-    });
-  }
+  const onNetwork = async (): Promise<void> => {
+    let answer: 'valid' | 'not_valid';
+    try {
+      answer = await view.currentBlockhash(blockhash);
+    } catch (e) {
+      if (!(e instanceof SolanaRpcUnavailable)) throw e;
+      throw new VaultError('api_unavailable', `Journear couldn’t check this transaction on ${name}, try again`, { reason: 'solana_rpc_unavailable', ...extra });
+    }
+    if (answer !== 'valid') {
+      throw new VaultError(ErrorCode.unauthorized, `This transaction’s recent blockhash is not a current ${name} one: use a fresh one from a ${mainnet ? 'mainnet' : 'devnet'} RPC`, {
+        reason: 'solana_blockhash_unknown',
+        chain: 'solana',
+        blockhash,
+        ...extra,
+      });
+    }
+  };
+  // The test-send check: a devnet request in a build with mainnet's view is also asked of it, about the same
+  // blockhash. Only a definite "no provider calls it current" passes (the reverse agreement, blockhashOnAny).
+  const mainnetView = views.mainnet;
+  const test: MainnetCheck | null =
+    !mainnet && mainnetView
+      ? { chain: 'solana', unavailable: SolanaRpcUnavailable, ask: async (signal) => ((await mainnetView.blockhashOnAny(blockhash, signal)) === 'not_current' ? 'not_on_mainnet' : 'on_mainnet') }
+      : null;
+  await withMainnetCheck(onNetwork, test);
 }
 
 /** A network a Sui transaction can be checked for (core's SuiCheckNetwork, by name here). */

@@ -2,7 +2,7 @@
 // hash and vouch for the blockhash; anything else fails closed.
 import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH } from '@hana-id/core';
 import { describe, expect, it, vi } from 'vitest';
-import { SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_MAINNET_CHECK_BUDGET_MS, SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -529,5 +529,200 @@ describe('SolanaView on mainnet with one provider: the staff demo only (D1173)',
   it('devnet is unchanged by demoBuild: one devnet provider was always enough', async () => {
     const v = new SolanaView([A], fake({ [A]: devnet(true) }).fetchFn, undefined, { demoBuild: true });
     expect(await v.currentBlockhash(HASH)).toBe('valid');
+  });
+});
+
+// M2g: the test-send check's question, the reverse of currentBlockhash. 'current' as soon as any mainnet provider
+// calls the blockhash current; 'not_current' only when every one proved mainnet and said no (two: within the slot
+// gap); anything else unavailable. One round, no re-ask, the genesis hash first every time, one budget for it all.
+describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
+  const SLOT = 300_000_000;
+  interface Turn {
+    valid?: boolean | 'down' | 'hang' | 'stuck' | 'shape';
+    slot?: unknown;
+    genesis?: string | 'down';
+  }
+  const provider = (...turns: Turn[]) => turns;
+  function make(per: Record<string, Turn[]>, endpoints: string[], timeoutMs?: number) {
+    const calls: { url: string; method: string; params: unknown }[] = [];
+    const aborted: string[] = [];
+    const seen = new Map<string, number>();
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown };
+      calls.push({ url, method: b.method, params: b.params });
+      init?.signal?.addEventListener('abort', () => aborted.push(`${url} ${b.method}`), { once: true });
+      const turnsOf = per[url]!;
+      const n = seen.get(`${url} ${b.method}`) ?? 0;
+      seen.set(`${url} ${b.method}`, n + 1);
+      const t = turnsOf[Math.min(n, turnsOf.length - 1)]!;
+      if (b.method === 'getGenesisHash') {
+        if (t.genesis === 'down') throw new TypeError('Failed to fetch');
+        return ok(b.id, t.genesis ?? SOLANA_MAINNET_GENESIS_HASH);
+      }
+      if (t.valid === 'down') return new Response('{}', { status: 503 });
+      if (t.valid === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+      if (t.valid === 'stuck') return new Promise<Response>(() => undefined);
+      if (t.valid === 'shape') return ok(b.id, { context: { slot: SLOT }, value: 'yes' });
+      return ok(b.id, { context: 'slot' in t ? { slot: t.slot } : { slot: SLOT }, value: t.valid ?? false });
+    }) as typeof fetch;
+    const waits: number[] = [];
+    const v = new SolanaView(endpoints, fetchFn, timeoutMs, { network: 'mainnet', demoBuild: endpoints.length === 1, sleep: async (ms) => void waits.push(ms) });
+    return { v, calls, aborted, waits };
+  }
+  const pair = (a: Turn[], b: Turn[], timeoutMs?: number) => make({ [A]: a, [B]: b }, [A, B], timeoutMs);
+  const one = (a: Turn[], timeoutMs?: number) => make({ [A]: a }, [A], timeoutMs);
+  const methods = (calls: { url: string; method: string }[], url: string) => calls.filter((c) => c.url === url).map((c) => c.method);
+
+  it.each<[string, Turn, Turn, 'current' | 'not_current']>([
+    ['both no', { valid: false }, { valid: false }, 'not_current'],
+    ['A yes, B no', { valid: true }, { valid: false }, 'current'],
+    ['A no, B yes', { valid: false }, { valid: true }, 'current'],
+    ['both yes', { valid: true }, { valid: true }, 'current'],
+    ['A yes, B down', { valid: true }, { valid: 'down' }, 'current'],
+    ['A yes, B out of shape', { valid: true }, { valid: 'shape' }, 'current'],
+    ['A yes, B not mainnet', { valid: true }, { genesis: SOLANA_DEVNET_GENESIS_HASH }, 'current'],
+    ['A yes, B 500 slots behind', { valid: true }, { valid: false, slot: SLOT - 500 }, 'current'],
+    ['both no, 32 slots apart', { valid: false }, { valid: false, slot: SLOT - 32 }, 'not_current'],
+  ])('two providers, %s: %s', async (_, a, b, want) => {
+    const { v, calls, waits } = pair([a], [b]);
+    expect(await v.blockhashOnAny(HASH)).toBe(want);
+    // One round, never re-asked, no wait.
+    expect(calls.filter((c) => c.method === 'isBlockhashValid').length).toBeLessThanOrEqual(2);
+    expect(waits).toEqual([]);
+  });
+
+  it.each<[string, Turn, Turn]>([
+    ['A no, B down', { valid: false }, { valid: 'down' }],
+    ['A no, B genesis call down', { valid: false }, { genesis: 'down' }],
+    ['A no, B out of shape', { valid: false }, { valid: 'shape' }],
+    ['A no, B devnet’s genesis hash', { valid: false }, { genesis: SOLANA_DEVNET_GENESIS_HASH }],
+    ['A no, B no slot', { valid: false }, { valid: false, slot: undefined }],
+    ['A no, B a negative slot', { valid: false }, { valid: false, slot: -1 }],
+    ['both no, 33 slots apart', { valid: false }, { valid: false, slot: SLOT - 33 }],
+    ['both down', { valid: 'down' }, { valid: 'down' }],
+  ])('H two providers, %s: unavailable (fail closed)', async (_, a, b) => {
+    const { v } = pair([a], [b]);
+    await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it('each provider: its genesis hash first, then the blockhash at processed; asked again next time, never re-asked within one', async () => {
+    const { v, calls } = pair([{ valid: false }], [{ valid: false }]);
+    expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+    expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+    for (const url of [A, B]) expect(methods(calls, url)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getGenesisHash', 'isBlockhashValid']);
+    expect(calls.find((c) => c.method === 'isBlockhashValid')!.params).toEqual([HASH, { commitment: 'processed' }]);
+  });
+
+  it('H a provider that isn’t mainnet is never asked the blockhash', async () => {
+    const { v, calls } = pair([{ valid: false }], [{ genesis: SOLANA_DEVNET_GENESIS_HASH, valid: true }]);
+    await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(methods(calls, B)).toEqual(['getGenesisHash']);
+  });
+
+  it('H a provider re-pointed at another cluster between two checks is caught at the second', async () => {
+    const { v } = pair([{ valid: false }], [{ valid: false }, { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: false }]);
+    expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+    await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it.each<[string, Turn, 'current' | 'not_current' | 'unavailable']>([
+    ['says yes', { valid: true }, 'current'],
+    ['says no', { valid: false }, 'not_current'],
+    ['says no from far behind (no second view to compare: the residual risk)', { valid: false, slot: 1 }, 'not_current'],
+    ['down', { valid: 'down' }, 'unavailable'],
+    ['out of shape', { valid: 'shape' }, 'unavailable'],
+    ['no slot', { valid: false, slot: 'x' }, 'unavailable'],
+    ['devnet’s genesis hash', { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: false }, 'unavailable'],
+  ])('one provider (the staff demo), %s: %s', async (_, a, want) => {
+    const { v, calls } = one([a]);
+    if (want === 'unavailable') await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    else expect(await v.blockhashOnAny(HASH)).toBe(want);
+    expect(calls.filter((c) => c.method === 'isBlockhashValid').length).toBeLessThanOrEqual(1);
+  });
+
+  it('H the caller’s signal aborts: every call in flight stopped, unavailable', async () => {
+    const { v, aborted } = pair([{ valid: 'hang' }], [{ valid: 'hang' }]);
+    const stop = new AbortController();
+    const p = v.blockhashOnAny(HASH, stop.signal);
+    await new Promise((r) => setTimeout(r, 5));
+    stop.abort();
+    await expect(p).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(new Set(aborted)).toEqual(new Set([`${A} isBlockhashValid`, `${B} isBlockhashValid`]));
+  });
+
+  it('H a signal already aborted: unavailable, nothing sent', async () => {
+    const { v, calls } = pair([{ valid: true }], [{ valid: true }]);
+    const stop = new AbortController();
+    stop.abort();
+    await expect(v.blockhashOnAny(HASH, stop.signal)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(calls).toEqual([]);
+  });
+
+  it('H a yes and an abort: still unavailable (the caller no longer needs the answer)', async () => {
+    const { v } = pair([{ valid: true }], [{ valid: 'hang' }]);
+    const stop = new AbortController();
+    const p = v.blockhashOnAny(HASH, stop.signal);
+    await new Promise((r) => setTimeout(r, 5));
+    stop.abort();
+    await expect(p).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it('H a provider that never answers: unavailable after the call limit, its call aborted', async () => {
+    const { v, aborted } = pair([{ valid: false }], [{ valid: 'hang' }], 20);
+    await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(aborted).toContain(`${B} isBlockhashValid`);
+  });
+
+  it('H a provider whose fetch ignores the abort (never settles): still unavailable after the call limit', async () => {
+    const { v } = pair([{ valid: false }], [{ valid: 'stuck' }], 20);
+    await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it('H the whole check’s budget (20 s) spent between calls: unavailable, the blockhash never asked', async () => {
+    let now = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const { v, calls } = pair([{ valid: true }], [{ valid: true }]);
+      const p = v.blockhashOnAny(HASH);
+      now = SOLANA_MAINNET_CHECK_BUDGET_MS;
+      await expect(p).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+      expect(calls.map((c) => c.method)).toEqual(['getGenesisHash', 'getGenesisHash']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('the budget caps a call: a call started with 30 ms left is given up after them, not after the call limit', async () => {
+    let now = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const { v } = one([{ valid: 'hang' }], 60_000);
+      const p = v.blockhashOnAny(HASH);
+      now = SOLANA_MAINNET_CHECK_BUDGET_MS - 30;
+      const started = Date.now();
+      await expect(p).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('the constant: 20 s, as Sui’s', () => {
+    expect(SOLANA_MAINNET_CHECK_BUDGET_MS).toBe(20_000);
+  });
+
+  it('H asked of a devnet view: a plain Error (a caller’s mistake), never "can’t answer", nothing sent', async () => {
+    const f = fake({ [A]: devnet(false) });
+    const v = new SolanaView([A], f.fetchFn);
+    const e = await v.blockhashOnAny(HASH).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('currentBlockhash is unchanged by it: both must still say yes there', async () => {
+    const { v } = pair([{ valid: true }], [{ valid: false }]);
+    expect(await v.currentBlockhash(HASH)).toBe('not_valid');
   });
 });

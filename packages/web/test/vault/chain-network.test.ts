@@ -3,10 +3,10 @@
 // before any fetch; the mainnet branches name their network. Hostile cases are marked H.
 import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
 import { REQUEST_NOT_SIGNED, VaultError } from '../../src/vault/errors.ts';
-import { SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_MAINNET_CHECK_BUDGET_MS, SolanaView } from '../../src/vault/solana.ts';
 import { SUI_COIN_UNKNOWN, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
 import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { coin, reservation, suiSend, suiTokenSend } from '../sui-bytes.ts';
@@ -22,39 +22,49 @@ const MESSAGE = Uint8Array.from([1, 0, 1, 3, ...new Uint8Array(32).fill(1), ...n
 
 interface Provider {
   genesis: string;
-  /** isBlockhashValid answers in turn (the last repeats); 'down' fails the call. */
-  valid: (boolean | 'down')[];
+  /** isBlockhashValid answers in turn (the last repeats); 'down' fails the call; 'hang' answers only its abort. */
+  valid: (boolean | 'down' | 'hang')[];
   slot?: number;
+  /** Held until this settles (each call), so a test can see what else started meanwhile. */
+  gate?: Promise<void>;
 }
 
 function providers(per: Record<string, Provider>) {
   const calls: { url: string; method: string }[] = [];
+  const aborted: string[] = [];
   const seen = new Map<string, number>();
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const b = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
     calls.push({ url, method: b.method });
+    init?.signal?.addEventListener('abort', () => aborted.push(url), { once: true });
     const p = per[url];
     if (!p) throw new Error(`unexpected fetch to ${url}`);
+    if (p.gate) await p.gate;
     if (b.method === 'getGenesisHash') return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: p.genesis }));
     const n = seen.get(url) ?? 0;
     seen.set(url, n + 1);
     const v = p.valid[Math.min(n, p.valid.length - 1)];
     if (v === 'down') return new Response('{}', { status: 503 });
+    if (v === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: { context: { slot: p.slot ?? 300_000_000 }, value: v } }));
   }) as typeof fetch;
-  return { fetchFn, calls };
+  return { fetchFn, calls, aborted };
 }
 
 const noWait = { sleep: async () => undefined };
-function views(per: Record<string, Provider>, which: { devnet?: boolean; mainnet?: boolean } = { devnet: true, mainnet: true }) {
+/** The views: devnet's one provider and mainnet's pair, or (`oneMainnet`, the staff demo, D1173) mainnet's MA alone. */
+function views(per: Record<string, Provider>, which: { devnet?: boolean; mainnet?: boolean; oneMainnet?: boolean } = { devnet: true, mainnet: true }) {
   const p = providers(per);
+  const mainnet = which.oneMainnet
+    ? new SolanaView([MA], p.fetchFn, undefined, { network: 'mainnet', demoBuild: true, ...noWait })
+    : which.mainnet
+      ? new SolanaView([MA, MB], p.fetchFn, undefined, { network: 'mainnet', ...noWait })
+      : null;
   return {
     calls: p.calls,
-    views: {
-      devnet: which.devnet ? new SolanaView([DEV], p.fetchFn) : null,
-      mainnet: which.mainnet ? new SolanaView([MA, MB], p.fetchFn, undefined, { network: 'mainnet', ...noWait }) : null,
-    },
+    aborted: p.aborted,
+    views: { devnet: which.devnet ? new SolanaView([DEV], p.fetchFn) : null, mainnet },
   };
 }
 const honest = { [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } };
@@ -69,28 +79,30 @@ async function refusal(p: Promise<void>): Promise<VaultError> {
   throw new Error('not refused');
 }
 
-describe('checkSolanaNetwork: devnet (phase 1’s words and data, as they were)', () => {
+const DEVNET_ONLY = { devnet: true } as const;
+
+describe('checkSolanaNetwork: devnet without a mainnet view (phase 1’s words and data, as they were)', () => {
   it('passes a blockhash the devnet provider vouches for, asking no mainnet provider', async () => {
-    const { views: v, calls } = views(honest);
+    const { views: v, calls } = views(honest, DEVNET_ONLY);
     await checkSolanaNetwork(v, MESSAGE, 'devnet');
     expect(calls.map((c) => c.url)).toEqual([DEV, DEV]);
   });
 
   it('no devnet view: unsupportedMethod, the old words, nothing fetched', async () => {
-    const { views: v, calls } = views(honest, { mainnet: true });
+    const { views: v, calls } = views(honest, { mainnet: true, devnet: false });
     const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
     expect([e.code, e.message, e.data]).toEqual([ErrorCode.unsupportedMethod, 'Solana is off in this Journear Passport environment', undefined]);
     expect(calls).toEqual([]);
   });
 
   it('a provider down: api_unavailable, solana_rpc_unavailable, no network field', async () => {
-    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: ['down'] } });
+    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: ['down'] } }, DEVNET_ONLY);
     const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
     expect([e.code, e.message, e.data]).toEqual(['api_unavailable', 'Journear couldn’t check this transaction on Solana devnet, try again', { reason: 'solana_rpc_unavailable' }]);
   });
 
   it('a blockhash not vouched for: 4100 solana_blockhash_unknown, the old words and data', async () => {
-    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } });
+    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } }, DEVNET_ONLY);
     const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
     expect([e.code, e.message, e.data]).toEqual([
       ErrorCode.unauthorized,
@@ -100,16 +112,147 @@ describe('checkSolanaNetwork: devnet (phase 1’s words and data, as they were)'
   });
 
   it('H a mainnet-valid transaction checked as devnet on an honest devnet provider: refused, as today (regression pin)', async () => {
-    // Both mainnet providers would vouch; the devnet one doesn't know the hash. Devnet asks only devnet.
-    const { views: v, calls } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } });
+    // Mainnet providers would vouch, but the build has no mainnet view; the devnet one doesn't know the hash.
+    const { views: v, calls } = views({ ...honest, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } }, DEVNET_ONLY);
     const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
     expect(e.data?.reason).toBe('solana_blockhash_unknown');
     expect(calls.every((c) => c.url === DEV)).toBe(true);
   });
 
   it('H a devnet provider that is really mainnet: unavailable (its genesis hash), never vouching', async () => {
-    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } });
+    const { views: v } = views({ ...honest, [DEV]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } }, DEVNET_ONLY);
     expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_rpc_unavailable' });
+  });
+});
+
+// M2g, Solana's half: in a build with a mainnet view (a demo build), a devnet request is also asked of it, about the
+// same blockhash, at the same time (withMainnetCheck): refused if any mainnet provider calls the blockhash current,
+// or if the view can't answer. Hostile cases are marked H.
+describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M2g)', () => {
+  /** What honest mainnet providers say of a real devnet blockhash: not current. */
+  const devnetTx = { [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false] } };
+  const mainnetCalls = (calls: { url: string; method: string }[]) => calls.filter((c) => c.url === MA || c.url === MB);
+  const ONE = { devnet: true, oneMainnet: true } as const;
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a devnet blockhash not on mainnet: passes; each mainnet provider asked its genesis hash, then the blockhash, once', async () => {
+    const { views: v, calls } = views(devnetTx);
+    await checkSolanaNetwork(v, MESSAGE, 'devnet');
+    for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+    expect(calls.filter((c) => c.url === DEV).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+  });
+
+  it('one mainnet provider (the staff demo): a devnet blockhash it calls not current passes', async () => {
+    const { views: v, calls } = views(devnetTx, ONE);
+    await checkSolanaNetwork(v, MESSAGE, 'devnet');
+    expect(mainnetCalls(calls).map((c) => [c.url, c.method])).toEqual([
+      [MA, 'getGenesisHash'],
+      [MA, 'isBlockhashValid'],
+    ]);
+  });
+
+  it('H a real mainnet blockhash submitted as devnet, the devnet provider lying: 4100 solana_is_mainnet, the generic line', async () => {
+    const { views: v } = views(honest);
+    const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
+    expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'solana_is_mainnet', chain: 'solana' }]);
+    expect(REQUEST_NOT_SIGNED).toBe('The request could not be signed');
+  });
+
+  it('H the same on one mainnet provider (the staff demo): refused', async () => {
+    const { views: v } = views(honest, ONE);
+    expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_is_mainnet', chain: 'solana' });
+  });
+
+  it.each<[string, Partial<Record<string, Provider>>]>([
+    ['only A calls it current (B lying, or lagging and missing a fresh one)', { [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } }],
+    ['only B calls it current', { [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } }],
+    ['A current, B down (one word is enough)', { [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] } }],
+    ['A current, B far behind (the gap can’t soften it)', { [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 300_000_000 - 500 } }],
+  ])('H %s: solana_is_mainnet, never re-asked', async (_, over) => {
+    const { views: v, calls } = views({ ...devnetTx, ...over } as Record<string, Provider>);
+    expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_is_mainnet', chain: 'solana' });
+    expect(mainnetCalls(calls).filter((c) => c.method === 'isBlockhashValid')).toHaveLength(2);
+    expect(mainnetCalls(calls).filter((c) => c.method === 'getGenesisHash')).toHaveLength(2);
+  });
+
+  it.each<[string, Partial<Record<string, Provider>>, { oneMainnet?: true }]>([
+    ['both mainnet providers down', { [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] } }, {}],
+    ['one down, the other saying no (its no can’t stand alone)', { [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] } }, {}],
+    ['the one provider down (the staff demo)', { [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] } }, { oneMainnet: true }],
+    ['a mainnet provider that is really devnet (its genesis hash), the other saying no', { [MB]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } }, {}],
+    ['the one provider really devnet', { [MA]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] } }, { oneMainnet: true }],
+    ['both no, 33 slots apart (the one behind may not have seen it)', { [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 300_000_000 - 33 } }, {}],
+  ])('H %s: api_unavailable solana_mainnet_check_unavailable, the generic line', async (_, over, which) => {
+    const { views: v } = views({ ...devnetTx, ...over } as Record<string, Provider>, { devnet: true, mainnet: true, ...which });
+    const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
+    expect([e.code, e.message, e.data]).toEqual(['api_unavailable', REQUEST_NOT_SIGNED, { reason: 'solana_mainnet_check_unavailable', chain: 'solana' }]);
+  });
+
+  it('both no, 32 slots apart: within the gap, passes', async () => {
+    const { views: v } = views({ ...devnetTx, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 300_000_000 - 32 } });
+    await checkSolanaNetwork(v, MESSAGE, 'devnet');
+  });
+
+  it('H the mainnet view out of time (the whole check’s budget spent): unavailable, nothing more sent', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { views: v, calls } = views(devnetTx);
+    const p = checkSolanaNetwork(v, MESSAGE, 'devnet');
+    now = SOLANA_MAINNET_CHECK_BUDGET_MS + 1;
+    const e = await refusal(p);
+    expect(e.data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+    // The genesis hashes went out at once; nothing was asked after the budget ran out.
+    expect(mainnetCalls(calls).map((c) => c.method)).toEqual(['getGenesisHash', 'getGenesisHash']);
+  });
+
+  it('H a mainnet provider that never answers: unavailable after its own time limit', async () => {
+    const p = providers({ ...devnetTx, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['hang'] } });
+    const v = { devnet: new SolanaView([DEV], p.fetchFn), mainnet: new SolanaView([MA, MB], p.fetchFn, 30, { network: 'mainnet', ...noWait }) };
+    expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'))).data).toEqual({ reason: 'solana_mainnet_check_unavailable', chain: 'solana' });
+    expect(p.aborted).toContain(MB);
+  });
+
+  it('H one provider lagging (the staff demo): a very fresh mainnet blockhash it hasn’t seen passes (the residual risk, pinned)', async () => {
+    // Its context slot is far behind and its answer is false: with one provider there is no second view to catch it.
+    const { views: v } = views({ ...devnetTx, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false], slot: 1 } }, ONE);
+    await checkSolanaNetwork(v, MESSAGE, 'devnet');
+  });
+
+  it('both checks start at once: mainnet is asked while devnet is still answering', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { views: v, calls } = views({ ...devnetTx, [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true], gate } });
+    const p = checkSolanaNetwork(v, MESSAGE, 'devnet');
+    await vi.waitFor(() => expect(mainnetCalls(calls).filter((c) => c.method === 'isBlockhashValid')).toHaveLength(2));
+    expect(calls.filter((c) => c.url === DEV)).toHaveLength(1);
+    release();
+    await p;
+  });
+
+  it.each<[string, Provider, { code: unknown; message: string; data: unknown }]>([
+    ['not vouched for', { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [false] }, { code: ErrorCode.unauthorized, message: 'This transaction’s recent blockhash is not a current Solana devnet one: use a fresh one from a devnet RPC', data: { reason: 'solana_blockhash_unknown', chain: 'solana', blockhash: HASH } }],
+    ['down', { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: ['down'] }, { code: 'api_unavailable', message: 'Journear couldn’t check this transaction on Solana devnet, try again', data: { reason: 'solana_rpc_unavailable' } }],
+  ])('H devnet’s refusal (%s) wins unchanged, whatever mainnet says, and stops the mainnet check', async (_, dev, want) => {
+    for (const mainnet of [{ genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['down'] }, { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: ['hang'] }] as Provider[]) {
+      const { views: v, aborted } = views({ [DEV]: dev, [MA]: mainnet, [MB]: mainnet });
+      const without = await refusal(checkSolanaNetwork(views({ [DEV]: dev }, DEVNET_ONLY).views, MESSAGE, 'devnet'));
+      const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'devnet'));
+      expect({ code: e.code, message: e.message, data: e.data }).toEqual(want);
+      expect({ code: e.code, message: e.message, data: e.data }).toEqual({ code: without.code, message: without.message, data: without.data });
+      if (mainnet.valid[0] === 'hang') expect(new Set(aborted)).toEqual(new Set([MA, MB]));
+    }
+  });
+
+  it('H an error that isn’t the view’s own failure is rethrown, never passed (a devnet view in the mainnet slot)', async () => {
+    const p = providers(devnetTx);
+    const v = { devnet: new SolanaView([DEV], p.fetchFn), mainnet: new SolanaView([DEV], p.fetchFn) };
+    await expect(checkSolanaNetwork(v, MESSAGE, 'devnet')).rejects.toThrow('Solana: blockhashOnAny asks a mainnet view');
+  });
+
+  it('a mainnet request asks only mainnet, as before (no test-send check)', async () => {
+    const { views: v, calls } = views(honest);
+    await checkSolanaNetwork(v, MESSAGE, 'mainnet');
+    expect(calls.some((c) => c.url === DEV)).toBe(false);
   });
 });
 
@@ -449,7 +592,7 @@ describe('checkSuiNetwork', () => {
   });
 });
 
-describe('withMainnetCheck (shared by the Sui half and, later, Solana’s)', () => {
+describe('withMainnetCheck (shared by the Sui and Solana halves)', () => {
   class Unavailable extends Error {}
   const check = (ask: (signal: AbortSignal) => Promise<'on_mainnet' | 'not_on_mainnet'>) => ({ chain: 'solana' as const, unavailable: Unavailable, ask });
 

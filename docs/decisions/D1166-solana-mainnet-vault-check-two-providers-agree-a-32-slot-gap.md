@@ -113,8 +113,8 @@
   dropped, the demo runs on PublicNode alone, and live apps need a second independent provider (row 7.31).
 - **Test-send check note (M2g, 2026-12-17, `feat/solsui-mainnet-m2g-test-sends`; engineering choices, for the Tech
   Lead's review).** The Tech Lead's answer to the M2 plan's question 1 (option A, 2026-12-17): in a demo build, each
-  Sui testnet request is also asked of the mainnet pair. Built for Sui; Solana's half follows on the one-provider
-  demo change.
+  Sui testnet request is also asked of the mainnet pair. Built for Sui; Solana's half is built on the one-provider
+  demo change (point 5).
   1. **The question is the reverse of `coinsOn`, so is its agreement**: `SuiGrpcView.anyCoinOn` is `held` as soon as
      either provider holds any one coin (gas or token) at its id, version and digest, whoever owns it (stricter than
      `coinsOn`'s owner rule, after the security review), and `not_held` only
@@ -132,9 +132,17 @@
   4. **No coin object, no ask**: the only such shape is a plain SUI send paid by the address balance's reservation
      alone (a token send always names its coins; a plain send's empty payment is refused), bound to testnet offline
      by the reservation's mask.
-  5. **Solana's half (not built)**: the same helper, with the mainnet view's blockhash answer inverted: refused when
-     the blockhash is current on mainnet per the mainnet view (which may have one provider in the demo), or when it
-     can't answer.
+  5. **Solana's half (built, `feat/solsui-mainnet-m2g-solana`)**: the same helper around `checkSolanaNetwork`'s devnet
+     path, when the vault has a `solanaMainnet` view, asking `SolanaView.blockhashOnAny` (beside `currentBlockhash`,
+     whose "every provider says true" can't express "any says true"): `current` as soon as any mainnet provider proved
+     mainnet's genesis hash and called the blockhash current (whatever the other answered, or if it failed);
+     `not_current` only when every provider answered `false` (two: within 32 slots, as one far behind may not have
+     seen a fresh blockhash); anything else unavailable. The genesis hash first every time, one round, no re-ask, a
+     20 s budget for the whole check (Sui's), one provider (the staff demo) or two. Refusals `solana_is_mainnet` /
+     `solana_mainnet_check_unavailable`, the same generic line. A durable nonce (its blockhash a stored nonce,
+     current on no network) never reaches it: the signing rule refuses AdvanceNonceAccount in both shapes. Residual:
+     with one provider a lagging PublicNode can miss a very fresh mainnet blockhash (no second view to catch it); and
+     it is a point in time.
   6. **A point in time** (security review, L1): "not held now". A coin reaching mainnet at that version seconds later,
      or seen by neither provider yet, passes. **Follow-up, not built:** require an expiry naming testnet's chain
      (`ValidDuring`) on every Sui transaction, which binds it offline and removes the timing gap.

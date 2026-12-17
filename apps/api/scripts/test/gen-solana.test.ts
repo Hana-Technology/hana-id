@@ -33,3 +33,26 @@ describe('SOLANA_RPC_ORIGINS', () => {
     expect(() => solanaVars({ ...withSolana(), network: 'mainnet' } as unknown as Manifest)).toThrow(/testnet only/u);
   });
 });
+
+describe('SOLANA_RPC_ORIGINS with `solana.mainnet` (M2b, D1164)', () => {
+  const mainnet = { rpc: 'https://solana-rpc.publicnode.com', rpcFallback: 'https://solana-mainnet.gateway.tatum.io', preview: { rpc: 'https://solana-rpc.publicnode.com', rpcFallback: 'https://solana-mainnet.gateway.tatum.io' } };
+
+  it('the wider list: the devnet and mainnet pairs’ origins, sorted, each once; no new var', () => {
+    const v = vars(withSolana({ ...block, mainnet }));
+    expect(JSON.parse(v.SOLANA_RPC_ORIGINS!)).toEqual(['https://api.devnet.solana.com', 'https://solana-devnet.gateway.tatum.io', 'https://solana-mainnet.gateway.tatum.io', 'https://solana-rpc.publicnode.com']);
+    expect(Object.keys(v).filter((k) => k.includes('SOLANA')).sort()).toEqual(['SOLANA_RPC_ORIGINS', 'SOLANA_WALLETS']);
+    // D1137 point 3: one devnet provider with the mainnet pair.
+    expect(JSON.parse(vars(withSolana({ network: 'devnet', rpc: block.rpc, mainnet })).SOLANA_RPC_ORIGINS!)).toEqual(['https://api.devnet.solana.com', 'https://solana-mainnet.gateway.tatum.io', 'https://solana-rpc.publicnode.com']);
+  });
+
+  it('absent sub-block: byte for byte what it was', () => {
+    expect(vars(withSolana()).SOLANA_RPC_ORIGINS).toBe('["https://api.devnet.solana.com","https://solana-devnet.gateway.tatum.io"]');
+  });
+
+  it('refused outside a dev env, even for a manifest that skipped the schema', () => {
+    const m = withSolana({ ...block, mainnet });
+    expect(() => solanaVars({ ...m, name: 'staging' } as Manifest)).toThrow(/local\*\/sandbox\* envs only/u);
+    expect(() => solanaVars({ ...m, network: 'mainnet' } as unknown as Manifest)).toThrow(/testnet only/u);
+    expect(() => withSolana({ ...block, mainnet }, { ...base, name: 'staging' })).toThrow();
+  });
+});

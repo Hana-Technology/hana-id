@@ -151,6 +151,35 @@ describe('GET {vaultOrigin}/vault', () => {
     }
   });
 
+  it('M2b (D1164): the mainnet pairs’ origins join connect-src only with the vars; the widest list the schema allows fits', async () => {
+    const app = await seedApp();
+    const savedSolana = env.SOLANA_RPC_ORIGINS;
+    const savedSui = env.SUI_GRAPHQL_ORIGINS;
+    const NONE = `${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com`;
+    try {
+      // Without the vars: no Solana or Sui origin, mainnet or not.
+      delete env.SOLANA_RPC_ORIGINS;
+      delete env.SUI_GRAPHQL_ORIGINS;
+      expect(csp(await vaultPage(app.key))).toBe(NONE);
+      // Two devnet and two mainnet providers (gen-wrangler's sorted list), and Sui's two testnet and two mainnet: all eight.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', 'https://solana-devnet.fallback.test', 'https://solana-mainnet.gateway.test', 'https://solana-rpc.mainnet.test']);
+      env.SUI_GRAPHQL_ORIGINS = JSON.stringify(['https://fullnode.mainnet.sui.test', 'https://graphql.testnet.sui.test', 'https://rpc-mainnet.suiscan.test', 'https://sui-testnet.fallback.test']);
+      expect(csp(await vaultPage(app.key))).toBe(
+        `${NONE} https://api.devnet.solana.test https://solana-devnet.fallback.test https://solana-mainnet.gateway.test https://solana-rpc.mainnet.test https://fullnode.mainnet.sui.test https://graphql.testnet.sui.test https://rpc-mainnet.suiscan.test https://sui-testnet.fallback.test`,
+      );
+      // Over the cap (four each, which no manifest can exceed): the rest are dropped, never a looser policy.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test', 'https://e.test']);
+      delete env.SUI_GRAPHQL_ORIGINS;
+      expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://a.test https://b.test https://c.test https://d.test`);
+      // A wildcard or a path among the mainnet ones: that one is dropped, the rest stay.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', '*', 'https://solana-rpc.mainnet.test/rpc', 'https://solana-mainnet.gateway.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://api.devnet.solana.test https://solana-mainnet.gateway.test`);
+    } finally {
+      env.SOLANA_RPC_ORIGINS = savedSolana;
+      env.SUI_GRAPHQL_ORIGINS = savedSui;
+    }
+  });
+
   it('adds the email issuer to connect-src when the env has one (the vault calls google-match, batch 8b)', async () => {
     const app = await seedApp();
     const saved = env.EMAIL_ISSUER_URL;

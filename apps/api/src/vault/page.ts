@@ -162,9 +162,10 @@ export function sponsorRpcOrigins(raw: string | undefined): string[] {
 }
 
 /**
- * The Solana devnet providers' origins (SOLANA_RPC_ORIGINS, from the manifest's `solana` block): the vault asks them
- * whether a transaction's blockhash is devnet's before it signs. Read leniently and only for this: a malformed var
- * adds nothing. Only https origins (http for a loopback host, local envs); at most 4.
+ * The Solana providers' origins (SOLANA_RPC_ORIGINS, from the manifest's `solana` block): the vault asks them whether
+ * a transaction's blockhash is devnet's (and, with `solana.mainnet`, M2b, mainnet's) before it signs. Read leniently
+ * and only for this: a malformed var adds nothing. Only https origins (http for a loopback host, local envs); at most
+ * 4, which is the most the schema allows (two devnet, two mainnet on other origins).
  */
 export function solanaRpcOrigins(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -185,8 +186,9 @@ export function solanaRpcOrigins(raw: string | undefined): string[] {
 }
 
 /**
- * The Sui testnet GraphQL providers' origins (SUI_GRAPHQL_ORIGINS, from the manifest's `sui` block): the vault asks
- * them whether a transaction's gas coins are testnet's before it signs. Read as SOLANA_RPC_ORIGINS is (the same rules).
+ * The Sui providers' origins (SUI_GRAPHQL_ORIGINS, from the manifest's `sui` block: the testnet GraphQL ones and, with
+ * `sui.mainnet`, M2b, the mainnet gRPC-web pair's): the vault asks them whether a transaction's gas coins are on the
+ * network before it signs. Read as SOLANA_RPC_ORIGINS is (the same rules).
  */
 export const suiGraphqlOrigins = (raw: string | undefined): string[] => solanaRpcOrigins(raw);
 

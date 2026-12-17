@@ -1639,7 +1639,10 @@ solana.ts`: `network: 'devnet'`, `rpc`, optional `rpcFallback`; only a testnet `
 and no checked-in manifest does). The build turns it into `HanaEnv.solana` (`gen-envs.ts`) and the API's
 `SOLANA_RPC_ORIGINS` var (`gen-wrangler.ts`), which the vault page's CSP `connect-src` adds (`apps/api/src/vault/
 page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no address is derived or reported, every
-Solana request and export is refused (4200), no provider is asked.
+Solana request and export is refused (4200), no provider is asked. The block may also carry a `mainnet` sub-block
+(M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, both required, which become
+`HanaEnv.solanaMainnet` (and `solanaMainnetPreview` for the window's test run) and join `SOLANA_RPC_ORIGINS` (and
+`EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only `devnet` (M3 opens mainnet).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1753,7 +1756,11 @@ path is exactly `/graphql`; only a testnet `local*`/`sandbox*` env may have it, 
 build turns it into `HanaEnv.sui` (`gen-envs.ts`) and the API's `SUI_GRAPHQL_ORIGINS` and `SUI_WALLETS` vars
 (`gen-wrangler.ts` `suiVars`); the vault page's CSP `connect-src` adds the origins (`page.ts` `suiGraphqlOrigins`).
 Without the block nothing changes anywhere: no address is derived or reported, every Sui request and export is refused
-(4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`).
+(4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`). The
+block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/README.md "sui.mainnet"): two mainnet
+gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
+run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only
+`testnet` (M3).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport

@@ -35,3 +35,26 @@ describe('SUI_GRAPHQL_ORIGINS and SUI_WALLETS', () => {
     expect(() => suiVars({ ...withSui(), network: 'mainnet' } as unknown as Manifest)).toThrow(/testnet only/u);
   });
 });
+
+describe('SUI_GRAPHQL_ORIGINS with `sui.mainnet` (M2b, D1164)', () => {
+  const mainnet = { grpc: 'https://fullnode.mainnet.sui.io', grpcFallback: 'https://rpc-mainnet.suiscan.xyz', preview: { grpc: 'https://fullnode.mainnet.sui.io', grpcFallback: 'https://rpc-mainnet.suiscan.xyz' } };
+
+  it('the wider list: the testnet GraphQL and mainnet gRPC origins, sorted, each once; no new var', () => {
+    const v = vars(withSui({ ...block, mainnet }));
+    expect(JSON.parse(v.SUI_GRAPHQL_ORIGINS!)).toEqual(['https://fullnode.mainnet.sui.io', 'https://graphql.testnet.sui.io', 'https://rpc-mainnet.suiscan.xyz', 'https://sui-testnet.fallback.example']);
+    expect(Object.keys(v).filter((k) => k.includes('SUI')).sort()).toEqual(['SUI_GRAPHQL_ORIGINS', 'SUI_WALLETS']);
+    // D1137 point 3: one testnet provider with the mainnet pair.
+    expect(JSON.parse(vars(withSui({ network: 'testnet', graphql: block.graphql, mainnet })).SUI_GRAPHQL_ORIGINS!)).toEqual(['https://fullnode.mainnet.sui.io', 'https://graphql.testnet.sui.io', 'https://rpc-mainnet.suiscan.xyz']);
+  });
+
+  it('absent sub-block: byte for byte what it was', () => {
+    expect(vars(withSui()).SUI_GRAPHQL_ORIGINS).toBe('["https://graphql.testnet.sui.io","https://sui-testnet.fallback.example"]');
+  });
+
+  it('refused outside a dev env, even for a manifest that skipped the schema', () => {
+    const m = withSui({ ...block, mainnet });
+    expect(() => suiVars({ ...m, name: 'staging' } as Manifest)).toThrow(/local\*\/sandbox\* envs only/u);
+    expect(() => suiVars({ ...m, network: 'mainnet' } as unknown as Manifest)).toThrow(/testnet only/u);
+    expect(() => withSui({ ...block, mainnet }, { ...base, name: 'staging' })).toThrow();
+  });
+});

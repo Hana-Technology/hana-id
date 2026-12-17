@@ -128,8 +128,9 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
 }
 
 /**
- * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
- * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash), and SOLANA_WALLETS
+ * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins (and, with
+ * `solana.mainnet`, the mainnet pair's: M2b, D1164) as a JSON array, which the vault page's CSP `connect-src` adds (the
+ * vault asks them about a transaction's blockhash), and SOLANA_WALLETS
  * `"on"`, the API's own switch for Solana records and export labels (D1099). Empty without the block (Solana off: the
  * CSP is as before and the API takes no Solana). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
  */
@@ -141,8 +142,10 @@ export function solanaVars(m: Manifest): Record<string, string> {
 }
 
 /**
- * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins as a
- * JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about a transaction's gas coins), and
+ * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins (and,
+ * with `sui.mainnet`, the mainnet gRPC-web pair's: M2b, D1164; the var keeps its name, as renaming a Worker var would
+ * be churn for no behaviour) as a JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about
+ * a transaction's gas coins), and
  * SUI_WALLETS `"on"`, the API's own switch for Sui records and export labels. Empty without the block (Sui off).
  * Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
  */

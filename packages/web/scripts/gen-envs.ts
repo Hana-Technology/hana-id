@@ -69,6 +69,11 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
     // Sui phase 2 (D1112): the approval window's test run, on its two gRPC providers (never the vault's).
     ...(m.sui?.preview ? { suiPreview: { grpc: m.sui.preview.grpc, grpcFallback: m.sui.preview.grpcFallback } } : {}),
+    // M2b (D1164): the mainnet providers, two each, only with the sub-blocks. Absent: off. Nothing signs for mainnet yet.
+    ...(m.solana?.mainnet ? { solanaMainnet: { rpc: m.solana.mainnet.rpc, rpcFallback: m.solana.mainnet.rpcFallback } } : {}),
+    ...(m.sui?.mainnet ? { suiMainnet: { grpc: m.sui.mainnet.grpc, grpcFallback: m.sui.mainnet.grpcFallback } } : {}),
+    ...(m.solana?.mainnet?.preview ? { solanaMainnetPreview: { rpc: m.solana.mainnet.preview.rpc, rpcFallback: m.solana.mainnet.preview.rpcFallback } } : {}),
+    ...(m.sui?.mainnet?.preview ? { suiMainnetPreview: { grpc: m.sui.mainnet.preview.grpc, grpcFallback: m.sui.mainnet.preview.grpcFallback } } : {}),
   };
 }
 
@@ -130,32 +135,51 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 }
 
 /**
- * Why an env's `solana.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint
- * must be a URL the test run's transport accepts (the same transport as the EVM preview's), so a block the window
- * couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
+ * Why an env's `solana.preview` or `solana.mainnet.preview` can't go into the pages, one message each (empty = fine, or
+ * no block): each endpoint must be a URL the test run's transport accepts (the same transport as the EVM preview's),
+ * so a block the window couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
  */
 export function solanaPreviewProblems(m: Manifest): string[] {
-  const p = m.solana?.preview;
-  if (!p || hanaEnv(m) === null) return [];
-  return (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(p[f]) ? [] : [`envs/${m.name}.json solana.preview.${f} is not an endpoint the test run accepts.`]));
+  if (!m.solana || hanaEnv(m) === null) return [];
+  const pairs = [['solana.preview', m.solana.preview], ['solana.mainnet.preview', m.solana.mainnet?.preview]] as const;
+  return pairs.flatMap(([at, p]) => (p ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(p[f]) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`])) : []));
+}
+
+/** Whether the gRPC-web transport (core sui-preview) takes `url`: an https origin (http on a loopback host), no path. */
+const grpcWebAccepts = (url: string): boolean => {
+  try {
+    grpcWebTransport(url);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Why an env's `sui.preview` or `sui.mainnet.preview` can't go into the pages, one message each (empty = fine, or no
+ * block): each endpoint must be an origin the test run's gRPC-web transport accepts (https, no path), so a block the
+ * window couldn't use never builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ */
+export function suiPreviewProblems(m: Manifest): string[] {
+  if (!m.sui || hanaEnv(m) === null) return [];
+  const pairs = [['sui.preview', m.sui.preview], ['sui.mainnet.preview', m.sui.mainnet?.preview]] as const;
+  return pairs.flatMap(([at, p]) => (p ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(p[f]) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`])) : []));
 }
 
 /**
- * Why an env's `sui.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint must
- * be an origin the test run's gRPC-web transport accepts (https, no path), so a block the window couldn't use never
- * builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ * Why an env's mainnet vault pairs (`solana.mainnet`, `sui.mainnet`; M2b, D1164) can't go into the pages, one message
+ * each (empty = fine, or no sub-block): the Solana pair must be URLs the vault's JSON-RPC transport accepts
+ * (isEndpointUrl), the Sui pair origins the gRPC-web transport accepts, so a pair the vault couldn't use never builds.
+ * The dev-env rule is the whole block's (solanaDevEnvProblem, suiDevEnvProblem).
  */
-export function suiPreviewProblems(m: Manifest): string[] {
-  const p = m.sui?.preview;
-  if (!p || hanaEnv(m) === null) return [];
-  return (['grpc', 'grpcFallback'] as const).flatMap((f) => {
-    try {
-      grpcWebTransport(p[f]);
-      return [];
-    } catch {
-      return [`envs/${m.name}.json sui.preview.${f} is not an endpoint the test run accepts.`];
-    }
-  });
+export function mainnetCheckProblems(m: Manifest): string[] {
+  if (hanaEnv(m) === null) return [];
+  const sol = m.solana?.mainnet;
+  const sui = m.sui?.mainnet;
+  return [
+    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(sol[f]) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
+    ...(sui ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(sui[f]) ? [] : [`envs/${m.name}.json sui.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
+  ];
 }
 
 /**
@@ -204,7 +228,7 @@ export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: 
   const problems = [
     ...awaitingPinProblems(),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

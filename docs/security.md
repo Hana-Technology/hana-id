@@ -2147,8 +2147,8 @@ provider name can't contain `#`.
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
     `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
     owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
-    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is not deployed
-    yet, and the deploy is the Tech Lead's). A partner's console member can still raise their own app's length
+    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is live since the
+    `sandbox-dev-2026-12-15c` deploy). A partner's console member can still raise their own app's length
     (audited, `apps/api/src/rpc/console.ts`), and the idle limit can go as high as the session length. Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the

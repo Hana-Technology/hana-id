@@ -3144,14 +3144,15 @@ Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze test
 `@hana-id/core`). Ask Journear to add another testnet.
 
 **Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
-exception: one Journear Passport test app may sign on Base (8453) and Stellar's public network, at most $9.99 per transaction (fee
-included), every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
+exception: one Journear Passport test app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
+included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
+where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
 the wallet's balance. Partner apps can't get it, and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
-- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains: [8453],
+- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
-  vault (`mainnetDemoChanged` when it changes, the prices included). Only then does `hana.ethereum` let Base through.
+  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`

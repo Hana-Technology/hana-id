@@ -18,7 +18,7 @@ import { type OwnAddresses, isOwnAddresses } from './protocol.ts';
 import { type SodaxAssetListing, readSodaxDeposit } from './sodax-deposit.ts';
 
 export interface SodaxOwnAddressesOptions {
-  /** The assets the reader may read (the vault passes MAINNET_DEMO, the reviewed list of Sodax's assets on Base and Stellar). */
+  /** The assets the reader may read (the vault passes REVIEWED_SODAX_LISTING, every Sodax network with reviewed entries). */
   readonly listing: SodaxAssetListing;
   /** The vault's server-corrected time, which a swap's deadline is checked against. */
   readonly nowMs: number;

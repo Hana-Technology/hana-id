@@ -65,8 +65,8 @@ describe('auth page policies', () => {
     const tokeninfo = sandbox.emailIssuerUrl ? ' https://oauth2.googleapis.com' : '';
     expect(authPageCsp(sandbox, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev${tokeninfo}; frame-ancestors 'none'`);
     // sandbox-dev is a dev env on testnet: the approval popup may read a mainnet demo wallet's balance (D429) from
-    // Hana's two pinned endpoints, and nothing else.
-    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://mainnet.base.org https://horizon.stellar.org; frame-ancestors 'none'`);
+    // Hana's pinned endpoints (Base, Arbitrum and Stellar), and nothing else.
+    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org; frame-ancestors 'none'`);
     const { rpcFallback: _fallback, ...oneRpc } = sandbox;
     expect(authPageCsp(oneRpc, 'export')).toBe(
       `${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://www.googleapis.com; frame-ancestors 'none'`,
@@ -77,6 +77,7 @@ describe('auth page policies', () => {
     expect(authPageCsp({ ...sandbox, devEnv: false }, 'approve')).toBe(`${BASE}; frame-ancestors 'none'`);
     for (const p of AUTH_PAGES.filter((x) => x.name !== 'approve')) {
       expect(authPageCsp(sandbox, p.name)).not.toContain('mainnet.base.org');
+      expect(authPageCsp(sandbox, p.name)).not.toContain('arb1.arbitrum.io');
       expect(authPageCsp(sandbox, p.name)).not.toContain('horizon.stellar.org');
     }
   });
@@ -496,7 +497,7 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       for (const o of providers) expect(html.includes(o), `${page.name} ${o}`).toBe(page.name === 'approve');
     }
-    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${providers.join(' ')}`);
+    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${providers.join(' ')}`);
   });
 
   it('loads no third-party script: bundles import only their own chunks', () => {

@@ -170,10 +170,19 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     expect(await rows(app.id)).toEqual([]);
   });
 
+  it('takes a report on Arbitrum (piece F3, D1143) as on Base: proven, stored, naming network 42161', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const arbitrum = await reportBody(app, spk, { event: { chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: '8000001' } });
+    expect((await report(app, arbitrum.body)).status).toBe(200);
+    expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '42161', address: arbitrum.address, usd_micros: 8000001 })]);
+  });
+
   it('accepts exactly its fields, a demo network and a value within the cap', async () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
-    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
+    expect(toMainnetDemoEvent({ ...ev, network: '42161' })).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
+    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '56' }, { ...ev, network: '137' }, { ...ev, network: '43114' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
       expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
     }
     const { app, near } = await demoSession();

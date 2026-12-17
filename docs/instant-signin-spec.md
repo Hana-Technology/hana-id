@@ -1210,7 +1210,9 @@ Home has no vault.
 
 ### The read: `POST /v1/wallets/lookup`
 
-Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself.
+Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself. (A passkey
+sign-in since D1152: as soon as the answer reaches the vault, before the vault's own check, once per key its ES256
+signature fits; `architecture.md` and `api.md` have the current rules.)
 
 Request: the token; the session's parameters (public key, expiry, salt, `key_index`, `max_uses`), as `/v1/login`
 takes them; `issuedAtMs`; and a signature by the session key over

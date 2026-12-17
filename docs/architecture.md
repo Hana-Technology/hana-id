@@ -3471,7 +3471,17 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   vault's early check" below): started once the answer passed the vault's check and every notice it led to was
   answered (never while a removal of the passkey waits, even after `keep`: then no early part and no record write;
   a removed passkey never gets that far), from the
-  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). The one rule at the
+  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). Since D1152 the lookup
+  itself leaves earlier, the moment the answer reaches the vault, beside the check, and is held
+  (`early-held.ts` `HeldLookup`): one lookup per key the answer's ES256 signature verifies under
+  (`passkeyCandidateProofs`, at most two), because an ordinary proof names the key and only the check's chain read says
+  which. Once the check passed, the early part takes the answer of the proof that passed, character for character, as
+  its own lookup (no second one), and aborts the others. On anything else (a refused, removed or retried answer, a
+  waiting removal even after `keep`, an abort) it drops them unseen: no mark, hook, event or timing. A sign-up, an RS256
+  passkey and a retried answer get no held lookup; the early part sends its own after the check, as before. Nothing
+  else moves: the early check and its reads, the release, the confirm and every write still wait for the check. At
+  the API the lookup is counted in its budgets and, for a wallet with rows, recorded in `wallet_lookups` before the
+  check ends (D1152 point 5, accepted); the candidate with no record gets `{known: false}` before any of that. The one rule at the
   chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
   early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
   (`wallet_check_failed`), and the record is written after the sign-in (a sign-up or the first sign-in writes, a
@@ -4464,7 +4474,7 @@ On, a full sign-in:
 
 1. **Once the ID token passed its local check** (login step 7), starts the check beside the rest of the sign-in;
    nothing waits for it. For a passkey sign-in (D1088): once the passkey's answer passed the vault's check and any
-   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
+   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup, which (D1152) was already sent beside the vault's check and held until it passed, so here it is taken, not sent. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
    signed by the session key; no retry), `get_identity` of the signed-in identity and
    `get_wallet_fingerprints(path, 1)` of its own path on **each provider alone**. Since step 0 (D982, 2026-12-09)
    there is no display deadline: the lookup is the sign-in's early part's own (`EarlySignin.startLookup`), not the
@@ -5002,6 +5012,9 @@ is the same span on the vault's clock (absent when the window stayed; added only
 `lastLogin.timings.early` (also only while there is room) is the time from the sign-in's answer reaching the vault (the
 Google token, or the passkey's answer) to the early part letting a returning wallet's result through at the chain step
 (`EarlySignin.releasedAt`); absent when nothing was let through. The demo's diagnostics show it with the other stages.
+Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
+end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
+part took the held lookup.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 

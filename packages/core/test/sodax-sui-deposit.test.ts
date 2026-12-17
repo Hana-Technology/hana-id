@@ -5,7 +5,8 @@
 //   - sodax-sui-sdk-built.json: BUILT BY @sodax/sdk, NEVER SIGNED OR SENT (capture-sodax-sui-sdk.mjs), for a made-up
 //   user: the readings no real deposit has yet (swaps and bridges to listed networks, the whole-coin shape).
 // Then the M5 plan's hostile tests (section 5, the envelope and the binding), each a mutation of a passing fixture with
-// its exact refusal, and a one-byte mutation fuzz: any byte changed either reads the same deposit or isn't read.
+// its exact refusal, and a one-byte mutation fuzz: every byte, XORed with a seeded sample of values, either reads the
+// same deposit or isn't read.
 import { bcs } from '@mysten/sui/bcs';
 import { type Hex, decodeAbiParameters } from 'viem';
 import { describe, expect, it } from 'vitest';
@@ -243,6 +244,10 @@ describe('hostile: the envelope', () => {
     ['an expiration naming testnet', changed(SPLIT, (t) => (t.expiration = { kind: 'ValidDuring', chain: SUI_TESTNET_CHAIN_IDENTIFIER, minEpoch: null, maxEpoch: null })), unknown('a Sodax deposit for another network')],
     ['the whole coin with a merge whose call takes a source coin', changed(built('Sui USDC → Base USDC (merge, whole coin)'), (t) => (t.commands.at(-1).arguments[2] = { kind: 'Input', index: 1 })), shape],
     ['the whole coin as the gas coin', changed(WHOLE, (t) => (t.commands.at(-1).arguments[2] = { kind: 'GasCoin' })), shape],
+    ['two coin inputs naming the same object (the merge’s source is its destination)', changed(MERGE, (t) => {
+      const merge = t.commands.find((c: { kind: string }) => c.kind === 'MergeCoins');
+      t.inputs[merge.sources[0].index] = structuredClone(t.inputs[merge.destination.index]);
+    }), unknown('a Sodax deposit of a coin that isn’t an object of its own')],
     ['a merge into the gas coin, then the SUI shape', changed(NATIVE, (t) => t.commands.unshift({ kind: 'MergeCoins', destination: { kind: 'GasCoin' }, sources: [] })), shape],
   ];
   it.each(cases.map(([n, tx, r]) => [n, tx, r] as const))('%s', (_n, tx, r) => {
@@ -264,6 +269,9 @@ describe('hostile: the envelope', () => {
     expect(read(SPLIT, {}, 'not an address')).toEqual(unread('malformed', null));
     expect(read(SPLIT, {}, USER.toUpperCase())).toEqual(unread('malformed', null));
     expect(read(changed(SPLIT, (t) => (t.commands = [])))).toEqual({ kind: 'not_sodax' });
+    // Untyped input (a caller that skipped the codec): malformed, never a throw.
+    expect(read({} as never)).toEqual(unread('malformed', null));
+    expect(read(changed(SPLIT, (t) => (t.commands = null)))).toEqual(unread('malformed', null));
   });
 });
 
@@ -321,12 +329,41 @@ describe('hostile: the binding', () => {
     expect(read(withData(BRIDGE, callsDataWith(dataOf(BRIDGE), (c) => [c[0]!, c[1]!, stellarWithdraw, c[3]!])))).toEqual(unknown('a bridge delivering another asset'));
   });
 
-  it('a bridge to Stellar of an amount that isn’t whole units of 7 decimals is not read (dust); 1 USDC is', () => {
+  it('a bridge to Stellar delivering one unit (of 7 decimals) more or less than the deposit is not read; 1 USDC is', () => {
+    // From Sui's 6 decimals every amount is whole units of Stellar's 7, so there is no dust to leave: the rule that
+    // holds is the exact delivery, one unit either way refused.
     expect(read(STELLAR)).toMatchObject({ kind: 'bridge', bridge: { toChain: 'Stellar', amount: '1' } });
+    const word = (n: bigint) => n.toString(16).padStart(64, '0');
+    const delivering = (n: bigint) =>
+      callsDataWith(dataOf(STELLAR), (c) => {
+        const t = c[3]!;
+        expect(t[2].split(word(10_000_000n)).length).toBe(2);
+        return [c[0]!, c[1]!, c[2]!, [t[0], t[1], t[2].replace(word(10_000_000n), word(n)) as Hex]];
+      });
+    expect(read(withData(STELLAR, delivering(10_000_001n)))).toEqual(unknown('a bridge delivering a different amount'));
+    expect(read(withData(STELLAR, delivering(9_999_999n)))).toEqual(unknown('a bridge delivering a different amount'));
+    expect(read(withData(STELLAR, delivering(10_000_000n)))).toMatchObject({ kind: 'bridge', bridge: { toChain: 'Stellar', amount: '1' } });
   });
 });
 
-describe('a one-byte mutation of any built deposit reads the same deposit or isn’t read', () => {
+describe('one-byte changes of every byte of any built deposit (a seeded sample of values) read the same deposit or aren’t read', () => {
+  // Every value at every byte is about 3 million mutants, which runs too long for the suite (over 7 minutes; 8 values about 20 s): each byte
+  // instead gets the low bit, the high bit, all bits, and VALUES_PER_BYTE − 3 more values from a fixed seed (the same
+  // run every time; change SEED to sample others).
+  const VALUES_PER_BYTE = 8;
+  const SEED = 0x5ab5;
+  const valuesAt = (next: () => number): number[] => {
+    const v = new Set([0x01, 0x80, 0xff]);
+    while (v.size < VALUES_PER_BYTE) v.add(1 + (next() % 255));
+    return [...v];
+  };
+  /** mulberry32: a small seeded generator, so the sample is reproducible. */
+  const seeded = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
   // What may change and still read: what the bytes then say and the reading reports as it is (an amount, which is
   // then the split's own, the coins named, a minimum, a deadline, the gas). What may never change: the asset, the hub
   // wallet, where the swap or bridge delivers and to whom.
@@ -343,8 +380,10 @@ describe('a one-byte mutation of any built deposit reads the same deposit or isn
     const want = bound(read(decodeSuiTransactionData(bytes)));
     expect(['swap', 'bridge', 'whole_coin']).toContain(want.kind);
     let reads = 0;
+    let wholeCoins = 0;
+    const next = seeded(SEED);
     for (let i = 0; i < bytes.length; i++) {
-      for (const x of [0x01, 0x80]) {
+      for (const x of valuesAt(next)) {
         const m = bytes.slice();
         m[i] = m[i]! ^ x;
         let tx: SuiTransactionData;
@@ -355,14 +394,19 @@ describe('a one-byte mutation of any built deposit reads the same deposit or isn
         }
         const r = read(tx);
         if (r.kind === 'not_sodax' || r.kind === 'unread') continue;
-        reads++;
+        // Anything else is a reading, whole_coin included: it is checked below (its bound fields and its coins), and
+        // counted apart, since a caller treats it as refused until it is read again with an amount.
+        if (r.kind === 'whole_coin') wholeCoins++;
+        else reads++;
         expect(bound(r), `byte ${i} ^ ${x}`).toEqual(want);
         if (r.kind === 'whole_coin') expect(r.coins, `byte ${i} ^ ${x}`).toEqual(tx.inputs.filter((c) => c.kind === 'ImmOrOwnedObject').map((c) => (c as Extract<SuiCallArg, { kind: 'ImmOrOwnedObject' }>).ref));
         else expect('amount' in r && r.amount, `byte ${i} ^ ${x}`).toBe(splitAmount(tx));
       }
     }
-    expect(reads).toBeGreaterThan(0);
-  });
+    // Some mutants still read (the fuzz reaches the reader's checks), and only as the fixture's own kind.
+    if (want.kind === 'whole_coin') expect([reads, wholeCoins > 0]).toEqual([0, true]);
+    else expect([reads > 0, wholeCoins]).toEqual([true, 0]);
+  }, 60_000);
 });
 
 describe('the row', () => {

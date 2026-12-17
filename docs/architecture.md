@@ -2335,11 +2335,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
    live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
    of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
-   coin: optional merge, the call on the coin), every input used once; one listed coin type, the amount one u64 above
+   coin: optional merge, the call on the coin), every input used once and every coin its own object; one listed coin type, the amount one u64 above
    0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
-   Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed) until
-   piece M5g reads the balances from two providers. Nothing calls it: no entry, no signing rule, no window, and
+   Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
+   caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
    `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries, the reviewed listing and the
    upgrade watch leave Sui out until pieces M5c and M5d. Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent

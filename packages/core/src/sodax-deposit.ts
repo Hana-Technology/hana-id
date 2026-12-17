@@ -876,6 +876,10 @@ export interface SodaxSuiReadOptions<S extends SodaxListedAsset = SodaxListedAss
  * reads the coins' balances at the versions named here and reads the deposit again with them.
  */
 export interface SodaxSuiWholeCoin<S extends SodaxListedAsset = SodaxListedAsset> {
+  /**
+   * Not a reading of the deposit: a caller must treat it as refused (no approval, no signing) until the deposit is read
+   * again with the coins' amount and reads as a swap or a bridge.
+   */
   readonly kind: 'whole_coin';
   readonly chain: 'sui';
   readonly asset: S;
@@ -941,8 +945,8 @@ function checkSharedObject(input: SuiCallArg, pinned: { readonly objectId: strin
 export function readSodaxSuiDeposit<S extends SodaxListedAsset>(tx: SuiTransactionData, chainIdentifier: string, signer: string, options: SodaxSuiReadOptions<S>): SodaxSuiDepositReading<S> {
   const network = SUI_NETWORK;
   const pinned = network.assetManager;
-  if (chainIdentifier !== network.chainIdentifier || !tx.commands.some((c) => c.kind === 'MoveCall' && c.package === pinned.package)) return { kind: 'not_sodax' };
   return reading((): SodaxSuiDepositReading<S> => {
+    if (chainIdentifier !== network.chainIdentifier || !tx.commands.some((c) => c.kind === 'MoveCall' && c.package === pinned.package)) return { kind: 'not_sodax' };
     const listing = Object.hasOwn(options.listing, 'sui') ? options.listing.sui : undefined;
     if (!listing) return unknownCall('a Sodax deposit on a chain Journear doesn’t list');
     // The signer, and who pays: the sender is the session's own address and the only signer (no sponsor).
@@ -999,6 +1003,8 @@ export function readSodaxSuiDeposit<S extends SodaxListedAsset>(tx: SuiTransacti
       if (c.kind !== 'ImmOrOwnedObject' || gasIds.has(c.ref.objectId) || isSuiCoinReservation(c.ref)) return unknownCall('a Sodax deposit of a coin that isn’t an object of its own');
       return c.ref;
     });
+    // Two inputs naming one object would let the reading report a coin twice; the network refuses it, and so do we.
+    if (new Set(coins.map((r) => r.objectId)).size !== coins.length) unknownCall('a Sodax deposit of a coin that isn’t an object of its own');
     if (native && (payment.length === 0 || payment.some(isSuiCoinReservation))) unknownCall('a Sodax deposit of SUI with no coin to pay it from');
     const configAt = use(call.arguments[0]);
     const connectionAt = use(call.arguments[1]);

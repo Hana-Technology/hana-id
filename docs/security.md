@@ -5743,11 +5743,13 @@ call, so it rests on gates that all fail closed:
   other version, or the same bytes on another chain, is `not_sodax`), the `Config` and connection `State` by id,
   initial shared version and `&mut` access (`mutable === true` only: `Immutable` and `NonExclusiveWrite` are refused),
   so a look-alike Config naming another hub can't be passed; one of three exact command lists with every input used
-  once (no transfer of a remainder, no second call); the sender as the signer and gas owner; `to` as exactly the
+  once and every coin its own object (no transfer of a remainder, no second call); the sender as the signer and gas owner; `to` as exactly the
   signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
   rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
   hub asset manager, which the multisig can change with no upgrade: the upgrade watch's job, piece M5c), and a whole
-  coin's amount (`whole_coin`, never guessed: piece M5g). Adding Sui changed nothing for any EVM or Stellar request:
+  coin's amount (`whole_coin`, never guessed, and refused by any caller until it is read again with an amount: piece
+  M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
+  deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
   (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
   watch leave Sui out until pieces M5c and M5d.

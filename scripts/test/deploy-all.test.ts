@@ -185,6 +185,7 @@ interface RunOpts {
   tty?: boolean;
   answer?: string;
   manifest?: string;
+  /** contract:verify's noted pass (default PASSED; give `verified: undefined` for none). */
   verified?: unknown;
   env?: NodeJS.ProcessEnv;
   /** What happens while the question waits. */
@@ -205,6 +206,9 @@ interface RunOpts {
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
 const SIGNER = loadEnv(ENV).signer;
+/** contract:verify's noted pass the harness reads unless a test gives its own (`verified`, undefined for none): this
+ * checkout's contract source, and the code the signer runs (LIVE). */
+const PASSED = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
 /** The repository paths the contract's non-test wasm build reads today (rustc's dep-info: its modules). */
 const NON_TEST_READS = ['lib', 'events', 'exit', 'fingerprints', 'governance', 'init', 'issuers', 'link_counter', 'links', 'migrate', 'oidc', 'passkeys', 'registry', 'retire', 'self_issued', 'sessions', 'webauthn'].map((m) => `contracts/hana-signer/src/${m}.rs`);
 const nonTest: SourcesRead = () => NON_TEST_READS;
@@ -222,7 +226,7 @@ interface Result {
 }
 
 /** One machine across runs: the world, the record on disk, the clock and git. */
-function session(o: { w?: World; git?: GitState } = {}) {
+function session(o: { w?: World; git?: GitState; verified?: unknown } = {}) {
   const w = o.w ?? world();
   const g: GitState = { ...o.git };
   const disk = new Map<string, string>();
@@ -252,7 +256,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       },
       writeRecord: (file, value) => disk.set(file, JSON.stringify(value)),
       readRecord: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
-      readVerified: () => r.verified,
+      readVerified: () => ('verified' in r ? r.verified : 'verified' in o ? o.verified : PASSED),
       readNonce: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
       writeNonce: (file, value) => disk.set(file, JSON.stringify(value)),
       removeNonce: (file) => disk.delete(file),
@@ -606,7 +610,7 @@ describe('deploy:all: refused before any code', () => {
   });
 
   it('the contract changed since the last tag and not verified: refused, unless --contract-after; a noted pass for this source goes', async () => {
-    const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs\ncontracts/hana-signer/Cargo.toml' } });
+    const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs\ncontracts/hana-signer/Cargo.toml' }, verified: undefined });
     const r = await s.run([ENV]);
     expect(r.code).toBe(1);
     expect(r.out).toContain('REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (2 files) and no contract:verify pass is noted for this env. Upgrade the contract first (corepack pnpm contract:prepare sandbox-dev');
@@ -629,7 +633,7 @@ describe('deploy:all: refused before any code', () => {
     expect(otherSource.out).toContain('was for other contract source than this checkout');
   });
 
-  it("a noted pass whose code the signer doesn't run (L4): refused; the live hash unreadable: refused; read only when a pass is noted", async () => {
+  it("a noted pass whose code the signer doesn't run (L4): refused; the live hash unreadable: refused; read only when a pass is noted (unchanged source too, D1157)", async () => {
     const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
     const git = { git: { diff: 'contracts/hana-signer/src/lib.rs' } };
     const other = await session(git).run([ENV], { verified, live: async () => '11111111111111111111111111111111' });
@@ -645,15 +649,20 @@ describe('deploy:all: refused before any code', () => {
     let reads = 0;
     const live = async () => (reads++, LIVE);
     await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
-    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
+    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
     expect(reads).toBe(0);
+    // An unchanged source with a pass noted: the live hash is read and compared (D1157).
+    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
+    expect(reads).toBe(1);
   });
 
   it('contractState, as a function; no earlier deploy tag (L5): a change is not ruled out, so a verified pass or --contract-after is needed', async () => {
     const git = fakeGit({});
     const live = async () => LIVE;
     const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER, sourcesRead: nonTest };
-    expect(await contractState({ ...base, git })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
+    // Unchanged since the tag needs a noted pass too (D1157): without one, refused; with one, the line says so.
+    expect((await contractState({ ...base, git })).blocked).toContain('contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that');
+    expect(await contractState({ ...base, git, verified: PASSED })).toEqual({ line: `contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release; contract:verify passed on sandbox-dev for this source (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`, blocked: null });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : git(a));
     const open = await contractState({ ...base, git: none });
     expect(open.blocked).toContain("no earlier sandbox-dev deploy tag to compare contracts/hana-signer with, so a contract change can't be ruled out and no contract:verify pass is noted for this env");
@@ -688,7 +697,7 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     `REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (${n} file${n === 1 ? '' : 's'}) and no contract:verify pass is noted for this env. Upgrade the contract first (corepack pnpm contract:prepare sandbox-dev`;
   const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: TREE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
 
-  it('the 2026-12-16 release: only src/tests/email/passkeys.rs changed: a code is given, then it deploys; the live hash is never read', async () => {
+  it('the 2026-12-16 release: only src/tests/email/passkeys.rs changed: a code is given, then it deploys; the live hash is still checked against the noted pass (D1157)', async () => {
     const s = session({ git: { diff: PASSKEYS } });
     let reads = 0;
     const live = async () => (reads++, LIVE);
@@ -699,24 +708,24 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     const done = await s.run([ENV, '--confirm', codeIn(r.out)], { live });
     expect(done.code).toBe(0);
     expect(deploys(done.envRan).length).toBeGreaterThan(0);
-    expect(reads).toBe(0);
+    expect(reads).toBeGreaterThan(0);
   });
 
   it('a src change still refuses, with the same message as before; so does one mixed with a test-only file', async () => {
-    const one = await session({ git: { diff: 'contracts/hana-signer/src/passkeys.rs' } }).run([ENV]);
+    const one = await session({ git: { diff: 'contracts/hana-signer/src/passkeys.rs' }, verified: undefined }).run([ENV]);
     expect(one.code).toBe(1);
     expect(one.out).toContain(refusedAsToday(1));
-    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } }).run([ENV]);
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` }, verified: undefined }).run([ENV]);
     expect(mixed.code).toBe(1);
     expect(mixed.out).toContain(refusedAsToday(2));
     expect(mixed.out).not.toContain('test-only');
   });
 
   it.each(['Cargo.toml', 'Cargo.lock', 'build.rs', 'rust-toolchain.toml', '.cargo/config.toml', 'src/registry.rs'])('a %s change still refuses, alone or with a test-only file', async (f) => {
-    const alone = await session({ git: { diff: `contracts/hana-signer/${f}` } }).run([ENV]);
+    const alone = await session({ git: { diff: `contracts/hana-signer/${f}` }, verified: undefined }).run([ENV]);
     expect(alone.code).toBe(1);
     expect(alone.out).toContain(refusedAsToday(1));
-    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/${f}` } }).run([ENV]);
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/${f}` }, verified: undefined }).run([ENV]);
     expect(mixed.code).toBe(1);
     expect(mixed.out).toContain(refusedAsToday(2));
   });
@@ -730,7 +739,7 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
       [undefined, () => `the non-test cargo check that shows which files the wasm build reads could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`, `could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`],
     ];
     for (const [crate, reads, why] of cases) {
-      const r = await session({ git: { diff: PASSKEYS, ...(crate ? { crate } : {}) } }).run([ENV], reads ? { reads } : {});
+      const r = await session({ git: { diff: PASSKEYS, ...(crate ? { crate } : {}) }, verified: undefined }).run([ENV], reads ? { reads } : {});
       expect(r.code, why).toBe(1);
       expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file), all of them test-only by path, but the test-only rule can't apply: `);
       expect(r.out).toContain(why);
@@ -791,12 +800,119 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     expect(st.blocked).toContain(`and git could not compare contracts/hana-signer with ${OTHER.slice(0, 12)}, the commit of the build the noted contract:verify pass checked. Upgrade the contract first`);
   });
 
-  it('contractState, as a function: test-only is unchanged; no earlier tag still needs a pass or --contract-after', async () => {
+  it('contractState, as a function: test-only is unchanged (a noted pass still needed, D1157); no earlier tag still needs a pass or --contract-after', async () => {
     const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER, sourcesRead: nonTest };
-    expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }) })).blocked).toBeNull();
+    expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }) })).blocked).toContain("only in test-only files (1: src/tests/email/passkeys.rs), which can't change the deployed contract, but contract:verify has not shown that");
+    expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }), verified: PASSED })).blocked).toBeNull();
     const g = fakeGit({ diff: PASSKEYS });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : g(a));
     expect((await contractState({ ...base, git: none })).blocked).toContain("no earlier sandbox-dev deploy tag to compare contracts/hana-signer with, so a contract change can't be ruled out");
+  });
+});
+
+describe('deploy:all: the contract unchanged since the last tag still needs a noted pass whose code is live (D1157, PR 526 review L1)', () => {
+  const PASSKEYS = 'contracts/hana-signer/src/tests/email/passkeys.rs';
+  /** A pass noted for older contract source (TREE, a build made at OTHER, whose src differs from this checkout's). */
+  const older = { ...PASSED, source: TREE };
+  const olderGit: GitState = { diff: '', sources: { [OTHER]: TREE }, diffFrom: { [OTHER]: 'contracts/hana-signer/src/lib.rs' } };
+  const VERIFY_IT = `  - nothing owed (${SIGNER} already runs this source's build): corepack pnpm contract:verify sandbox-dev (it only reads, and records what it checked for deploy:all)`;
+  const GONE = '  - and if .secrets/sandbox-dev/contract-upgrade.json is gone: corepack pnpm contract:prepare sandbox-dev at this commit first, then corepack pnpm contract:verify sandbox-dev';
+  const UPGRADE = '  - the upgrade owed: corepack pnpm contract:prepare sandbox-dev, then the steps it prints, ending with corepack pnpm contract:verify sandbox-dev';
+  const TERMINAL = "run deploy:all with --contract-after from a terminal (the deploy console has no such option)";
+
+  it('unchanged, with a pass for this source whose code is live: a code is given, then it deploys', async () => {
+    const s = session();
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.out).toContain(`Contract:        contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release; contract:verify passed on sandbox-dev for this source (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
+    const done = await s.run([ENV, '--confirm', codeIn(r.out)]);
+    expect(done.code).toBe(0);
+    expect(deploys(done.envRan).length).toBeGreaterThan(0);
+  });
+
+  it('unchanged after a release that put the upgrade off: refused before any code, saying so, with what to run', async () => {
+    const r = await session({ git: olderGit, verified: older }).run([ENV]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: An earlier release put the contract upgrade off (deploy:all --contract-after, or a deploy step by step), and it still hasn't run: ${SIGNER} still runs ${LIVE}, the build of older contract source (made at ${OTHER.slice(0, 12)}) that contract:verify last checked, not this source's.\ncontracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that ${SIGNER} runs this source's build: the last contract:verify pass on sandbox-dev`);
+    // The upgrade first here, then the other choices, one a line.
+    expect(r.out).toContain(`What to run:\n${UPGRADE}\n${VERIFY_IT}\n${GONE}\n  - or, when the release's own section in docs/operations.md puts the contract after the Workers: ${TERMINAL}`);
+    expect(r.out).toContain('Contract:        contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but the live contract is NOT SHOWN to be its build');
+    expect(r.out).not.toContain('--confirm sandbox-dev-');
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'refused', why: expect.stringContaining('An earlier release put the contract upgrade off') });
+    // The same after a test-only change since the tag.
+    const t = await session({ git: { ...olderGit, diff: PASSKEYS, diffFrom: { [OTHER]: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } }, verified: older }).run([ENV]);
+    expect(t.code).toBe(1);
+    expect(t.out).toContain("REFUSED: An earlier release put the contract upgrade off");
+    expect(t.out).toContain("only in test-only files (1: src/tests/email/passkeys.rs), which can't change the deployed contract, but contract:verify has not shown that");
+  });
+
+  it('the console\'s run (no --contract-after there): refused the same way, the message in its log and its run record', async () => {
+    const r = await session({ git: olderGit, verified: older }).run([ENV], { strict: true });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: An earlier release put the contract upgrade off');
+    expect(r.out).toContain("(the deploy console has no such option)");
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'refused', why: expect.stringContaining("still hasn't run") });
+  });
+
+  it('--contract-after still goes ahead, and its code needs --contract-after', async () => {
+    const s = session({ git: olderGit, verified: older });
+    const r = await s.run([ENV, '--contract-after']);
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.out).toContain('Contract:        contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but the live contract is not shown to be its build (the last contract:verify pass on sandbox-dev');
+    expect(r.out).toContain('--contract-after: the upgrade comes after this deploy; then: corepack pnpm contract:prepare sandbox-dev');
+    const done = await s.run([ENV, '--confirm', codeIn(r.out), '--contract-after']);
+    expect(done.code).toBe(0);
+  });
+
+  it('a pass for this source whose code the signer does not run: refused (no "put off" claim); the live hash read is that comparison', async () => {
+    const r = await session().run([ENV], { live: async () => '11111111111111111111111111111111' });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that ${SIGNER} runs this source's build: ${SIGNER} runs code 11111111111111111111111111111111, not the ${LIVE} the noted contract:verify pass checked. What to run:\n${VERIFY_IT}`);
+    expect(r.out).not.toContain('put the contract upgrade off');
+    // A pass for older source and other live code: refused, without claiming which case it is.
+    const o = await session({ git: olderGit, verified: older }).run([ENV], { live: async () => '11111111111111111111111111111111' });
+    expect(o.code).toBe(1);
+    expect(o.out).toContain('was for other contract source than this checkout');
+    expect(o.out).not.toContain('put the contract upgrade off');
+  });
+
+  it('the RPC fails: refused (fail closed), with the --contract-after way out; --contract-after goes', async () => {
+    const down = async (): Promise<string | null> => {
+      throw new Error('fetch failed');
+    };
+    const r = await session().run([ENV], { live: down });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that ${SIGNER} runs this source's build: ${SIGNER}'s live code hash could not be read (fetch failed), so the noted contract:verify pass can't be matched to it. What to run:`);
+    expect(r.out).toContain(TERMINAL);
+    const gone = await session().run([ENV], { live: async () => null });
+    expect(gone.code).toBe(1);
+    expect(gone.out).toContain(`${SIGNER} does not exist on the network`);
+    expect((await session().run([ENV, '--contract-after'], { live: down })).code).toBe(CONFIRM_EXIT);
+    // An older pass and the RPC down: refused, without the "put off" claim.
+    const o = await session({ git: olderGit, verified: older }).run([ENV], { live: down });
+    expect(o.code).toBe(1);
+    expect(o.out).not.toContain('put the contract upgrade off');
+  });
+
+  it('the first run after this ships (no pass ever noted, the live code this source\'s build): refused, with the contract:verify line; after it, goes', async () => {
+    let reads = 0;
+    const live = async () => (reads++, LIVE);
+    const r = await session({ verified: undefined }).run([ENV], { live });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that ${SIGNER} runs this source's build: no contract:verify pass is noted for this env. What to run:\n${VERIFY_IT}\n${GONE}\n${UPGRADE}\n`);
+    // Each line fits the deploy console's LINE_MAX (400).
+    for (const l of r.out.split('\n')) expect(l.length).toBeLessThanOrEqual(400);
+    expect(r.out).toContain(TERMINAL);
+    expect(r.out).not.toContain('put the contract upgrade off');
+    expect(reads).toBe(0);
+    // sandbox-dev today: contract:verify notes the 2026-12-14 build (made at an older commit whose source differs from
+    // this checkout's only in test-only files, src/tests/email/...), whose code is live: the next run goes ahead.
+    const today = await session({ git: { diff: PASSKEYS, sources: { [OTHER]: TREE }, diffFrom: { [OTHER]: PASSKEYS } }, verified: older }).run([ENV], { live });
+    expect(today.code).toBe(CONFIRM_EXIT);
+    expect(today.out).toContain(`contract:verify passed on sandbox-dev for this source (a build made at ${OTHER.slice(0, 12)}; this checkout differs from it only in test-only files) (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
+    expect(reads).toBeGreaterThan(0);
   });
 });
 

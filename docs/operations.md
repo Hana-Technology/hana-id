@@ -995,13 +995,31 @@ accidents, not someone set on going ahead with access to `.secrets/`.
 
 - a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
   be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
-- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
-  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
-  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
-  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
-  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
-  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
-  upgrade comes after this deploy).
+- no `contract:verify` pass noted for this checkout's `contracts/hana-signer` source whose code hash the signer runs
+  now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the contract";
+  `deploy:all` reads the signer's live code hash from the manifest's RPC, a public `view_account`, when such a pass is
+  noted; a hash it can't read, or no such account, is a refusal too). **This holds whether the source changed since
+  the env's last deploy tag or not** (since 2026-12-17, D1157, PR 526's security review L1): after a release that put
+  the upgrade off (`--contract-after`, or a deploy step by step), the next deploy tag carries the new source, so "no
+  change since the tag" says nothing about the live code.
+  - **Changed since the tag** (or no earlier deploy tag to compare with, so a change can't be ruled out): upgrade the
+    contract first, or, when the release's own section puts the contract after the Workers (the v5 → v7 upgrade
+    does), run it with `--contract-after` (the summary then says the upgrade comes after this deploy).
+  - **Unchanged since the tag** (or changed only in test-only files, below): the refusal lists what to run, one choice
+    a line: nothing owed (the signer already runs this source's build): `corepack pnpm contract:verify <env>`, which
+    only reads and notes the pass; if `.secrets/<env>/contract-upgrade.json` is gone, `corepack pnpm contract:prepare
+    <env>` at this commit first (it says the signer "already runs this build"), then `contract:verify`; the upgrade
+    owed: `contract:prepare` and the steps it prints; or `--contract-after` from a terminal. When the noted pass is for
+    older source and the signer still runs that pass's code, the refusal starts with "An earlier release put the
+    contract upgrade off … and it still hasn't run" and lists the upgrade first. With a pass, the summary says
+    `unchanged since <tag>: no contract upgrade in this release; contract:verify passed on <env> for this source …, and
+    <signer> runs that code (<hash>)`.
+  - The deploy console can't pass `--contract-after`: its run is refused the same way, and its log and contract panel
+    show the refusal.
+  - **sandbox-dev's first `deploy:all` after this needs one `corepack pnpm contract:verify sandbox-dev`** (or the
+    allocator upgrade, which ends with one): its only `contract:verify`, the v7 upgrade of 2026-12-14, ran before
+    passes were noted (D1051). That pass, for the build made at `48a92ee0`, differs from today's source only in
+    `src/tests/`, so the same-build rule below takes it.
 
   **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
   wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
@@ -1046,7 +1064,8 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   `deploy:migrate`, `deploy:env`) still works.
 
   Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
-  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. Otherwise the
+  contract: no contract upgrade in this release`, and the gate asks the same as for an unchanged source: a noted pass
+  whose code the signer runs (D1157; before 2026-12-17 none was needed). Otherwise the
   refusal names why. Any file off the list, alone or with test-only files, is refused exactly as before. A noted pass
   for a build this checkout differs from only in test-only files (the same three points, and the pass's commit has the
   source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
@@ -1240,7 +1259,9 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
-  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`), with the gate's own
+  reason and commands (since 2026-12-17, D1157: also when the source is unchanged but no `contract:verify` pass shows
+  the signer runs it).
 - **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
   waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
   restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
@@ -1281,7 +1302,8 @@ before its upload, and nothing after it runs. The box:
   `deploy:prepare` or `deploy:migrate` started, not ended, its process alive; not only the newest record), the
   buttons are off: "A deploy is running in a terminal." The check is one-way (D1094 point 4): a deploy started in a
   terminal while the console runs one is **not** blocked, so don't start one.
-- What it can't do from the page: `--contract-after`, `--only` and `--skip-verify-check` (use the terminal), an env
+- What it can't do from the page: `--contract-after` (a deploy the contract gate refuses without it is refused here,
+  its log showing the gate's lines; D1157), `--only` and `--skip-verify-check` (use the terminal), an env
   that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
   console's terminal does that).
 
@@ -1955,11 +1977,14 @@ layout version (`STATE_VERSION` of the recorded commit), no pending upgrade, the
 as before; `true` means links are refused until the council's `accept_unrecorded_wallets`) and the balance; it also
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
-git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
-test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the non-test wasm build doesn't read
-them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks.
+git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead only with a pass
+for this checkout's contract source whose code hash the signer still runs, or with `--contract-after` (D1051), whether
+the source changed since the last deploy tag or not (D1157: an upgrade an earlier release put off is not forgotten). A
+pass for a build the checkout differs from only in test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`,
+the test fixtures, the crate's `tests/`; "Simpler deploy", D1117) counts for it when the non-test wasm build doesn't
+read them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks. Running
+`contract:verify` again after a pass, with the same `contract-upgrade.json`, only notes the pass again: that is how an
+env whose live code was never noted (sandbox-dev's v7 upgrade predates the record) gets one.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):

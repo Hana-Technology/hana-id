@@ -311,7 +311,7 @@ export function renderContract(c, chainNow) {
         .join('')}</ul></details>`
     : '<p class="muted">No open council proposals.</p>';
   const source = c.source
-    ? `<div class="sub">${c.source.blocked ? `<p class="warn">The next deploy:all on ${esc(c.source.at)} would refuse: the contract changed and is not verified.</p>` : ''}<details><summary>Contract and the next deploy</summary><p class="muted">${esc(c.source.at)}: ${esc(c.source.line)}</p></details></div>`
+    ? `<div class="sub">${c.source.blocked ? `<p class="warn">The next deploy:all on ${esc(c.source.at)} would refuse: ${c.source.why ? esc(c.source.why) : 'no contract:verify pass shows the live contract is this source\'s build.'}</p>` : ''}<details><summary>Contract and the next deploy</summary><p class="muted">${esc(c.source.at)}: ${esc(c.source.line)}</p></details></div>`
     : '';
   return `
     <div class="row"><div><div class="big">${big}</div><div class="sub">${liveLine}</div></div>${pill}</div>

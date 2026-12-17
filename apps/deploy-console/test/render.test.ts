@@ -116,12 +116,12 @@ describe('renderContract', () => {
     expect(upgradeLegs(c, BLOCK + 60_000).find((l: { key: string }) => l.key === 'Execute')!.state).toBe('now');
   });
   it('executed: verify next; a blocked next deploy is said', () => {
-    const html = renderContract(contract({ build: { codeHash: 'x', from: 'executed' }, source: { line: 'changed, NOT VERIFIED', blocked: true, at: 'origin/develop' } }), BLOCK);
+    const html = renderContract(contract({ build: { codeHash: 'x', from: 'executed' }, source: { line: 'changed, NOT VERIFIED', blocked: true, why: 'An earlier release put the contract upgrade off, and it still has not run', at: 'origin/develop' } }), BLOCK);
     expect(html).toContain('Upgraded: verify next');
-    expect(html).toContain('The next deploy:all on origin/develop would refuse');
+    expect(html).toContain('The next deploy:all on origin/develop would refuse: An earlier release put the contract upgrade off, and it still has not run');
   });
   it('escapes chain values', () => {
-    noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: false, at: EVIL } }), BLOCK));
+    noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: true, why: EVIL, at: EVIL } }), BLOCK));
     expect(renderContract({ error: EVIL }, BLOCK)).toContain('&lt;img');
   });
 });

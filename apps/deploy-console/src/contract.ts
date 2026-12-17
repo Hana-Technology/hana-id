@@ -50,7 +50,7 @@ export interface ContractView {
    * deploy:all's contract line for the next deploy: contractState at origin/develop (what deploy:all deploys; HEAD
    * when there is no such ref): unchanged since the tag below it, or changed and verified, or blocked.
    */
-  source: { line: string; blocked: boolean; at: 'origin/develop' | 'HEAD' } | null;
+  source: { line: string; blocked: boolean; /** Why it would refuse (deploy:all's refusal, redacted), or null. */ why: string | null; at: 'origin/develop' | 'HEAD' } | null;
 }
 
 export interface ContractDeps {
@@ -164,7 +164,7 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   if (head.status === 0) {
     try {
       const st = await contractState({ git: deps.git, env: m.name, head: head.stdout.trim(), verified, contractAfter: false, liveCodeHash: async () => live.codeHash, signer: m.signer });
-      source = { line: redact(st.line), blocked: st.blocked !== null, at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
+      source = { line: redact(st.line), blocked: st.blocked !== null, why: st.blocked === null ? null : redact(st.blocked), at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
     } catch {
       source = null;
     }

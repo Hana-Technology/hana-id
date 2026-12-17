@@ -115,6 +115,27 @@ describe('readContract', () => {
     expect(v.build).toBeNull();
   });
 
+  it("the next deploy:all's contract line: unchanged since the tag but no noted pass, refused with why; a pass for this source whose code is live: not (D1157)", async () => {
+    const HEADC = 'c'.repeat(40);
+    const SRC = 'd'.repeat(40);
+    const git: GitRun = (a) => {
+      const k = a.join(' ');
+      if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return { status: 0, stdout: `${HEADC}\n` };
+      if (k.startsWith('tag --points-at')) return { status: 0, stdout: '' };
+      if (k.startsWith('tag --list')) return { status: 0, stdout: 'sandbox-dev-2026-12-17\n' };
+      if (k.startsWith('diff ')) return { status: 0, stdout: '' };
+      if (k === `rev-parse --verify ${HEADC}:contracts/hana-signer`) return { status: 0, stdout: `${SRC}\n` };
+      return { status: 1, stdout: '' };
+    };
+    const none = await readContract(m, { git, rpc: () => chain().rpc, readRecord: () => undefined, now: () => BLOCK });
+    expect(none.source).toMatchObject({ blocked: true, at: 'origin/develop' });
+    expect(none.source!.why).toContain('contracts/hana-signer unchanged since sandbox-dev-2026-12-17, but contract:verify has not shown that');
+    expect(none.source!.why).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and records what it checked for deploy:all)');
+    const pass = { format: 'hana-id/contract-verified/v1', env: m.name, commit: HEADC, source: SRC, codeHash: LIVE, stateVersion: 7, verifiedAt: new Date(BLOCK).toISOString() };
+    const ok = await readContract(m, { git, rpc: () => chain().rpc, readRecord: (f) => (f === verifiedFile(m.name) ? pass : undefined), now: () => BLOCK });
+    expect(ok.source).toMatchObject({ blocked: false, why: null });
+  });
+
   it('a read that fails: the problem, redacted, and nothing else', async () => {
     const c = chain({ fail: 'fetch failed for https://user:Sup3rSecretPass@rpc.example/' });
     const v = await readContract(m, { git: noGit, rpc: () => c.rpc, readRecord: () => undefined, now: () => BLOCK });

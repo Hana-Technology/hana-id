@@ -19,9 +19,10 @@
 //                    the deploy tag
 //
 // Refused before any code is given: what deploy:prepare refuses (testnet only, a clean tree, a deployable commit, a
-// recorded verify --full pass), a required secret MISSING or not checked on a deployed Worker, and contracts/hana-signer
-// changed since the last deploy tag without a contract:verify pass noted for this contract source (a change only to
-// listed test-only files the non-test wasm build doesn't read, by rustc's dep-info, doesn't count:
+// recorded verify --full pass), a required secret MISSING or not checked on a deployed Worker, and no contract:verify
+// pass noted for this checkout's contracts/hana-signer source whose code the signer runs now: whether the source changed
+// since the last deploy tag or not, since an earlier release may have put its upgrade off (D1157; a change only to
+// listed test-only files the non-test wasm build doesn't read, by rustc's dep-info, is no change:
 // contract-test-only.ts), unless
 // --contract-after (a release whose own section puts the contract after the Workers). With two confirmations (a
 // production env, or a testnet env that asks for them), step 4 comes again before step 6: after the database changes
@@ -51,9 +52,10 @@ export const DEPLOY_ALL_USAGE = `Usage: pnpm deploy:all <env> [--confirm <code>]
   --confirm <code> within 30 minutes. The code is for that exact plan: any change gives another code.
   --confirm <code>   the code a run printed; it works once (a run with it, deployed or refused, spends it),
                      and only the last code printed for the env works
-  --contract-after   go ahead although contracts/hana-signer changed since the last deploy tag and no
-                     contract:verify passed for it (or there is no earlier deploy tag to compare with): only
-                     when the release's own section puts the contract after the Workers
+  --contract-after   go ahead although no contract:verify pass shows the signer runs this checkout's
+                     contracts/hana-signer source (changed since the last deploy tag or not: an earlier
+                     release may have put the upgrade off): only when the release's own section puts the
+                     contract after the Workers
   There is no --yes. An env with deployConfirmations "two" (any env not on testnet, unless it says otherwise)
   confirms the database changes and the Workers separately.`;
 
@@ -155,13 +157,24 @@ export interface ContractState {
 }
 
 /**
- * The contract's state for the summary: unchanged since the env's last deploy tag; changed (or no earlier tag to
- * compare with: PR 381's review, L5) and verified: a contract:verify pass noted for this checkout's
- * contracts/hana-signer source, and the signer's live code hash the one that pass saw (L4); or changed and not
- * verified, which is refused unless --contract-after. The live hash is read only when a noted pass is there to compare.
- * A change only to listed test-only files the non-test wasm build doesn't read (contract-test-only.ts: an explicit list,
- * the crate's Cargo.toml and .cargo allowlists, and rustc's dep-info from a cargo check of this commit) counts as unchanged; a pass noted for a build this checkout differs from only in such files counts
- * as a pass for this source. Any other file under the folder (src, Cargo.toml, Cargo.lock, build.rs, …) counts.
+ * The contract's state for the summary. Whatever the source did since the env's last deploy tag, the run goes ahead
+ * only on a contract:verify pass noted for this checkout's contracts/hana-signer source whose code hash the signer
+ * runs now (L4), or with --contract-after:
+ *
+ * - changed since the tag (or no earlier tag to compare with: PR 381's review, L5): the upgrade belongs to this
+ *   release, so it must have been done and verified first;
+ * - unchanged, or changed only in test-only files (D1157, PR 526's review, L1): the tag carries this source, but an
+ *   earlier release may have put its upgrade off (--contract-after, or a deploy step by step) and the upgrade may
+ *   still not have run. The tag says nothing about the live code, so the same evidence is asked: without it the run
+ *   is refused with the same choices, and the refusal says so plainly when the noted pass is for older source and the
+ *   signer still runs that pass's code (the upgrade put off and not run). An env that has never noted a pass for its
+ *   live code (sandbox-dev's v7 upgrade predates the record) is refused until one contract:verify notes it.
+ *
+ * The live hash is read only when a noted pass is there to compare, or to say whether an upgrade was put off. A change
+ * only to listed test-only files the non-test wasm build doesn't read (contract-test-only.ts: an explicit list, the
+ * crate's Cargo.toml and .cargo allowlists, and rustc's dep-info from a cargo check of this commit) can't change the
+ * deployed contract; a pass noted for a build this checkout differs from only in such files counts as a pass for this
+ * source. Any other file under the folder (src, Cargo.toml, Cargo.lock, build.rs, …) counts.
  */
 export async function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean; liveCodeHash: () => Promise<string | null>; signer: string; sourcesRead?: SourcesRead }): Promise<ContractState> {
   const { git, env, head } = o;
@@ -169,19 +182,24 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
   let reads: ReturnType<SourcesRead> | undefined;
   const read: SourcesRead = (rev) => (reads ??= (o.sourcesRead ?? ((r) => sourcesReadAt(git, r)))(rev));
   const prev = previousDeployTag(git, env, head);
-  let changed: string;
+  // `unchanged`: the summary's words for a source the last deploy tag already carries (no upgrade in this release).
+  let changed = '';
+  let unchanged: string | null = null;
   if (!prev) changed = `no earlier ${env} deploy tag to compare ${CONTRACT_SOURCE} with, so a contract change can't be ruled out`;
   else {
     const d = git(['diff', '--name-only', '--no-renames', prev, head, '--', CONTRACT_SOURCE]);
     if (d.status !== 0) return { line: `${CONTRACT_SOURCE}: could not compare with ${prev}`, blocked: `git could not compare ${CONTRACT_SOURCE} with ${prev}` };
     const files = d.stdout.split('\n').filter(Boolean);
-    if (!files.length) return { line: `${CONTRACT_SOURCE} unchanged since ${prev}: no contract upgrade in this release`, blocked: null };
-    // Only listed test-only files that the non-test wasm build doesn't read (rustc's dep-info from a cargo check of
-    // this commit; contract-test-only.ts): the wasm is the one the last deploy had, so nothing to upgrade or verify.
-    const t = testOnlyChange(git, head, files, read);
-    if (t.testOnly) return { line: `${CONTRACT_SOURCE} changed since ${prev} only in test-only files (${files.length}: ${files.map((f) => f.slice(CONTRACT_SOURCE.length + 1)).join(', ')}), which can't change the deployed contract: no contract upgrade in this release`, blocked: null };
-    changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})${t.why ? `, all of them test-only by path, but the test-only rule can't apply: ${t.why}` : ''}`;
+    if (!files.length) unchanged = `${CONTRACT_SOURCE} unchanged since ${prev}`;
+    else {
+      // Only listed test-only files that the non-test wasm build doesn't read (rustc's dep-info from a cargo check of
+      // this commit; contract-test-only.ts): the wasm is the one the last deploy had, so nothing to upgrade.
+      const t = testOnlyChange(git, head, files, read);
+      if (t.testOnly) unchanged = `${CONTRACT_SOURCE} changed since ${prev} only in test-only files (${files.length}: ${files.map((f) => f.slice(CONTRACT_SOURCE.length + 1)).join(', ')}), which can't change the deployed contract`;
+      else changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})${t.why ? `, all of them test-only by path, but the test-only rule can't apply: ${t.why}` : ''}`;
+    }
   }
+  const what = unchanged ?? changed;
   const source = contractSourceOf(git, head);
   let problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
   // A pass noted for other source still counts when this checkout differs from the build it checked only in
@@ -189,6 +207,8 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
   // records; the signer's live code hash is still checked below. When that can't be shown, the refusal says why.
   let sameBuild = '';
   const rec = o.verified && typeof o.verified === 'object' ? (o.verified as Partial<VerifiedRecord>) : null;
+  /** A well-formed pass for this env, but for other contract source than this checkout's (not the same build). */
+  let olderPass: VerifiedRecord | null = null;
   if (problem && source && rec && typeof rec.source === 'string' && typeof rec.commit === 'string' && /^[0-9a-f]{40,64}$/u.test(rec.commit) && verifiedProblem(rec, { env, source: rec.source }) === null) {
     const v = rec as VerifiedRecord;
     const at = v.commit.slice(0, 12);
@@ -202,7 +222,7 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
         problem = null;
         sameBuild = ` (a build made at ${at}; this checkout differs from it only in test-only files)`;
       }
-    }
+    } else olderPass = v;
   }
   if (!problem) {
     const v = o.verified as VerifiedRecord;
@@ -214,12 +234,40 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
     } catch (e) {
       problem = `${o.signer}'s live code hash could not be read (${(e as Error).message}), so the noted contract:verify pass can't be matched to it`;
     }
-    if (!problem) return { line: `${changed}; contract:verify passed on ${env} for this source${sameBuild} (${v.verifiedAt}), and ${o.signer} runs that code (${v.codeHash})`, blocked: null };
+    if (!problem) return { line: `${what}${unchanged ? ': no contract upgrade in this release' : ''}; contract:verify passed on ${env} for this source${sameBuild} (${v.verifiedAt}), and ${o.signer} runs that code (${v.codeHash})`, blocked: null };
   }
-  if (o.contractAfter) return { line: `${changed}, not verified (${problem}). --contract-after: the upgrade comes after this deploy, as the release's own section says; then: corepack pnpm contract:prepare ${env}`, blocked: null };
+  const terminal = "run deploy:all with --contract-after from a terminal (the deploy console has no such option)";
+  if (!unchanged) {
+    if (o.contractAfter) return { line: `${changed}, not verified (${problem}). --contract-after: the upgrade comes after this deploy, as the release's own section says; then: corepack pnpm contract:prepare ${env}`, blocked: null };
+    return {
+      line: `${changed}, NOT VERIFIED: ${problem}`,
+      blocked: `${changed} and ${problem}. Upgrade the contract first (corepack pnpm contract:prepare ${env}, then the steps it prints, ending with contract:verify), or, when the release's own section in docs/operations.md puts the contract after the Workers (the v5 to v7 upgrade does), ${terminal}`,
+    };
+  }
+  if (o.contractAfter) return { line: `${unchanged}, but the live contract is not shown to be its build (${problem}). --contract-after: the upgrade comes after this deploy; then: corepack pnpm contract:prepare ${env}`, blocked: null };
+  // Unchanged since the tag, but nothing shows the signer runs this source's build. When it still runs the code of a
+  // pass noted for older source, an earlier release put the upgrade off and it hasn't run since (L1).
+  let putOff = '';
+  if (olderPass) {
+    try {
+      if ((await o.liveCodeHash()) === olderPass.codeHash) putOff = `An earlier release put the contract upgrade off (deploy:all --contract-after, or a deploy step by step), and it still hasn't run: ${o.signer} still runs ${olderPass.codeHash}, the build of older contract source (made at ${olderPass.commit.slice(0, 12)}) that contract:verify last checked, not this source's.`;
+    } catch {
+      // Unreadable here: the refusal stands without saying which case it is.
+    }
+  }
+  // One choice a line (the deploy console shows each log line up to LINE_MAX characters).
+  const verify = `  - nothing owed (${o.signer} already runs this source's build): corepack pnpm contract:verify ${env} (it only reads, and records what it checked for deploy:all)`;
+  const gone = `  - and if .secrets/${env}/contract-upgrade.json is gone: corepack pnpm contract:prepare ${env} at this commit first, then corepack pnpm contract:verify ${env}`;
+  const upgrade = `  - the upgrade owed: corepack pnpm contract:prepare ${env}, then the steps it prints, ending with corepack pnpm contract:verify ${env}`;
+  const after = `  - or, when the release's own section in docs/operations.md puts the contract after the Workers: ${terminal}`;
   return {
-    line: `${changed}, NOT VERIFIED: ${problem}`,
-    blocked: `${changed} and ${problem}. Upgrade the contract first (corepack pnpm contract:prepare ${env}, then the steps it prints, ending with contract:verify), or, when the release's own section in docs/operations.md puts the contract after the Workers (the v5 to v7 upgrade does), run this with --contract-after`,
+    line: `${unchanged}, but the live contract is NOT SHOWN to be its build: ${problem}`,
+    blocked: [
+      ...(putOff ? [putOff] : []),
+      `${unchanged}, but contract:verify has not shown that ${o.signer} runs this source's build: ${problem}. What to run:`,
+      ...(putOff ? [upgrade, verify, gone] : [verify, gone, upgrade]),
+      after,
+    ].join('\n'),
   };
 }
 

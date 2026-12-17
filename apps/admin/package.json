@@ -29,7 +29,7 @@
     "@electric-sql/pglite": "0.5.11",
     "@types/node": "^22.0.0",
     "@types/pg": "8.23.1",
-    "happy-dom": "21.0.3",
+    "happy-dom": "21.0.4",
     "tsx": "4.23.15",
     "typescript": "^5.7.0",
     "vitest": "4.1.12",

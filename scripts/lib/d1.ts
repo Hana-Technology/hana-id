@@ -21,6 +21,7 @@ import { join, sep } from 'node:path';
 import { type Manifest, repoRoot } from '@hana-id/env';
 import { mainAccountEnv } from './cloudflare-account.ts';
 import { FILE_MODE, ensureSecretDir } from './secrets.ts';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const apiDir = join(repoRoot, 'apps', 'api');
 export const emailIssuerDir = join(repoRoot, 'apps', 'email-issuer');
@@ -62,7 +63,7 @@ function requireWranglerConfig(dir: string, genHint: string): void {
 
 /** Runs `pnpm <argv>` in `dir` (no shell); a failure throws with the output's tail, quoted spans redacted if `redact`. */
 function runPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> | undefined, redact: boolean): string {
-  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) });
+  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env ?? {}) });
   if (res.error) throw res.error;
   if (res.status !== 0) {
     const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();

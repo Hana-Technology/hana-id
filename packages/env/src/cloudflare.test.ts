@@ -56,6 +56,25 @@ describe('accountIdEnv: the account a wrangler child process acts on', () => {
   });
 });
 
+describe("CF_ACCOUNT_ID, wrangler's old name for the account (PR 528's security review, L1)", () => {
+  it('accountIdFields refuses one naming another account, or a malformed one, as CLOUDFLARE_ACCOUNT_ID', () => {
+    expect(accountIdFields(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: ID })).toEqual({ account_id: ID });
+    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toThrow(`CF_ACCOUNT_ID is ${OTHER} but cloudflare.accountId is ${ID}`);
+    expect(() => accountIdFields(undefined, 'cloudflare.accountId', { CF_ACCOUNT_ID: 'nope' })).toThrow('CF_ACCOUNT_ID is not a Cloudflare account id');
+    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: ID, CF_ACCOUNT_ID: OTHER })).toThrow('CF_ACCOUNT_ID is');
+  });
+  it("accountIdEnv refuses one naming another account, without printing the shell's value", () => {
+    expect(accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: ID })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+    expect(() => accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toThrow(`CF_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare.accountId (${ID})`);
+    try {
+      accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER });
+    } catch (e) {
+      expect((e as Error).message).not.toContain(OTHER);
+    }
+    expect(accountIdEnv(undefined, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toEqual({});
+  });
+});
+
 describe('sandbox-dev names its main Cloudflare account (2026-12-09, D989)', () => {
   it("records cloudflare.accountId, the watchdog's account unchanged and marked as shared (D125)", () => {
     const m = loadEnv('sandbox-dev');

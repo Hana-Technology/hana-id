@@ -35,10 +35,11 @@ import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
-import { type Cmd, type GitRun, NOTED_VARIABLES, type Preflight, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
+import { type Cmd, type DotEnvScan, type GitRun, type Preflight, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, dotEnvScanOf, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, notedNames, shellLine, verifyLines } from './deploy-env.ts';
 import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
 import { type OnEvent, type RunEvents, type RunStepKind, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_PREPARE_USAGE = `Usage: pnpm deploy:prepare <env>
   Reads only: deploy:env's checks, the app names to look at, every database's waiting migrations, a restore point
@@ -106,6 +107,8 @@ interface CommonDeps {
   git?: GitRun;
   readStamp?: (tree: string) => Stamp | null;
   env?: NodeJS.ProcessEnv;
+  /** The noted names `.env` files set (default: the files, unless `env` is given: deploy-env.ts dotEnvScanOf). */
+  dotEnv?: DotEnvScan;
   run?: Runner;
   log?: (line: string) => void;
   now?: () => number;
@@ -309,10 +312,10 @@ export function checks(command: string, env: string, deps: CommonDeps) {
   });
 }
 
-/** Names the shell variables that change which account wrangler acts on (names only, never values), as deploy:env. */
-function shellNote(processEnv: NodeJS.ProcessEnv, env: string, log: (l: string) => void): void {
-  const noted = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
-  if (noted.length) log(`  shell:    set here, and passed to every command: ${noted.join(', ')} (values not shown): check they are meant for ${env}`);
+/** Names the noted variables set in the shell or a `.env` file wrangler loads (names only, never values), as deploy:env. */
+function shellNote(deps: CommonDeps, env: string, log: (l: string) => void): void {
+  const line = shellLine(notedNames(deps.env ?? process.env, dotEnvScanOf(deps)), env);
+  if (line) log(line);
 }
 
 // ---- deploy:prepare ----
@@ -367,7 +370,7 @@ export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 
 
   const failures: string[] = [];
   log(`${command === 'deploy:prepare' ? 'deploy:prepare' : `${command}: prepare`} ${env}: reads only, changes nothing on ${env}`);
-  shellNote(deps.env ?? process.env, env, log);
+  shellNote(deps, env, log);
   if (pre.refusals.length || !pre.manifest || !pre.head) {
     return failed(['', ...pre.refusals.map((r) => `REFUSED: ${r}`), '\nNothing was read and no record was written. Fix the above, then run this again:', `  corepack pnpm ${command} ${env}`]);
   }
@@ -574,7 +577,7 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
   if (!dryRun && pre.manifest) ev.start({ type: 'run-started', command: 'deploy:migrate', env, head: pre.head, flags: yes ? ['--yes'] : [] });
 
   log(`deploy:migrate ${env}${dryRun ? ' (dry run: nothing is read or changed)' : ''}`);
-  shellNote(deps.env ?? process.env, env, log);
+  shellNote(deps, env, log);
   /** `why`: the record's reason, when the lines name something the record must not hold (a path). */
   const refuse = (lines: string[], after = nothing, why = lines.join(' · ')): number => {
     ev.end({ verdict: 'refused', exit: 1, why });
@@ -845,7 +848,7 @@ export function spawnCapture(c: Cmd, o: { show: boolean }, opts: { cwd?: string;
     for (const k of WRANGLER_ENV_REFUSED) delete base[k];
     // Kept as bytes and decoded once: a character (❌, ✅) split across two chunks would otherwise be lost.
     const chunks: Buffer[] = [];
-    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: { ...base, ...c.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: wranglerChildEnv(base, c.env), stdio: ['ignore', 'pipe', 'pipe'] });
     const keep = (to: NodeJS.WritableStream) => (b: Buffer) => {
       if (o.show) to.write(b);
       chunks.push(b);

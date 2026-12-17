@@ -32,6 +32,7 @@ import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, req
 import { insertManifestBlock, replaceManifestBlock } from './identity-key.ts';
 import { assertPrivate, parseSecretJson, secretsDir } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
+import { wranglerSecretEnv } from '@hana-id/env/wrangler-env';
 
 export const EMAIL_ISSUER_USAGE = `Usage: email-issuer.ts <env> <command> [--yes]
   init --from "<Name> <address>" [--budget <mails a day>] [--outbox]
@@ -97,7 +98,7 @@ export function defaultEmailIssuerDeps(): EmailIssuerDeps {
   return {
     putSecret: (m, name, value, account) => {
       // On the manifest's account when it names one.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, account) });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

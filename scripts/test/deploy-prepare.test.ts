@@ -35,6 +35,7 @@ import {
 import { type OnEvent, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
+const SHELL = 'shell:    set here or in a .env file wrangler loads (file:NAME), passed to every command, values not shown; check they are meant for sandbox-dev: ';
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
 const TREE = '266ac008bdae0000000000000000000000000000';
@@ -190,7 +191,7 @@ interface Run {
   written: { file: string; value: PrepareRecord }[];
 }
 
-async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; override?: (s: string) => RunResult | undefined; onEvent?: OnEvent } = {}): Promise<Run> {
+async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; dotEnv?: () => string[]; override?: (s: string) => RunResult | undefined; onEvent?: OnEvent } = {}): Promise<Run> {
   const w = o.w ?? world();
   const ran: string[] = [];
   const lines: string[] = [];
@@ -201,6 +202,7 @@ async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof f
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
+    ...(o.dotEnv ? { dotEnv: o.dotEnv } : {}),
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -983,8 +985,15 @@ describe('deploy:prepare: the readers', () => {
   it('names the shell variables that change the account (never their values)', async () => {
     const lines: string[] = [];
     await deployMigrate([ENV, '--dry-run'], { readManifestText: () => MANIFEST, git: fakeGit(), readStamp: () => stampOf(), env: { CLOUDFLARE_ACCOUNT_ID: 'abc123secretish' }, log: (l) => lines.push(l), now: () => T0 + 60_000, secretsEnvDir: () => SECRETS, readRecord: () => recordOf() });
-    expect(lines.join('\n')).toContain('shell:    set here, and passed to every command: CLOUDFLARE_ACCOUNT_ID (values not shown)');
+    expect(lines.join('\n')).toContain(`${SHELL}CLOUDFLARE_ACCOUNT_ID`);
     expect(lines.join('\n')).not.toContain('abc123secretish');
+  });
+
+  // PR 528's security review, L5: deploy:prepare names the new variables, from the shell and from a .env file.
+  it("deploy:prepare's shell line names the login, API and connection variables and a .env file's, never a value", async () => {
+    const h = await prepare([ENV], { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-1"}', HTTPS_PROXY: 'http://u:pw-2@proxy', NODE_ENV: 'development' }, dotEnv: () => ['apps/api/.env:WRANGLER_AUTH_URL'] });
+    expect(h.out).toContain(`${SHELL}CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, NODE_ENV, HTTPS_PROXY, apps/api/.env:WRANGLER_AUTH_URL\n`);
+    for (const v of ['other-login', 'hdr-secret-1', 'pw-2', 'development']) expect(h.out).not.toContain(v);
   });
 
   it('recordProblem accepts a fresh record of this env and commit', () => {

@@ -312,7 +312,7 @@ describe("env-secrets: each Worker must be on its named account before anything 
       ...deps(),
       listSecrets: (w: string, _c: string, e: Readonly<Record<string, string>>) => {
         listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
-        // wrangler 4.151.1's own words when the Worker isn't on that account.
+        // wrangler 4.172.1's own words when the Worker isn't on that account.
         return w === who ? { status: 1, output: `✘ [ERROR] Worker "${w}" not found.\n\nIf this is a new Worker, run \`wrangler deploy\` first to create it.\n` } : { status: 0, output: '' };
       },
     });

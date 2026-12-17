@@ -8,7 +8,7 @@
 //   `--file`, and deleted in a `finally`;
 // - remote: Cloudflare's D1 REST API (`POST …/d1/database/<uuid>/query`), the statement in the HTTPS body, with the
 //   operator's own wrangler credentials (`wrangler auth token --json`, read over a pipe, never printed). Not
-//   `wrangler d1 execute --remote --file`: in wrangler 4.151.1 that is D1's import (the file uploaded to Cloudflare's
+//   `wrangler d1 execute --remote --file`: in wrangler 4.172.1 that is D1's import (the file uploaded to Cloudflare's
 //   import bucket, the database unavailable to queries while it runs), and it answers with counts, never the rows.
 //
 // Remote, both act on the manifest's `cloudflare.accountId` when it names one (wrangler's CLOUDFLARE_ACCOUNT_ID, the

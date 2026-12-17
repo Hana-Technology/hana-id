@@ -109,7 +109,7 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 | Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
-| wrangler | 4.151.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
+| wrangler | 4.172.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
 | gitleaks | 8.30.1 (CI) | `brew install gitleaks`; commits are blocked without it |
 
 ```sh
@@ -1220,7 +1220,7 @@ It shows, per testnet env, with a verdict first and details one click away:
   your HEAD, `origin/develop` and the env's last deploy tag (your refs as of your last `git fetch`). The admin and the
   watchdog, and each database's waiting migrations, only on its button: they need your wrangler login. It runs the
   same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
-  <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
+  <db> --remote`, which in wrangler 4.172.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
   a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
   180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
   closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
@@ -1337,7 +1337,7 @@ corepack pnpm deploy:env <env>
 
 **`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
 wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
-wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+wrangler 4.172.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
 Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
 the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
 `Aborting the upload operation because of conflicts`), and the run stops there:
@@ -1348,7 +1348,7 @@ resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (p
 command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
 stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
 `--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
-`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+`wrangler pages deploy`), and 4.172.1's `wrangler deploy` takes `--strict`, so every step takes it. Two of
 wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
 replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
 --strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
@@ -1456,7 +1456,7 @@ printed).
 
 **The deploys run on the terminal**, as by hand. wrangler asks before it overwrites what was changed in the dashboard
 (vars, bindings) or a gradual rollout, but only when its input and output are both a terminal: with its output piped
-it answers its own question "yes" and goes on (wrangler 4.151.1). So a deploy step gets the terminal: on macOS
+it answers its own question "yes" and goes on (wrangler 4.172.1). So a deploy step gets the terminal: on macOS
 through `script -q <log> <command>` (the command gets a terminal of its own; its output is shown, copied to the step's
 log, 0600, and read back); elsewhere with the terminal inherited and no copy (the step's log says so).
 
@@ -10836,7 +10836,7 @@ The statement never goes in a process argument (`ps` and endpoint monitoring wou
   0700; `.secrets/` is gitignored), runs `wrangler d1 execute <issuer D1> --local --json --file <it>`, and deletes it
   in a `finally`. A run killed mid-way (Ctrl-C while wrangler runs) can leave its file: the next run removes this
   helper's files older than 15 minutes, or delete `.secrets/tmp/d1-*.sql` by hand.
-- **`--remote`**: not wrangler's `--remote --file`, which in wrangler 4.151.1 is D1's import (the file uploaded to
+- **`--remote`**: not wrangler's `--remote --file`, which in wrangler 4.172.1 is D1's import (the file uploaded to
   Cloudflare's import bucket, the database unavailable to queries while it runs) and answers with counts, never rows.
   The CLI reads the operator's credentials with `wrangler auth token --json` (over a pipe, never printed: an OAuth
   token from `wrangler login`, refreshed if expired, or `CLOUDFLARE_API_TOKEN`, or `CLOUDFLARE_API_KEY` +
@@ -11398,7 +11398,7 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
   choosing). The hostnames must have no DNS record yet (`wrangler deploy` creates the record and the certificate).
 - Access to both accounts from the same machine. Either one wrangler login that is a member of both (wrangler then
   asks or takes `CLOUDFLARE_ACCOUNT_ID`), or wrangler's named profiles (`wrangler auth create personal`, `wrangler auth
-  create company`, experimental in 4.151.1; `d1-move --from-profile/--to-profile`), or one API token per account
+  create company`, experimental in 4.172.1; `d1-move --from-profile/--to-profile`), or one API token per account
   (Workers Scripts, D1, Workers Routes/Zone DNS for the Custom Domains, Hyperdrive, R2 and Access as needed), kept in
   the shell only as `HANA_FROM_CLOUDFLARE_API_TOKEN` / `HANA_TO_CLOUDFLARE_API_TOKEN` for `d1-move` and as
   `CLOUDFLARE_API_TOKEN` for the other commands. Revoke both tokens after the move. Every `gen` refuses a shell

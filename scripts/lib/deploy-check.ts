@@ -732,8 +732,9 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   // read whenever a group on that account is: a watchdog-only run (its own account, D86) doesn't need it.
   const onMainAccount = selection.groups.some((g) => g !== 'watchdog' && g !== 'near-reviewed' && g !== 'reviewed-programs');
   const main: Record<string, string> = onMainAccount ? mainAccountEnv(m, shellEnv) : {};
-  // The watchdog's own account, for its D1 list (PR 273's review: wrangler's `d1 migrations list --remote` asks the
-  // login before it reads the config's account_id), checked against the shell the same way when the watchdog is read.
+  // The watchdog's own account, for its D1 list (PR 273's review: wrangler's `d1 migrations list --remote` asked the
+  // login before it read the config's account_id, until 4.158.0), checked against the shell the same way when the
+  // watchdog is read.
   const wd: Record<string, string> = selection.groups.includes('watchdog') ? watchdogAccountEnv(m, shellEnv) : {};
   const head = (deps.localBuild ?? localBuild)();
 

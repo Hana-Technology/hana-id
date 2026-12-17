@@ -10,7 +10,7 @@ import { consoleRpc, hana, member, orgApp, system } from './rpc-helpers.ts';
 import { STAFF_USER_EVENTS_MAX } from '@hana-id/console-core';
 import { identityMessage, mainnetDemoEventPayload } from '@hana-id/core/identity';
 import { MAINNET_DEMO_EVENTS_PER_HOUR, toMainnetDemoEvent, toMainnetDemoReport } from '../src/mainnet-demo.ts';
-import { appHeaders, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
+import { appHeaders, bindingMember, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
 import { randomPrk, walletProofs } from './identity-helpers.ts';
 import { spentSession, vaultSetup } from './vault-helpers.ts';
 import { AUTH, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
@@ -372,13 +372,13 @@ describe('key_exported (D430)', () => {
     // The table's CHECK before 0052: a row naming solana is refused.
     const before = new Proxy(real, {
       get(target, prop) {
-        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'prepare') return bindingMember(target, prop);
         return (sql: string) => {
           const stmt = target.prepare(sql);
           if (!sql.includes('INSERT INTO user_events')) return stmt;
           return new Proxy(stmt, {
             get(t, p) {
-              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              if (p !== 'bind') return bindingMember(t, p);
               return (...args: unknown[]) => (args[3] === 'solana' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
             },
           });
@@ -416,13 +416,13 @@ describe('key_exported (D430)', () => {
     const real = env.DB;
     const before = new Proxy(real, {
       get(target, prop) {
-        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'prepare') return bindingMember(target, prop);
         return (sql: string) => {
           const stmt = target.prepare(sql);
           if (!sql.includes('INSERT INTO user_events')) return stmt;
           return new Proxy(stmt, {
             get(t, p) {
-              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              if (p !== 'bind') return bindingMember(t, p);
               return (...args: unknown[]) => (args[3] === 'sui' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
             },
           });

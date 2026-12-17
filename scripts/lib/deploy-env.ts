@@ -169,7 +169,7 @@ export function judgeCommand(r: RunResult, kind: StepKind, o: { ledger?: boolean
 }
 
 /**
- * What a completed `wrangler deploy` prints last (wrangler 4.151.1, `deploy()`: after the upload and the triggers,
+ * What a completed `wrangler deploy` prints last (wrangler 4.172.1, `deploy()`: after the upload and the triggers,
  * `logger.log("Current Version ID:", versionId)`). A deploy that a person declined at one of wrangler's questions
  * exits 0 without it: the dashboard-change questions return `aborted` before any upload, the gradual-rollout question
  * prints "Aborting deploy..." (`cancel`) and returns. So a deploy step needs this line once per `wrangler deploy` it
@@ -196,7 +196,7 @@ export function judgeDeploy(r: RunResult, deploys: number): Verdict {
 }
 
 /**
- * With `--strict` (deploy:env's strict rehearsal): what wrangler 4.151.1 prints when strict mode stops a deploy before
+ * With `--strict` (deploy:env's strict rehearsal): what wrangler 4.172.1 prints when strict mode stops a deploy before
  * its upload (`getDeployConfirmFunction`: no terminal and `--strict`, exit 1), and the warnings before it that say why.
  * The deploy wrapper names the Worker first (`strictDeployLine` of @hana-id/env/local-build); demo and stamps run
  * wrangler directly, so their step's own name stands in.
@@ -232,7 +232,7 @@ export function judgeStrictDeploy(r: RunResult, deploys: number, fallback: strin
  * D1141: every API cron job runs on its own minutes of the one-minute trigger (apps/api/scripts/gen-wrangler.ts), so a
  * Worker left with another schedule (`*\/15`, set by hand: triggers are the Worker's settings, not its version) would
  * silently skip most of them. `wrangler deploy` replaces the schedules with the config's and prints each as
- * `schedule: <cron>` (wrangler 4.151.1, under "Deployed … triggers"); its absence means the PUT failed or wrangler
+ * `schedule: <cron>` (wrangler 4.172.1, under "Deployed … triggers"); its absence means the PUT failed or wrangler
  * changed.
  */
 export const API_CRON = '* * * * *';
@@ -776,7 +776,7 @@ export const SCRIPT_BIN = '/usr/bin/script';
 /**
  * The runner for the deploy steps (H1 of PR 188's review). wrangler asks before it overwrites what was changed in the
  * dashboard or a gradual rollout, but only when its stdin and stdout are both terminals; with its output piped it
- * answers its own questions "yes" (wrangler 4.151.1 `confirm`: `fallbackValue: true` when `isNonInteractiveOrCI()`).
+ * answers its own questions "yes" (wrangler 4.172.1 `confirm`: `fallbackValue: true` when `isNonInteractiveOrCI()`).
  * So a deploy runs on the terminal, as by hand:
  *
  * - on macOS, through `script -q <log> <argv…>` (no shell: script runs the argv itself): the command gets a terminal of
@@ -851,7 +851,7 @@ export function verifyLines(stamp: Stamp): string[] {
 export const NOTED_VARIABLES = ['HANA_STAMPS_ORIGIN', 'HANA_DEMO_ORIGIN', 'HANA_DEMO_PUBLISHABLE_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const;
 
 /**
- * What the plan says with `--strict` (D1094's rehearsal): wrangler 4.151.1's `--strict` stops a deploy only when it can't
+ * What the plan says with `--strict` (D1094's rehearsal): wrangler 4.172.1's `--strict` stops a deploy only when it can't
  * ask, so the deploys run piped; two of its questions have no strict stop and are then answered yes.
  */
 export const STRICT_PLAN_LINES: readonly string[] = [

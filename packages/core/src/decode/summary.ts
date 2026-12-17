@@ -37,6 +37,7 @@ import type { DecodedApproval } from './request.ts';
 import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
+import { isHashDecodedMessage } from './message.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
 import { MuxedAccount } from '@stellar/stellar-base';
 import type { StellarContractCall, StellarInvocation, StellarOperation, StellarScVal } from './stellar.ts';
@@ -2583,6 +2584,18 @@ function nearMovements(actions: readonly NearAction[], receiverId: string, signe
   return attached > 0n ? [...rows, native(attached, false)] : rows;
 }
 
+/** Raw signing's summary: the request's bytes can't be read, and signing them could do anything. Also a blind hash message's. */
+function rawSigning(): ApprovalSummary {
+  return {
+    headline: [APP, ' wants you to sign something Journear can’t read'],
+    lines: [],
+    fee: null,
+    network: null,
+    warnings: [{ level: 'danger', code: 'raw_signing', short: ['Asks you to sign something Journear can’t read'], text: ['Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.'] }],
+    explainable: false,
+  };
+}
+
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   switch (decoded.kind) {
     case 'evm_tx':
@@ -2593,6 +2606,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return typedData(decoded, ctx.address);
     case 'personal_sign':
     case 'stellar_message':
+      // A blind hash (32 bytes, or text that is only a 32-byte hash in hex) is said as raw signing is: Journear can't
+      // tell what it authorises, and it is raw signing's rule that lets it through at all. Worked out from these bytes.
+      if (isHashDecodedMessage(decoded.message)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'solana_message':
       // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
@@ -2605,14 +2621,7 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'stellar_auth_entry':
       return stellarAuth(decoded, ctx.address);
     case 'raw':
-      return {
-        headline: [APP, ' wants you to sign something Journear can’t read'],
-        lines: [],
-        fee: null,
-        network: null,
-        warnings: [{ level: 'danger', code: 'raw_signing', short: ['Asks you to sign something Journear can’t read'], text: ['Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.'] }],
-        explainable: false,
-      };
+      return rawSigning();
     case 'near_tx':
       return nearActions(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, false, decoded.network, ctx.reviewedNear);
     case 'near_delegate':

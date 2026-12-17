@@ -277,7 +277,7 @@ describe('/approve', () => {
 
     it('sits among the page’s notes, after every warning and outside the folded details, so it pushes no warning down (D809)', () => {
       // A message Journear can't read has an amber box above it and an amber note about networks; a test app adds its note.
-      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(32).fill(0xff), testApp: true, autoApprovePaused: true }));
+      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(48).fill(0xff), testApp: true, autoApprovePaused: true }));
       const line = paused()!;
       expect(line.parentElement?.matches('.request')).toBe(true);
       expect(line.closest('details')).toBeNull();
@@ -1116,7 +1116,7 @@ describe('/approve', () => {
       const nep413 = (over: Record<string, unknown> = {}) =>
         evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'pay\u202eevil', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...over });
       const unreadable = {
-        'personal_sign bytes': (o: Record<string, unknown>) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }),
+        'personal_sign bytes': (o: Record<string, unknown>) => message({ bytes: new Uint8Array(48).fill(0xff), ...o }),
         'personal_sign hidden character': (o: Record<string, unknown>) => message({ bytes: utf8('pay\u202eevil'), ...o }),
         'stellar message': (o: Record<string, unknown>) => stellarMessage({ bytes: utf8('pay\u202eevil'), ...o }),
         'near message': nep413,
@@ -1315,7 +1315,7 @@ describe('/approve', () => {
       ['a token permission in typed data naming no network (red, two amber items)', permitNoNetwork, 'not_only_test', 'not_only_test'],
       ['a message', (o) => message(o), 'here', 'here'],
       ['a Stellar message', (o) => stellarRequest({ kind: 'stellar_message', context: {}, bytes: utf8('Sign in to Partner'), ...o }), 'here', 'here'],
-      ['a message Journear can’t read (amber)', (o) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }), 'here', 'here'],
+      ['a message Journear can’t read (amber)', (o) => message({ bytes: new Uint8Array(48).fill(0xff), ...o }), 'here', 'here'],
       [
         'a NEAR message (amber)',
         (o) => evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'Sign in', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...o }),

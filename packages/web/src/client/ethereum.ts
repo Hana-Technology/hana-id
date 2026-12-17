@@ -6,7 +6,7 @@
 // | eth_accounts | [address] or [] (the vault answers) |
 // | eth_chainId, wallet_switchEthereumChain | among `evm.chains`, answered here; an unknown chain is 4902; a test app (pk_test_) switching to a chain outside the testnet list (except a mainnet its vault said the app's demo allows, D428) is 4100 `mainnet_not_allowed` (D39) |
 // | eth_sendTransaction | fill (evm-tx.ts) from the current chain's RPC → vault eth_signTransaction (approval) → eth_sendRawTransaction, one at a time per chain; a filled nonce is never below one past the last one broadcast here. A test app on a mainnet chain is refused before anything is filled (4100 `mainnet_not_allowed`; the vault refuses it too) |
-// | eth_signTransaction, personal_sign, eth_signTypedData_v4 | the vault, with approval (the transaction is filled first) |
+// | eth_signTransaction, personal_sign, eth_signTypedData_v4 | the vault, with approval (the transaction is filled first). A personal_sign whose message is a blind hash (32 bytes, or text that is only a 32-byte hash in hex) follows the raw-signing rule: a test app's is 4100 `hash_message_not_allowed_for_test_apps` before any window opens; a live app's needs its raw signing on (else 4100 `hash_message_off`, from the vault) |
 // | wallet_getCapabilities, wallet_sendCalls, wallet_getCallsStatus | EIP-5792 (version 2.0.0) over the sponsored actions only (`hana.evm.sendSponsored`, D838): `atomic: supported` on the configured chains the vault sponsors; a batch on any other chain is 5710. `eth_sendTransaction` is never sponsored |
 // | wallet_revokePermissions | MetaMask's MIP-2, `[{ eth_accounts: {} }]` → null (D949): signs this app out on this device, exactly as hana.logout() (wagmi's disconnect sends it). Naming only other permissions revokes nothing (none is held) → null; malformed params are -32602. No popup. A second call while one runs joins it. A host without `logout` answers 4200 |
 //
@@ -33,7 +33,7 @@
 // client of that environment. A wallet list that keeps the first announcement of a uuid (mipd, wagmi) so keeps one
 // that works however often the wallet is turned off (`destroy()`) and on (`createHana`). The trade-off: two clients
 // of one environment alive at once share it (the newest's).
-import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_NETWORK_RULE, isEvmAddress, isTestEvmChain, toHex, utf8 } from '@hana-id/core';
+import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_HASH_RULE, TEST_APP_NETWORK_RULE, from0xHex, isEvmAddress, isHashMessage, isTestEvmChain, toHex, utf8 } from '@hana-id/core';
 import { Emitter } from './emitter.ts';
 import { ProviderRpcError, RpcCode, hanaError, toProviderRpcError } from './errors.ts';
 import { type NormalizedTx, fillTransaction, normalizeTxInput, toQuantity } from './evm-tx.ts';
@@ -196,6 +196,9 @@ export function validateEvmConfig(evm: EvmConfig, live = true): EvmConfig {
 const chainHex = (id: number): Hex => `0x${id.toString(16)}`;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const err = (code: number, message: string, data?: unknown) => new ProviderRpcError(code, message, data);
+
+/** personal_sign's message as other wallets read it: a 0x hex string is the message bytes, anything else is UTF-8 text. */
+const personalSignMessage = (m: string): Hex => (/^0x(?:[0-9a-fA-F]{2})*$/u.test(m) ? (m as Hex) : `0x${toHex(utf8(m))}`);
 const noop = () => {};
 const nonceKey = (chainId: number, from: string) => `${chainId}:${from.toLowerCase()}`;
 /** The 4900 a retired provider, or an announced one with no live client, rejects with (the vault-gone one's words). */
@@ -368,12 +371,12 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
       case 'eth_signTransaction':
         return this.#afterWallet(async () => (await this.#signTransaction(this.#txCall(params))).raw, true);
       case 'personal_sign':
+        // Before any window opens (the waiting one included): a test app's blind hash is refused here too.
+        this.#hashEarly(params);
         return this.#afterWallet(() => {
           if (!Array.isArray(params) || params.length < 2 || typeof params[0] !== 'string') throw err(RpcCode.invalidParams, 'personal_sign takes [message, address]');
           const address = this.#own(params[1]);
-          // As other wallets do: a 0x hex string is the message bytes, anything else is UTF-8 text.
-          const message: Hex = /^0x(?:[0-9a-fA-F]{2})*$/u.test(params[0]) ? (params[0] as Hex) : `0x${toHex(utf8(params[0]))}`;
-          return this.#host.request('personal_sign', [message, address]);
+          return this.#host.request('personal_sign', [personalSignMessage(params[0]), address]);
         });
       case 'eth_signTypedData_v4':
         return this.#afterWallet(() => {
@@ -474,6 +477,16 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
     const chain = this.#chains.get(id);
     if (!chain) throw err(ErrorCode.chainNotConfigured, `Chain ${p.chainId} is not configured`, { chainId: p.chainId });
     return chain;
+  }
+
+  /**
+   * A test app's personal_sign whose message is a blind hash (32 bytes, or text that is only a 32-byte hash in hex) is
+   * refused before any window opens, as raw signing is for a test app: such a hash can authorise a mainnet action.
+   * The vault refuses it too, and its answer is the one that counts (a live app's depends on its raw-signing setting).
+   */
+  #hashEarly(params: unknown): void {
+    if (!this.#host.testApp || !Array.isArray(params) || typeof params[0] !== 'string') return;
+    if (isHashMessage(from0xHex(personalSignMessage(params[0])))) throw err(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
   }
 
   /**

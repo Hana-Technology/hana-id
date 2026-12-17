@@ -25,7 +25,8 @@ import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
 import { chainAddress } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { SolanaView } from '../../src/vault/solana.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -434,5 +435,71 @@ describe('signWalletRecords', () => {
     await expect(signWalletRecords(prk, kp.privateKey, ctx, a)).rejects.toThrow(/NEAR/u);
     const four = await signWalletRecords(prk, kp.privateKey, ctx, { ...a, near: chainAddress(prk, 'near') });
     expect(Object.keys(four.body.wallets)).toEqual(['stellar', 'evm', 'near', 'solana']);
+  });
+});
+
+// M2d (D1166): Solana mainnet's provider pair. Its view is built only in a demo build (a test app in a dev testnet env)
+// whose env has `solanaMainnet`; no request reaches it in M2 (the port takes only devnet), so no mainnet provider is
+// ever asked. Hostile cases are marked H.
+describe('Solana mainnet providers (M2d): built only in a demo build, asked by no request', () => {
+  const MAINNET_PAIR = { rpc: SOLANA_MAINNET_RPC, rpcFallback: SOLANA_MAINNET_RPC_FALLBACK };
+  const WITH_MAINNET: HanaEnv = Object.freeze({ ...SOLANA_ENV, solanaMainnet: MAINNET_PAIR });
+  const mainnetView = (t: Tab) => (t.vault as unknown as { solanaMainnet: unknown }).solanaMainnet;
+  const mainnetCalls = (t: Tab) => t.browser.backend.solanaCalls.filter((c) => c.endpoint === SOLANA_MAINNET_RPC || c.endpoint === SOLANA_MAINNET_RPC_FALLBACK);
+
+  it('a test app in a dev testnet build with the field: the view is built; a devnet request asks no mainnet provider', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    expect(mainnetView(s.t)).toBeInstanceOf(SolanaView);
+    const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(mainnetCalls(s.t)).toEqual([]);
+    expect(new Set(s.t.browser.backend.solanaCalls.map((c) => c.endpoint))).toEqual(new Set([SOLANA_RPC, SOLANA_RPC_FALLBACK]));
+  });
+
+  it('without the field: no mainnet view', async () => {
+    const s = await session();
+    expect(mainnetView(s.t)).toBeNull();
+  });
+
+  it('H a live app, even in a dev build with the field: no mainnet view, and its devnet request asks no mainnet provider', async () => {
+    const s = await session({ env: WITH_MAINNET, config: makeConfig({ publishableKey: LIVE }) });
+    expect(mainnetView(s.t)).toBeNull();
+    const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(mainnetCalls(s.t)).toEqual([]);
+  });
+
+  it.each<[string, HanaEnv]>([
+    ['a production build (not a dev env)', Object.freeze({ ...WITH_MAINNET, devEnv: false })],
+    ['a mainnet env', Object.freeze({ ...WITH_MAINNET, network: 'mainnet' as const })],
+  ])('H a test app in %s with the field: no mainnet view, no mainnet provider asked', async (_, env) => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env });
+    tabs.push(t);
+    await login(t, g).catch(() => undefined);
+    expect(mainnetView(t)).toBeNull();
+    expect(mainnetCalls(t)).toEqual([]);
+  });
+
+  it('H a field without the solana block: no mainnet view (the sub-block lives inside it)', async () => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env: Object.freeze({ ...ENV, solanaMainnet: MAINNET_PAIR }) });
+    tabs.push(t);
+    await login(t, g);
+    expect(mainnetView(t)).toBeNull();
+  });
+
+  it.each(['mainnet', 'mainnet-beta', 'Mainnet', 'testnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
+    const s = await session({ env: WITH_MAINNET });
+    expect(mainnetView(s.t)).toBeInstanceOf(SolanaView);
+    s.t.port.postMessage({ v: 1, id: 'bad-network', method: 'solana_signTransaction', params: { network, transaction: tx(s) } });
+    // A request after it is answered, so the bad one was read (and dropped) first; then a moment more for any late work.
+    expect((await s.t.request('hana_status')).error).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.t.replies.filter((r) => r.id === 'bad-network')).toEqual([]);
+    expect(s.t.browser.backend.solanaCalls).toEqual([]);
+    expect(s.t.launcher.label).toBeNull();
+    // The same transaction for devnet is checked (devnet providers only) and goes on to the popup.
+    const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(mainnetCalls(s.t)).toEqual([]);
   });
 });

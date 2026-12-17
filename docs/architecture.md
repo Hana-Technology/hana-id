@@ -1642,7 +1642,9 @@ page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no add
 Solana request and export is refused (4200), no provider is asked. The block may also carry a `mainnet` sub-block
 (M2b, D1164; no env has one; envs/README.md "solana.mainnet"): two mainnet providers, both required, which become
 `HanaEnv.solanaMainnet` (and `solanaMainnetPreview` for the window's test run) and join `SOLANA_RPC_ORIGINS` (and
-`EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only `devnet` (M3 opens mainnet).
+`EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
+app in a dev testnet env; else none, and no mainnet provider is ever asked), and no request reaches it: the port
+still takes only `devnet` (M3 opens mainnet).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1669,7 +1671,14 @@ provider that isn't devnet): `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_
 `isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
 referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB) and refused past it; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
 (`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
-provider is enough (D1098 point 4). The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
+provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` (`checkSolanaNetwork(views, message,
+network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
+Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
+can name yet, the view needs exactly two providers on two origins, both proving mainnet's genesis hash each time,
+both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
+exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
+two "no" are refused at once. Mainnet refusals name "Solana mainnet" and carry `network: 'mainnet'`; devnet's words
+and data are as above. The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns

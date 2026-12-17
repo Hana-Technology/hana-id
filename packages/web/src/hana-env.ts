@@ -125,8 +125,9 @@ export interface HanaEnv {
   /**
    * Solana mainnet (the env manifest's `solana.mainnet`): the two public mainnet providers, run by different
    * companies, the vault will ask whether a transaction's recent blockhash is mainnet's (both must answer, and agree;
-   * never one). A build constant: no page, vault message or partner can change it. Nothing reads it yet: the port
-   * still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
+   * never one). A build constant: no page, vault message or partner can change it. The vault builds its mainnet view
+   * from it only in a demo build (a test app in a dev testnet env, M2d, D1166), and no request reaches that view yet:
+   * the port still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
    */
   readonly solanaMainnet?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
   /**

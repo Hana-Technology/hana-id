@@ -283,7 +283,11 @@ describe('stampedDeploy', () => {
       expect(shell.wrangler).not.toHaveBeenCalled();
       const file = deps({ '/c/wrangler.jsonc': config('sandbox-dev'), '/c/.env.local': `export ${name}=https://deploy-secret-31.example` });
       expect(stampedDeploy(['-c', '/c/wrangler.jsonc'], file.d), name).toBe(1);
-      expect(file.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in /c/.env.local)`);
+      expect(file.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in .env.local)`);
+      expect(file.lines.join('\n')).not.toContain('/c/');
+      // A .env.example (never loaded by wrangler) naming it is no refusal.
+      const example = deps({ '/c/wrangler.jsonc': config('sandbox-dev'), '/c/.env.example': `${name}=https://x.example` });
+      expect(stampedDeploy(['-c', '/c/wrangler.jsonc'], example.d), name).toBe(0);
       expect(file.lines.join('\n')).not.toContain('deploy-secret-31');
       expect(file.wrangler).not.toHaveBeenCalled();
     }

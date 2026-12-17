@@ -1441,7 +1441,13 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   it("a .env file that can't be read is refused (it could set one); the noted-only names still only note", async () => {
     const h = await harness([ENV, '--dry-run'], { dotEnv: () => ['apps/api/.env:(unreadable)'] });
     expect(h.code).toBe(1);
-    expect(h.out).toContain("REFUSED: apps/api/.env can't be read to check that it sets none of wrangler's endpoint settings");
+    expect(h.out).toContain("REFUSED: apps/api/.env can't be read, so it can't be checked for wrangler's endpoint settings: make it a readable file, or remove it, and run again.");
+    // Only the files wrangler loads (.env, .env.local) refuse: a tracked .env.example naming one never does.
+    for (const entry of ['apps/api/.env.example:WRANGLER_AUTH_URL', 'apps/api/.env.production:CLOUDFLARE_API_BASE_URL', 'apps/api/.env.example:(unreadable)']) {
+      const other = await harness([ENV, '--dry-run'], { dotEnv: () => [entry] });
+      expect(other.code, entry).toBe(0);
+      expect(other.out).not.toContain('REFUSED');
+    }
     const ok = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_HEADERS: '{"a":"b"}', WRANGLER_CLIENT_ID: 'x', CLOUDFLARE_ACCESS_CLIENT_SECRET: 'y', PATH: '/bin' } });
     expect(ok.code).toBe(0);
   });

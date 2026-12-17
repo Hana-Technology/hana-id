@@ -40,7 +40,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
@@ -51,7 +51,7 @@ import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 import { type OnEvent, type RunEvent, newRunId, resolveLogDir, runLogDir, safeOnEvent } from './run-record.ts';
-import { WRANGLER_ENDPOINT_REFUSED, wranglerChildEnv, wranglerEndpointRefusal } from '@hana-id/env/wrangler-env';
+import { WRANGLER_ENDPOINT_REFUSED, WRANGLER_LOADED_DOTENV, unreadableDotEnv, wranglerChildEnv, wranglerEndpointRefusal } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
   Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
@@ -1119,13 +1119,15 @@ const isEndpointName = (name: string): boolean => (WRANGLER_ENDPOINT_REFUSED as 
 
 /**
  * The refusals for wrangler's endpoint settings (D1159): each of WRANGLER_ENDPOINT_REFUSED set in the shell, or in a
- * `.env` file wrangler loads, and a `.env` file that can't be read (it could set one). Names only, never a value.
+ * `.env` file wrangler loads (WRANGLER_LOADED_DOTENV: `.env`, `.env.local`; a `.env.example` is never loaded, so never
+ * refuses), and such a file that can't be read (it could set one). Names only, never a value.
  */
 export function endpointRefusals(processEnv: NodeJS.ProcessEnv, scan: DotEnvScan): string[] {
   const out = WRANGLER_ENDPOINT_REFUSED.filter((k) => processEnv[k] !== undefined).map((k) => wranglerEndpointRefusal(k, 'in the shell'));
   for (const { file, name } of scan().map(entryOf)) {
+    if (!(WRANGLER_LOADED_DOTENV as readonly string[]).includes(basename(file))) continue;
     if (isEndpointName(name)) out.push(wranglerEndpointRefusal(name, `in ${file}`));
-    else if (name === '(unreadable)') out.push(`${file} can't be read to check that it sets none of wrangler's endpoint settings; fix its permissions or remove it, and run again.`);
+    else if (name === '(unreadable)') out.push(unreadableDotEnv(file));
   }
   return out;
 }

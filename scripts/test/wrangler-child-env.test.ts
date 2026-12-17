@@ -2,7 +2,7 @@
 // WRANGLER_LOG_SANITIZE=false in the shell would make wrangler copy each request body, a `secret put`'s value
 // included, to its log file. The commands that send a secret's value also write no log file (WRANGLER_WRITE_LOGS).
 // spawnSync is replaced here so nothing runs; the runners that use spawn run a real `node -e` that reports its env.
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +22,8 @@ vi.mock('node:child_process', async (actual) => {
 // The spawners check the .env files of the app folder they run wrangler in: this checkout's are never read (dotenv-fs.ts).
 vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 
-const { wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
+const { shownDotEnv, wranglerChildEnv, wranglerSecretEnv } = await import('@hana-id/env/wrangler-env');
+const { repoRoot } = await import('@hana-id/env');
 const { wranglerEnv } = await import('@hana-id/env/local-build');
 const { requireMigrations } = await import('../../packages/env/src/require-migrations.ts');
 const { defaultEnvSecretsDeps, defaultSecretNames } = await import('../lib/env-secrets.ts');
@@ -190,8 +191,15 @@ describe("wrangler's endpoint settings: every wrangler child refuses them (D1159
     try {
       writeFileSync(join(dir, '.env.local'), `OTHER=1\nexport ${name} = ${VALUE}\n`);
       const message = await thrown(() => wranglerSecretEnv({ PATH: '/bin' }, {}, dir));
-      expect(message).toBe(refusal(name, `in ${join(dir, '.env.local')}`));
+      // Named by the file, never its absolute path (outside the repo: its name alone; inside: repo-relative).
+      expect(message).toBe(refusal(name, 'in .env.local'));
+      expect(message).not.toContain(dir);
       expect(message).not.toContain('endpoint-secret-42');
+      // A file wrangler doesn't load (no --env is ever passed) is no refusal.
+      rmSync(join(dir, '.env.local'));
+      writeFileSync(join(dir, '.env.example'), `${name}=${VALUE}\n`);
+      writeFileSync(join(dir, '.env.production'), `${name}=${VALUE}\n`);
+      expect(wranglerChildEnv({}, {}, dir)).toEqual({ WRANGLER_LOG_SANITIZE: 'true' });
       // Without the folder, the file isn't read (the entry points scan the app folders themselves).
       expect(wranglerChildEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
     } finally {
@@ -199,13 +207,22 @@ describe("wrangler's endpoint settings: every wrangler child refuses them (D1159
     }
   });
 
-  it("a .env file in the folder that can't be read is refused; one setting other names is fine", () => {
+  it("a .env or .env.local that can't be read (no permission, a folder, a broken link) is refused; one setting other names is fine", () => {
     const dir = mkdtempSync(join(tmpdir(), 'wrangler-endpoint-'));
+    const unreadable = (file: string) => `${file} can't be read, so it can't be checked for wrangler's endpoint settings: make it a readable file, or remove it, and run again.`;
     try {
       writeFileSync(join(dir, '.env'), 'CLOUDFLARE_API_TOKEN=t\n# WRANGLER_AUTH_URL=commented\n');
       expect(wranglerChildEnv({}, {}, dir)).toEqual({ WRANGLER_LOG_SANITIZE: 'true' });
       chmodSync(join(dir, '.env'), 0o000);
-      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(/\.env can't be read to check that it sets none of wrangler's endpoint settings/u);
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env'));
+      chmodSync(join(dir, '.env'), 0o600);
+      mkdirSync(join(dir, '.env.local'));
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env.local'));
+      rmSync(join(dir, '.env.local'), { recursive: true });
+      symlinkSync(join(dir, 'nowhere'), join(dir, '.env.local'));
+      expect(() => wranglerChildEnv({}, {}, dir)).toThrow(unreadable('.env.local'));
+      // A file inside the repo is named repo-relative.
+      expect(shownDotEnv(join(repoRoot, 'apps', 'api', '.env'))).toBe('apps/api/.env');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

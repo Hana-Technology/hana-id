@@ -61,9 +61,10 @@ export const SUI_MAX_GAS_COINS = 32;
 export const MIST_PER_SUI = 1_000_000_000n;
 /**
  * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
- * Naming it lets a check ask for mainnet, and names a mainnet coin reservation or expiry as another network; it
- * doesn't let anything sign there (the port still takes only `testnet`, and a testnet request's mainnet reservation
- * or expiry is refused; the rules take the network as an argument since M3c, and only the port can name mainnet).
+ * Naming it lets a check ask for mainnet, names a mainnet coin reservation or expiry as another network, and is the
+ * network the Sodax Sui deposit reader (sodax-deposit.ts readSodaxSuiDeposit) pins. It doesn't let anything sign
+ * there (the port still takes only `testnet`, and a testnet request's mainnet reservation or expiry is refused; the
+ * rules take the network as an argument since M3c, and only the port can name mainnet).
  */
 export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
 /** A network a provider check can ask for: `testnet` or `mainnet`. */
@@ -101,6 +102,9 @@ export type SuiCallArg =
    * A shared object: its id, the version it was first shared at (the pair names one object: an id with another initial
    * shared version is not that object) and whether it is passed for writing. `mutable` is true only for Sui's
    * `Mutable` access; `Immutable` and `NonExclusiveWrite` (tag 2, which only system transactions use) are not.
+   * A rule that pins a shared object a Move function takes as `&mut` (the Sodax Sui reader's `Config` and `State`)
+   * must require `mutable === true` and never accept `mutable === false`: `NonExclusiveWrite` reads as not mutable,
+   * so it is refused with `Immutable`.
    */
   | { readonly kind: 'SharedObject'; readonly objectId: string; readonly initialSharedVersion: bigint; readonly mutable: boolean }
   | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }

@@ -4,7 +4,7 @@ import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { panic } from './near-mock.ts';
-import { appHeaders, call, chain, seedApp, sessionBody, uid } from './helpers.ts';
+import { appHeaders, bindingMember, call, chain, seedApp, sessionBody, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
@@ -18,7 +18,7 @@ function watchedDb(fail = false): { db: D1Database; writes: () => number } {
   let writes = 0;
   const db = new Proxy(env.DB, {
     get(target, prop) {
-      if (prop !== 'prepare') return Reflect.get(target, prop);
+      if (prop !== 'prepare') return bindingMember(target, prop);
       return (q: string) => {
         if (!q.startsWith(MARK_SQL)) return target.prepare(q);
         writes += 1;

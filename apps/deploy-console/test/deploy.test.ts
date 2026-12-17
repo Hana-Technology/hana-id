@@ -566,7 +566,7 @@ function envOutput(c: Cmd): RunResult {
 }
 
 /** A console on a temp folder's .secrets/, running the real deployAll. */
-function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string; verified?: unknown } = {}) {
+function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string; verified?: unknown; env?: NodeJS.ProcessEnv; dotEnv?: () => string[] } = {}) {
   const root = tempDir();
   mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
   const disk = new Map<string, string>();
@@ -577,7 +577,9 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
     readManifestText: () => MANIFEST,
     git: fakeGit(o.shown ? { shown: o.shown } : {}),
     readStamp: () => ({ commit: HEAD, tree: TREE, finishedAt: new Date(t - 3_600_000).toISOString(), ms: 1, skipped: [], runs: 1, oldestPassAt: new Date(t - 3_600_000).toISOString(), flaky: [], earlierFailures: [] }),
-    env: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+    env: { CLOUDFLARE_API_TOKEN: CF_TOKEN, ...o.env },
+    // This checkout's .env files are never read (dotEnvScanOf: `null` is the only opt-out), unless a test gives a scan.
+    dotEnv: o.dotEnv ?? null,
     now: () => (t += 1000),
     secretsEnvDir: () => join(root, '.secrets', ENV),
     run: async (c) => {
@@ -622,6 +624,20 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
 }
 
 describe('the real deployAll through the console', () => {
+  // D1159: the console's deploy is deploy:all's run, so wrangler's endpoint settings refuse it before any step.
+  it("wrangler's endpoint settings, in the shell or a .env file: refused on the page, named, nothing run", { timeout: 20_000 }, async () => {
+    for (const [o, where] of [[{ env: { WRANGLER_AUTH_URL: 'https://console-secret-8.example/oauth' } }, 'in the shell'], [{ dotEnv: () => ['apps/console/.env:CLOUDFLARE_API_BASE_URL'] }, 'in apps/console/.env']] as const) {
+      const k = realConsole(o);
+      expect(await k.deploy()).toBe(1);
+      const lines = k.c.state(ENV).run!.lines.join('\n');
+      const name = 'env' in o ? 'WRANGLER_AUTH_URL' : 'CLOUDFLARE_API_BASE_URL';
+      expect(lines).toContain(`${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`);
+      expect(JSON.stringify(k.c.state(ENV))).not.toContain('console-secret-8');
+      expect(k.envRan).toEqual([]);
+      expect(k.prepRan.filter((s) => / migrations apply |secret put/u.test(s))).toEqual([]);
+    }
+  });
+
   it('a whole deploy: the plan on the page, the code asked there, every Worker with --strict after its read, recorded as deploy:all', { timeout: 20_000 }, async () => {
     const k = realConsole();
     expect(await k.deploy()).toBe(0);

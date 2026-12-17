@@ -1,0 +1,3 @@
+# Verified on 2026-12-17: `fix/deploy-env-followups`
+
+- `docs/operations.md`: the deploy plan's noted-names paragraph (the `.env` files are read whatever `env` a command is given; only `dotEnv: null` skips them, `deploy-env.ts` `dotEnvScanOf`, passed on by deploy:all to deploy:env), the account move's gen refusal and the troubleshooting row for "… in your shell names another Cloudflare account" (both `CLOUDFLARE_ACCOUNT_ID` and `CF_ACCOUNT_ID`, from the gens too, never the shell's value) checked against `packages/env/src/cloudflare.ts` `accountIdFields`/`accountIdEnv` and their tests, and the deploy tests' `dotenv-fs.ts` stand-in (not merged, not deployed)

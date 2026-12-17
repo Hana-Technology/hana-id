@@ -133,6 +133,9 @@ describe('decodeSuiTransactionData keeps a shared object whole (M5a)', () => {
     ];
     const ids = [SODAX_CONFIG.objectId, SODAX_STATE.objectId, `0x${'06'.padStart(64, '0')}`, `0x${'0'.repeat(64)}`, `0x${'f'.repeat(64)}`];
     const bytes = withInputs(cases.map(([mutability, version], i) => ({ Object: { SharedObject: { objectId: ids[i], initialSharedVersion: String(version), mutable: mutability === 'Mutable', mutability } } })));
+    // The bytes really carry NonExclusiveWrite: its access byte (after the id and the 8-byte version) is 2.
+    const nonExclusive = Buffer.from(bytes).indexOf(Buffer.from(ids[2]!.slice(2), 'hex')) + 32 + 8;
+    expect(bytes[nonExclusive]).toBe(2);
     const ours = decodeSuiTransactionData(bytes).inputs.slice(2);
     const theirs = bcs.TransactionData.parse(bytes).V1!.kind.ProgrammableTransaction!.inputs.slice(2).map((x) => x.Object!.SharedObject!);
     expect(ours).toEqual(cases.map(([mutability, version], i) => ({ kind: 'SharedObject', objectId: ids[i], initialSharedVersion: version, mutable: mutability === 'Mutable' })));

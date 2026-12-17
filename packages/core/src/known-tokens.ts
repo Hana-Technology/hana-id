@@ -5,7 +5,7 @@
 //
 // Adding an entry: only an address the token's issuer publishes in its own documentation, with that page and the date
 // it was read beside the entry. An address a third party lists (an explorer label, an aggregator, a blog) is left out.
-// One named exception, until a person checks it: Solana and Sui mainnet USDC (SODAX_TYPES_UNCHECKED).
+// One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED).
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
 // test/known-tokens.test.ts checks every entry's shape and source, that the Stellar asset contracts are the ones the
 // listed assets derive to, and that every token of the mainnet demo (MAINNET_DEMO, still the source of the demo's
@@ -78,14 +78,17 @@ const NEAR_API_JS_TOKENS = 'https://github.com/near/near-api-js (src/tokens, mai
 const READ_SOLANA = '2026-12-16';
 /** The day Circle's two pages were read for their Sui Testnet row (Sui phase 3). */
 const READ_SUI = '2026-12-16';
+/** The day Circle's USDC page was read for its Sui (mainnet) row (piece M5b). */
+const READ_SUI_MAINNET = '2026-12-17';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
 /**
- * Solana and Sui mainnet USDC (M3c): the one exception to "only an address the issuer publishes". The ids are the ones
- * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; they are not yet checked
+ * Solana mainnet USDC (M3c): the one exception to "only an address the issuer publishes". The id is the one
+ * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; it is not yet checked
  * against Circle's page by a person. That check is a switch-on step (the M3 plan's section 4, step 6), and until then
- * nothing signs on Solana or Sui mainnet. The decimals are Circle's (CIRCLE_DECIMALS). When the check is done, the
- * entries take CIRCLE_USDC in place of this source and the day it was read.
+ * nothing signs on Solana mainnet. The decimals are Circle's (CIRCLE_DECIMALS). When the check is done, the entry takes
+ * CIRCLE_USDC in place of this source and the day it was read. (Sui mainnet USDC, the same id as MAINNET_DEMO's, cites
+ * Circle's page since piece M5b: READ_SUI_MAINNET.)
  */
 const SODAX_TYPES_UNCHECKED = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo; not yet checked against Circle’s page by a person)';
 const READ_SOLSUI_MAINNET = '2026-12-17';
@@ -176,9 +179,11 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     testnet: Object.freeze({
       '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
     }),
-    // USDC only, the mainnet demo's (MAINNET_DEMO.sui.tokens, pinned equal by test): see SODAX_TYPES_UNCHECKED.
+    // Circle's USDC page, row "Sui" (mainnet), read 2026-12-17 by an agent for piece M5b (the Sodax Sui reader's hub
+    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Nothing signs a Sui
+    // mainnet transaction yet (Sui is testnet only for the vault).
     mainnet: Object.freeze({
-      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': mainnetUsdcUnchecked(),
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI_MAINNET }),
     }),
   }),
 }) as KnownTokenList;

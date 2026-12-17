@@ -65,7 +65,7 @@ describe('wranglerConfig', () => {
     const { accountId: _a, ...cloudflare } = manifest().cloudflare;
     expect(wranglerConfig({ ...manifest(), cloudflare }, LOCAL_D1_ID)).not.toHaveProperty('account_id');
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ffffffffffffffffffffffffffffffff');
-    expect(() => wranglerConfig(m, LOCAL_D1_ID)).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+/u);
+    expect(() => wranglerConfig(m, LOCAL_D1_ID)).toThrow(/^(?!.*f{32})CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account/u);
     vi.unstubAllEnvs();
   });
 

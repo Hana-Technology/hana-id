@@ -125,7 +125,9 @@ describe('the fixtures are the SDK’s own requests', () => {
     expect(MAINNET_DEMO.evm[8453]!.sodaxAssetManager).toBe(AM_BASE);
     expect(MAINNET_DEMO.stellar.sodaxAssetManager).toBe(AM_STELLAR);
     expect(MAINNET_DEMO.sodaxIntents).toBe(SODAX.intents);
-    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, hubWalletFactory: SODAX.hubWalletFactory });
+    // The demo's bridge is the reader's, with Sui's member still delivery-only for the demo (it reads nothing signed on
+    // Sui until piece M5e).
+    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, usdc: SODAX.bridge.usdc.filter((m) => m.chain !== 'sui'), payoutUsdc: [...SODAX.bridge.payoutUsdc, ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')], hubWalletFactory: SODAX.hubWalletFactory });
   });
 
   it('carries a partner fee as Sodax does: the approval is the whole deposit, the intent’s input is the deposit less the fee', () => {
@@ -157,6 +159,8 @@ describe('the shared module’s own pins', () => {
         { id: 'bnb', name: 'BNB Chain', kind: 'evm', chainId: 56, relayChainId: 4, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
         { id: 'avalanche', name: 'Avalanche', kind: 'evm', chainId: 43114, relayChainId: 6, assetManager: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86' },
         { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
+        // Piece M5b: Sui mainnet, read from two providers (its reader has no caller yet).
+        { id: 'sui', name: 'Sui', kind: 'sui', chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S', relayChainId: 21, assetManager: { package: '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72', module: 'asset_manager', function: 'transfer' }, config: { objectId: '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61', initialSharedVersion: 515_353_333n }, connection: { objectId: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf', initialSharedVersion: 515_353_329n } },
       ],
       assetManagers: {
         evm: {
@@ -183,12 +187,11 @@ describe('the shared module’s own pins', () => {
           { hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6, chain: 'evm', chainName: 'Polygon', relayChainId: 5 },
           { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
           { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
-        ],
-        // Stage A1: Solana's and Sui's USDC members, as @sodax/types 2.4.0 lists them (the bridge delivers there only).
-        payoutUsdc: [
-          { hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 },
+          // Piece M5b: Sui's member, a spoke member since Sui became a source network.
           { hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6, chain: 'sui', chainName: 'Sui', relayChainId: 21 },
         ],
+        // Stage A1: Solana's USDC member, as @sodax/types 2.4.0 lists it (the bridge delivers there only).
+        payoutUsdc: [{ hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 }],
       },
     });
     expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc) && Object.isFrozen(SODAX.bridge.payoutUsdc)).toBe(true);
@@ -324,7 +327,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
   ];
 
   it('takes no relay id but its networks’ (Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche, Ethereum in the bridge): none of the six chains new in @sodax/types 2.4.0', () => {
-    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
+    // Sui's member (relay 21) joined the spoke members in piece M5b.
+    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
     for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.networks.some((n) => BigInt(n.relayChainId) === relay), name).toBe(false);
     for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.bridge.usdc.some((side) => BigInt(side.relayChainId) === relay), name).toBe(false);
   });

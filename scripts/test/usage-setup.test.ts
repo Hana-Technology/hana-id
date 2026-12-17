@@ -531,6 +531,33 @@ describe('usage-setup hyperdrive', PGLITE, () => {
     expect(cfCalls.filter((c) => c.method === 'POST')).toEqual([]);
   });
 
+  // PR 532's review: the shell's account id, the plan's fallback, is checked before it is printed, and never shown.
+  it('takes the shell CLOUDFLARE_ACCOUNT_ID, else CF_ACCOUNT_ID, only as 32 lowercase hex characters; a malformed one is refused by name', async () => {
+    writeKey();
+    await run(['roles', '--yes']);
+    writeCfToken();
+    for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CF_ACCOUNT_ID']) {
+      for (const bad of ['acct-secret-7', ACCOUNT.toUpperCase(), `${ACCOUNT}0`]) {
+        cfCalls = [];
+        const before = printed();
+        const err = await run(['hyperdrive'], { ...cfDeps, env: { [name]: bad } }).catch((e: Error) => e);
+        expect(err).toBeInstanceOf(CliError);
+        expect((err as Error).message).toBe(`${name} in your shell is not a Cloudflare account id (32 lowercase hex characters): unset it, or pass --account-id <id>`);
+        expect(printed().slice(before.length)).not.toContain(bad);
+        expect(cfCalls).toEqual([]);
+      }
+      // A well-formed one is the plan's account, and is used as given.
+      cfCalls = [];
+      await run(['hyperdrive', '--yes'], { ...cfDeps, env: { [name]: ACCOUNT } });
+      expect(printed()).toContain(`through Cloudflare's API in account ${ACCOUNT} with`);
+      expect(cfCalls.map((c) => c.method)).toEqual(['POST', 'POST']);
+    }
+    // --account-id and the manifest's account come first: the shell isn't read for them.
+    cfCalls = [];
+    await run(['hyperdrive', '--yes', '--account-id', ACCOUNT], { ...cfDeps, env: { CF_ACCOUNT_ID: 'not-read' } });
+    expect(cfCalls.map((c) => c.method)).toEqual(['POST', 'POST']);
+  });
+
   it('a refusal gives Cloudflare’s code and message with the password, URL and token removed; a taken name says how to re-create; a lost answer isn’t sent again', async () => {
     writeKey();
     await run(['roles', '--yes']);
@@ -670,6 +697,10 @@ describe("usage-setup user-id-key: the manifest's Cloudflare account (2026-12-09
   it('refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before writing or uploading anything', async () => {
     envs.length = 0;
     await expect(run(['user-id-key', '--yes'], over(named, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).rejects.toThrow(/names another Cloudflare account/u);
+    expect(envs).toEqual([]);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+    // D1159: a wrangler endpoint setting in the shell, the same: refused by name before writing or uploading.
+    await expect(run(['user-id-key', '--yes'], over(named, { CLOUDFLARE_COMPLIANCE_REGION: 'fedramp_high' }))).rejects.toThrow(/^CLOUDFLARE_COMPLIANCE_REGION is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*fedramp)/u);
     expect(envs).toEqual([]);
     expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
   });

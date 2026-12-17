@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '@hana-id/core';
-import { lenField, one, readMessage, varintField } from '@hana-id/core/sui-preview';
+import { all, lenField, one, readMessage, varintField } from '@hana-id/core/sui-preview';
 import { CliError } from '../lib/cli.ts';
 import { PROBE_USER_AGENT } from '../lib/probe-fetch.ts';
 import { PROBE_BUDGET, PROBE_MIST, PROBE_RECIPIENT, base58Decode, base58Encode, coinsRequest, epochRequest, parseCoins, parseEpoch, pickCoin, plainSendBytes, suiProviderProbe, suiProviderProbeCli } from '../lib/sui-provider-probe.ts';
@@ -100,6 +100,17 @@ function fakeFetch(per: Record<string, Opts> = {}) {
           const amount = suiPlainSend(send, send.sender, 'testnet');
           if (amount.ok && amount.send.mist >= COIN.balance) return simulate(tx, 8);
           return simulate(tx);
+        }
+        case 'sui.rpc.v2.LedgerService/BatchGetObjects': {
+          // M2e: the vault's check (--vault-origin): COIN at its version is VALIDATOR's; anything else NOT_FOUND.
+          const asked = all<Uint8Array>(readMessage(msg, { 1: { kind: 'message', repeated: true }, 2: { kind: 'message' } }), 1).map((r) => readMessage(r, { 1: { kind: 'string' }, 2: { kind: 'varint' } }));
+          return cat(
+            ...asked.map((a) =>
+              one<string>(a, 1) === COIN.objectId && one<bigint>(a, 2) === COIN.version
+                ? lenField(1, lenField(1, cat(lenField(2, COIN.objectId), varintField(3, COIN.version), lenField(4, COIN.digest), lenField(5, owner(VALIDATOR)))))
+                : lenField(1, lenField(2, cat(varintField(1, 5n), lenField(2, 'not found')))),
+            ),
+          );
         }
         default:
           return 'unimplemented';
@@ -295,6 +306,40 @@ describe('with --token-from: the token run after the plain run (sui-token-probe.
     const text = h.lines.join('\n');
     expect(text).toContain('--token-from holds no SUI coin of at least 50000000 MIST for the fee');
     expect(text).not.toContain('the token run:');
+  });
+});
+
+// M2e (D1166's Sui note): --vault-origin runs the vault's own network check (sui-vault-probe.ts) on the send's coin.
+describe('with --vault-origin: the vault’s own check after the test run', () => {
+  const VAULT = 'https://vault.example';
+  it('refuses a vault origin that isn’t a bare origin', async () => {
+    for (const bad of ['https://vault.example/', 'vault.example', 'http://vault.example', 'https://vault.example/x']) {
+      await expect(suiProviderProbeCli(['--grpc', A, '--grpc', B, '--origin', ORIGIN, '--vault-origin', bad], () => undefined)).rejects.toThrow(/--vault-origin/u);
+    }
+  });
+
+  it('without it, no vault check is asked or reported (today’s command, unchanged)', async () => {
+    const h = harness();
+    expect(await suiProviderProbe(h.opts)).toBe(0);
+    expect(h.calls.some((c) => c.method.endsWith('BatchGetObjects'))).toBe(false);
+    expect(h.lines.some((l) => l.includes("the vault's check"))).toBe(false);
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run');
+  });
+
+  it('with it, the vault’s check runs on testnet from that origin on the send’s coin, and its failures count', async () => {
+    const h = harness();
+    expect(await suiProviderProbe({ ...h.opts, vaultOrigin: VAULT })).toBe(0);
+    expect(h.lines).toContain(`the vault's check (testnet, from ${VAULT}):`);
+    expect(h.lines.some((l) => l.includes(`the coin ${COIN.objectId} v41 of ${VALIDATOR}: valid`))).toBe(true);
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run and the vault’s network check');
+    const batches = h.calls.filter((c) => c.method.endsWith('BatchGetObjects'));
+    expect(batches.length).toBeGreaterThan(0);
+    for (const c of batches) expect(c.headers.origin).toBe(VAULT);
+    // A node that doesn't hold the coin: the vault's check fails the probe.
+    const poor = harness({ [B]: { chainId: SUI_TESTNET_CHAIN_IDENTIFIER, staleSucceeds: false } });
+    const failing = { ...poor.opts, vaultOrigin: VAULT, fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('BatchGetObjects') && String(input).startsWith(B) ? new Response(null, { status: 200, headers: { 'content-type': 'application/grpc-web+proto', 'access-control-allow-origin': '*', 'grpc-status': '14' } }) : poor.opts.fetchImpl(input, init))) as typeof fetch };
+    expect(await suiProviderProbe(failing)).toBe(1);
+    expect(poor.lines.some((l) => l.includes('unavailable (Sui gRPC'))).toBe(true);
   });
 });
 

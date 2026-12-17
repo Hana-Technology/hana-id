@@ -842,7 +842,18 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  * - Ownership: a storage record's contract and a pointed code's holder are recorded proxies of the same network; each
  *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
  */
-export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly SodaxNetwork[] = SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS): string[] {
+/**
+ * A network the watch records: EVM and Stellar. Sui became a Sodax network in piece M5b (its deposit reader, with no
+ * caller and no entry); its records (the package, the Config and State, the caps, the hub's words for relay id 21)
+ * come with piece M5c, so until then the watch neither expects nor reads them.
+ */
+export type WatchedSodaxNetwork = Exclude<SodaxNetwork, { readonly kind: 'sui' }>;
+/** The Sodax networks the watch records today (WatchedSodaxNetwork). */
+export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS.filter((n): n is WatchedSodaxNetwork => n.kind !== 'sui');
+/** The hub assets of the networks the watch records. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => WATCHED_SODAX_NETWORKS.some((n) => n.id === h.network));
+
+export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS): string[] {
   const problems: string[] = [];
   /** Keys that name the hub or a Sodax network rightly: only those are held to the shape below. */
   const good = new Set<ProgramNetwork>();
@@ -951,7 +962,7 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
-export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly SodaxNetwork[] }): Promise<ReviewedProgramsResult> {
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[] }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
   const now = (opts.now ?? (() => new Date()))();

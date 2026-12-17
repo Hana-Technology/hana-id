@@ -7,8 +7,10 @@ import { type PortRequest, SOLANA_TOKEN_REFUSALS, SOLANA_TRANSACTION_REFUSALS, t
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
 import { VaultError } from '../../src/vault/errors.ts';
-import { type SignRequest, type SubjectRules, approvalSubject, signRequest } from '../../src/vault/signing.ts';
+import { type SignRequest, type SubjectRules, approvalSubject, demoRefusal, signRequest } from '../../src/vault/signing.ts';
+import { DEMO_CANT_VALUE_WORDS, DEMO_NO_PRICE_WORDS } from '@hana-id/core/mainnet-demo';
 import { tokenSendMessage } from './solana-token-message.ts';
+import { suiSend } from '../sui-bytes.ts';
 
 const prk = () => extractPrk(Uint8Array.from([...sha256(utf8('s1')), ...sha256(utf8('s2')).slice(0, 16)]));
 const SOLANA = chainAddress(prk(), 'solana');
@@ -67,5 +69,63 @@ describe('approvalSubject: a Solana token send', () => {
     const me = parseSolanaAddress(SOLANA);
     const plain = Uint8Array.from([1, 0, 1, 3, ...me, ...base58.decode(TO), ...new Uint8Array(32), ...BLOCKHASH, 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
     expect(approvalSubject(req(plain), ADDRESSES, OFF)).toMatchObject({ kind: 'solana_tx' });
+  });
+});
+
+// M3c (PR 542's review): the signer's network comes from the approved subject, never from the page's request alone;
+// a request whose network no longer matches the subject's at signing time signs nothing. And the vault refuses a
+// mint only mainnet lists on a devnet request before any popup (the offline network check, solana_other_network).
+describe('the network the signer is given (M3c)', () => {
+  const SUI = chainAddress(prk(), 'sui');
+  const suiReq = (bytes: Uint8Array, network: string): SignRequest => ({ v: 1, id: 'r2', method: 'sui_signTransaction', params: { network, transaction: base64Encode(bytes) } }) as unknown as SignRequest;
+  const notSigned = { code: 4100, message: 'The request could not be signed', data: { reason: 'invalid_request' } };
+
+  it('a devnet request naming mainnet USDC is refused before any popup: solana_other_network', () => {
+    const msg = tokenSendMessage(SOLANA, TO, BLOCKHASH, { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
+    for (const rules of [OFF, ON]) expect(refusal(() => approvalSubject(req(msg), ADDRESSES, rules))).toEqual({ code: 4100, message: 'This token is on another Solana network', data: { reason: 'solana_other_network', chain: 'solana' } });
+  });
+
+  it('Solana: the approved devnet subject signs; a request or a subject that names another network at signing signs nothing', () => {
+    const msg = tokenSendMessage(SOLANA, TO, BLOCKHASH);
+    const r = req(msg);
+    const subject = approvalSubject(r, ADDRESSES, ON);
+    expect(() => signRequest(prk(), r, subject)).not.toThrow();
+    // The page's request swapped after approval (a hostile page racing the port): refused, not signed for mainnet.
+    const swapped = { ...r, params: { ...r.params, network: 'mainnet' } } as unknown as SignRequest;
+    expect(refusal(() => signRequest(prk(), swapped, subject))).toEqual(notSigned);
+    // A subject naming mainnet (no approval can, gate 2): refused too, whatever the request says.
+    expect(refusal(() => signRequest(prk(), r, { ...subject, context: { solanaNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+    expect(refusal(() => signRequest(prk(), swapped, { ...subject, context: { solanaNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+  });
+
+  it('Sui: the same, the subject’s testnet or nothing', () => {
+    const bytes = suiSend(SUI);
+    const r = suiReq(bytes, 'testnet');
+    const subject = approvalSubject(r, { ...ADDRESSES, sui: SUI }, OFF);
+    expect(subject).toMatchObject({ kind: 'sui_tx', context: { suiNetwork: 'testnet' } });
+    expect(() => signRequest(prk(), r, subject)).not.toThrow();
+    expect(refusal(() => signRequest(prk(), suiReq(bytes, 'mainnet'), subject))).toEqual(notSigned);
+    expect(refusal(() => signRequest(prk(), r, { ...subject, context: { suiNetwork: 'mainnet' } } as never))).toEqual(notSigned);
+  });
+});
+
+// M3c, the Tech Lead's approved short lines (2026-12-17, D1172): the page gets the short line; the error data keeps the
+// reason, the case (`detail`) and, for a missing price, the token.
+describe('a Solana or Sui demo refusal keeps its case in the error data (M3c)', () => {
+  const MINT = 'So1aNaUn1istedMint1111111111111111111111111';
+  const mainnet = { chain: 'evm' as const, chainId: 8453 };
+  it('no price: the short line, with the reason, the detail and the token', () => {
+    const e = demoRefusal({ ok: false, reason: 'mainnet_demo_unpriced', message: DEMO_NO_PRICE_WORDS, network: { chain: 'solana', network: 'mainnet' }, detail: 'a token the demo has no price for', token: MINT }, mainnet);
+    expect(e.message).toBe('No price for this token, so the demo won’t sign it');
+    expect(e.data).toMatchObject({ reason: 'mainnet_demo_unpriced', detail: 'a token the demo has no price for', token: MINT });
+  });
+  it('can’t value: the short line, with the reason and the detail; a refusal with neither gets no such fields', () => {
+    const e = demoRefusal({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, network: { chain: 'sui', network: 'mainnet' }, detail: 'a Sui request for another network' }, mainnet);
+    expect(e.message).toBe('The demo can’t value this, so it won’t sign it');
+    expect(e.data).toMatchObject({ reason: 'mainnet_demo_unknown_call', detail: 'a Sui request for another network' });
+    expect(e.data).not.toHaveProperty('token');
+    const plain = demoRefusal({ ok: false, reason: 'mainnet_demo_unknown_call', message: 'x', network: null }, mainnet);
+    expect(plain.data).not.toHaveProperty('detail');
+    expect(plain.data).not.toHaveProperty('token');
   });
 });

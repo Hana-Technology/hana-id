@@ -155,7 +155,7 @@ describe('buildSuiTokenSend: round trip through the vault’s rule', () => {
     const p = input(o);
     const built = buildSuiTokenSend(p);
     const wire = encodeSuiTokenSend(p);
-    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS);
+    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS, 'testnet');
     expect(checked.ok && checked.send === 'token').toBe(true);
     if (!checked.ok || checked.send !== 'token') return;
     expect(built).toEqual({ ok: true, transaction: wire, send: checked.tokenSend });
@@ -372,14 +372,14 @@ describe('the recipe for apps that use @mysten/sui', () => {
     ['three coins', [COIN_A, COIN_B, COIN_C]],
   ])('%s, the fee from a SUI coin: the rule accepts it, and it is the builder’s bytes', async (_, cs) => {
     const wire = await recipe(fakeClient(cs, 0n), cs.map((c) => c.objectId), TESTNET_USDC, 25_000_000n, RECIPIENT);
-    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS);
+    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS, 'testnet');
     expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { to: RECIPIENT, coinType: TESTNET_USDC, amount: 25_000_000n, coins: cs.map(ref), gasBudget: budget, gasCoins: [ref(GAS_COIN)], feeFromBalance: false } });
     expect(encodeSuiTokenSend(input({ coins: cs.map(ref), gasBudget: budget }))).toEqual(wire);
   });
 
   it('the fee from the SUI address balance (no gas coin): accepted, and the builder’s bytes with the library’s nonce', async () => {
     const wire = await recipe(fakeClient([COIN_A, COIN_B], 50_000_000n), [COIN_A.objectId, COIN_B.objectId], TESTNET_USDC, 7n, RECIPIENT);
-    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS);
+    const checked = suiTransaction(decodeSuiTransactionData(wire), USER_ADDRESS, 'testnet');
     expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { amount: 7n, coins: [ref(COIN_A), ref(COIN_B)], gasCoins: [], reservation: null, feeFromBalance: true } });
     const nonce = new DataView(wire.buffer, wire.byteOffset + wire.length - 4).getUint32(0, true);
     expect(encodeSuiTokenSend(input({ coins: [ref(COIN_A), ref(COIN_B)], amount: 7n, gasBudget: budget, gasPayment: [], epoch: EPOCH, nonce }))).toEqual(wire);

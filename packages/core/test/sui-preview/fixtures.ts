@@ -13,7 +13,7 @@ export { BUDGET, GAS_COIN, RECIPIENT, USER_ADDRESS };
 export const TX = PLAIN_BYTES();
 export const DIGEST = suiTransactionDigest(TX);
 export const MIST = 1_500_000_000n;
-const checked = suiPlainSend(decodeSuiTransactionData(TX), USER_ADDRESS);
+const checked = suiPlainSend(decodeSuiTransactionData(TX), USER_ADDRESS, 'testnet');
 if (!checked.ok) throw new Error('the fixture is not a plain send');
 export const SEND: SuiPlainSend = checked.send;
 export const REQUEST: SuiTestRunRequest = { send: SEND, txBytes: TX };

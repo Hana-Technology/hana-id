@@ -27,10 +27,18 @@
 // What this rule can't see is whether the coins really are `Coin<T>` and hold enough (the chain fails the send if
 // not): that, and whether the send would do exactly what the window says, is the two-provider check of phase 3b;
 // without it a token send is refused (`sui_token_check_off`, vault/signing.ts SubjectRules.suiTokenSends).
+//
+// The network (M3c): every rule here takes it, required (the approved request's), and passes it to the gas rule. A
+// coin type that only the other network's token list names is refused offline as `sui_other_network` (the twin of
+// Solana's `solana_other_network`): a testnet request naming mainnet USDC, or the reverse. A type both list passes on
+// each. Defence in depth only: it says nothing about SUI or an unlisted type.
 import { toHex } from '../bytes.ts';
+import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import {
+  SUI_OTHER_NETWORK,
   SUI_REFUSALS,
   type SuiArgument,
+  type SuiCheckNetwork,
   type SuiCoinReservation,
   type SuiCommand,
   type SuiObjectRef,
@@ -38,9 +46,11 @@ import {
   type SuiRefusalReason,
   type SuiTransactionData,
   type SuiTypeTag,
+  checkSuiNetwork,
   isSuiCoinReservation,
   suiGasRule,
   suiPlainSend,
+  suiRefusal,
   suiTypeText,
 } from './codec.ts';
 
@@ -155,10 +165,11 @@ const isSui = (t: SuiTypeTag | undefined): boolean => t !== undefined && t.kind 
  * Phase 3's rule: the transaction is exactly a token send from `me` (a canonical Sui address) in the one shape, or the
  * reason it isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the
  * vault, the approval window and the signer. The order of reasons: phase 1's sender, sponsor, gas and network first,
- * then a token in the address balance, then the rest as the token reasons' list (an app sees the real fault).
+ * then a token in the address balance, then the rest as the token reasons' list (an app sees the real fault), and last
+ * a coin type only the other network lists (`sui_other_network`). `network` is required; `list` is for tests.
  */
-export function suiTokenSend(tx: SuiTransactionData, me: string): SuiTokenSendResult {
-  const gas = suiGasRule(tx, me, 'coins_or_balance');
+export function suiTokenSend(tx: SuiTransactionData, me: string, network: SuiCheckNetwork, list: KnownTokenList = KNOWN_TOKENS): SuiTokenSendResult {
+  const gas = suiGasRule(tx, me, 'coins_or_balance', network);
   if (!gas.ok) return gas;
   const { inputs, commands } = tx;
   // A token in the address balance (redeem_funds / send_funds): a second shape, for a later phase. Checked before the
@@ -215,12 +226,15 @@ export function suiTokenSend(tx: SuiTransactionData, me: string): SuiTokenSendRe
   if (to === me) return refuse('sui_token_send_to_self');
   const amount = u64le(amountIn.bytes);
   if (amount === 0n) return refuse('sui_token_zero_amount');
+  // The offline network check: a coin type the other network lists and this one doesn't.
+  const coinType = suiTypeText(t);
+  if (knownToken({ kind: 'sui', network }, coinType, list) === null && knownToken({ kind: 'sui', network: SUI_OTHER_NETWORK[network] }, coinType, list) !== null) return suiRefusal('sui_other_network', network);
   return {
     ok: true,
     send: {
       from: me,
       to,
-      coinType: suiTypeText(t),
+      coinType,
       coinPackage: t.address,
       coinName: t.name,
       amount,
@@ -243,14 +257,15 @@ export type SuiTransactionResult =
 /**
  * The one entry the vault, the window and the signer use: a transaction with a Move call, a coin object or an
  * address-balance withdrawal among its inputs is read by the token rule (which names what such a transaction is when
- * it isn't the one token shape); every other one by phase 1's plain-send rule, unchanged.
+ * it isn't the one token shape); every other one by phase 1's plain-send rule, unchanged. `network` is required.
  */
-export function suiTransaction(tx: SuiTransactionData, me: string): SuiTransactionResult {
+export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): SuiTransactionResult {
+  checkSuiNetwork(network);
   const tokenish = tx.commands.some((c) => c.kind === 'MoveCall') || tx.inputs.some((i) => i.kind === 'ImmOrOwnedObject' || i.kind === 'FundsWithdrawal');
   if (tokenish) {
-    const t = suiTokenSend(tx, me);
+    const t = suiTokenSend(tx, me, network);
     return t.ok ? { ok: true, send: 'token', tokenSend: t.send } : t;
   }
-  const p = suiPlainSend(tx, me);
+  const p = suiPlainSend(tx, me, network);
   return p.ok ? { ok: true, send: 'sui', transfer: p.send } : p;
 }

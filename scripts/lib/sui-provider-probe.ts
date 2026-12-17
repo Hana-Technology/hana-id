@@ -103,9 +103,9 @@ export function plainSendBytes(o: { from: string; to: string; mist: bigint; coin
   return Uint8Array.from([0, /* V1 */ 0, /* ProgrammableTransaction */ ...uleb(2), ...inputs, ...commands, ...addr(o.from), ...gas, 0 /* no expiration */]);
 }
 
-/** The send as core's own rule reads it (the probe's bytes must be exactly what the vault would take). */
-export function checkedSend(bytes: Uint8Array, from: string): SuiPlainSend {
-  const r = suiPlainSend(decodeSuiTransactionData(bytes), from);
+/** The send as core's own rule reads it on `network` (the probe's bytes must be exactly what the vault would take). */
+export function checkedSend(bytes: Uint8Array, from: string, network: SuiCheckNetwork = 'testnet'): SuiPlainSend {
+  const r = suiPlainSend(decodeSuiTransactionData(bytes), from, network);
   if (!r.ok) throw new Error(`the probe's own send is not a plain send: ${r.reason}`);
   return r.send;
 }
@@ -363,7 +363,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   const to = o.to ?? PROBE_RECIPIENT;
   const bytesOf = (c: Pick<SuiCoinRef, 'objectId' | 'version' | 'digest'>, mist: bigint) => plainSendBytes({ from: from as string, to, mist, coin: c, price, budget: PROBE_BUDGET });
   const txBytes = bytesOf(coin, PROBE_MIST);
-  const send = checkedSend(txBytes, from);
+  const send = checkedSend(txBytes, from, network);
 
   // Each endpoint alone.
   for (const t of transports) {
@@ -449,7 +449,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   return done();
 
   async function expectFails(what: string, bytes: Uint8Array, why: 'funds' | 'other') {
-    const s = checkedSend(bytes, from as string);
+    const s = checkedSend(bytes, from as string, network);
     for (const t of transports) {
       try {
         const sim = parseSimulation(await t.unary(SUI_SIMULATE_METHOD, simulateRequest(bytes), signal()));

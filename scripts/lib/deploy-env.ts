@@ -437,7 +437,7 @@ const namesSchedules = (t: string): boolean => {
 };
 
 /** The output's lines, carriage returns and trailing spaces dropped. */
-const outputLines = (output: string): string[] => output.split('\n').map((l) => l.replace(/\r$/u, '').trimEnd());
+const outputLines = (output: string): string[] => output.split(/\r\n|[\n\r\u2028\u2029]/u).map((l) => l.trimEnd());
 
 /**
  * `worker`'s triggers block: the index of its one triggers line and the targets right after it (the indented lines up

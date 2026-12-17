@@ -2816,7 +2816,8 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   since D1162 part B it requires 0060 ("A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
-  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
+  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write
+  (phase 4, D1158: its first statement copies the pilot signatures from the hot DB's `user_events`, below).
   It reads at most **40 apps a run**: with more, the apps are cut into slices of 40 and each hour's run takes its
   slice in turn (each app recomputed every `slices` hours: hourly up to 40 apps, at least daily up to 960).
   Each run recomputes the days from today − 3 to today and the current month (with the previous month through the
@@ -2856,11 +2857,12 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054, 0055 and 0056; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
---yes`), then 0054, 0055 and 0056 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
-adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054, 0055, 0056, 0057 and 0058; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054, 0055, 0056, 0057 and 0058 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep;
+0057 one table, the browser-counted approvals below; 0058 one column, the pilot signatures below), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054, 0055 and 0056 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
+is affected), 0054, 0055, 0056, 0057 and 0058 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
 retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
 (PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
 raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
@@ -2886,7 +2888,7 @@ corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM
 
 | Line | Meaning | Action |
 |---|---|---|
-| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, finalized}`) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
+| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, pilot, finalized}`; `pilot`: rows whose pilot signature counts it wrote, D1158) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
 | `usage_rollup_failed` (`code`: `connection`, `pg_…` as sent, stored lower case, `d1_unavailable`, `bad_row`; then `state_unwritten` or `stale_unwritten` when the state or the notice couldn't be written) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
 | `usage_rollup_check` (`code` `d1_unavailable`, warn) | the :15 check couldn't read the state | the hot DB's status |
 | `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours (`code` `not_run`: none failed, the job didn't run); once per stretch | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
@@ -2894,14 +2896,96 @@ corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM
 **Retention**: rows are kept 25 months, and deleted 30 days after their app is deleted, by the admin Worker's monthly
 job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) doesn't touch the copy: it holds
 no person, only counts. Final rows keep counting the erased person; an open row (the last 3 days, the current month)
-recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted).
+recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted), nor
+their pilot signatures (`uid-erase` deletes their `user_events` rows; a final row keeps them).
 
 **Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
 app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months. The
 platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
-minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
+minute and 100 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
 copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
+
+### Browser-counted approvals (hot-DB migration 0057, D1144, the report's phase 3)
+
+**Built 2026-12-17 (`feat/sodax-usage-approvals`); deployed nowhere yet.** The vault frame counts its approval windows
+(shown, approved, rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity` (`docs/api.md`);
+the platform usage report shows them on each row under `approvals`, marked `reportedByBrowser: true`: an estimate,
+**never billed** and never a figure to act on alone (a user of any app on the same scope can raise an app's counts,
+within the caps, or use the caps up so that later counts that day are lost).
+
+- Hot-DB migration `apps/api/migrations/0057_app_activity_days.sql`: one table, `app_activity_days` (one row per app
+  and period, a UTC day or month, holding that period's counts as a JSON object `{"<chain>:<kind>": [shown,
+  approved, rejected, auto]}`, and the app's org), its index on `period`, and six triggers (the object's shape on
+  insert and on update, a count never shrinks or disappears, no INSERT OR REPLACE / REPLACE INTO around those, the keys
+  never change, a delete only after 25 months or 30 days after the app's deletion, by the database's clock). Additive: no other table or row changes; an older API runs on top unchanged (it never writes
+  or reads the table). No usage-ledger (Neon) migration. **Deploy order**: after 0056, before the API (the API's deploy
+  now requires the newest, 0060, D1162 part B, which sorts after this file; wrangler applies a file not yet in `d1_migrations` by
+  name, so 0057 is applied on a database that already has 0059 and 0060, and nothing in it depends on them (it creates a new table and
+  reads `apps` only when a delete runs); the vault page ships with the API (an older page
+  sends no reports; a newer page on an older API gets `404` and drops its counts, silently). No ledger table changes
+  (`ledger-check` compares as before).
+- Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows live in the existing rate
+  limiter: 40 reports an hour and 2 000 counted events a UTC day a session, 50 000 events a UTC day an app, and rows
+  read and written a UTC day (per session 20 000 and 400, per app 100 000 and 2 000, for the env 500 000 and 10 000: a
+  tenth of D1's free tier, D417; D1151), each report reserving 400 read and 6 written and settled to D1's `meta` (an
+  overage always added, a failed write keeping its reserve). That is a ceiling: about 370 to 1 000 reports a day an
+  app (about 45 to 125 people approving over half an hour, at the vault's one report every 5 minutes), 74 to 200 a
+  session. Durable Object calls: 7 an accepted report, 2 to 6 a refused one (the Free plan allows
+  100 000 a day).
+- **Once on a deployed env (a person, not an agent)**: miniflare counts `json_each` rows in `rows_read`, so check
+  production's count for one merge with `wrangler d1 execute <db> --remote --json` and compare with `docs/api.md`'s
+  measured costs (330 read for the costliest report). The windows settle to whatever D1 reports, so a difference
+  changes how many reports fit, never the budget.
+- **Watch for**: `activity_unrecorded` (`code` `write_failed`, warn): a report's write failed (the hot DB's status);
+  that report's counts are lost (the vault never retries). Many `429`s on `/v1/vault/activity` from one app: a session
+  or a script inflating its counts; the caps hold it, and the report's figures for that app are an estimate anyway.
+  Once an app's or the env's daily cap is full, honest reports are refused until UTC midnight too (their counts lost):
+  5 sessions sending the costliest reports fill an app's day, 25 on 5 apps the env's.
+- **Retention**: the admin Worker's monthly job purges them with the per-app usage copy (`AdminRpc.purgeUsageDays`,
+  step `usage_days`: `activityDaysExpired`, `activityDaysDeletedApps`; an API without 0057 answers 0).
+- **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait 5 minutes (or
+  hide the tab), then `SELECT period, approvals_json FROM app_activity_days WHERE app_id = '<app id>'` (through
+  `wrangler d1 execute <db> --remote`) lists today's row and the month's, each with `shown` 2 and `approved` 2; the
+  platform usage report shows them under that app's `approvals` for today.
+
+### Real-money pilot signatures (hot-DB migration 0058, D1158, the report's phase 4)
+
+**Built 2026-12-17 (`feat/usage-pilot-signatures`); deployed nowhere yet.** The platform usage report's rows carry
+`pilotSignatures`: the staff mainnet demo's signatures (D428; the vault's reports, `POST /v1/mainnet-demo/events`,
+stored as `mainnet_signature` rows of `user_events`), **counted by chain (`evm`, `stellar`), no amounts** (D1132 item
+10). Marked `reportedByBrowser: true`, never billed on.
+
+- Hot-DB migration `apps/api/migrations/0058_app_usage_pilot.sql`: one column, `app_usage_days.pilot_json` (`{"evm":
+  n, "stellar": n}`, a chain only when above 0, `{}` when none; its CHECK takes no other member, no amount, no zero and
+  nothing but digits and the object's own characters). Every existing row reads `{}`. Additive: no other table or row
+  changes; an older API runs on top unchanged (it never names the column). No usage-ledger (Neon) migration: the
+  events are in the hot DB already. **Deploy order**: after 0054 (the table it alters), before the API; the API's deploy
+  now requires the newest, 0060 (D1162 part B), which sorts after this file, so 0058 is applied by name on a database that
+  already has 0059 and 0060, and nothing in it depends on them or on 0057. No ledger table changes (`ledger-check` compares as before).
+- **The copy**: the hourly roll-up's D1 batch (above) starts with one statement that counts the run's apps' signatures
+  in `user_events` (down its index `user_events_app`, by app, kind and time) per UTC day and month of its window, and
+  writes them to the same rows: a period with signatures and no ledger row gets a row of zeros for the ledger's counts,
+  an open row whose signatures are gone (an erasure) is cleared, a final row never changes. First, so a day the run makes
+  final already has its count. **No Neon read and no extra wake-up**: the platform report still reads D1 only. The
+  backfill (`admin <env> usage:rollup ... --yes`) runs the same statement first for its range (days and whole months);
+  its dry run counts the periods with signatures (`pilot` in its result and its last line).
+- **Cost**: one more D1 statement a run, no outbound call. It reads each `mainnet_signature` row of the run's apps in
+  its window **once** (down `user_events_app`; the days and the months are both counted from the per-day counts, PR
+  529's review), from the 1st of the window's first month (at most about 35 days back), plus the run's apps' open rows
+  that already have counts. So a run reads about as many rows as the window has signatures: a handful for the staff
+  demo. The ceiling is the demo's cap of 120 reports an app an hour: one app at the cap all month is at most about
+  100 800 rows a run and 2.4 M a day (24 runs), half of D1's free 5 M (D417); before the review the statement read
+  them twice. Watch D1's rows read if the demo is ever used at volume.
+- **Retention**: copied, not read live, so the counts follow the row's rules (25 months, 30 days after the app's
+  deletion, `AdminRpc.purgeUsageDays`) while `user_events` itself keeps 24 months (D433, unchanged).
+- **Rows already final at the migration** keep `{}`: the next run fills the open ones (today − 3 on, the current
+  month); a backfill over older days can't change their final rows. So a period before the migration may read no pilot
+  signatures while its month row (if still open) counts them.
+- **Checking it** (on an env with the mainnet demo on for a platform-made app of an org whose switch is on): make one
+  demo signature, wait for the next hourly run, then `SELECT period, pilot_json FROM app_usage_days WHERE app_id =
+  '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) shows today's row and the month's with
+  `{"evm":1}` (or `stellar`); the platform usage report shows them under that app's `pilotSignatures`.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -7917,7 +8001,7 @@ checks:
 
 - `deploy:env` (and `deploy:all`, and the deploy console's Deploy and Resume) fails the API step unless wrangler's output has exactly one `Deployed <worker>
   triggers (<s> sec)` line, naming the manifest's API Worker (`cloudflare.workerName`), and the indented target lines
-  right under it list exactly one schedule, `schedule: * * * * *` (`judgeApiDeploy`, wrangler 4.151.1's shape).
+  right under it list exactly one schedule, `schedule: * * * * *` (`judgeApiDeploy`, wrangler 4.172.1's shape).
   Anything it doesn't know fails the step: no such line, two, or one for another Worker; the time in another format;
   any line outside the block that starts with `schedule:` (any case or indentation); a target in the block that
   names schedules or crons in other words; another schedule or a second one. The step fails after the API is live: check the trigger by hand (below), then resume with the command
@@ -8441,7 +8525,7 @@ before the alerts, taking at most 12 of the run's 40 outbound calls (D280): `str
 `ops.purge_expired` and `retention_due` on Neon, then the deleted apps' `app_users` (`AdminRpc.deletedApps`), the
 wallet directory of scopes left without apps (`AdminRpc.purgeDirectory`, D363; with it the deleted apps' email
 consents, name shares and, D919, `end_user_apps` rows 30 days after the app's deletion), the `user_events` older than 24 months
-and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago (`AdminRpc.purgeUsageDays`, D1132; an API before it fails that step only, one without migration 0054 answers zeros) and the audit purges of the hot DB and the
+and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago, with the browser-counted approvals by the same two rules (`AdminRpc.purgeUsageDays`, D1132, D1144; an API before it fails that step only, one without migration 0054 or 0057 answers zeros for that table) and the audit purges of the hot DB and the
 console (`purgeAudit`, D364). A run that runs out of calls ends `partial` and the next run continues; a `failed` run
 is retried an hour later; a run still `running` after 30 minutes was killed and is closed as `failed` (`abandoned`).
 Every step is idempotent, so a repeat never deletes twice or more than D90 allows (each RPC also clamps its cutoff).

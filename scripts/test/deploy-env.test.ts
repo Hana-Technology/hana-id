@@ -617,6 +617,8 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
       `  schedule: * * * * *\n${good}`,
       `SCHEDULE: 0 * * * *\n${good}`,
       good.replace('Current Version ID', '\tSchedule: */15 * * * *\nCurrent Version ID'),
+      `${good}\r  schedule: * * * * *`,
+      `${good}\u2028  schedule: * * * * *`,
     ];
     for (const output of strays) expect(judge(output)).toMatchObject({ ok: false, why: expect.stringContaining('outside its triggers block') });
     // The targets as read: what follows the header up to the first line that isn't indented by two spaces.

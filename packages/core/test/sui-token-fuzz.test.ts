@@ -238,7 +238,7 @@ function oracle(p: Parsed, me: string): Reading | null {
 
 /** The rule's reading, or null; throws only if the rule itself throws (never expected). */
 function ours(bytes: Uint8Array): { reading: Reading | null; refusal: string | null } {
-  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS);
+  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS, 'testnet');
   if (!r.ok) {
     expect(SUI_TRANSACTION_REFUSALS[r.reason as keyof typeof SUI_TRANSACTION_REFUSALS]).toBe(r.message);
     return { reading: null, refusal: r.reason };

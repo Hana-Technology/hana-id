@@ -195,11 +195,12 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   const extra = mainnet ? { network } : {};
   // The coins only. A token send's own coins (Sui phase 3) are asked in the same query: with no gas coin at all (the
   // fee from the address balance), they are what proves the transaction is the network's. The token send is read by
-  // the signing rule, which in M2 is testnet's (a mainnet reservation or expiry is refused): M3 gives mainnet its own.
-  // A transaction the rule refuses is refused here too, in the rule's words (as signing.ts refuses it before this
-  // check), before any provider is asked: it is never checked as one without token coins.
+  // the signing rule for the request's network (M3c: the rules take the network, as signing.ts passes it; another
+  // network's reservation or expiry is refused). A transaction the rule refuses is refused here too, in the rule's
+  // words (as signing.ts refuses it before this check), before any provider is asked: it is never checked as one
+  // without token coins.
   const tx = decodeSuiTransactionData(txBytes);
-  const checked = suiTransaction(tx, owner);
+  const checked = suiTransaction(tx, owner, network);
   if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui', ...extra });
   const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
   const tokenCoins = checked.send === 'token' ? checked.tokenSend.coins : [];

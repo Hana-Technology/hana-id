@@ -91,6 +91,10 @@ export interface PurgeUsageDaysResult {
   expired: number;
   /** Rows of apps deleted 30 days ago or more. */
   deletedApps: number;
+  /** The browser-counted approvals (`app_activity_days`) past 25 months; absent from an API before them. */
+  activityExpired?: number;
+  /** The browser-counted approvals of apps deleted 30 days ago or more; absent from an API before them. */
+  activityDeletedApps?: number;
 }
 export interface ConsolePurgeAuditResult {
   auditLog: number;

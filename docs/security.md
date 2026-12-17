@@ -1180,7 +1180,7 @@ its apps in the console (D925, audited).
 
 **What it can't do.** It reads the hot DB only: it never calls the usage ledger and never reads the `USAGE_DB`
 binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
-spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
+spend its free compute-hours. Its own windows per key (10 a minute, 100 a UTC day), counted in the same atomic hit as
 the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
 none of them), and a refused report call gives back its address's slot of requests not admitted (check 1), so a
 poller past 10 a minute can't lock its own address's app operations or kill switches out with `429 platform:ip`
@@ -1194,6 +1194,87 @@ Billing never reads it.
 **Staff's view.** The admin portal's System status has the roll-up's tile (`usage-rollup`): its last good run and
 failure code from `AdminRpc.systemStatus`'s `usageRollup` (times and a code only), amber after 6 hours with no good
 run.
+
+### The browser-counted approvals (D1144, the usage report's phase 3; `packages/web/src/vault/activity.ts`, `apps/api/src/vault/activity.ts`, core `activity.ts`, hot-DB migration 0057, console-core `platform-usage.ts`; tests `packages/web/test/vault/activity.test.ts`, `apps/api/test/vault-activity.test.ts`, `migration-0057.test.ts`, `platform-usage.test.ts`, `rpc-retention.test.ts`, core `activity.test.ts`, console-core `platform-usage.test.ts`; built, deployed nowhere yet)
+
+**The browser's word, labelled so everywhere.** The vault frame counts its approval windows (shown, approved,
+rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity`; the platform usage report shows them
+under `approvals` with `reportedByBrowser: true`, and the docs (`docs/api.md`, `docs/platform-guide.md`) say they are an
+estimate, never billed. A user of any app on the same scope can raise an app's counts, so nothing may ever be billed,
+limited or decided on them. Signatures the API itself makes or relays stay on the ledger, which these counts never touch.
+
+**What a report can do, and the abuse tests.** The app is the vault gate's (publishable key, vault origin, parent
+allowed), never the body's; the session key's signature covers the env's signer, the app, the time (±60 s), a random
+nonce and every entry, and its (key, time, nonce) is used once; the session must be live on chain in the app's scope.
+So a report counts only for the app whose gate it passed, a session of another scope counts for nothing (`403
+scope_mismatch`), a report signed for another app or env is `401`, and a replay is `409` (tested, with a forged key, a
+changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
+any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
+(tested: only the gate's app counts). A session inflating its counts is held to 40 reports an hour, 40 entries of at
+most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 50 000 counted events a UTC day.
+The hot DB's cost is held in its own units, rows read and rows written a UTC day: per session 20 000 and 400, per app
+100 000 and 2 000 (a fifth of the env's, D1151), for the env 500 000 and 10 000, a tenth of D1's free tier for reads and writes alike (D417). Each
+report reserves its worst case (400 read, 6 written; measured worst 330 and 6) and is settled to D1's own `meta` after
+the write, so the budget is what D1 counts, not an estimate of it: an overage is always added (even past a window's
+max) and a failed write keeps its whole reserve. A report refused by any window gives back the day windows it had
+taken, never the session's hour, so every try counts and a session over its budget is still stopped at 40 tries an
+hour. **Durable Object cost**: one reserve and one settle per limiter object, so 7 calls for an accepted report and 2
+to 6 for a refused one (each RPC call on a stub is one billed request; the Workers Free plan allows 100 000 a day,
+reset at 00:00 UTC, checked 2026-12-17 in Cloudflare's Durable Objects pricing page). At the env's 5 000 reports a
+day that is at most 35 000. A refused try costs 2 calls when the session's own windows refuse it (its single-use
+marker and its windows), so a session past its budget or its hour is held by those and the vault gate's per-IP flood
+limit; it never reaches the app's or the env's objects. Each cap is tested, with the limiter's failure `503` and nothing written, and the costliest
+report is measured against its reserve. Miniflare counts `json_each` rows in `rows_read`; production's count is to be
+checked once by a person on a deployed env (`docs/api.md`). These windows are the endpoint's own, so a flood of
+reports never uses up the app's vault quota for unlocks and touches.
+
+**The table can't be rewritten around its triggers.** Its counts only grow and its keys never change by UPDATE, and an
+`INSERT OR REPLACE` or `REPLACE INTO` (which runs no delete trigger) must hold the row's org and every one of its
+counts, so a replace can do no more than an update (tested). The stored text is checked character by character (no
+escape, NUL, space or sign), so a key can't hide a control character.
+
+**Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: a session's rows
+budget is a fifth of its app's, so 5 sessions of the app's scope sending the costliest reports (about 60 a session a
+day; on a shared scope, sessions of any app of it) fill the app's day; an app's budget is a fifth of the env's, so
+filling the env's takes 25 such sessions on 5 apps; the env's window stays the last breaker. Honest reports are then refused (`429`) until UTC midnight and
+their counts are lost. Accepted for an estimate: approvals and signatures never wait for a report, and nothing is
+billed or decided on the counts. A replayed proof costs one chain read before its `409` (the same order as the other
+single-read routes, D513), and a proof is only worth replaying within its 60 s.
+
+**Nothing about a person.** A report and a row hold only chain, kind, outcome and a count (the row adds the app, its
+org and the UTC day or month): no address, User ID, session key, message, amount or origin (tests read the row, the request log
+and the vault's report body). The report answer is built field by field through console-core's strict schema, under
+the same two filters as the rest of the row (the reach and the row's own `org_id`, tested with another org's,
+a deleted app's, an unnamed scope's and a staff-made app's rows).
+
+**It never costs a request.** In the vault, counting is a map update in a try, called after the window was sent or the
+signature made, and the send runs from a timer or the page going away, never awaited by a request: a report that fails,
+is refused or never answers changes nothing about a window or a signature (tested), its counts are dropped, and it is
+never retried. The vault holds at most 64 keys and sends every 5 minutes, at most 20 reports an hour a tab; a send is given up after
+10 s.
+
+**Kept** 25 months, or until 30 days after the app's deletion, by the database's clock (a trigger refuses an earlier
+delete; the admin Worker's monthly retention purges them through `AdminRpc.purgeUsageDays`). Counts only grow (a
+trigger refuses a smaller `n`) and a row's keys never change.
+
+### The real-money pilot signature counts (D1158, the usage report's phase 4; console-core `usage-rollup.ts` `pilotUsageDaysSql`, `platform-usage.ts`, hot-DB migration 0058; tests `apps/api/test/usage-rollup.test.ts`, `platform-usage.test.ts`, `migration-0058.test.ts`, console-core `platform-usage.test.ts`, `scripts/test/admin-usage-rollup.test.ts`; built, deployed nowhere yet)
+
+**Counts by chain, nothing else leaves.** A `mainnet_signature` row of `user_events` names a user, an address, a
+network and a value in USD; staff alone see those (D430). The roll-up's statement reads only an event's app, chain and
+time (tested: the statement text names no other column), and writes `{"evm": n, "stellar": n}` to the app's own row;
+the table's CHECK refuses any member but those two chains and any value but an integer from 1 to 10^12, so an amount or
+an address can't be stored there by mistake, and the report's strict schema names only `chain` and `n` (a member the
+reader doesn't name makes the answer `500`, never sent: tested with an amount injected into the read). Mutations that
+count the value instead of the rows, or read another org's row, fail the tests. **The reach is the report's**: the
+counts ride the ledger's row, read in the same statement under the same two filters (the key's org on the app and on
+the row), so another org's app, a deleted app (at once), a staff-made app or an unnamed scope's never appear; the
+roll-up writes only the run's own live platform-made apps of orgs whose switch is on. **The vault's word**: the demo's
+report is signed by the session and the address's own wallet proof, single use and capped at 120 an app an hour, but
+the API never sees the signature, so the block says `reportedByBrowser: true` and nothing is billed on it. A person with
+their own session can file reports for their own account, up to 120 an hour per app, so an app's count can be
+inflated within its org (D428's design); the rows are marked `reportedByBrowser` for that reason. **Erasure**:
+`uid-erase` deletes the person's `user_events`; an open row recounted afterwards drops them, a final row keeps a count
+that names no one (as the ledger's own final rows do).
 
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
@@ -4518,7 +4599,13 @@ handshake removes the frame and closes its port, as `destroy()` does.
   `solana_token_send_to_self`, `solana_token_zero_amount`; phase 1's refusals stay (another program, such as compute
   budget or memo, is `solana_other_program`), and its two "plain SOL send" lines now read "plain SOL or token send".
   The window names a token only from Journear's list (`known-tokens.ts` `solana`, by cluster: devnet USDC and EURC
-  from Circle's pages, 6 decimals; a devnet entry never answers for mainnet, which has none): "25 USDC" and "This is
+  from Circle's pages, 6 decimals; a devnet entry never answers for mainnet, whose list has USDC since M3c, D1172,
+  sourced from @sodax/types 2.4.0 and not yet checked against Circle's page by a person). Since M3c every Solana and Sui
+  rule and signer takes the network, required (no default), and the vault's signer takes the approved subject's,
+  refusing when the request names another at signing time; a token send whose mint (or Sui coin type) only the other
+  network lists is refused offline, `solana_other_network` / `sui_other_network` (defence in depth: SOL, SUI and
+  unlisted tokens are untouched, and a Solana message still names no network, so the signer is not a network gate;
+  the provider check is): "25 USDC" and "This is
   the real USDC token ({mint})."; any other mint is "25,000,000 units of an unlisted token" with the unlisted line
   (decimals never from the bytes). The headline and the card name the recipient's wallet; the token accounts are
   only in the fold. **No check, no token send (D1113 points 5 and 7):** the vault refuses every token send before any
@@ -7970,7 +8057,7 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 | Arbitrum in the demo before its review is signed (piece F3, D1143) | Accepted for the staff demo: Arbitrum signs as Base does, under the same switch, $9.99 cap, price table and checks, its hub wallet and intents bound with relay id 23 as Base's with 30, every request asked in the popup. The review of Arbitrum's Sodax entries gates only a partner app's card (`isLiveReviewedCall`), which the demo never shows. What the review would add (the upgrade check, the second read of the programs) isn't there for the demo, on Arbitrum as on Base | `packages/core/src/mainnet-demo.ts` (`MAINNET_DEMO.evm[42161]`), `reviewed-programs.ts` |
 | The fee understates an L2's L1 cost | The cap counts `gas × maxFeePerGas` (or `gasPrice`). On Arbitrum that bounds the whole cost: Nitro charges the L1 data cost as gas (`gasUsedForL1`, inside `gasUsed` ≤ the gas limit) at the effective price ≤ `maxFeePerGas`; read on 2026-12-17 from `arb1.arbitrum.io` (28 receipts, L1 at most 5.2% of gas used, every one within its limit × max fee). Base's OP-stack L1 fee is charged outside the gas limit and is not counted, as before | `packages/core/src/mainnet-demo.ts` (the `fee` line, `maxFeeWei`) |
 | A bridge's funds get stuck | Accepted for the demo (D476), under the $9.99 cap: unlike a swap there is no solver refund path. A hub revert (for example no destination liquidity) leaves the funds in the user's hub wallet, where key export applies, since `sodax.recovery.withdrawHubAsset` (a `sendMessage` to the connection contract) stays refused; this assumes the hub wallet runs the four calls atomically, which is the SDK's comment, not verified. A missing Stellar trustline or an unfunded destination account fails after the hub transfer, so key export likely can't help and recovery depends on Sodax re-delivering (unconfirmed). Only the sample page blocks a missing trustline; the vault doesn't check the destination account. On Solana (stage A1), a first SOL payout below the rent minimum, or a USDC payout to a wallet with no token account, may fail the same way (who creates the token account and pays for it is a question for Sodax, plan risk 7; unconfirmed, so the popup's "The same amount arrives" may overstate it for Solana). A Sodax redeploy of a pinned address fails closed (bridges are refused) | `MAINNET_DEMO.sodaxBridge` (the shared reader's `SODAX.bridge`); D476 |
-| The price feed lies or fails (D436) | CoinGecko is trusted only within a per-asset band. The API takes live × 1.05, rounded up, clamped to floor (ETH $1,000, XLM $0.07, USDC $0.95, EURC $1.00, SOL $35, SUI $0.30) and ceiling (the fixed table; SOL $300, SUI $3.00, D1137 point 4); the vault re-checks every book against the same band and age limit (`parseMainnetDemoPrices`) and values with the fixed table for anything it refuses, or for an asset with no usable live price. **Worst case:** a lying feed makes the real value of a request worth at most ceiling ÷ floor more than the cap suggests: 8× for ETH (0.00999 ETH passes the cap; about $14.61 at the 2026-12-14 market, at most $79.92 with ETH at the band's top), about 14× for XLM (142.7 XLM; about $17.53 at the market, at most $142.71), about 1.1× for USDC ($11.04), 1.35× for EURC ($13.49) (D1066); for SOL and SUI, once a later piece values their sends, about 8.6× and 10× (M3a, D1167: today their prices value nothing, and the page is told only the other four). It cannot lift the $9.99 cap or sign anything the valuation refuses. The balance warning uses the same prices, so it can be understated by the same ratio | `packages/core/src/mainnet-demo-prices.ts`, `apps/api/src/mainnet-demo-prices.ts`, `vault.ts` `appConfig` |
+| The price feed lies or fails (D436) | CoinGecko is trusted only within a per-asset band. The API takes live × 1.05, rounded up, clamped to floor (ETH $1,000, XLM $0.07, USDC $0.95, EURC $1.00, SOL $35, SUI $0.30) and ceiling (the fixed table; SOL $300, SUI $3.00, D1137 point 4); the vault re-checks every book against the same band and age limit (`parseMainnetDemoPrices`) and values with the fixed table for anything it refuses, or for an asset with no usable live price. **Worst case:** a lying feed makes the real value of a request worth at most ceiling ÷ floor more than the cap suggests: 8× for ETH (0.00999 ETH passes the cap; about $14.61 at the 2026-12-14 market, at most $79.92 with ETH at the band's top), about 14× for XLM (142.7 XLM; about $17.53 at the market, at most $142.71), about 1.1× for USDC ($11.04), 1.35× for EURC ($13.49) (D1066); for SOL and SUI about 8.6× and 10× once their sends are signed (M3c, D1172, values them in core; no approval can name Solana or Sui mainnet until M3d and M3e, and the page is told only the other four). It cannot lift the $9.99 cap or sign anything the valuation refuses. The balance warning uses the same prices, so it can be understated by the same ratio | `packages/core/src/mainnet-demo-prices.ts`, `apps/api/src/mainnet-demo-prices.ts`, `vault.ts` `appConfig` |
 | The CoinGecko key leaks | The key (`COINGECKO_API_KEY`, optional) only ever goes in CoinGecko's own header to its own hosts; redirects aren't followed, it is never in a URL, cache key, log or answer, and CoinGecko's error text isn't logged. It's only used for a request about an app with the demo on, in a dev testnet env. Leaked anyway: CoinGecko's billing and quota for that key, nothing of Hana's | `apps/api/src/mainnet-demo-prices.ts` |
 | The price table goes stale (the market rises above it) | Prices set well above the market; a request that depends on a fixed price is refused after the table's expiry (45 days after review) | `MAINNET_DEMO.validUntilMs` |
 | The vault reads a stale "on" | `mainnetDemo` is re-read when older than 10 s; a failed read refuses | `freshMainnetDemo` |

@@ -73,7 +73,7 @@ describe('sui_signTransaction on the port', () => {
   });
 
   it('the result: the bytes, a 97-byte Ed25519 serialized signature and the digest, nothing else', () => {
-    const good = signSuiTransfer(USER_SEED, PLAIN_BYTES());
+    const good = signSuiTransfer(USER_SEED, PLAIN_BYTES(), 'testnet');
     const reply = (result: unknown) => parsePortReply({ v: 1, id: 'r1', result }, 'sui_signTransaction');
     expect(reply(good)).not.toBeNull();
     expect(reply({ ...good, extra: 1 })).toBeNull();

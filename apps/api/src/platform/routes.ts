@@ -19,7 +19,7 @@
 //   POST /v1/platform/apps/:appId/keys/:keyId/revoke     revoke a publishable key at once (a kill switch)
 //
 // The usage report (D1132, phase 2, platform/usage.ts), over the same reach, read from the hot DB only (never the usage
-// ledger), under the report's own windows on top of the key's (10 a minute, 300 a UTC day):
+// ledger), under the report's own windows on top of the key's (10 a minute, 100 a UTC day):
 //
 //   GET  /v1/platform/usage                              every app in the reach, per UTC day or month (?from=&to=&by=&cursor=)
 //   GET  /v1/platform/apps/:appId/usage                  one app in the reach, or `not_found`

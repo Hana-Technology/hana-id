@@ -847,8 +847,43 @@ export function verifyLines(stamp: Stamp): string[] {
   return out;
 }
 
-/** Shell variables that change where a deploy goes or who it acts as; the plan names any that are set (never values). */
-export const NOTED_VARIABLES = ['HANA_STAMPS_ORIGIN', 'HANA_DEMO_ORIGIN', 'HANA_DEMO_PUBLISHABLE_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const;
+/**
+ * Shell variables that change where a deploy goes, who it acts as or what it builds; the plan names any that are set,
+ * never their values (several carry credentials: an API token or key, Access secrets, CLOUDFLARE_API_HEADERS, which
+ * wrangler adds to every API call). deploy:all's confirmation code covers the names set. The wrangler ones are those
+ * wrangler 4.172.1 reads (PR 527's review, LOW-3), with the old CF_* names it still reads when the new one is unset:
+ * the login (CLOUDFLARE_AUTH_PROFILE picks another saved login, CLOUDFLARE_AUTH_USE_KEYRING the store it is read from;
+ * the account is pinned, so the worst case is a refusal), the API endpoint (base URL, staging, compliance region), the
+ * OAuth refresh (auth domain, token URL, client id) and the bundle (build conditions, platform).
+ */
+export const NOTED_VARIABLES = [
+  'HANA_STAMPS_ORIGIN',
+  'HANA_DEMO_ORIGIN',
+  'HANA_DEMO_PUBLISHABLE_KEY',
+  'CLOUDFLARE_ACCOUNT_ID',
+  'CF_ACCOUNT_ID',
+  'CLOUDFLARE_API_TOKEN',
+  'CF_API_TOKEN',
+  'CLOUDFLARE_API_KEY',
+  'CF_API_KEY',
+  'CLOUDFLARE_EMAIL',
+  'CF_EMAIL',
+  'CLOUDFLARE_AUTH_PROFILE',
+  'CLOUDFLARE_AUTH_USE_KEYRING',
+  'CLOUDFLARE_API_HEADERS',
+  'CLOUDFLARE_API_BASE_URL',
+  'CF_API_BASE_URL',
+  'WRANGLER_API_ENVIRONMENT',
+  'CLOUDFLARE_COMPLIANCE_REGION',
+  'WRANGLER_AUTH_DOMAIN',
+  'WRANGLER_TOKEN_URL',
+  'WRANGLER_CLIENT_ID',
+  'WRANGLER_CF_AUTHORIZATION_TOKEN',
+  'CLOUDFLARE_ACCESS_CLIENT_ID',
+  'CLOUDFLARE_ACCESS_CLIENT_SECRET',
+  'WRANGLER_BUILD_CONDITIONS',
+  'WRANGLER_BUILD_PLATFORM',
+] as const;
 
 /**
  * What the plan says with `--strict` (D1094's rehearsal): wrangler 4.172.1's `--strict` stops a deploy only when it can't

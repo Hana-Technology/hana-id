@@ -1169,6 +1169,44 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect((await harness([ENV, '--dry-run'])).out).not.toContain('shell:');
   });
 
+  // PR 527's review, LOW-3: what wrangler 4.172.1 reads that changes the login, the API endpoint, the OAuth refresh or
+  // the bundle. Listed here by hand, so dropping one from NOTED_VARIABLES fails its case.
+  it.each([
+    'CF_ACCOUNT_ID',
+    'CF_API_TOKEN',
+    'CLOUDFLARE_API_KEY',
+    'CF_API_KEY',
+    'CLOUDFLARE_EMAIL',
+    'CF_EMAIL',
+    'CLOUDFLARE_AUTH_PROFILE',
+    'CLOUDFLARE_AUTH_USE_KEYRING',
+    'CLOUDFLARE_API_HEADERS',
+    'CLOUDFLARE_API_BASE_URL',
+    'CF_API_BASE_URL',
+    'WRANGLER_API_ENVIRONMENT',
+    'CLOUDFLARE_COMPLIANCE_REGION',
+    'WRANGLER_AUTH_DOMAIN',
+    'WRANGLER_TOKEN_URL',
+    'WRANGLER_CLIENT_ID',
+    'WRANGLER_CF_AUTHORIZATION_TOKEN',
+    'CLOUDFLARE_ACCESS_CLIENT_ID',
+    'CLOUDFLARE_ACCESS_CLIENT_SECRET',
+    'WRANGLER_BUILD_CONDITIONS',
+    'WRANGLER_BUILD_PLATFORM',
+  ])('names %s when it is set, never its value', async (name) => {
+    const value = name === 'CLOUDFLARE_API_HEADERS' ? '{"authorization":"Bearer hdr-secret-77"}' : `value-of-${name.toLowerCase()}-77`;
+    const h = await harness([ENV, '--dry-run'], { env: { [name]: value, PATH: '/bin' } });
+    expect(h.out).toContain(`shell:    set here, and passed to every command: ${name} (values not shown)`);
+    expect(h.out).not.toContain(value);
+    expect(h.out).not.toContain('-77');
+  });
+
+  it('names CLOUDFLARE_AUTH_PROFILE and CLOUDFLARE_API_HEADERS together, with the token, and no value of any', async () => {
+    const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-99"}', PATH: '/bin' } });
+    expect(h.out).toContain('shell:    set here, and passed to every command: CLOUDFLARE_API_TOKEN, CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS (values not shown)');
+    for (const v of ['cf-token-value-123', 'other-login', 'hdr-secret-99']) expect(h.out).not.toContain(v);
+  });
+
   it('shows the steps the recorded verify run skipped', async () => {
     const h = await harness([ENV, '--dry-run'], { stamp: stampOf({ skipped: ['EVM delegate (forge fmt, test + artifacts check): Foundry not installed'] }) });
     expect(h.out).toContain('verify:   that run skipped EVM delegate (forge fmt, test + artifacts check): Foundry not installed');

@@ -1493,9 +1493,24 @@ nothing else in the pre-flight writes.
 - for the stamps step, a manifest with `near.demoStamps` but no `near.demoStampsPublishableKey`, or
   `HANA_STAMPS_PUBLISHABLE_KEY` set in the shell to another key.
 
-The plan names any of `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`, `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_API_TOKEN` that are set in the shell (names only, never values): every command gets them, and they change
-where a site points or which account wrangler acts on. When the manifest names `cloudflare.accountId` (sandbox-dev
+The plan names any of these that are set in the shell (names only, never values; deploy:prepare, deploy:migrate and
+deploy:all name them too, and deploy:all's confirmation code covers the names set): every command gets them, and they
+change where a site points, which login and account wrangler acts with, which API it calls or what it builds. Several
+carry credentials, so a value is never printed. The wrangler ones are those wrangler 4.172.1 reads (PR 527's review),
+with the old `CF_*` names it still reads when the new one is unset:
+
+- the sites: `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`;
+- the account and login: `CLOUDFLARE_ACCOUNT_ID` (`CF_ACCOUNT_ID`), `CLOUDFLARE_API_TOKEN` (`CF_API_TOKEN`),
+  `CLOUDFLARE_API_KEY` (`CF_API_KEY`) and `CLOUDFLARE_EMAIL` (`CF_EMAIL`), `CLOUDFLARE_AUTH_PROFILE` (another saved
+  wrangler login; the account is pinned, so a login without it is refused by wrangler), `CLOUDFLARE_AUTH_USE_KEYRING`
+  (where the saved login is read from);
+- the API: `CLOUDFLARE_API_HEADERS` (headers wrangler adds to every API call, which can carry credentials),
+  `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_API_ENVIRONMENT` (staging), `CLOUDFLARE_COMPLIANCE_REGION`;
+- the login's refresh and Access: `WRANGLER_AUTH_DOMAIN`, `WRANGLER_TOKEN_URL`, `WRANGLER_CLIENT_ID`,
+  `WRANGLER_CF_AUTHORIZATION_TOKEN`, `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`;
+- the bundle: `WRANGLER_BUILD_CONDITIONS`, `WRANGLER_BUILD_PLATFORM`.
+
+When the manifest names `cloudflare.accountId` (sandbox-dev
 since 2026-12-09), every step on the API's account (the gens, the rollback point, the migration lists, the deploys of
 files, api, pages, email-issuer, console, console-auth, admin, demo and stamps, and `check`) gets
 `CLOUDFLARE_ACCOUNT_ID=<that id>`, shown in the plan. The watchdog's steps (its gen, its D1 list, its deploy,

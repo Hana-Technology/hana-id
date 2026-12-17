@@ -248,7 +248,7 @@ describe('checkSuiNetwork', () => {
   describe('testnet with a mainnet view: the test-send check (M2g)', () => {
     /** Mainnet's pair holding nothing of the user's: what an honest pair says of a real testnet transaction. */
     const empty = { [MYSTEN]: {}, [SUISCAN]: {} };
-    const batches = (calls: { method: string }[]) => calls.filter((c) => c.method.endsWith('BatchGetObjects'));
+    const batches = <T extends { method: string }>(calls: T[]) => calls.filter((c) => c.method.endsWith('BatchGetObjects'));
 
     it('a testnet transaction whose coins don’t exist on mainnet: passes; both mainnet providers asked about every coin, once', async () => {
       const s = suiViews({ mainnet: empty });

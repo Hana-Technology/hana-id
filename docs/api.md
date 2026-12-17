@@ -2271,7 +2271,9 @@ run, with or without sponsorship on).
 (the relayer's balance below `lowBalanceEth` from the cron, or below a send's 3 × worst case at send with `neededWei`;
 once a UTC day per chain; `{day, chainId, relayer, balanceWei, lowBalanceWei}`); `evm_relay_stuck` (the relayer halted
 `{halted, haltCode?}`, its oldest unmined (or, once the relayer reports it, unaccepted) transaction over 2 minutes, a send unsettled over 10 minutes, or a batch
-refused for the relayer's own reason `{rejected}`; once an hour per chain; `{chainId, pending, oldestPendingMs}`);
+refused for the relayer's own reason `{rejected}`; once an hour per chain; `{chainId, pending, oldestPendingMs}`; and its own
+row from the reconciler, `{chainId, receiptsUnread, receiptsDeferred}`: the open sends past their give-up point whose
+receipts weren't all read that run, a read failed or no room left);
 `evm_relay_receipt_odd` (a receipt outside its reservation, settled at it; once an hour per chain); `evm_relay_nonce_taken`
 (staff closed the relayer's record: its nonce went elsewhere; `{chainId, charged: false}`, D869; `corrected: true` when
 the row had been settled at head and was corrected); `evm_relay_closed_slot_mined` (D869: within 7 days of a close, one
@@ -4005,7 +4007,9 @@ relay key, then the issuer keys 23); when they are done their unused calls go ba
 or what is left, in order: late outcomes, the billing reads and copy, usage, the roll-up, the EVM relay check (8 reads
 a sponsored chain). A call past a share throws `OutOfBudget` before it is sent: never a failover, never an endpoint
 marked down, never a billing try, a late row `deferred`, an EVM row left open with its receipt reads carried to the
-next run (hot-DB 0056 `evm_sponsor_polls`) and never billed without its block's time. One `api_cron_budget` line a run gives each job's ceiling,
+next run, its receipts read whole in one run in JSON-RPC batches of 20 (one call each) or not at all, so a `lost` rests
+only on that run's reads (a partial or malformed batch answer is unknown, never "no receipt"; D1146) and never
+billed without its block's time. One `api_cron_budget` line a run gives each job's ceiling,
 share, use and refusals and the jobs that left work (operations.md "The API cron's call budget"). Requests never pass
 a budget. Independent jobs (one failing doesn't skip the others):
 

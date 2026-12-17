@@ -80,8 +80,8 @@ export const isRemovalCutoffRun = (scheduledTime: number): boolean => isLateOutc
 export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 
 /**
- * The usage partitions' one statement (usage/partitions.ts ensureUsagePartitions). Not a cap the code enforces: a
- * second statement would show in test/cron-budget.test.ts's measured runs.
+ * The usage partitions' one statement (usage/partitions.ts ensureUsagePartitions), taken from the usage share before it
+ * is sent. test/cron-budget.test.ts's measured runs count it by its SQL and check every statement sent was charged.
  */
 export const USAGE_PARTITION_CALLS = 1;
 
@@ -108,6 +108,8 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: 'usage', runs: isUsageRun, worst: () => USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS + ROLLUP_CALLS },
   { job: 'owner_allowance', runs: isSafetyRun, worst: ownerAllowanceRunCalls },
   { job: 'relay_funds', runs: isSafetyRun, worst: relayFundsRunCalls },
+  // No share at all: test/cron-budget.test.ts's measured runs check that a run sends only what its shares counted, so
+  // an outside call added to an hourly D1 job fails there.
   { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },
 ];
 

@@ -21,6 +21,7 @@ import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts
 import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
+import { apiDeployOutput } from './wrangler-output.ts';
 import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
 
 // This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
@@ -124,7 +125,7 @@ function envOutput(c: Cmd): RunResult {
   const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.includes('deployments status --json')) return { code: 0, output: '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n' };
   if (/run deploy:pages(?::strict)?$/u.test(s)) return { code: 0, output: done + done };
-  if (/@hana-id\/api run deploy(?: --strict)?$/u.test(s)) return { code: 0, output: `  schedule: * * * * *\n${done}` };
+  if (/@hana-id\/api run deploy(?: --strict)?$/u.test(s)) return { code: 0, output: apiDeployOutput({ worker: `hana-id-api-${ENV}` }) };
   if (/ run deploy(?: --strict)?$/u.test(s)) return { code: 0, output: done };
   return { code: 0, output: 'ok\n' };
 }

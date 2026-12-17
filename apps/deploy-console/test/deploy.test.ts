@@ -12,6 +12,7 @@ import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import type { DeployAllDeps } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, judgeCommand, showCmd } from '@hana-id/scripts/lib/deploy-env.ts';
 import { workerSecretNames } from '@hana-id/scripts/lib/env-secrets.ts';
+import { apiDeployOutput } from '@hana-id/scripts/test/wrangler-output.ts';
 import { type Recorder, createRecorder } from '@hana-id/scripts/lib/run-record.ts';
 import { describe, expect, it } from 'vitest';
 import { renderRun } from '../public/render.js';
@@ -559,7 +560,7 @@ function envOutput(c: Cmd): RunResult {
   if (s.includes('--skip-head')) return { code: 0, output: `OK: every piece of ${ENV} runs 0db0232781b3\n` };
   if (s.includes('deploy-check')) return { code: 0, output: `OK: every piece of ${ENV} runs 6576104a9541 (this checkout)\n` };
   if (s.endsWith('deploy:pages:strict')) return { code: 0, output: DONE + DONE };
-  if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: `  schedule: * * * * *\n${DONE}` };
+  if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: apiDeployOutput({ worker: loadEnv(ENV).cloudflare.workerName }) };
   if (s.endsWith(' run deploy --strict')) return { code: 0, output: DONE };
   if (/ run deploy(?::pages)?$/u.test(s)) throw new Error(`a deploy without --strict ran: ${s}`);
   return { code: 0, output: 'ok\n' };

@@ -15,6 +15,7 @@ import { log } from '../log.ts';
 import { paidGasPrice, receiptCost, type ReservedFor } from './op-fee.ts';
 import { type EvmSponsorChainConfig, type EvmSponsorConfig, sponsorChain } from './sponsor-config.ts';
 import { type BillingFigures, type BillingOutcome, billingStatement, correctionStatement, notChargedCorrectionStatement } from './sponsor-billing.ts';
+import { evmReceiptBatch } from './sponsor-chain.ts';
 import { executedIn } from './sponsor-checks.ts';
 import { blockTimestamp, type EvmRelayerLookup, type EvmRelayerPort, type Hex, type SponsorChainPort, type SponsorReceipt, sponsorPorts } from './sponsor-ports.ts';
 
@@ -424,74 +425,37 @@ export async function readReceipts(chain: SponsorChainPort, hashes: readonly Hex
   return failed ? { kind: 'error' } : { kind: 'none' };
 }
 
-/** A sweep older than this is started again (a hash read long ago could have been mined since). */
-export const POLL_SWEEP_MS = 6 * HOUR;
+type FreshRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } | { kind: 'error' } | { kind: 'deferred' };
 
-type SweepRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } | { kind: 'error' } | { kind: 'deferred' };
+/** The JSON-RPC batches a row's hashes take (evmReceiptBatch.size each): at most 4 for MAX_ROW_HASHES. */
+export const receiptBatchesFor = (hashes: number): number => Math.ceil(hashes / evmReceiptBatch.size);
 
 /**
- * The reconciler's receipt reads under the API cron's per-chain share (D1141; migration 0056): resumable across runs. A
- * row's sweep (evm_sponsor_polls) remembers the hashes already read without a receipt, so a run reads only the rest,
- * as far as its share goes, always leaving one read for the block time a settlement records. `mined` as soon as one
- * has a receipt; `none` only once every hash of the sweep was read without one (the sweep then ends, so a row past its
- * deadline can still be given up as `lost`); `deferred` when the share ran out first (the sweep is kept for the next
- * run); `error` when a read failed (kept too: the next run reads only what is left). A sweep older than POLL_SWEEP_MS,
- * or started before `freshFrom` (the moment the row may be given up: every read a `lost` rests on is made after it, as
- * when one run read them all), starts again. Without the table (before 0056) each run starts afresh. Never throws.
+ * The reconciler's receipt reads under the API cron's per-chain share: every hash of the row in this run, in JSON-RPC
+ * batches (`receiptsBatch`, one call of the share each), or none at all. The row is read only when all its batches and
+ * one read for the block time a settlement records fit in what is left of the share; else `deferred`, untouched. So
+ * `none` (every hash read without a receipt) rests only on reads made in this run, seconds old, whatever the number of
+ * hashes. `mined` as soon as a batch has a receipt; `error` when a batch failed or its answer was partial or malformed
+ * (never read as "no receipt": the next run reads the row again). Never throws.
  */
-async function readReceiptsResumable(env: Env, chain: SponsorChainPort, sendId: string, hashes: readonly Hex[], budget: CallBudget, now: number, freshFrom: number): Promise<SweepRead> {
-  let startedAt = now;
-  const polled = new Set<Hex>();
-  try {
-    const had = await env.DB.prepare('SELECT started_at, polled_json FROM evm_sponsor_polls WHERE send_id = ?1').bind(sendId).first<{ started_at: number; polled_json: string }>();
-    if (had && now - had.started_at < POLL_SWEEP_MS && (had.started_at >= freshFrom || now < freshFrom)) {
-      startedAt = had.started_at;
-      for (const h of parseHashes(had.polled_json)) polled.add(h);
-    }
-  } catch {
-    // No table yet (before 0056), or D1 refused: this run's sweep starts afresh.
-  }
-  let failed = false;
-  let deferred = false;
-  for (const hash of hashes) {
-    if (polled.has(hash)) continue;
-    // One read kept for the block time a settlement records (settleFromReceipt).
-    if (!budget.fits(2)) {
-      deferred = true;
-      break;
-    }
+async function readReceiptsFresh(chain: SponsorChainPort, hashes: readonly Hex[], budget: CallBudget): Promise<FreshRead> {
+  const batches: Hex[][] = [];
+  for (let i = 0; i < hashes.length; i += evmReceiptBatch.size) batches.push(hashes.slice(i, i + evmReceiptBatch.size));
+  // The one read past the batches is for a settlement's block time. The endpoint's chain-ID check, when this isolate
+  // has none cached, takes one more before the first batch (the run's balance read usually made it already): if that
+  // leaves a batch without room, OutOfBudget below makes the row `deferred`, never `none`.
+  if (!budget.fits(batches.length + 1)) return { kind: 'deferred' };
+  for (const batch of batches) {
+    let got: (SponsorReceipt | null)[];
     try {
-      const r = await chain.receipt(hash);
-      if (r && r.transactionHash.toLowerCase() === hash) {
-        await endSweep(env, sendId);
-        return { kind: 'mined', receipt: r };
-      }
-      polled.add(hash);
+      got = await chain.receiptsBatch(batch);
     } catch (e) {
-      if (e instanceof OutOfBudget) {
-        deferred = true;
-        break;
-      }
-      failed = true;
+      return e instanceof OutOfBudget ? { kind: 'deferred' } : { kind: 'error' };
     }
+    const i = got.findIndex((r) => r !== null);
+    if (i >= 0) return { kind: 'mined', receipt: got[i]! };
   }
-  if (!deferred && !failed) {
-    await endSweep(env, sendId);
-    return { kind: 'none' };
-  }
-  await env.DB.prepare(
-    `INSERT INTO evm_sponsor_polls (send_id, started_at, polled_json) VALUES (?1, ?2, ?3)
-     ON CONFLICT (send_id) DO UPDATE SET started_at = excluded.started_at, polled_json = excluded.polled_json`,
-  )
-    .bind(sendId, startedAt, JSON.stringify([...polled].filter((h) => hashes.includes(h))))
-    .run()
-    .catch(() => undefined);
-  return deferred ? { kind: 'deferred' } : { kind: 'error' };
-}
-
-/** Ends a row's receipt sweep (nothing kept). Never throws. */
-async function endSweep(env: Env, sendId: string): Promise<void> {
-  await env.DB.prepare('DELETE FROM evm_sponsor_polls WHERE send_id = ?1').bind(sendId).run().catch(() => undefined);
+  return { kind: 'none' };
 }
 
 /** The relayer's lookup, or null when it doesn't know the digest or can't be asked (`asked` tells them apart). */
@@ -599,11 +563,20 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
     return counts;
   }
   const stuck = new Map<number, { rows: number; oldestMs: number }>();
-  const noteStuck = (row: SendRow): void => {
+  // Open rows past their give-up point whose receipts were not all read this run: `unread` (a read failed, or the read
+  // endpoint refused the batch) or `deferred` (no room in the chain's share). Either keeps a row from ever being given
+  // up as lost while it lasts; they get their own hourly event, never lost behind the stuck one.
+  const unreadRows = new Map<number, { unread: number; deferred: number }>();
+  const noteStuck = (row: SendRow, notRead?: 'unread' | 'deferred'): void => {
     const age = now - row.createdAt;
     if (age > STUCK_ROW_MS) {
       const s = stuck.get(row.chainId) ?? { rows: 0, oldestMs: 0 };
       stuck.set(row.chainId, { rows: s.rows + 1, oldestMs: Math.max(s.oldestMs, age) });
+    }
+    if (notRead && now - row.deadline * 1000 >= GIVE_UP_AFTER_MS) {
+      const u = unreadRows.get(row.chainId) ?? { unread: 0, deferred: 0 };
+      u[notRead]++;
+      unreadRows.set(row.chainId, u);
     }
   };
   for (const c of rows) {
@@ -614,7 +587,7 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       // D1141: no read left for its chain this run: untouched and still open (and still counted as stuck when it is).
       counts.open++;
       counts.deferred = (counts.deferred ?? 0) + 1;
-      noteStuck(row);
+      noteStuck(row, 'deferred');
       continue;
     }
     const relayer = sponsorPorts.relayer(env, row.chainId);
@@ -626,12 +599,16 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
     const own = new Set([...(row.txHash ? [row.txHash] : []), ...row.hashes, ...listed]);
     const toPoll = hashesToPoll([...own], l.value);
     const share = budgets?.(row.chainId);
-    const read = share ? await readReceiptsResumable(env, chain, row.id, toPoll, share, now, row.deadline * 1000 + GIVE_UP_AFTER_MS) : await readReceipts(chain, toPoll);
+    const polled = share ? await readReceiptsFresh(chain, toPoll, share) : await readReceipts(chain, toPoll);
+    // More hashes than a row keeps (the relayer listed new ones once the persisted list was full): those past
+    // MAX_ROW_HASHES weren't read, so "no receipt" for the rest says nothing of them; unknown, never lost.
+    const allKnown = new Set([...own].map((h) => h.toLowerCase()));
+    const read: typeof polled = polled.kind === 'none' && allKnown.size > toPoll.length ? { kind: 'error' } : polled;
     if (read.kind === 'deferred') {
-      // D1141: its chain's share ran out part way through its hashes: open, and the next run reads on from there.
+      // D1141: its chain's share has no room for all its hashes this run: open and untouched, read whole next run.
       counts.open++;
       counts.deferred = (counts.deferred ?? 0) + 1;
-      noteStuck(row);
+      noteStuck(row, 'deferred');
       continue;
     }
     const pastDeadline = now - row.deadline * 1000;
@@ -648,7 +625,7 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
         // D1141: no read left for the block's time: nothing was moved; the next run reads the receipt again.
         counts.open++;
         counts.deferred = (counts.deferred ?? 0) + 1;
-        noteStuck(row);
+        noteStuck(row, 'deferred');
       }
       continue;
     }
@@ -668,10 +645,13 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       continue;
     }
     counts.open++;
-    noteStuck(row);
+    noteStuck(row, read.kind === 'error' ? 'unread' : undefined);
   }
   for (const [chainId, s] of stuck) {
     await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR)], { chainId, pending: s.rows, oldestPendingMs: s.oldestMs }, now);
+  }
+  for (const [chainId, u] of unreadRows) {
+    await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR), 'unread'], { chainId, receiptsUnread: u.unread, receiptsDeferred: u.deferred }, now);
   }
   if (!scope) await confirmSettled(env, config, now, counts, budgets);
   // Lowest priority, after everything else: closed slots that may still mine (D869 review L2).
@@ -840,6 +820,11 @@ export const PRUNE_ROWS = 500;
 
 /** Deletes audit rows older than 24 months (bounded; also without sponsorship configured). Never throws. */
 export async function pruneEvmSponsorSends(env: Env, now: number = Date.now()): Promise<number> {
+  // The receipt sweeps an earlier build kept (hot-DB 0056): no longer written (a row's receipts are now all read in one
+  // run), so any row left is stale. Nothing before 0056.
+  await env.DB.prepare('DELETE FROM evm_sponsor_polls')
+    .run()
+    .catch(() => undefined);
   try {
     const r = await env.DB.prepare('DELETE FROM evm_sponsor_sends WHERE id IN (SELECT id FROM evm_sponsor_sends WHERE created_at < ?1 ORDER BY created_at LIMIT ?2)').bind(now - AUDIT_RETENTION_MS, PRUNE_ROWS).run();
     return r.meta.changes ?? 0;

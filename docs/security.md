@@ -3587,6 +3587,37 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
   removed passkey or a refused proof. A sign-up carrying its backup counts as a link
   (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
+- **A passkey's lookup is sent beside the check, but held (D1152, amends D1088).** Only the lookup moves earlier:
+  it leaves when the answer reaches the vault, one per key the ES256 signature verifies under (at most two: an
+  ordinary proof names the key, and only the check's chain read says which). So the proofs leave the browser, and the
+  session key signs the lookup, before the vault has judged the answer. It is the same API and the same
+  domain-separated lookup message as before, and a lookup signature can't stand in for `/v1/login`'s own (the
+  counter-1 signature over the CKD payload). The answers stay inside the vault (`early-held.ts`) until the check has
+  passed, and only the answer for the proof that passed, character for character, goes to the early part. A failed
+  check, a refused, removed or retried answer, a waiting removal (even after `keep`), a sign-up or an abort drops them
+  unseen: no mark, hook, event or timing. A test shows the page sees exactly what it sees with instant sign-in off. In
+  the vault, the early check, its reads, the release, the confirm, the withdrawal, the reports and the record write
+  all still start only after the check. Tests: `early-passkey.test.ts` (the D1152 describe, with mutation checks run
+  by hand), `early-held.test.ts`.
+- **What the server counts and records before the vault's check (D1152 point 5, accepted by the Tech Lead, option A,
+  2026-12-17).** The early lookup is not free of effects at the API. For the candidate whose record exists, it counts
+  against the identity's lookup budget (30 an hour), the app's lookup budget and the session key's count (3; a count of `wallet_lookups` rows, so a removed passkey,
+  which writes no row, doesn't add to it), and, for any wallet found in the directory, it inserts a `wallet_lookups`
+  row (with empty `chains` when the wallet has none, and the answer is then `{known: false}`; the alarm and the
+  confirm filter on chains, so that row is harmless). The confirm, the discard report and the unverified report
+  accept that row as proof of a lookup, and the withdrawal alarm counts it. All of this now happens before the vault
+  has judged the answer, including for sign-ins the vault then refuses or holds back: a waiting removal (even after
+  `keep`), a removed passkey (budgets only: its removal is read after them, and it gets no row), the vault-only
+  refusals (`origin_not_this_env`, `identity_unexpected`, the two providers disagreeing or failing), a refused
+  sign-up backup, a first answer the window retried, and an abort. The vault uses none of it, and misusing the row
+  would need this sign-in's session key, which never leaves the vault. The cost is that such a sign-in uses a little
+  more of its budgets, so a later early lookup may be refused sooner. That only means no early addresses.
+- **The wrong candidate is answered quietly (D1152).** An ordinary proof whose key has no record on chain gets
+  `{known: false}` from the lookup (`lookup_passkey_no_record`), not `/v1/login`'s `409 passkey_not_set_up`. It is
+  answered after the proof's own checks and the session signature, before any budget, path read or row, and it
+  reveals nothing: a (credential, key) pair's record is public chain data, and `{known: false}` is already the answer
+  for a sign-up, a removed passkey or a wallet with no record. `/v1/login` is unchanged. Test:
+  `apps/api/test/passkey-lookup.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider

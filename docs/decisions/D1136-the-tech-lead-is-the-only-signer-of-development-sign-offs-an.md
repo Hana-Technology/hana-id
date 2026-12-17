@@ -35,3 +35,4 @@
 - Address impact: **none**.
 
 Amends: D1078, D1089, D1127, D1131, D976, D1043, D1057, D1101, D1107
+Superseded by: D1142: the "Unchanged" list's operations runbook steps (a passkey removal's second person, a direct D1 statement checked by a second person, a staff tick) and GitHub's code-owner setting: the Tech Lead alone does those steps, and `@tzechuen` is the only code owner (the Tech Lead, 2026-12-17)

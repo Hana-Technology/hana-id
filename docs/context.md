@@ -479,7 +479,9 @@ is left before mainnet: `docs/mainnet-readiness.md`.
 1. **Deferred: one-month Pro plan test on `ting.rocks`** to see whether a paid zone keeps Malaysian traffic in SIN
    (free plan and workers.dev enter in FRA/CDG/LHR; Enterprise sites enter in SIN). The user is discussing it with
    their colleague. **Remind the user if it hasn't been decided.**
-2. Turn on "Require review from Code Owners" on `develop` and `main` (D58).
+2. Leave "Require review from Code Owners" off while there is one code owner (D1142: the author's own approval
+   never counts, so it would block every merge); the Tech Lead checks the org's rulesets by hand
+   (`mainnet-readiness.md` 6.7).
 3. Send the hosted demo (`https://hana-id-demo-sandbox-dev.tingtc.workers.dev`) to the colleague for testing.
 4. Add `{authOrigin}/login/callback` to Smoke A's own Google client (own-client login tests).
 5. Backup Google addresses for admin-portal access (D88); where the offline backup council key is held (D81, before
@@ -529,4 +531,5 @@ Native partner apps (iOS, Android, React Native / Expo; batch B Q24): `docs/nati
 - Open questions still to answer: `docs/decisions.md` "Proposed, not yet confirmed".
 
 Working rules: feature branch → PR into `develop` (an org ruleset requires one approving review from a teammate;
-the user merges). Never bypass the gitleaks hook. Production standards: tests for every behaviour.
+the user merges; no ruleset may require a code-owner review while there is one code owner, D1142). Never bypass the
+gitleaks hook. Production standards: tests for every behaviour.

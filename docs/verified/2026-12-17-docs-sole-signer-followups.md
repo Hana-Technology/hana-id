@@ -1,0 +1,6 @@
+# Verified on 2026-12-17: `docs/sole-signer-followups`
+
+- `docs/operations.md`: "CI and git" against `.github/CODEOWNERS` (one code owner, `@tzechuen`, D1142) and the 2026-12-17 `gh api` reads (no classic protection on `develop` or `next`, no rules from `rules/branches/develop`; org rulesets checked by the Tech Lead by hand); the gas sponsorship page's key tick, the console sessions revoke and `CONSOLE_DB` restore statements, the logo `UPDATE` and the passkey address removal now done by the Tech Lead alone with an optional agent re-read as a check, against D1142 and `PASSKEY_REMOVAL_LINE` in `scripts/lib/admin-owner.ts` (not merged, not deployed)
+- `docs/security.md`: OPER-3 against `.github/CODEOWNERS` (one code owner, no code-owner review required) and the relayer staff tick (the engineer is the Tech Lead; no two-person approval planned), against D1142 (not merged, not deployed)
+- `docs/mainnet-readiness.md`: row 6.7 against `.github/CODEOWNERS` and the 2026-12-17 `gh api` reads: one code owner, no ruleset may require a code-owner review, org rulesets checked by hand (D1142)
+- `docs/context.md`: "Next steps" 2 and the working rules against D1142 (the code-owner setting stays off while there is one code owner)

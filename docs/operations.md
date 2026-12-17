@@ -3420,8 +3420,8 @@ not the page's main button and needs the tick "An engineer has confirmed the key
 relayer refuse it otherwise: `key_confirmation_required`). The same applies to any pause during which the relayer saw
 a sign of a leaked key or staff closed, filled or set a slot (its `leakSeen` mark; code for engineers `leak_seen`), or
 where the network counts more of the wallet's transactions than the relayer sent (`chain_ahead`): the page then shows
-the leak steps, whatever the pause's first reason. The tick is your own recorded statement, not a second person's
-approval. After any refused, conflicting or unclear answer the page reads itself again before you can send anything. **Cancel** on a slot (`staffCancel(n)`): send a fresh cancel for slot n,
+the leak steps, whatever the pause's first reason. The tick is your own recorded statement that the engineer (the
+Tech Lead, who decides this alone, D1142) said so, not a second person's approval. After any refused, conflicting or unclear answer the page reads itself again before you can send anything. **Cancel** on a slot (`staffCancel(n)`): send a fresh cancel for slot n,
 keeping every earlier copy (whichever lands first ends it; a slot is never given up); the user's action in it then
 doesn't happen. Offered only once the slot's time limit has passed, or during a `stuck_past_deadline` pause (the API
 refuses it otherwise: `not_past_deadline`); never on a slot with 8 copies. Under **Advanced** (rarely needed: the
@@ -6808,9 +6808,10 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,consol
   code and Google's `code` and `state`. Don't turn them on.
 - Rollback: `wrangler rollback` in `apps/console` (or `apps/console-auth`). To take sign-in down at once without a
   rollback, delete console-auth's route (or the Worker): no new sign-in can complete, existing sessions keep working
-  read-only until they expire; to end those too, revoke them (`UPDATE console_sessions SET revoked_at = …` reviewed by a
-  second person, until the admin console's freeze and disable exist, C8). A schema problem is a new migration, never
-  an edit of an applied one.
+  read-only until they expire; to end those too, revoke them (`UPDATE console_sessions SET revoked_at = …` on the
+  live D1, run by the Tech Lead alone, D1142, until the admin console's freeze and disable exist, C8; before running
+  it, an agent that did not write it may re-read the statement as a check, not a signer). A schema problem is a new
+  migration, never an edit of an applied one.
 
 ### Console code-flow spike (open question 1; D295)
 
@@ -6867,7 +6868,8 @@ As "Restoring a D1 database (Time Travel)" below, from `apps/console` with its `
 The export holds members' emails and invitees' addresses: keep it under `.secrets/<env>/` (0600). What a restore loses:
 invites, grants, member and role changes and sign-ins after the point (the audit rows of those writes too); **a member
 removal, a demotion, a disable or a freeze made after the point is undone**: redo each through the admin console (or,
-until C8, a direct D1 statement reviewed by a second person) before the console route is on again. Owner grants that
+until C8, a direct D1 statement run by the Tech Lead alone, D1142, after an optional agent re-read of it as a check,
+not a signer) before the console route is on again. Owner grants that
 matured after the point mature again on the next cron run.
 
 ## Admin Worker (`apps/admin`, batch C8)
@@ -7788,8 +7790,9 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,pages,
 - **Rollback.**
   - The files Worker: `wrangler rollback` in `apps/files`. Logos then 404 and the pages show names only.
   - A bad logo on an app: an owner removes it (C10). Staff have `AdminRpc.setLogo` (`logoKey: null`), but the admin
-    Worker (C8) has no screen or route for it yet. Until one exists, use a reviewed `UPDATE apps SET logo_key = NULL,
-    settings_version = settings_version + 1` on the hot DB, checked by a second person. The pages stop showing the
+    Worker (C8) has no screen or route for it yet. Until one exists, the Tech Lead alone runs `UPDATE apps SET
+    logo_key = NULL, settings_version = settings_version + 1` on the hot DB (D1142; an agent that did not write it may
+    re-read the statement first, as a check, not a signer). The pages stop showing the
     logo at once. The console marks an object for its cron only after its own removals, so after a staff removal the
     object stays in the bucket until deleted by hand (`wrangler r2 object delete`).
   - Never empty or delete `STATEMENTS` (it is locked); the lock rule can't be shortened for objects already under it.
@@ -12309,10 +12312,11 @@ corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove
   the list as it is now, and the council votes again. Leave the failed proposal alone: do not `Finalize` it
   (SputnikDAO lets a failed proposal be run again while it is open; this one would go through only if the list
   were again exactly the one it read).
-- **A removal is confirmed by a second, different person before it is sent** (four eyes): it stops that address
-  for every passkey user at once and cannot be undone faster than the governance delay. The command prints this
-  with every removal. With a council owner the second vote is that confirmation; each voter reads
-  `get_passkey_config` and the proposal's `pairs` and checks that only the named pair is missing.
+- **The Tech Lead confirms a removal before it is sent** (alone, D1142): it stops that address for every passkey
+  user at once and cannot be undone faster than the governance delay. The command prints this with every removal.
+  The Tech Lead reads `get_passkey_config` and the dry run's `pairs` and checks that only the named pair is missing;
+  an agent that did not write the command may read them again first, as a check, not a signer. With a council owner
+  the council still votes as for any owner call, and each voter checks the same.
 - **`http://localhost` pairs never on mainnet.** Any program on a user's machine can serve `localhost`. The command
   refuses a localhost pair on any env whose manifest `network` is not `testnet`; on testnet it is for a developer's
   machine only, and is removed before an env is used by real users.
@@ -13035,6 +13039,10 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
 ## CI and git
 
 - Branches: feature branch → PR into `develop` (an org ruleset needs one approving review; the user merges);
+  `.github/CODEOWNERS` has one code owner, `@tzechuen` (D1142), so no ruleset or branch protection may require a
+  code-owner review: GitHub never counts the author's own approval, and that setting would block every merge. On
+  2026-12-17 `gh api` showed no classic branch protection on `develop` or `next` and no rules from
+  `rules/branches/develop`; the org's rulesets need the `admin:org` scope, so the Tech Lead checks them by hand;
   there is no `main` branch yet: an SDK release is the `sdk-v<x.y.z>` tag on the deployed `develop` commit (D1024);
   `next` holds the work while `develop` is frozen (the judging freeze). Remote
   `Hana-Technology/hana-id` (public since 2026-11-13).

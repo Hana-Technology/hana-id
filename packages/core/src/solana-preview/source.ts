@@ -5,7 +5,7 @@
 // tried once more after the spacing; a malformed or unsupported answer is not. Per provider:
 //
 //   1. getGenesisHash, on every run (not again on the agreement's retry within it): it must be the asked network's
-//      (`network`, devnet by default: SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`) and
+//      (`network`, required: SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`) and
 //      Approve's re-check won't run on it until a run proves it again;
 //   2. getMultipleAccounts of the watched accounts (the user, the recipient) at `confirmed`, base64;
 //   3. simulateTransaction of the unsigned send (an all-zero signature): sigVerify false, replaceRecentBlockhash false
@@ -51,10 +51,10 @@ export interface SolanaTestRunSourceOptions {
    */
   readonly oneProvider?: boolean;
   /**
-   * The network both providers must prove they are on (their genesis hash, SOLANA_GENESIS_HASH_OF); default `devnet`.
+   * The network both providers must prove they are on (their genesis hash, SOLANA_GENESIS_HASH_OF); required, no default (M3c).
    * Anything else throws at once. A check only: what may be signed is the port's and the signer's rule, not this.
    */
-  readonly network?: SolanaCheckNetwork;
+  readonly network: SolanaCheckNetwork;
   /** Default SOLANA_PROVIDER_SPACING_MS. */
   readonly spacingMs?: number;
   /** The clock (tests inject one). */
@@ -150,10 +150,10 @@ const TOKEN_WATCHED_AFTER = 5;
  * The unsigned wire transaction and the message's keys for a token check, or null when the bytes aren't exactly the
  * token send the request names (core's own rule, solana/token.ts, read again here: the request is never trusted).
  */
-function tokenWireOf(req: SolanaTokenCheckRequest): { wire: string; keys: string[] } | null {
+function tokenWireOf(req: SolanaTokenCheckRequest, network: SolanaCheckNetwork): { wire: string; keys: string[] } | null {
   try {
     const message = decodeSolanaMessage(req.messageBytes);
-    const send = readTokenSend(message, req.send.from);
+    const send = readTokenSend(message, req.send.from, network);
     if (send === null || !sameSend(send, req.send)) return null;
     const keys = message.accountKeys.map((k) => base58.encode(k));
     if (tokenKeyIndex(send, keys) === null) return null;
@@ -168,7 +168,7 @@ const sameSend = (a: SolanaTokenSend, b: SolanaTokenSend): boolean => (Object.ke
 
 /** The test run on two providers (on one in the staff mainnet demo only, D1173). */
 export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
-  const network = o.network === undefined ? 'devnet' : o.network;
+  const network = o.network;
   if (!isSolanaCheckNetwork(network)) throw new TypeError('solana-preview: network must be devnet or mainnet');
   const count: number = o.endpoints.length;
   const single = count === 1;
@@ -299,7 +299,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       }
     },
     async tokenCheck(req, signal) {
-      const w = tokenWireOf(req);
+      const w = tokenWireOf(req, network);
       if (w === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = tokenWatched(req.send, SOLANA_RENT_SYSVAR);
       const both = async (min: number | null) => {

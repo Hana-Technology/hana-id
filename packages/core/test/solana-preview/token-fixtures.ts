@@ -121,11 +121,12 @@ export const USER_TOKENS = 100_000_000n;
 export const THEIR_TOKENS = 7_000_000n;
 
 /** The world before the send, by W's order: the user, their token account, the recipient's (`existing`), the recipient, the mint, the Rent sysvar. */
-export function beforeAccounts(o: Partial<{ existing: boolean; recipient: SolanaAccountRead; rent: SolanaAccountRead; mint: SolanaAccountRead; source: SolanaAccountRead; dest: SolanaAccountRead }> = {}): SolanaAccountRead[] {
+export function beforeAccounts(o: Partial<{ existing: boolean; recipient: SolanaAccountRead; rent: SolanaAccountRead; mint: SolanaAccountRead; source: SolanaAccountRead; dest: SolanaAccountRead; mintId: string }> = {}): SolanaAccountRead[] {
+  const mint = o.mintId ?? MINT;
   return [
     acct(USER_SOL),
-    o.source !== undefined ? o.source : acct(TOKEN_RENT, TOKEN, tokenData({ amount: USER_TOKENS })),
-    o.dest !== undefined ? o.dest : o.existing ? acct(TOKEN_RENT, TOKEN, tokenData({ owner: TO, amount: THEIR_TOKENS })) : null,
+    o.source !== undefined ? o.source : acct(TOKEN_RENT, TOKEN, tokenData({ mint, amount: USER_TOKENS })),
+    o.dest !== undefined ? o.dest : o.existing ? acct(TOKEN_RENT, TOKEN, tokenData({ mint, owner: TO, amount: THEIR_TOKENS })) : null,
     o.recipient !== undefined ? o.recipient : acct(500_000_000n),
     o.mint !== undefined ? o.mint : acct(MINT_RENT, TOKEN, mintData()),
     o.rent !== undefined ? o.rent : acct(1_009_200n, SOLANA_SYSVAR_OWNER, rentData()),
@@ -133,32 +134,33 @@ export function beforeAccounts(o: Partial<{ existing: boolean; recipient: Solana
 }
 
 /** Pre-balances by the message's keys, from the accounts before (programs 1 lamport). */
-export function preOf(before: readonly SolanaAccountRead[], keys: readonly string[] = KEYS()): bigint[] {
+export function preOf(before: readonly SolanaAccountRead[], keys: readonly string[] = KEYS(), mint: string = MINT): bigint[] {
   const by = new Map<string, bigint>([
     [FROM, before[0]?.lamports ?? 0n],
-    [SOURCE, before[1]?.lamports ?? 0n],
-    [DEST, before[2]?.lamports ?? 0n],
+    [ata(FROM, mint), before[1]?.lamports ?? 0n],
+    [ata(TO, mint), before[2]?.lamports ?? 0n],
     [TO, before[3]?.lamports ?? 0n],
-    [MINT, before[4]?.lamports ?? 0n],
+    [mint, before[4]?.lamports ?? 0n],
   ]);
   return keys.map((k) => by.get(k) ?? 1n);
 }
 
 /** preTokenBalances from the accounts before (the source and, when it exists, the destination). */
-export function preTokenOf(before: readonly SolanaAccountRead[], keys: readonly string[] = KEYS()): SolanaTokenBalance[] {
-  const out: SolanaTokenBalance[] = [{ accountIndex: keys.indexOf(SOURCE), mint: MINT, owner: FROM, amount: USER_TOKENS }];
-  if (before[2]?.owner === TOKEN) out.push({ accountIndex: keys.indexOf(DEST), mint: MINT, owner: TO, amount: THEIR_TOKENS });
+export function preTokenOf(before: readonly SolanaAccountRead[], keys: readonly string[] = KEYS(), mint: string = MINT): SolanaTokenBalance[] {
+  const out: SolanaTokenBalance[] = [{ accountIndex: keys.indexOf(ata(FROM, mint)), mint, owner: FROM, amount: USER_TOKENS }];
+  if (before[2]?.owner === TOKEN) out.push({ accountIndex: keys.indexOf(ata(TO, mint)), mint, owner: TO, amount: THEIR_TOKENS });
   return out;
 }
 
 /** What the send does, exactly: the accounts after (the first five watched). */
-export function afterAccounts(before: readonly SolanaAccountRead[], o: Partial<{ setupFee: bigint }> = {}): SolanaAccountRead[] {
+export function afterAccounts(before: readonly SolanaAccountRead[], o: Partial<{ setupFee: bigint; mint: string }> = {}): SolanaAccountRead[] {
+  const mint = o.mint ?? MINT;
   const existing = before[2]?.owner === TOKEN;
   const s = o.setupFee ?? (existing ? 0n : SETUP_FEE - (before[2]?.lamports ?? 0n) > 0n ? SETUP_FEE - (before[2]?.lamports ?? 0n) : 0n);
   return [
     acct(USER_SOL - FEE - s),
-    acct(TOKEN_RENT, TOKEN, tokenData({ amount: USER_TOKENS - AMOUNT })),
-    existing ? acct(TOKEN_RENT, TOKEN, tokenData({ owner: TO, amount: THEIR_TOKENS + AMOUNT })) : acct((before[2]?.lamports ?? 0n) + s, TOKEN, tokenData({ owner: TO, amount: AMOUNT })),
+    acct(TOKEN_RENT, TOKEN, tokenData({ mint, amount: USER_TOKENS - AMOUNT })),
+    existing ? acct(TOKEN_RENT, TOKEN, tokenData({ mint, owner: TO, amount: THEIR_TOKENS + AMOUNT })) : acct((before[2]?.lamports ?? 0n) + s, TOKEN, tokenData({ mint, owner: TO, amount: AMOUNT })),
     before[3] ?? null,
     before[4] ?? null,
   ];
@@ -180,12 +182,15 @@ export function tokenRead(o: Partial<{ existing: boolean; beforeSlot: number; sl
 export const wire = (a: SolanaAccountRead) => (a === null ? null : { data: [a.data, 'base64'], executable: a.executable, lamports: Number(a.lamports), owner: a.owner, rentEpoch: 18446744073709551615, space: Buffer.from(a.data, 'base64').length });
 
 /** Provider answers for a token check: genesis, the six accounts at `slot`, the run at `slot + 2` (exact unless changed). */
-export function tokenAnswers(o: Partial<{ slot: number; existing: boolean; before: SolanaAccountRead[]; after: SolanaAccountRead[]; err: unknown; preToken: unknown; pre: bigint[] | null }> = {}): Record<string, Answer[]> {
+export function tokenAnswers(o: Partial<{ slot: number; existing: boolean; before: SolanaAccountRead[]; after: SolanaAccountRead[]; err: unknown; preToken: unknown; pre: bigint[] | null; mint: string }> = {}): Record<string, Answer[]> {
   const slot = o.slot ?? 1000;
-  const before = o.before ?? beforeAccounts({ existing: o.existing ?? false });
-  const after = o.after ?? afterAccounts(before);
-  const preToken = o.preToken !== undefined ? o.preToken : preTokenOf(before).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, programId: TOKEN, uiTokenAmount: { amount: String(b.amount), decimals: DECIMALS, uiAmount: null, uiAmountString: '' } }));
-  const pre = o.pre === undefined ? preOf(before) : o.pre;
+  // `mint`: another mint's send (TOKEN_MESSAGE({ mint })), its token accounts and keys throughout; devnet USDC by default.
+  const mint = o.mint ?? MINT;
+  const keys = KEYS(mint === MINT ? TOKEN_MESSAGE() : TOKEN_MESSAGE({ mint }));
+  const before = o.before ?? beforeAccounts({ existing: o.existing ?? false, mintId: mint });
+  const after = o.after ?? afterAccounts(before, { mint });
+  const preToken = o.preToken !== undefined ? o.preToken : preTokenOf(before, keys, mint).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, programId: TOKEN, uiTokenAmount: { amount: String(b.amount), decimals: DECIMALS, uiAmount: null, uiAmountString: '' } }));
+  const pre = o.pre === undefined ? preOf(before, keys, mint) : o.pre;
   return {
     getGenesisHash: [{ result: GENESIS }],
     getMultipleAccounts: [{ result: { context: { apiVersion: '4.5.0', slot }, value: before.map(wire) } }],

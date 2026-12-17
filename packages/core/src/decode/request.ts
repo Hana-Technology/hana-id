@@ -110,12 +110,13 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * name no network, so the context is the request's claim (the vault checks a test app's transaction's block hash).
  * A sponsored EVM action is refused unless `options.sponsorChains` has its chain (decode/evm-sponsored.ts). A Solana
  * message must be a plain SOL send or a token send from the subject's address (solana/token.ts solanaTransaction;
- * `unsupported` with the rule's words otherwise); its bytes
- * name no network either, so the context is devnet, the only one the vault signs for (it checks the blockhash there).
+ * `unsupported` with the rule's words otherwise) on the context's network (its token list and the offline
+ * other-network refusal); its bytes name no network either, so the context is devnet, the only one the vault signs for
+ * (it checks the blockhash there).
  * A Solana message must be one the message rule accepts for the subject's address (`unsupported` with the rule's
  * words otherwise): readable text, or an off-chain message whose only signer is that address.
  * A Sui transaction must be a plain SUI send or a token send from the subject's address (sui/token.ts
- * suiTransaction; `unsupported` with the rule's words otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there). A Sui personal
+ * suiTransaction on the context's network; `unsupported` with the rule's words otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there). A Sui personal
  * message must be readable text by Solana's strict rule (sui/message.ts; `unsupported` with the rule's words otherwise).
  */
 export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions = {}): DecodedApproval {
@@ -191,9 +192,9 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
     case 'sui_tx': {
       if (!isSuiAddress(s.address)) fail('malformed', 'The Sui address is not canonical');
       const tx = decodeSuiTransactionData(s.bytes);
-      const checked = suiTransaction(tx, s.address);
-      if (!checked.ok) fail('unsupported', checked.message);
       const network = ctx.suiNetwork as SuiNetwork;
+      const checked = suiTransaction(tx, s.address, network);
+      if (!checked.ok) fail('unsupported', checked.message);
       const digest = suiTransactionDigest(s.bytes);
       return checked.send === 'sui' ? { kind: s.kind, send: 'sui', network, transfer: checked.transfer, tx, digest } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, tx, digest };
     }

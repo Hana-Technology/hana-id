@@ -49,7 +49,7 @@ const owner = (a: string) => cat(varintField(1, 1), lenField(2, a));
 /** A SimulateTransaction answer for the send in `tx`: success exactly as the send, or the failure of `kind`. */
 function simulate(tx: Uint8Array, fail?: number): Uint8Array {
   const t = decodeSuiTransactionData(tx);
-  const r = suiPlainSend(t, t.sender);
+  const r = suiPlainSend(t, t.sender, 'testnet');
   if (!r.ok) throw new Error('the probe sent something that is not a plain send');
   const s = r.send;
   const fee = FEE.computation + FEE.storage - FEE.rebate;
@@ -97,7 +97,7 @@ function fakeFetch(per: Record<string, Opts> = {}) {
           const send = decodeSuiTransactionData(tx);
           const ref = send.gas.payment[0]!;
           if (ref.digest !== COIN.digest && !o.staleSucceeds) return 'stale';
-          const amount = suiPlainSend(send, send.sender);
+          const amount = suiPlainSend(send, send.sender, 'testnet');
           if (amount.ok && amount.send.mist >= COIN.balance) return simulate(tx, 8);
           return simulate(tx);
         }
@@ -137,7 +137,7 @@ afterAll(() => {
 describe('the probe send', () => {
   it('is a plain send core’s own decoder and rule take: 1 MIST, the budget, the coin, nothing else', () => {
     const bytes = plainSendBytes({ from: VALIDATOR, to: PROBE_RECIPIENT, mist: PROBE_MIST, coin: COIN, price: 1000n, budget: PROBE_BUDGET });
-    const r = suiPlainSend(decodeSuiTransactionData(bytes), VALIDATOR);
+    const r = suiPlainSend(decodeSuiTransactionData(bytes), VALIDATOR, 'testnet');
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.send).toMatchObject({ from: VALIDATOR, to: PROBE_RECIPIENT, mist: 1n, gasBudget: PROBE_BUDGET, gasPrice: 1000n, gasCoins: [{ objectId: COIN.objectId, version: COIN.version, digest: COIN.digest }], reservation: null });
   });

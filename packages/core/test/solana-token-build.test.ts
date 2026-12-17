@@ -103,7 +103,7 @@ describe('encodeSolanaTokenSend: the bytes real libraries build', () => {
 describe('buildSolanaTokenSend: round trip through the vault’s rule', () => {
   it.each(CASES)('%s: the rule accepts exactly this send', (_, o) => {
     const p = input(o);
-    const built = buildSolanaTokenSend(p);
+    const built = buildSolanaTokenSend(p, 'devnet');
     const expected = {
       from: USER_ADDRESS,
       to: p.to,
@@ -119,7 +119,7 @@ describe('buildSolanaTokenSend: round trip through the vault’s rule', () => {
     };
     expect(built).toEqual({ ok: true, transaction: encodeSolanaTokenSend(p), send: expected });
     // The vault's own entry point (phase 1's or phase 3's rule, by the programs called) reads it the same way.
-    expect(solanaTransaction(decodeSolanaTransaction(encodeSolanaTokenSend(p)).message, USER_ADDRESS)).toEqual({ ok: true, send: 'token', tokenSend: expected });
+    expect(solanaTransaction(decodeSolanaTransaction(encodeSolanaTokenSend(p)).message, USER_ADDRESS, 'devnet')).toEqual({ ok: true, send: 'token', tokenSend: expected });
   });
 
   const refusals: [string, Partial<SolanaTokenSendInput>, keyof typeof SOLANA_TOKEN_REFUSALS][] = [
@@ -132,7 +132,7 @@ describe('buildSolanaTokenSend: round trip through the vault’s rule', () => {
     ['EURC with other decimals', { mint: EURC.toBase58(), decimals: 2 }, 'solana_token_wrong_decimals'],
   ];
   it.each(refusals)('%s: refused with the rule’s reason and words', (_, o, reason) => {
-    expect(buildSolanaTokenSend(input(o))).toEqual({ ok: false, reason, message: SOLANA_TOKEN_REFUSALS[reason] });
+    expect(buildSolanaTokenSend(input(o), 'devnet')).toEqual({ ok: false, reason, message: SOLANA_TOKEN_REFUSALS[reason] });
   });
 
   it('checks decimals against the network’s list it is given: off the list, USDC’s stated decimals stand', () => {

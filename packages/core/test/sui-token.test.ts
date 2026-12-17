@@ -22,9 +22,11 @@ const { createCoinReservationRef } = (await import(new URL('../node_modules/@mys
   createCoinReservationRef: (reserved: bigint, owner: string, chainIdentifier: string, epoch: string | number) => { objectId: string; version: string; digest: string };
 };
 const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/** Sui mainnet USDC (M3c), as MAINNET_DEMO.sui lists it. */
+const MAINNET_USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
 
 const decode = (b: Uint8Array) => decodeSuiTransactionData(b);
-const entry = (b: Uint8Array, me = USER_ADDRESS) => suiTransaction(decode(b), me);
+const entry = (b: Uint8Array, me = USER_ADDRESS) => suiTransaction(decode(b), me, 'testnet');
 const reason = (b: Uint8Array, me = USER_ADDRESS): string => {
   const r = entry(b, me);
   return r.ok ? `ok:${r.send}` : r.reason;
@@ -200,7 +202,7 @@ describe('the gas: phase 1’s forms, and the empty payment (the fee from the SU
     for (const [min, max] of [[null, null], ['10', null], [null, '11'], ['11', '10'], ['10', '12'], ['0', '18446744073709551615']] as const) {
       const b = await tokenSend({ payment: [], expiration: validDuring(min, max) });
       expect(reason(b), `${min}..${max}`).toBe('sui_no_gas_payment');
-      expect(() => signSuiTransfer(USER_SEED, b), `${min}..${max}`).toThrow(SUI_REFUSALS.sui_no_gas_payment);
+      expect(() => signSuiTransfer(USER_SEED, b, 'testnet'), `${min}..${max}`).toThrow(SUI_REFUSALS.sui_no_gas_payment);
     }
     // Validity's bounds, the same rule.
     const open = edited((d) => {
@@ -397,7 +399,7 @@ describe('the refusals of table 1.5, each with its own reason', () => {
   });
 
   it('suiTokenSend on a plain SUI send says what it is (a coin split from the gas coin isn’t a token send)', async () => {
-    const r = suiTokenSend(decode(await PLAIN()), USER_ADDRESS);
+    const r = suiTokenSend(decode(await PLAIN()), USER_ADDRESS, 'testnet');
     expect(r.ok ? 'ok' : r.reason).toBe('sui_not_a_send');
   });
 });
@@ -409,7 +411,7 @@ describe('a token coin in the coin reservation form (the address balance as an o
     for (const cs of [[reserved], [COIN_A, reserved], [reserved, COIN_A], [real], [COIN_A, real]]) {
       const b = await tokenSend({ coins: cs });
       expect(reason(b)).toBe('sui_token_address_balance');
-      expect(() => signSuiTransfer(USER_SEED, b)).toThrow(SUI_TOKEN_REFUSALS.sui_token_address_balance);
+      expect(() => signSuiTransfer(USER_SEED, b, 'testnet')).toThrow(SUI_TOKEN_REFUSALS.sui_token_address_balance);
     }
     // Before the shape: with the call doubled (otherwise sui_not_a_token_send), the reservation is still the reason.
     const doubled = edited((d) => {
@@ -428,31 +430,31 @@ describe('a token coin in the coin reservation form (the address balance as an o
 describe('the signer: signs only what the rule accepts, from the key’s own address', () => {
   it('a token send verifies with @mysten/sui as the user’s transaction signature', async () => {
     const b = await tokenSend({ coins: [COIN_A, COIN_B] });
-    const signed = signSuiTransfer(USER_SEED, b);
+    const signed = signSuiTransfer(USER_SEED, b, 'testnet');
     expect(base64Decode(signed.bytes)).toEqual(b);
     const pk = await verifyTransactionSignature(b, signed.signature, { offline: true, address: USER_ADDRESS });
     expect(pk.toSuiAddress()).toBe(USER_ADDRESS);
   });
 
   it('a pinned signature (Ed25519 is deterministic: a change to what is signed shows here)', async () => {
-    const signed = signSuiTransfer(USER_SEED, serialize(tokenData({ coins: [COIN_A, COIN_B] }) as never));
+    const signed = signSuiTransfer(USER_SEED, serialize(tokenData({ coins: [COIN_A, COIN_B] }) as never), 'testnet');
     expect(signed.digest).toBe(PINNED.digest);
     expect(signed.signature).toBe(PINNED.signature);
     await expect(verifyTransactionSignature(serialize(tokenData({ coins: [COIN_A, COIN_B] }) as never), PINNED.signature, { offline: true, address: USER_ADDRESS })).resolves.toBeDefined();
   });
 
   it('refuses every refused shape, and a token send from another address, in the rule’s words', async () => {
-    expect(() => signSuiTransfer(USER_SEED, Uint8Array.from(serialize(tokenData({ amount: 0n }) as never)))).toThrow(SUI_TOKEN_REFUSALS.sui_token_zero_amount);
-    expect(() => signSuiTransfer(USER_SEED, Uint8Array.from(awaitedLibrary))).toThrow(SUI_TOKEN_REFUSALS.sui_token_no_type);
+    expect(() => signSuiTransfer(USER_SEED, Uint8Array.from(serialize(tokenData({ amount: 0n }) as never)), 'testnet')).toThrow(SUI_TOKEN_REFUSALS.sui_token_zero_amount);
+    expect(() => signSuiTransfer(USER_SEED, Uint8Array.from(awaitedLibrary), 'testnet')).toThrow(SUI_TOKEN_REFUSALS.sui_token_no_type);
     const other = await tokenSend({ sender: OTHER_ADDRESS, gasOwner: OTHER_ADDRESS });
-    expect(() => signSuiTransfer(USER_SEED, other)).toThrow(SUI_REFUSALS.sui_other_sender);
+    expect(() => signSuiTransfer(USER_SEED, other, 'testnet')).toThrow(SUI_REFUSALS.sui_other_sender);
     // The key's own address is the sender, so a token send naming the user as the recipient is to itself.
-    expect(() => signSuiTransfer(USER_SEED, serialize(tokenData({ to: USER_ADDRESS }) as never))).toThrow(SUI_TOKEN_REFUSALS.sui_token_send_to_self);
+    expect(() => signSuiTransfer(USER_SEED, serialize(tokenData({ to: USER_ADDRESS }) as never), 'testnet')).toThrow(SUI_TOKEN_REFUSALS.sui_token_send_to_self);
   });
 
   it('separation: a token send’s signature is never a personal-message signature, nor the reverse', async () => {
     const b = await tokenSend();
-    const asTx = signSuiTransfer(USER_SEED, b).signature;
+    const asTx = signSuiTransfer(USER_SEED, b, 'testnet').signature;
     const pk = ed25519.getPublicKey(USER_SEED);
     const asMessage = base64Encode(Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(b), USER_SEED), ...pk]));
     await expect(verifyPersonalMessageSignature(b, asTx, { offline: true, address: USER_ADDRESS })).rejects.toThrow();
@@ -495,6 +497,9 @@ describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies'
     // Mainnet: Circle's USDC page, row "Sui", read 2026-12-17 for the Sodax Sui reader's hub asset table.
     expect(Object.keys(KNOWN_TOKENS.sui.mainnet)).toEqual([MAINNET_USDC]);
     expect(KNOWN_TOKENS.sui.mainnet[MAINNET_USDC]).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-17' });
+    expect(KNOWN_TOKENS.sui.mainnet[MAINNET_USDC]?.sources).toEqual(['https://developers.circle.com/stablecoins/usdc-contract-addresses', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
+    // The mainnet demo's USDC (M3c) is the same type.
+    expect(MAINNET_USDC_TYPE).toBe(MAINNET_USDC);
     const e = KNOWN_TOKENS.sui.testnet[TESTNET_USDC]!;
     expect(e).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-16' });
     expect(e.sources).toEqual(['https://developers.circle.com/stablecoins/usdc-contract-addresses', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
@@ -531,7 +536,7 @@ describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies'
     expect(knownToken({ kind: 'sui', network: 'testnet' }, TESTNET_USDC.toUpperCase())).toBeNull();
     expect(knownToken({ kind: 'sui', network: 'testnet' }, `${TESTNET_USDC.slice(0, 65)}0${TESTNET_USDC.slice(66)}`)).toBeNull();
     expect(knownToken({ kind: 'sui', network: 'testnet' }, '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC ')).toBeNull();
-    // Circle's mainnet type (same page, listed in piece M5b) answers for mainnet only.
+    // Circle's mainnet type (same page, listed in piece M5b; the mainnet demo's since M3c) answers for mainnet only.
     expect(knownToken({ kind: 'sui', network: 'mainnet' }, MAINNET_USDC)?.symbol).toBe('USDC');
     expect(knownToken({ kind: 'sui', network: 'testnet' }, MAINNET_USDC)).toBeNull();
   });
@@ -543,8 +548,9 @@ describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies'
     }
     expect(imitatedSymbolOn(on, 'POINTS')).toBeNull();
     expect(imitatedSymbolOn(on, 'USDCX')).toBeNull();
-    // On mainnet a copy of USDC's name is one now that Circle's mainnet USDC is listed.
+    // On mainnet a copy of USDC's name is one now that Circle's mainnet USDC is listed (M5b; the demo's since M3c).
     expect(imitatedSymbolOn({ kind: 'sui', network: 'mainnet' }, 'USDC')).toBe('USDC');
+    expect(imitatedSymbolOn({ kind: 'sui', network: 'mainnet' }, 'USDC1')).toBe('USDC');
     expect(codeShape('USDc')).toBe(codeShape('USDC'));
   });
 });

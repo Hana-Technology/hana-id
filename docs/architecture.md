@@ -1802,7 +1802,8 @@ address on `@noble/*`) and must be the request's. Refusals (4100, the rule's wor
 `send: 'token'` and `tokenSend` (`{from, to, mint, source, destination, amount, decimals, open, feeLamports,
 recentBlockhash, version}`; a plain send is `send: 'sol'` with `transfer`). The window: "{App} wants to send 25 USDC
 to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN_TOKENS.solana` (devnet: Circle's
-USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
+USDC and EURC; mainnet: USDC since M3c, D1172; a devnet request naming a mint only mainnet lists is
+`solana_other_network`, refused before any popup), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
 row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
 "Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
 (`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on,
@@ -1865,7 +1866,7 @@ from 1 to 32 gas payment entries: their own coins and at most one coin reservati
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
 amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
 field of `0xacc` keyed by the owner, type `Key<Balance<SUI>>`) XOR the chain identifier: core `suiCoinReservationId`
-derives testnet's for the sender and the rule takes only that (mainnet's is `sui_other_network`, any other, such as
+derives testnet's for the sender and the rule takes only that (the rule takes the request's network, M3c; mainnet's is `sui_other_network`, any other, such as
 another coin's balance or another address's, `sui_other_inputs`, one reserving 0 `sui_no_gas_payment`; the decoder refuses an id listed twice). Sui's validators unmask
 it with their own chain identifier and need the field to exist and be the sender's (`coin_reservation.rs`), so it binds
 the transaction to testnet without a provider; exactly `SplitCoins(GasCoin,
@@ -1882,7 +1883,8 @@ that they are unspent; with the reservation alone, the chain identifier only, `S
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
 testnet (Mysten's; mainnet-readiness 7.25). The check lives in `vault/chain-network.ts` (`checkSuiNetwork(views, bytes,
-owner, network)`, the network the request names; a network without a view is 4200 "Sui mainnet is off in this
+owner, network)`, the network the request names, which is also the network `suiTransaction` reads the bytes with since
+M3c, so a mainnet request sending a token only testnet lists is 4100 `sui_other_network` before any provider is asked; a network without a view is 4200 "Sui mainnet is off in this
 Journear Passport environment", nothing fetched; M2e, D1166's Sui note). Mainnet, which no request can name yet, has
 its own reader, `vault/sui-grpc.ts` `SuiGrpcView`, on gRPC-web: exactly two https origins on two hosts (no port, path,
 query, credentials, trailing-dot host, IP literal or `localhost`, letter case normalised; a pair it refuses leaves mainnet
@@ -2228,15 +2230,41 @@ mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's
 `isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
 request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
 (`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
-mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
-`signSolanaTransfer`'s `'devnet'` only picks the token list (a mint devnet doesn't list signs as unlisted): Solana's
-network gates are the port and the vault's provider check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour,
-and the signers' rule lines as a tripwire.
+testnet request's mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
+`signSolanaTransfer`'s network only picks the token list: Solana's network gates are the port and the vault's provider
+check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour, and the signers' rule lines as a tripwire (gate 6
+rewritten in M3c, below).
 
-The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` by default, or
-`mainnet`) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})` (`testnet` by
-default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
-is built. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
+**The rules take a required network; Solana and Sui sends are valued (M3c, D1172; nothing reaches it yet).** Every
+Solana and Sui rule and signer takes the network with no default and throws a TypeError without one:
+`solanaTransaction`, `solanaTokenSend`, `buildSolanaTokenSend`, `signSolanaTransfer(seed, bytes, network)`,
+`suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and `signSuiTransfer(seed, bytes, network)`. The decoder
+passes the approval context's, each preview source the network it proves (its own `network` option, required), the Sui token-send builder testnet's (its
+expiration is testnet's), and the vault's signer (`signing.ts` `signRequest`) the **approved subject's context**,
+refusing (`invalid_request`, nothing signed) when the request names another network at signing time; every other
+caller names devnet or testnet. On Sui the network picks the reservation id and the expiry chain the rule takes
+(`SUI_CHAIN_IDENTIFIER_OF[network]`; the other network's is `sui_other_network`, `suiRefusal`: testnet's sentence as
+before, a mainnet request's "This is for another Sui network"). A token send whose mint (Solana) or coin type (Sui) only the other network's list names is
+refused offline: `solana_other_network` ("This token is on another Solana network"; approved by the Tech Lead 2026-12-17)
+or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
+signer is still no Solana network gate: the same plain SOL bytes sign to the same signature under either name.
+`KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does: Solana's sourced from @sodax/types 2.4.0
+and the hub, not yet checked against Circle's page by a person; Sui's from Circle's page (M5b, read by an agent). The demo's valuation (`mainnet-demo.ts`
+`assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
+that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
+`setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
+and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
+reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
+sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
+`demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
+a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
+`assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
+
+The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` or `mainnet`; required
+since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
+(`testnet` or `mainnet`; required too) its chain identifier; anything else (`mainnet-beta`, `null`, left out, another
+case) throws when the source is built. The window's factories (`auth/preview/solana-test-run.ts`, `sui-test-run.ts`)
+pass the network each is built for (devnet or testnet; mainnet's in a demo build). Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
 runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
 and no window passes a network yet (M2f). The two provider probes do (M2c): `solana-provider-probe --network
 mainnet` and `sui-provider-probe --network mainnet` build their sources with it and check each endpoint's identity
@@ -2459,7 +2487,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
    port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
-   since M3a, D1167, which value nothing yet); the port event carries its four-asset view (`mainnetDemoPagePrices`),
+   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries its four-asset view (`mainnetDemoPagePrices`),
    the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly SOL's or SUI's) when
    one of the four is live; a change to SOL or SUI alone sends nothing unless it moves that time.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,

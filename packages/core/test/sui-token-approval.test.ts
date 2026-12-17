@@ -124,17 +124,19 @@ describe('the summary and the card (existing words)', () => {
       expect(say(s.warnings[0]!.text), t).toBe(`This is not the USDC Journear knows (${t}). It may be a copy.`);
     }
     expect(suiImitatedSymbol('testnet', `${pkg}::USDC::Coin`)).toBe('USDC');
-    // Neither part has USDC's shape: no line. A type that isn't three parts: none. Mainnet lists nothing.
+    // Neither part has USDC's shape: no line. A type that isn't three parts: none. Mainnet lists USDC since M3c.
     for (const t of [UNLISTED, `${pkg}::usdcx::Coin`, `${pkg}::token::X_USDC`]) expect((await summary({ coinType: t })).warnings, t).toEqual([]);
     expect(suiImitatedSymbol('testnet', 'USDC')).toBeNull();
     expect(suiImitatedSymbol('testnet', `${pkg}::_::__`)).toBeNull();
-    // Mainnet lists Circle's USDC since piece M5b, so a mainnet copy of its name is one too.
+    // Mainnet lists Circle's USDC since piece M3c (M5b's source), so a mainnet copy of its name is one too.
     expect(suiImitatedSymbol('mainnet', `${pkg}::USDC::Coin`)).toBe('USDC');
   });
 
-  it('knownSuiToken: testnet only, exactly', () => {
+  it('knownSuiToken: each network its own, exactly', () => {
     expect(knownSuiToken('testnet', TESTNET_USDC)).toMatchObject({ symbol: 'USDC', decimals: 6 });
     expect(knownSuiToken('mainnet', TESTNET_USDC)).toBeNull();
+    expect(knownSuiToken('mainnet', '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC')).toMatchObject({ symbol: 'USDC', decimals: 6 });
+    expect(knownSuiToken('testnet', '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC')).toBeNull();
     expect(knownSuiToken('testnet', COPY_USDC)).toBeNull();
   });
 });

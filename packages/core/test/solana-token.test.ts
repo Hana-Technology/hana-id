@@ -56,13 +56,13 @@ import {
   tokenSendIxs,
 } from './solana-token-fixtures.ts';
 
-const ruleOf = (wire: Uint8Array, me = USER_ADDRESS) => solanaTransaction(decodeSolanaTransaction(wire).message, me);
+const ruleOf = (wire: Uint8Array, me = USER_ADDRESS) => solanaTransaction(decodeSolanaTransaction(wire).message, me, 'devnet');
 const reasonOf = (wire: Uint8Array, me = USER_ADDRESS): string => {
   const r = ruleOf(wire, me);
   return r.ok ? `ok:${r.send}` : r.reason;
 };
 const msgReason = (message: Uint8Array, me = USER_ADDRESS): string => {
-  const r = solanaTransaction(decodeSolanaMessage(message), me);
+  const r = solanaTransaction(decodeSolanaMessage(message), me, 'devnet');
   return r.ok ? `ok:${r.send}` : r.reason;
 };
 
@@ -118,11 +118,15 @@ describe('the Solana token list (D860 rules, D1113 point 4)', () => {
     for (const id of Object.keys(devnet)) expect(base58.decode(id)).toHaveLength(32);
   });
 
-  it('no mainnet entries; a devnet mint never answers for mainnet (EURC has one address on both)', () => {
-    expect(KNOWN_TOKENS.solana.mainnet).toEqual({});
+  it('mainnet lists USDC only (M3c, not yet checked against Circle’s page); a devnet mint never answers for mainnet (EURC has one address on both)', () => {
+    expect(Object.keys(KNOWN_TOKENS.solana.mainnet)).toEqual(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v']);
+    expect(KNOWN_TOKENS.solana.mainnet.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-17' });
+    // Honest about its source: not Circle's address page until a person checks it there (the M3 plan, section 4 step 6).
+    expect(KNOWN_TOKENS.solana.mainnet.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v?.sources).toEqual(['https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo; not yet checked against Circle’s page by a person)', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
     expect(knownToken({ kind: 'solana', network: 'devnet' }, EURC.toBase58())?.symbol).toBe('EURC');
     expect(knownToken({ kind: 'solana', network: 'mainnet' }, EURC.toBase58())).toBeNull();
     expect(knownToken({ kind: 'solana', network: 'mainnet' }, USDC.toBase58())).toBeNull();
+    expect(knownToken({ kind: 'solana', network: 'devnet' }, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')).toBeNull();
     // Exact: another letter case is another address on Solana.
     expect(knownToken({ kind: 'solana', network: 'devnet' }, USDC.toBase58().toLowerCase())).toBeNull();
     expect(knownToken({ kind: 'solana', network: 'devnet' }, UNLISTED.toBase58())).toBeNull();
@@ -184,7 +188,7 @@ describe('solanaTokenSend: the one shape it accepts', () => {
     for (const w of permutations([w1!, w2!]))
       for (const r of permutations(ro)) {
         for (const version of ['legacy', 0] as const) {
-          const r1 = solanaTransaction(decodeSolanaMessage(encodeMessage([payer!, ...w, ...r], ixs, version)), USER_ADDRESS);
+          const r1 = solanaTransaction(decodeSolanaMessage(encodeMessage([payer!, ...w, ...r], ixs, version)), USER_ADDRESS, 'devnet');
           expect(r1).toEqual(expected({ version }));
         }
         n++;
@@ -319,6 +323,8 @@ describe('solanaTokenSend: every refusal, in the approved words', () => {
       solana_token_send_to_self: 'This Solana transaction sends tokens to your own address',
       solana_token_zero_amount: 'This Solana transaction sends no tokens',
       solana_token_check_off: 'Token sends aren’t on in this Journear Passport environment',
+      // M3c, approved by the Tech Lead 2026-12-17 (D1172).
+      solana_other_network: 'This token is on another Solana network',
     });
     expect(SOLANA_REFUSALS.solana_not_one_instruction).toBe('Journear signs only a plain SOL or token send on Solana for now');
     expect(SOLANA_REFUSALS.solana_other_program).toBe('Journear signs only a plain SOL or token send on Solana for now: this calls another program');
@@ -335,7 +341,7 @@ describe('solanaTransaction: which rule reads a message', () => {
   });
 
   it('solanaTokenSend never accepts a plain SOL send, and phase 1’s rule never accepts a token send', () => {
-    expect(solanaTokenSend(decodeSolanaTransaction(legacyWire([transfer(1)])).message, USER_ADDRESS)).toMatchObject({ ok: false, reason: 'solana_not_a_token_send' });
+    expect(solanaTokenSend(decodeSolanaTransaction(legacyWire([transfer(1)])).message, USER_ADDRESS, 'devnet')).toMatchObject({ ok: false, reason: 'solana_not_a_token_send' });
   });
 });
 
@@ -345,7 +351,7 @@ describe('signSolanaTransfer signs a token send only as the rule accepts it, on 
     ['v0', () => v0Wire(tokenSendIxs())],
   ])('%s: @solana/web3.js verifies it, and signs the same bytes', (kind, build) => {
     const wire = build();
-    const signed = signSolanaTransfer(USER_SEED, decodeSolanaTransaction(wire).messageBytes);
+    const signed = signSolanaTransfer(USER_SEED, decodeSolanaTransaction(wire).messageBytes, 'devnet');
     const bytes = base64Decode(signed.signedTransaction);
     const theirs =
       kind === 'legacy'
@@ -365,7 +371,7 @@ describe('signSolanaTransfer signs a token send only as the rule accepts it, on 
   });
 
   it('a pinned signature (the legacy 25 USDC send)', () => {
-    const signed = signSolanaTransfer(USER_SEED, messageOf(TOKEN_SEND_LEGACY()));
+    const signed = signSolanaTransfer(USER_SEED, messageOf(TOKEN_SEND_LEGACY()), 'devnet');
     expect(signed.signature).toBe(PINNED_SIGNATURE);
   });
 
@@ -379,17 +385,17 @@ describe('signSolanaTransfer signs a token send only as the rule accepts it, on 
       [TOKEN_SEND_LEGACY({ mint: NATIVE_MINT, decimals: 9 }), 'solana_token_wrapped_sol'],
       [TOKEN_SEND_LEGACY({ to: USER.publicKey }), 'solana_token_send_to_self'],
     ] as const) {
-      expect(() => signSolanaTransfer(USER_SEED, messageOf(wire)), reason).toThrow(SOLANA_TRANSACTION_REFUSALS[reason]);
+      expect(() => signSolanaTransfer(USER_SEED, messageOf(wire), 'devnet'), reason).toThrow(SOLANA_TRANSACTION_REFUSALS[reason]);
     }
-    expect(() => signSolanaTransfer(OTHER.secretKey.slice(0, 32), messageOf(TOKEN_SEND_LEGACY()))).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
+    expect(() => signSolanaTransfer(OTHER.secretKey.slice(0, 32), messageOf(TOKEN_SEND_LEGACY()), 'devnet')).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
   });
 
   it('a fresh random key signs only its own token sends', () => {
     const k = Keypair.generate();
     const wire = legacyWire(tokenSendIxs({ from: k.publicKey }), k.publicKey);
-    const signed = signSolanaTransfer(k.secretKey.slice(0, 32), messageOf(wire));
+    const signed = signSolanaTransfer(k.secretKey.slice(0, 32), messageOf(wire), 'devnet');
     expect(Transaction.from(Buffer.from(base64Decode(signed.signedTransaction))).verifySignatures()).toBe(true);
-    expect(() => signSolanaTransfer(USER_SEED, messageOf(wire))).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
+    expect(() => signSolanaTransfer(USER_SEED, messageOf(wire), 'devnet')).toThrow(SOLANA_REFUSALS.solana_other_fee_payer);
   });
 });
 

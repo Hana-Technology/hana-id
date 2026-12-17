@@ -146,14 +146,14 @@ export async function buildSuiTransaction(lib: SuiLibrary, client: SuiNodeClient
 // ---- step 2: core's rule ----
 
 /** Step 2 for a transaction: throws the vault's refusal (4100, its reason and words) for what the vault would refuse. */
-export function checkSuiTransaction(bytes: Uint8Array, address: string): void {
+export function checkSuiTransaction(bytes: Uint8Array, address: string, network: SodaxSuiNetwork): void {
   let data: ReturnType<typeof decodeSuiTransactionData>;
   try {
     data = decodeSuiTransactionData(bytes);
   } catch {
     return; // Malformed: the vault refuses it in its own words.
   }
-  const checked = suiTransaction(data, address);
+  const checked = suiTransaction(data, address, network);
   if (!checked.ok) throw new HanaError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
 }
 
@@ -178,7 +178,7 @@ export function signedBy(signature: string, address: string): boolean {
 
 /** Steps 2 and 3 for built bytes from `address`: the rule, then `hana.sui.signTransaction`. */
 export async function signSuiTransaction(hana: Pick<SodaxSuiHana, 'sui'>, network: SodaxSuiNetwork, address: string, bytes: Uint8Array): Promise<{ bytes: string; signature: string; digest: string }> {
-  checkSuiTransaction(bytes, address);
+  checkSuiTransaction(bytes, address, network);
   return hana.sui.signTransaction({ network, transaction: bytes });
 }
 

@@ -333,7 +333,7 @@ describe('separation: a personal-message signature is never a transaction signat
     expect(reasonOf(tx)).toBe('sui_message_not_text');
     const pk = ed25519.getPublicKey(USER_SEED);
     const asMessage = b64(Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(tx), USER_SEED), ...pk]));
-    const asTx = signSuiTransfer(USER_SEED, tx).signature;
+    const asTx = signSuiTransfer(USER_SEED, tx, 'testnet').signature;
     // Each verifies as what it is...
     await expect(verifyPersonalMessageSignature(tx, asMessage, { offline: true, address: USER_ADDRESS })).resolves.toBeDefined();
     await expect(verifyTransactionSignature(tx, asTx, { offline: true, address: USER_ADDRESS })).resolves.toBeDefined();

@@ -38,6 +38,7 @@ import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, typ
 import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
+import { ACTIVITY_ENDPOINT, handleVaultActivity } from './vault/activity.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
 import { runScheduled } from './cron-run.ts';
 
@@ -181,6 +182,12 @@ export default {
         // Vault only, like /v1/vault/* (D690: the share's status, for an open tab signed out from Hana Home).
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
         if (request.method === 'POST') return await handleShareStatus(request, env, requestId);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
+      if (pathname === ACTIVITY_ENDPOINT) {
+        // Vault only, like /v1/vault/* (D1144): the vault frame's count of its approval windows, the browser's word.
+        if (request.method === 'OPTIONS') return vaultPreflight(request, env);
+        if (request.method === 'POST') return await handleVaultActivity(request, env, requestId);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
       if (isConsentEndpoint(pathname)) {

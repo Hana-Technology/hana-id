@@ -1180,7 +1180,7 @@ its apps in the console (D925, audited).
 
 **What it can't do.** It reads the hot DB only: it never calls the usage ledger and never reads the `USAGE_DB`
 binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
-spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
+spend its free compute-hours. Its own windows per key (10 a minute, 100 a UTC day), counted in the same atomic hit as
 the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
 none of them), and a refused report call gives back its address's slot of requests not admitted (check 1), so a
 poller past 10 a minute can't lock its own address's app operations or kill switches out with `429 platform:ip`
@@ -1194,6 +1194,68 @@ Billing never reads it.
 **Staff's view.** The admin portal's System status has the roll-up's tile (`usage-rollup`): its last good run and
 failure code from `AdminRpc.systemStatus`'s `usageRollup` (times and a code only), amber after 6 hours with no good
 run.
+
+### The browser-counted approvals (D1144, the usage report's phase 3; `packages/web/src/vault/activity.ts`, `apps/api/src/vault/activity.ts`, core `activity.ts`, hot-DB migration 0057, console-core `platform-usage.ts`; tests `packages/web/test/vault/activity.test.ts`, `apps/api/test/vault-activity.test.ts`, `migration-0057.test.ts`, `platform-usage.test.ts`, `rpc-retention.test.ts`, core `activity.test.ts`, console-core `platform-usage.test.ts`; built, deployed nowhere yet)
+
+**The browser's word, labelled so everywhere.** The vault frame counts its approval windows (shown, approved,
+rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity`; the platform usage report shows them
+under `approvals` with `reportedByBrowser: true`, and the docs (`docs/api.md`, `docs/platform-guide.md`) say they are an
+estimate, never billed. A user of any app on the same scope can raise an app's counts, so nothing may ever be billed,
+limited or decided on them. Signatures the API itself makes or relays stay on the ledger, which these counts never touch.
+
+**What a report can do, and the abuse tests.** The app is the vault gate's (publishable key, vault origin, parent
+allowed), never the body's; the session key's signature covers the env's signer, the app, the time (±60 s), a random
+nonce and every entry, and its (key, time, nonce) is used once; the session must be live on chain in the app's scope.
+So a report counts only for the app whose gate it passed, a session of another scope counts for nothing (`403
+scope_mismatch`), a report signed for another app or env is `401`, and a replay is `409` (tested, with a forged key, a
+changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
+any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
+(tested: only the gate's app counts). A session inflating its counts is held to 40 reports an hour, 40 entries of at
+most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 50 000 counted events a UTC day.
+The hot DB's cost is held in its own units, rows read and rows written a UTC day: per session 20 000 and 400, per app
+100 000 and 2 000 (a fifth of the env's, D1151), for the env 500 000 and 10 000, a tenth of D1's free tier for reads and writes alike (D417). Each
+report reserves its worst case (400 read, 6 written; measured worst 330 and 6) and is settled to D1's own `meta` after
+the write, so the budget is what D1 counts, not an estimate of it: an overage is always added (even past a window's
+max) and a failed write keeps its whole reserve. A report refused by any window gives back the day windows it had
+taken, never the session's hour, so every try counts and a session over its budget is still stopped at 40 tries an
+hour. **Durable Object cost**: one reserve and one settle per limiter object, so 7 calls for an accepted report and 2
+to 6 for a refused one (each RPC call on a stub is one billed request; the Workers Free plan allows 100 000 a day,
+reset at 00:00 UTC, checked 2026-12-17 in Cloudflare's Durable Objects pricing page). At the env's 5 000 reports a
+day that is at most 35 000. A refused try costs 2 calls when the session's own windows refuse it (its single-use
+marker and its windows), so a session past its budget or its hour is held by those and the vault gate's per-IP flood
+limit; it never reaches the app's or the env's objects. Each cap is tested, with the limiter's failure `503` and nothing written, and the costliest
+report is measured against its reserve. Miniflare counts `json_each` rows in `rows_read`; production's count is to be
+checked once by a person on a deployed env (`docs/api.md`). These windows are the endpoint's own, so a flood of
+reports never uses up the app's vault quota for unlocks and touches.
+
+**The table can't be rewritten around its triggers.** Its counts only grow and its keys never change by UPDATE, and an
+`INSERT OR REPLACE` or `REPLACE INTO` (which runs no delete trigger) must hold the row's org and every one of its
+counts, so a replace can do no more than an update (tested). The stored text is checked character by character (no
+escape, NUL, space or sign), so a key can't hide a control character.
+
+**Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: a session's rows
+budget is a fifth of its app's, so 5 sessions of the app's scope sending the costliest reports (about 60 a session a
+day; on a shared scope, sessions of any app of it) fill the app's day; an app's budget is a fifth of the env's, so
+filling the env's takes 25 such sessions on 5 apps; the env's window stays the last breaker. Honest reports are then refused (`429`) until UTC midnight and
+their counts are lost. Accepted for an estimate: approvals and signatures never wait for a report, and nothing is
+billed or decided on the counts. A replayed proof costs one chain read before its `409` (the same order as the other
+single-read routes, D513), and a proof is only worth replaying within its 60 s.
+
+**Nothing about a person.** A report and a row hold only chain, kind, outcome and a count (the row adds the app, its
+org and the UTC day or month): no address, User ID, session key, message, amount or origin (tests read the row, the request log
+and the vault's report body). The report answer is built field by field through console-core's strict schema, under
+the same two filters as the rest of the row (the reach and the row's own `org_id`, tested with another org's,
+a deleted app's, an unnamed scope's and a staff-made app's rows).
+
+**It never costs a request.** In the vault, counting is a map update in a try, called after the window was sent or the
+signature made, and the send runs from a timer or the page going away, never awaited by a request: a report that fails,
+is refused or never answers changes nothing about a window or a signature (tested), its counts are dropped, and it is
+never retried. The vault holds at most 64 keys and sends every 5 minutes, at most 20 reports an hour a tab; a send is given up after
+10 s.
+
+**Kept** 25 months, or until 30 days after the app's deletion, by the database's clock (a trigger refuses an earlier
+delete; the admin Worker's monthly retention purges them through `AdminRpc.purgeUsageDays`). Counts only grow (a
+trigger refuses a smaller `n`) and a row's keys never change.
 
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 

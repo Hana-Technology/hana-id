@@ -7,8 +7,13 @@
 // Counts per app and period only (D1132 items 4, 5): exact, small numbers included; no figure across apps (no distinct
 // users of several apps, no overlap, no share of a total); no uid, User ID, address, email, token or money. Billing
 // never reads it: the monthly statement stays the only billing source (D31, D1132 item 2).
+//
+// Phase 3 (D1144): each row also carries `approvals`, the vault frame's own count of its approval windows by chain and
+// kind (API migration 0057, `app_activity_days`), marked `reportedByBrowser: true`: the browser's word, an estimate that
+// a person with a session on the app can raise up to the API's caps, never billed on. A period with browser-counted
+// approvals and no ledger row has a row too, with zeros for the ledger's counts.
 import { z } from '@hana-id/env/zod';
-import { ROLLUP_STALE_MS, isUtcDay, utcDay } from './usage-rollup.ts';
+import { ROLLUP_STALE_MS, finalThrough, isUtcDay, utcDay } from './usage-rollup.ts';
 
 /**
  * The report's limits. Its own windows per platform key, on top of the key's ordinary ones (60 a minute, 2 000 a UTC
@@ -17,7 +22,11 @@ import { ROLLUP_STALE_MS, isUtcDay, utcDay } from './usage-rollup.ts';
  */
 export const PLATFORM_USAGE_LIMITS = {
   perKeyPerMinute: 10,
-  perKeyPerDay: 300,
+  /**
+   * 100 a UTC day: a full page reads up to about 6 900 rows (with the browser-counted approvals, D1144), so one key's
+   * day stays near 0.7 M of D1's free 5 M rows read (D417). An hourly walk of four pages fits.
+   */
+  perKeyPerDay: 100,
   /** Rows a page (ordered by app, then period). */
   pageRows: 500,
   /** `by=day`: at most this many days, `from` and `to` included. */
@@ -107,6 +116,39 @@ export function parsePlatformUsageQuery(query: URLSearchParams, now: number): { 
 const count = z.number().int().nonnegative().max(1_000_000_000_000);
 const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/u;
 
+/** The chains an approval is counted on (the approval window's). */
+export const PLATFORM_USAGE_APPROVAL_CHAINS = ['stellar', 'evm', 'near', 'solana', 'sui'] as const;
+/** An approval kind's form (the API counts only the approval window's own kinds). */
+const KIND_RE = /^[a-z][a-z0-9_]{0,31}$/u;
+
+/**
+ * One chain and kind of an app's approvals in a period: windows shown, approved and signed, rejected or closed, and
+ * signed under an accepted auto-approve policy with no window. Signatures are `approved + auto`.
+ */
+export const platformUsageApprovalRow = z
+  .object({
+    chain: z.enum(PLATFORM_USAGE_APPROVAL_CHAINS),
+    kind: z.string().regex(KIND_RE),
+    shown: count,
+    approved: count,
+    rejected: count,
+    auto: count,
+  })
+  .strict();
+export type PlatformUsageApprovalRow = z.infer<typeof platformUsageApprovalRow>;
+
+/**
+ * The approvals block of a row: counted by the vault frame in the browser and reported by it, so always marked
+ * `reportedByBrowser: true`. An estimate, never billing-grade.
+ */
+export const platformUsageApprovals = z
+  .object({
+    reportedByBrowser: z.literal(true),
+    rows: z.array(platformUsageApprovalRow).max(100),
+  })
+  .strict();
+export type PlatformUsageApprovals = z.infer<typeof platformUsageApprovals>;
+
 /** One app and period of the report (the allowlist). */
 export const platformUsageRow = z
   .object({
@@ -133,6 +175,7 @@ export const platformUsageRow = z
         byCode: z.record(z.string().regex(CODE_RE), count),
       })
       .strict(),
+    approvals: platformUsageApprovals,
   })
   .strict();
 export type PlatformUsageRow = z.infer<typeof platformUsageRow>;
@@ -155,40 +198,69 @@ export const platformUsageAnswer = z
   .strict();
 export type PlatformUsageAnswer = z.infer<typeof platformUsageAnswer>;
 
-/** An `app_usage_days` row as the report's read gives it (with its scope's environment). */
+/**
+ * A row as the report's read gives it: the `app_usage_days` columns (all null for a period with browser-counted
+ * approvals and no ledger row), its scope's environment, and its approvals as a JSON array (null when none).
+ */
 export interface PlatformUsageSqlRow {
   app_id: string;
   period: string;
   environment: string;
-  final: number;
-  sign_ins: number;
-  wallet_opens: number;
-  unlocks: number;
-  sign_outs: number;
-  new_users: number;
-  active_users: number;
-  identity_tokens: number;
-  rejected: number;
-  errors: number;
-  failures_json: string;
+  final: number | null;
+  sign_ins: number | null;
+  wallet_opens: number | null;
+  unlocks: number | null;
+  sign_outs: number | null;
+  new_users: number | null;
+  active_users: number | null;
+  identity_tokens: number | null;
+  rejected: number | null;
+  errors: number | null;
+  failures_json: string | null;
+  approvals_json: string | null;
 }
 
-/** A row of the answer, named field by field (a column the read gives and this doesn't name never leaves); throws when out of shape. */
-export function platformUsageRowOf(r: PlatformUsageSqlRow): PlatformUsageRow {
-  const byCode = JSON.parse(r.failures_json) as unknown;
+/**
+ * The approvals block from the stored JSON object (null or absent: none): `{"<chain>:<kind>": [shown, approved,
+ * rejected, auto]}`, as migration 0057 holds it. Each row named field by field and sorted by chain then kind here, so
+ * the stored order never matters. Throws when out of shape.
+ */
+export function platformUsageApprovalsOf(json: string | null | undefined): PlatformUsageApprovals {
+  const raw = json === null || json === undefined ? {} : (JSON.parse(json) as unknown);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new TypeError('approvals are not an object');
+  const rows = Object.entries(raw as Record<string, unknown>)
+    .map(([key, v]) => {
+      const at = key.indexOf(':');
+      if (at < 0 || !Array.isArray(v) || v.length !== 4) throw new TypeError('an approvals entry is out of shape');
+      return { chain: key.slice(0, at), kind: key.slice(at + 1), shown: v[0], approved: v[1], rejected: v[2], auto: v[3] };
+    })
+    .sort((x, y) => (x.chain !== y.chain ? (x.chain < y.chain ? -1 : 1) : x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : 0));
+  return platformUsageApprovals.parse({ reportedByBrowser: true, rows });
+}
+
+/**
+ * A row of the answer, named field by field (a column the read gives and this doesn't name never leaves); throws when
+ * out of shape. `now` decides `final` for a period with no ledger row (by the roll-up's own rule).
+ */
+export function platformUsageRowOf(r: PlatformUsageSqlRow, now: number): PlatformUsageRow {
+  const ledger = r.final !== null && r.final !== undefined;
+  const byCode = ledger ? (JSON.parse(r.failures_json ?? '{}') as unknown) : {};
+  const final = ledger ? r.final === 1 : r.period <= (r.period.length === 10 ? finalThrough(now).day : finalThrough(now).month);
+  const n = (v: number | null): number => (ledger ? (v as number) : 0);
   return platformUsageRow.parse({
     appId: r.app_id,
     environment: r.environment,
     period: r.period,
-    final: r.final === 1,
-    signIns: r.sign_ins,
-    walletOpens: r.wallet_opens,
-    unlocks: r.unlocks,
-    signOuts: r.sign_outs,
-    newUsers: r.new_users,
-    activeUsers: r.active_users,
-    identityTokens: r.identity_tokens,
-    failed: { rejected: r.rejected, error: r.errors, byCode },
+    final,
+    signIns: n(r.sign_ins),
+    walletOpens: n(r.wallet_opens),
+    unlocks: n(r.unlocks),
+    signOuts: n(r.sign_outs),
+    newUsers: n(r.new_users),
+    activeUsers: n(r.active_users),
+    identityTokens: n(r.identity_tokens),
+    failed: { rejected: n(r.rejected), error: n(r.errors), byCode },
+    approvals: platformUsageApprovalsOf(r.approvals_json),
   });
 }
 

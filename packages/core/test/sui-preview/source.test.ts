@@ -24,7 +24,7 @@ const setup = (a: Parameters<typeof scripted>[1] = {}, b: Parameters<typeof scri
     sleep: async (ms, signal) => {
       if (signal.aborted) throw new Error('aborted');
       sleeps.push(ms);
-    },
+    }, network: 'testnet',
   });
   return { ta, tb, source, sleeps };
 };
@@ -78,7 +78,7 @@ describe('what each provider is asked', () => {
 
   it('the two endpoints must be different', () => {
     const t = scripted('https://a.example');
-    expect(() => suiTestRunSource({ endpoints: [t, t] })).toThrow(TypeError);
+    expect(() => suiTestRunSource({ endpoints: [t, t], network: 'testnet' })).toThrow(TypeError);
   });
 });
 
@@ -208,7 +208,7 @@ describe('every failure is unavailable, with its reason', () => {
       sleep: async () => {
         ctrl.abort();
         throw new Error('aborted');
-      },
+      }, network: 'testnet',
     });
     expect(await source.run(REQUEST, ctrl.signal)).toEqual({ kind: 'unavailable', why: 'timeout' });
   });
@@ -272,13 +272,13 @@ describe('the module in the package', () => {
 describe('the network the source is asked for (M2a, D1163): testnet by default, or mainnet; each provider must prove it', () => {
   const MAINNET = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
   const TESTNET = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
-  const on = (network: 'testnet' | 'mainnet' | undefined, a: Parameters<typeof scripted>[1], b: Parameters<typeof scripted>[1] = a) => {
+  const on = (network: 'testnet' | 'mainnet', a: Parameters<typeof scripted>[1], b: Parameters<typeof scripted>[1] = a) => {
     const ta = scripted('https://fullnode.mainnet.sui.example', a);
     const tb = scripted('https://rpc-mainnet.suiscan.example', b);
     const sleep = async (_: number, signal: AbortSignal) => {
       if (signal.aborted) throw new Error('aborted');
     };
-    return { ta, tb, source: suiTestRunSource({ endpoints: [ta, tb], sleep, ...(network === undefined ? {} : { network }) }) };
+    return { ta, tb, source: suiTestRunSource({ endpoints: [ta, tb], sleep, network }) };
   };
   const main = () => ({ info: [infoAnswer({ chainId: MAINNET })] });
 
@@ -312,8 +312,10 @@ describe('the network the source is asked for (M2a, D1163): testnet by default, 
     expect(ta.calls.filter((c) => c.method === SUI_SERVICE_INFO_METHOD)).toHaveLength(2);
   });
 
-  it('testnet (said or left out): a mainnet provider is unavailable (chain), the reverse rule; the default is unchanged', async () => {
-    for (const network of ['testnet', undefined] as const) {
+  it('testnet: a mainnet provider is unavailable (chain), the reverse rule; left out is no default (M3c): it throws at once', async () => {
+    // @ts-expect-error the network is required (M3c)
+    expect(() => suiTestRunSource({ endpoints: [scripted('https://a.example', {}), scripted('https://b.example.net', {})] })).toThrow(TypeError);
+    for (const network of ['testnet'] as const) {
       const { ta, source } = on(network, main(), {});
       expect(await source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'chain' });
       expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD]);

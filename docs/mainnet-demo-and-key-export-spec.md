@@ -139,6 +139,21 @@ between $35 and $300 and between $0.30 and $3.00) under the table's same review 
 enables nothing: no Solana or Sui mainnet request is an approval subject or is valued until M3c to M3e and the Tech
 Lead's switch-on (the plan's section 4 gates). The SDK's page is still told only ETH, XLM, USDC and EURC (below).
 
+**Solana and Sui sends valued (M3c, D1172; nothing reaches it yet):** core values a request that claims Solana or Sui
+mainnet under the same $9.99 cap, each with the largest fee it can pay (`mainnet-demo.ts` `assessSolana`,
+`assessSui`). A plain SOL send counts its fee (5,000 lamports: one signature, and a compute-budget instruction is
+refused, so no priority fee) and the SOL; a USDC send on Solana the fee, the USDC and the setup fee counted at
+2,039,280 lamports always (`setup`, the recipient's token account; not in the bytes); a plain SUI send its gas budget
+and the SUI; a USDC send on Sui its gas budget and the USDC (the type exactly the row above). At the fixed table the
+cap lets through 0.033295 SOL, 8.930205 USDC on Solana, 3.325 SUI or 9.5 USDC on Sui with the fee. A token not in the
+table is `mainnet_demo_unpriced` ("No price for this token, so the demo won't sign it", the token in the error data's
+`token`), and a send the demo can't value "The demo can't value this, so it won't sign it" (the case in `detail`; the
+Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
+`mainnet_demo_prices_stale` (a Solana USDC send's fees are in SOL). A request that claims devnet or testnet is valued
+by nothing. The two USDC ids are also on Journear's token list for mainnet now (the same unchecked source), so a
+devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). No approval
+can name either mainnet until M3d and M3e, and `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+
 The two Stellar asset contract ids are checked in a unit test against `Asset.contractId(pubnet passphrase)`, so they
 can't drift from the classic assets they wrap. Sodax addresses (asset managers, intents contract
 `0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef`, hub assets) are copied from `@sodax/sdk` 2.2.0's packaged config and

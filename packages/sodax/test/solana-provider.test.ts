@@ -426,7 +426,7 @@ describe('buildV0Txn: after the rule', () => {
           b[1] = (b[1] as number) ^ 1;
           return { ...r, signedTransaction: base64Encode(b) };
         }
-        const other = signSolanaTransfer(vault.seed, web3Message([transfer(999)]));
+        const other = signSolanaTransfer(vault.seed, web3Message([transfer(999)]), 'devnet');
         return other;
       };
       const hana = new ProviderHana(vault);

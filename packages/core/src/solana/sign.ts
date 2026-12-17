@@ -2,11 +2,17 @@
 // and for a message the message rule accepts (phase 2a, message.ts). Each takes the 32-byte seed from withChainKey (the
 // caller zeroes it), is synchronous, and returns only public values. The bytes are decoded and checked against their
 // rule again here, from the key's own address, so nothing a rule refuses is ever signed, whatever the caller checked.
+//
+// The network a transaction is signed "for" (M3c) is required, and the caller passes the approved subject's, never a
+// constant and never the page's request alone. It picks the token list and the offline other-network refusal
+// (token.ts) and nothing else: a Solana message names no network, so the same bytes are valid on whichever cluster
+// holds their recent blockhash. This signer is not a network gate; the vault's provider check (the blockhash on the
+// named network's providers) is.
 import { ed25519 } from '@noble/curves/ed25519';
 import { base58 } from '@scure/base';
 import { parseSolanaAddress, solanaAddress } from '../addresses.ts';
 import { base64Encode, bytesEqual, toBytes } from '../bytes.ts';
-import { decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction } from './codec.ts';
+import { type SolanaCheckNetwork, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, isSolanaCheckNetwork } from './codec.ts';
 import { solanaTransaction } from './token.ts';
 import { classifySolanaMessage } from './message.ts';
 
@@ -19,12 +25,14 @@ export interface SolanaSignedTransactionResult {
 
 /**
  * Signs a message that is a plain SOL send or a token send from this seed's address (token.ts solanaTransaction, on
- * devnet's token list: the only cluster signed for). Throws for anything else.
+ * `network`'s token list: the approved subject's network, required). Throws for anything else, and for a missing or
+ * unknown network.
  */
-export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array): SolanaSignedTransactionResult {
+export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array, network: SolanaCheckNetwork): SolanaSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
+  if (!isSolanaCheckNetwork(network)) throw new TypeError('solana: network must be devnet or mainnet');
   const me = solanaAddress(ed25519.getPublicKey(seed));
-  const checked = solanaTransaction(decodeSolanaMessage(messageBytes), me, 'devnet');
+  const checked = solanaTransaction(decodeSolanaMessage(messageBytes), me, network);
   if (!checked.ok) throw new Error(checked.message);
   const sig = toBytes(ed25519.sign(messageBytes, seed));
   return { signature: base58.encode(sig), signedTransaction: base64Encode(encodeSolanaTransaction([sig], messageBytes)) };

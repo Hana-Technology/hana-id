@@ -630,7 +630,7 @@ describe('the signer', () => {
 describe('separation: a message signature is never a transaction signature, nor the reverse', () => {
   it('a plain send’s signature doesn’t verify as any message signed, and no plain send is signed as a message', () => {
     const plain = messageOf(PLAIN_LEGACY());
-    const tx = signSolanaTransfer(USER_SEED, plain);
+    const tx = signSolanaTransfer(USER_SEED, plain, 'devnet');
     const txSig = base58.decode(tx.signature);
     const msg = text('Hello from Journear');
     const msgSig = base58.decode(signSolanaMessage(USER_SEED, msg).signature);
@@ -638,8 +638,8 @@ describe('separation: a message signature is never a transaction signature, nor 
     expect(ed25519.verify(msgSig, plain, ME)).toBe(false);
     expect(() => signSolanaMessage(USER_SEED, plain)).toThrow(SOLANA_MESSAGE_REFUSALS.solana_message_could_be_transaction);
     // And the transfer signer refuses every message form.
-    expect(() => signSolanaTransfer(USER_SEED, msg)).toThrow();
-    expect(() => signSolanaTransfer(USER_SEED, v1('Hi'))).toThrow();
+    expect(() => signSolanaTransfer(USER_SEED, msg, 'devnet')).toThrow();
+    expect(() => signSolanaTransfer(USER_SEED, v1('Hi'), 'devnet')).toThrow();
   });
 
   // Phase 3's token sends: every shape the vault would sign as a transaction is refused as a message by the
@@ -669,7 +669,7 @@ describe('separation: a message signature is never a transaction signature, nor 
 
   it('a token send’s signature doesn’t verify as any message signed, and the reverse', () => {
     const send = messageOf(TOKEN_SEND_LEGACY());
-    const txSig = base58.decode(signSolanaTransfer(USER_SEED, send).signature);
+    const txSig = base58.decode(signSolanaTransfer(USER_SEED, send, 'devnet').signature);
     const msg = text('Hello from Journear');
     const msgSig = base58.decode(signSolanaMessage(USER_SEED, msg).signature);
     expect(ed25519.verify(txSig, send, ME)).toBe(true);

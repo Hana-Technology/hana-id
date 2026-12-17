@@ -31,7 +31,7 @@ const setup = (a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => 
   const c = clock();
   const ta = scripted('https://a.example', a, c.now);
   const tb = scripted('https://b.example.net', b, c.now);
-  const source = solanaTestRunSource({ endpoints: [ta, tb], now: c.now, sleep: c.sleep });
+  const source = solanaTestRunSource({ endpoints: [ta, tb], now: c.now, sleep: c.sleep, network: 'devnet' });
   return { c, ta, tb, source };
 };
 const live = () => new AbortController().signal;
@@ -67,7 +67,7 @@ describe('what each provider is asked', () => {
 
   it('two endpoints of one origin are refused', () => {
     const t = scripted('https://a.example', {});
-    expect(() => solanaTestRunSource({ endpoints: [t, t] })).toThrow(/different/u);
+    expect(() => solanaTestRunSource({ endpoints: [t, t], network: 'devnet' })).toThrow(/different/u);
   });
 });
 
@@ -266,11 +266,11 @@ describe('the module in the package', () => {
 
 describe('the network the source is asked for (M2a, D1163): devnet by default, or mainnet; each provider must prove it', () => {
   const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
-  const on = (network: 'devnet' | 'mainnet' | undefined, a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => {
+  const on = (network: 'devnet' | 'mainnet', a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) => {
     const c = clock();
     const ta = scripted('https://a.example', a, c.now);
     const tb = scripted('https://b.example.net', b, c.now);
-    return { ta, tb, source: solanaTestRunSource({ endpoints: [ta, tb], now: c.now, sleep: c.sleep, ...(network === undefined ? {} : { network }) }) };
+    return { ta, tb, source: solanaTestRunSource({ endpoints: [ta, tb], now: c.now, sleep: c.sleep, network }) };
   };
   const mainnetAnswers = () => ({ ...goodAnswers(), getGenesisHash: [{ result: MAINNET }] });
 
@@ -314,8 +314,10 @@ describe('the network the source is asked for (M2a, D1163): devnet by default, o
     expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
   });
 
-  it('devnet (said or left out): a mainnet provider is unavailable (chain), the reverse rule; the default is unchanged', async () => {
-    for (const network of ['devnet', undefined] as const) {
+  it('devnet: a mainnet provider is unavailable (chain), the reverse rule; left out is no default (M3c): it throws at once', async () => {
+    // @ts-expect-error the network is required (M3c)
+    expect(() => solanaTestRunSource({ endpoints: [scripted('https://a.example', {}), scripted('https://b.example.net', {})] })).toThrow(TypeError);
+    for (const network of ['devnet'] as const) {
       const { ta, source } = on(network, mainnetAnswers(), goodAnswers());
       expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
       expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
@@ -388,10 +390,15 @@ describe('one provider: the staff mainnet demo only (D1173)', () => {
     ['oneProvider false', { network: 'mainnet', oneProvider: false }],
     ['oneProvider a truthy string', { network: 'mainnet', oneProvider: 'true' }],
     ['devnet', { network: 'devnet', oneProvider: true }],
-    ['the network left out (devnet)', { oneProvider: true }],
   ])('H one endpoint with %s: throws at once', (_, o) => {
     const ta = scripted('https://a.example', mainnetAnswers());
     expect(() => solanaTestRunSource({ endpoints: [ta], ...o } as never)).toThrow(/one endpoint only for the staff mainnet demo/u);
+    expect(ta.calls).toEqual([]);
+  });
+
+  it('H one endpoint with the network left out: throws at once (the network is required since M3c)', () => {
+    const ta = scripted('https://a.example', mainnetAnswers());
+    expect(() => solanaTestRunSource({ endpoints: [ta], oneProvider: true } as never)).toThrow(/network must be devnet or mainnet/u);
     expect(ta.calls).toEqual([]);
   });
 

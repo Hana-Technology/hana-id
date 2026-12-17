@@ -2,7 +2,7 @@
 // another (never overlapping; no spacing is needed: no limit was seen on Mysten's or Triton One's keyless endpoints,
 // probed 2026-12-16). Per provider, per run:
 //
-//   1. GetServiceInfo: its chain identifier must be the asked network's (`network`, testnet by default:
+//   1. GetServiceInfo: its chain identifier must be the asked network's (`network`, required:
 //      SUI_CHAIN_IDENTIFIER_OF), else that provider is
 //      unavailable (`chain`); its latest checkpoint is kept for the agreement rule;
 //   2. SimulateTransaction of the unsigned bytes, checks enabled, `do_gas_selection` false (the node must not choose
@@ -67,11 +67,11 @@ export interface SuiTestRunSourceOptions {
   /** The two providers (two companies outside `local*` envs: the manifest's rule). */
   readonly endpoints: readonly [SuiGrpcTransport, SuiGrpcTransport];
   /**
-   * The network both providers must prove they are on (their chain identifier, SUI_CHAIN_IDENTIFIER_OF); default
-   * `testnet`. Anything else throws at once. A check only: what may be signed is the port's and the signer's rule
+   * The network both providers must prove they are on (their chain identifier, SUI_CHAIN_IDENTIFIER_OF); required,
+   * no default (M3c). Anything else throws at once. A check only: what may be signed is the port's and the signer's rule
    * (suiTransaction still refuses a mainnet reservation or expiry), not this.
    */
-  readonly network?: SuiCheckNetwork;
+  readonly network: SuiCheckNetwork;
   /** Default SUI_RETRY_DELAY_MS. */
   readonly retryDelayMs?: number;
   /** Waits `ms`, or rejects when `signal` aborts (tests inject one). */
@@ -125,9 +125,9 @@ interface Endpoint {
 }
 
 /** Whether `req`'s bytes are the plain send it says (re-decoded here: the source never trusts its caller's reading). */
-function checked(req: SuiTestRunRequest): string | null {
+function checked(req: SuiTestRunRequest, network: SuiCheckNetwork): string | null {
   try {
-    const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from);
+    const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from, network);
     if (!r.ok || r.send.to !== req.send.to || r.send.mist !== req.send.mist || r.send.gasBudget !== req.send.gasBudget) return null;
     return suiTransactionDigest(req.txBytes);
   } catch {
@@ -142,9 +142,9 @@ const sendText = (s: SuiTokenSend): string => JSON.stringify(s, (_k, x: unknown)
  * Whether `req`'s bytes are exactly the token send it says (core's own rule, sui/token.ts, read again here: the
  * request is never trusted); its digest, or null.
  */
-function tokenChecked(req: SuiTokenCheckRequest): string | null {
+function tokenChecked(req: SuiTokenCheckRequest, network: SuiCheckNetwork): string | null {
   try {
-    const r = suiTransaction(decodeSuiTransactionData(req.txBytes), req.send.from);
+    const r = suiTransaction(decodeSuiTransactionData(req.txBytes), req.send.from, network);
     if (!r.ok || r.send !== 'token' || sendText(r.tokenSend) !== sendText(req.send)) return null;
     return suiTransactionDigest(req.txBytes);
   } catch {
@@ -156,7 +156,7 @@ function tokenChecked(req: SuiTokenCheckRequest): string | null {
 export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   const [ta, tb] = o.endpoints;
   if (ta.name === tb.name) throw new TypeError('sui-preview: the two endpoints must be different');
-  const network = o.network === undefined ? 'testnet' : o.network;
+  const network = o.network;
   if (!isSuiCheckNetwork(network)) throw new TypeError('sui-preview: network must be testnet or mainnet');
   const chainId = SUI_CHAIN_IDENTIFIER_OF[network];
   const delay = o.retryDelayMs ?? SUI_RETRY_DELAY_MS;
@@ -259,7 +259,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
   return {
     name: `agree(${ta.name}, ${tb.name})`,
     async tokenCheck(req, signal) {
-      const digest = tokenChecked(req);
+      const digest = tokenChecked(req, network);
       if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
       try {
         const [a, b] = (await Promise.all(endpoints.map((ep) => tokenRead(ep, req, digest, signal)))) as [SuiTokenProviderRead, SuiTokenProviderRead];
@@ -274,7 +274,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
       }
     },
     async run(req, signal) {
-      const digest = checked(req);
+      const digest = checked(req, network);
       if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
       try {
         const [a, b] = (await Promise.all(endpoints.map((ep) => read(ep, req.txBytes, digest, signal)))) as [SuiProviderRead, SuiProviderRead];
@@ -289,7 +289,7 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
       }
     },
     async recheck(req, signal) {
-      const digest = checked(req);
+      const digest = checked(req, network);
       if (digest === null) return 'cannot';
       try {
         const sims = await Promise.all(

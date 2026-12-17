@@ -472,7 +472,8 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
 
   it.each<[string, HanaEnv]>([
     ['a production build (not a dev env)', Object.freeze({ ...WITH_MAINNET, devEnv: false })],
-    ['a mainnet env', Object.freeze({ ...WITH_MAINNET, network: 'mainnet' as const })],
+    // HanaEnv's type takes only testnet; the vault's demoBuild checks the network anyway.
+    ['a mainnet env', Object.freeze({ ...WITH_MAINNET, network: 'mainnet' }) as unknown as HanaEnv],
   ])('H a test app in %s with the field: no mainnet view, no mainnet provider asked', async (_, env) => {
     const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env });
     tabs.push(t);

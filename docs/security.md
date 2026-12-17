@@ -4152,12 +4152,16 @@ both limits).
   read, for every test app, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a
   live app unless its `raw_sign` is `'approval'` (4100 `hash_message_off`; re-read before the request when the last
   check is 10 s old, failing closed, as for a raw request). With it on, the window classes the message again from its
-  own bytes and shows raw signing's red window (never the message as text); never auto-approved. Length decides, not
+  own bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
+  "Reject first" layout of the red window is off (its build switch is off everywhere, D1070), so a blind hash gets the
+  same red window as raw signing, with "Approve" as the main button. Length decides, not
   readability: an app picks the hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per
   try, extrapolated), so a readable 32-byte message is a hash too. Not caught, by design: a hash in base64 or base58 text, one padded
   to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or in UTF-16;
   a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which names its
-  recipient), Solana and Sui messages are out of this rule (Solana and Sui sign only readable text already). Code:
+  recipient) is out of this rule. Solana and Sui are not covered yet: a 32-byte hash written as readable text, or its hex
+  as text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
+  Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. Code:
   `isHashMessage` (`packages/core/src/decode/message.ts`), `isBlindHashRequest` (`networks.ts`), `approvalSubject`
   (`vault/signing.ts`); tests: `packages/core/test/hash-message.test.ts`, `packages/web/test/vault/blind-hash.test.ts`,
   `packages/web/test/auth/blind-hash-window.test.ts`, `packages/web/test/client/blind-hash.test.ts`, and the e2e

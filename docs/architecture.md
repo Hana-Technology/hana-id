@@ -1140,7 +1140,9 @@ exactly as raw signing (its title, red box and note; the bytes only in the detai
 auto-approved, and the signature is unchanged (`personal_sign`'s or SEP-53's of the bytes). `mainnetOfRequest` still
 answers null for it: a hash names no network. The partner client refuses a test app's blind hash itself before any
 window opens (`client/ethereum.ts`, `client/stellar.ts`); the vault's answer is the one that counts. NEAR (NEP-413),
-Solana and Sui messages are not touched (Solana and Sui sign only readable text already). NEAR
+Solana and Sui messages are not covered yet (an open point): a 32-byte hash written as readable text, or its hex as
+text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
+Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or

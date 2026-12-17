@@ -2773,6 +2773,8 @@ rule above: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_
 `'approval'`, and then the user approves it under raw signing's red warning. The signature itself doesn't change. Any
 other message signs as before: sign readable text (an EIP-4361 sign-in message, say) rather than a bare hash.
 
+A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a `personal_sign` caller can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
+
 ## 9. Auto-approve policies
 
 By default every signature needs the popup. An auto-approve policy lets matching requests be signed without one, for

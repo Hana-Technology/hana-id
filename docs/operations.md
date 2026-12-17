@@ -4734,6 +4734,13 @@ the environment is switched on (with the demo's app switched on too):
      arrived; **`window-left` to `wallet-ready`** is the wait with no window ("Timing the load after the window
      closed" above). `hana-early:card-lines` is gone with the card's lines.
 
+   **A passkey sign-in (D1152):** its lookup leaves when the passkey's answer reaches the vault, beside the vault's
+   own check, and is held until that check passes. So `hana-early:start` (set when the check has passed) comes after
+   the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
+   lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
+   from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal).
+
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
    No `released` with `looked-up` after `settled` means the lookup is what kept the display away.

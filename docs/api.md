@@ -1560,7 +1560,10 @@ signature}` (the sign-in's own session parameters: `salt` 16 to 64 bytes, `maxUs
 the gate and per-IP limit → the body (`400 bad_request`; `stale_lookup` with `serverTimeMs`) → the switch (off:
 `{known: false}`) → the token as `/v1/login` checks it (its refusals as there) → the token's nonce is these session
 parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`).
-**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries) takes these
+**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries; since D1152
+the vault sends it while its own check of the answer runs, once per key the ES256 signature verifies under, usually
+two, so one candidate per sign-in has no record and is refused at the proof check below, as any unknown passkey is;
+the route itself is unchanged) takes these
 three steps in its own order, each refusal the one `/v1/login` gives: passkeys on in the env and the app's
 `login_methods` naming `passkey` (`403 login_method_disabled`; `503 config_unavailable` when the app's methods can't
 be read) → the app's passkey stop and the address's block after a verifier mismatch, as `/v1/login` has them (each,

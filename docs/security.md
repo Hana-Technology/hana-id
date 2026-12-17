@@ -3587,6 +3587,16 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
   removed passkey or a refused proof. A sign-up carrying its backup counts as a link
   (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
+- **A passkey's lookup is sent beside the check, but held (D1152, amends D1088).** Only the read-only lookup moves
+  earlier: it leaves when the answer reaches the vault, one per key the ES256 signature verifies under (at most two:
+  an ordinary proof names the key, and only the check's chain read says which). Its answers stay inside the vault
+  (`early-held.ts`) until the check has passed, and only the answer for the proof that passed, character for character,
+  goes to the early part. A failed check, a refused, removed or retried answer, a waiting removal (even after `keep`),
+  a sign-up or an abort drops them unseen: no mark, hook, event or timing. A test shows the page sees exactly what it
+  sees with instant sign-in off. The early check, its reads, the release, the confirm, the withdrawal, the reports and
+  the record write all still start only after the check. The server is unchanged: a candidate with no record is refused
+  at the proof check, before any budget or the per-session-key count. Tests: `early-passkey.test.ts` (the D1152
+  describe, with mutation checks run by hand), `early-held.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider

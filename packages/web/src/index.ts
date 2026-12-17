@@ -36,6 +36,8 @@ export type { AccountMethod, AccountResult, LinkChange, LoginMethod, PasskeyRemo
 // `disconnect`'s `reason` (`signed_out`: Hana signed this device out).
 export type { DisconnectReason } from '@hana-id/core';
 export { HanaError, ProviderRpcError, RpcCode, type ClientErrorCode, type SwkError } from './client/errors.ts';
+// A 4001's `data.reason` (0.9.0): why a request wasn't approved, when that is known.
+export { USER_REJECTED_REASONS, type UserRejectedReason } from '@hana-id/core';
 // The plain sentence for an error's code (`error.userMessage` on HanaError and ProviderRpcError), for a code read
 // elsewhere (the SWK module's `ext[0]`, a wrapped provider error's `data.code`).
 // The reason NAMES only, to branch on: the sentences are reached through `userMessage` / `userMessageFor` and may be

@@ -28,7 +28,7 @@ import {
 import { NEAR_RECORD_CONFLICT_DEFER_MS, NEAR_RECORD_DEFER_MS, nearRecordedKey, openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { NEAR_DELEGATE_MAX_BLOCKS, NEAR_KEY_SETTLE_MS, NEAR_KEY_SETTLE_PAUSES_MS, NEAR_KEY_SETTLE_READ_MS, nearLocalEnv } from '../../src/vault/vault.ts';
 import { NEAR_RELAYED_DELEGATE_RULE } from '../../src/vault/signing.ts';
-import { APP_ID, Browser, ENV, type Google, RPC_FALLBACK, SCOPE, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, Browser, ENV, type Google, RPC_FALLBACK, SCOPE, type Tab, REJECT_ENDS, answer, endUnapproved, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -153,6 +153,27 @@ describe('near_signTransaction', () => {
   it('a rejection signs nothing (4001)', async () => {
     const s = await session();
     expect((await approved(s, 'near_signTransaction', { network: 'testnet', transaction: base64Encode(txBytes(s)) }, false)).reply.error?.code).toBe(4001);
+  });
+
+  it('D1156: every unapproved end says why in data.reason, for each NEAR method (an SDK of 0.9.0)', async () => {
+    const s = await session({ sdk: '0.9.0' });
+    // A delegate action is checked against the account's key on NEAR first.
+    s.t.browser.backend.nearKeys.set(`${s.addresses.near}|${nearPublicKeyString(nearImplicitPublicKey(s.addresses.near))}`, 276_000_000_000_000);
+    for (const [method, params] of [
+      ['near_signTransaction', () => ({ network: 'testnet', transaction: base64Encode(txBytes(s)) })],
+      ['near_signDelegateAction', () => ({ network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) })],
+      ['near_signMessage', () => ({ message: 'Sign in to Guestbook', recipient: 'guestbook.example', nonce: base64Encode(new Uint8Array(32).fill(7)) })],
+    ] as const) {
+      for (const [end, reason] of REJECT_ENDS) {
+        const reply = s.t.request(method, params());
+        await waitLauncher(s.t, 'Review in Journear Passport');
+        const popup = openApproval(s.t);
+        const m = await popup.next('hana:approve-request');
+        endUnapproved(s.t, popup, m, end);
+        expect((await reply).error, `${method} ${end}`).toEqual({ code: 4001, message: 'The user rejected the request', data: { reason } });
+        popup.closed = true;
+      }
+    }
   });
 
   it('refuses a transaction from another account or key before any popup (4100)', async () => {

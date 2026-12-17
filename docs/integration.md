@@ -392,6 +392,20 @@ nothing to install, and no code of yours changes. From `sandbox-dev`'s next depl
 - Auto-approve still asks the user again at least once a day.
 - Other environments: unchanged (at most 23 h 50 min).
 
+**Coming in 0.9.0** (after 0.8.0, **not yet published**; this note grows until it is). Additive: code written for
+0.8.0 builds and works as it is.
+
+- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
+  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
+  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
+  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
+  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
+  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
+  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
+- **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
+  cause none of the three names. Journear Passport sends `data.reason` only once the SDK is 0.9.0; until then only the SDK's own two reasons appear (a waiting sign-in window closed, and the EVM provider's sign-in window closed). Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
+  gets exactly the `4001` it got before, with no reason.
+
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
 0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
@@ -994,7 +1008,8 @@ button.addEventListener('click', async () => {
   - It rejects with `4100` and `data.reason: 'signin_ended'` if the sign-in fails, is cancelled (`cancelLogin()`,
     `logout()`) or is replaced by another `login()`. `data.signin` is the sign-in's own error code, for example
     `login_cancelled` or `api_unavailable` (`hana.evm.sendSponsored` gives the reason only). Its window closes.
-  - It rejects with `4001` if the user closes the waiting window. The sign-in carries on.
+  - It rejects with `4001` if the user closes the waiting window (`data.reason: 'window_closed'`, SDK 0.9.0). The
+    sign-in carries on.
   - An address you pass that is not the signed-in wallet's is refused with `4100` once the wallet is ready, as it is
     for a signed-in user. An `eth_sendTransaction` or `eth_signTransaction` is refused (`-32602`) if your page
     switched chains while it waited.
@@ -1476,8 +1491,9 @@ the amount in your app, so describe amounts in your own page too. **Reject** and
 The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
 re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
-popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. Reloading the popup
-doesn't: the request shows again. The popup says
+popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. From SDK 0.9.0 the
+`4001` says which in `data.reason`: `'rejected'`, `'window_closed'` or `'timed_out'` ([section 13](#13-errors)).
+Reloading the popup doesn't: the request shows again. The popup says
 "Approved" only once Journear Passport has taken the approval; an approval that came too late, or after your page was
 closed or navigated away, says "Not approved" (and your app gets `4001` if it is still there to get it). If your page
 is slow to answer (for example a phone has paused its tab), the popup says "Still checking" and points the user to
@@ -1789,7 +1805,8 @@ needed (with the button fallback when SWK's own awaits cost the popup, or when i
 restoring a remembered connection on page load does: signed in, it answers silently), the sign methods open the approval popup in
 your click the same way, `disconnect()` is `hana.logout()` (Stellar Wallets Kit 2.x calls it from its own
 `disconnect()`; 1.9.x's `disconnect()` only forgets the address, so call `hana.logout()` yourself there). Errors are
-SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. Journear Passport only signs, so
+SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. SWK's shape has no
+`data`, so a `4001` there doesn't say why (`hana.stellar.sign*` do: `data.reason`). Journear Passport only signs, so
 `submit: true` is refused.
 
 ### EVM (EIP-1193)
@@ -1827,7 +1844,9 @@ one your RPC reports.
 
 One key covers every EVM chain. Contract creation (an empty `to`) works with approval, but no policy ever
 auto-approves it. Errors are `ProviderRpcError` with numeric codes. A sign-in that didn't complete is `4001`, and the
-Journear Passport code is in `error.data.code`. Logging out emits `accountsChanged []`, as wallets do, and so does a
+Journear Passport code is in `error.data.code`; when the user closed the sign-in window, `error.data.reason` is
+`'window_closed'` too (SDK 0.9.0). A signature's `4001` carries `error.data.reason` as on `hana.*`
+([section 13](#13-errors)). Logging out emits `accountsChanged []`, as wallets do, and so does a
 disconnect (`wallet_revokePermissions`). A sign-in or approval window open at that moment ends as with
 `hana.logout()`: the waiting `eth_requestAccounts` rejects with `4001` (`login_cancelled`), a waiting signature with
 `4900`. `eth_accounts` and `eth_requestAccounts` made while any sign-out runs (`logout()`, a disconnect) wait for it,
@@ -3292,7 +3311,7 @@ window, not returned.
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `4001` | The user rejected, closed the popup, or let it time out | nothing; let them retry |
+| `4001` | The user rejected, closed the popup, or let it time out. From SDK 0.9.0, `data.reason` says which when it is known: `'rejected'`, `'window_closed'` or `'timed_out'` ([below](#why-not-signed)) | nothing; let them retry |
 | `4100` | Not logged in, wrong address, or not allowed for this app (raw signing off, no policy, a mainnet for a test app: `data.reason`) | log in, or check the call |
 | `4200` | Unsupported method (`eth_sign`, …) | use a supported method |
 | `4900` | The session or the vault is gone. `data.reason: 'signed_out'`: Journear Passport signed this device out (Journear Passport's own page, `revokeOtherDevices()` on another device, a newer sign-in in another tab of this device, or your app's settings), and the vault is fine. Without it: the vault connection is gone (frame replaced, `hana.status` `'error'`), or the session ended another way (a logout in another tab, its end on Journear Passport's side, a stored session that couldn't be opened), where the vault is fine (`hana.status` `'logged_out'`) | with `signed_out`, or with `hana.status` `'logged_out'`, ask the user to log in again (no reload); with `'error'`, create the client again or reload |
@@ -3319,6 +3338,36 @@ window, not returned.
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
 | `identity_unavailable` | `getIdentityToken()`: Journear Passport's API or signer is unavailable, or this browser couldn't keep the session (`data.reason: 'no_share'`) | retry later |
 | `session_ended` | `getIdentityToken()`: the Journear Passport session is over (`sessionExpired` fires too; `data.reason: 'signed_out'` when Journear Passport signed this device out), or ends within 30 s (`data.reason: 'session_ending'`) | treat as logged out |
+
+<a id="why-not-signed"></a>**Why a request wasn't signed: a `4001`'s `data.reason`** (SDK 0.9.0). A request that
+showed Journear Passport's window and wasn't approved rejects with `4001`, as it always has, and from SDK 0.9.0 its
+`data.reason` says why:
+
+| `data.reason` | What happened |
+|---|---|
+| `'rejected'` | The user pressed **Reject**. |
+| `'window_closed'` | The window closed, or went away, with the request on show and no answer. A sign-in window the user closed during `eth_requestAccounts` (`data.code: 'login_cancelled'`) and a waiting window closed while the wallet loads are this too. It means the window closed while the request was on show, not that the person saw it. |
+| `'timed_out'` | 5 minutes passed without an answer. A Reject, an Approve or a close that comes after those 5 minutes is this too. |
+| none | Unknown: Journear Passport's window or service before this release, a page on an older SDK, or a cause none of the three names. Never read it as a Reject. |
+
+Read it on `error.data?.reason`: a `HanaError` (`hana.stellar.*`, `hana.near.*`, `hana.solana.*`, `hana.sui.*`,
+`hana.signRaw`, `hana.evm.sendSponsored`, the Sodax adapters) and a `ProviderRpcError` (`hana.ethereum`) both carry
+it; the Stellar Wallets Kit module's errors don't (SWK's shape has no `data`), and a library that wraps provider
+errors (viem, wagmi, ethers) may drop `data`. The SDK keeps only these three names; `USER_REJECTED_REASONS` and the
+type `UserRejectedReason` are exported from `@hana-id/web`. Whatever ended the request first decides: a Reject that
+arrives as the window closes is `'rejected'` if Journear Passport took it first, `'window_closed'` if it saw the
+window closed first. Reloading the window is no end: the request shows again. Journear Passport closing its own
+window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never makes it `'window_closed'`. The
+`code`, `message` and `userMessage` are the same for all three, so code that checks `code === 4001` works as before.
+
+```ts
+hana.stellar.signTransaction(xdr).catch((e: unknown) => {
+  if (e instanceof HanaError && e.code === 4001) {
+    const why = (e.data as { reason?: string } | undefined)?.reason; // 'rejected' | 'window_closed' | 'timed_out' | undefined
+    note.textContent = why === 'timed_out' ? 'Not signed: the request timed out.' : 'Not signed: rejected or window closed.';
+  }
+});
+```
 
 <a id="getting-help"></a>**Getting help.** When a user reports a problem, send Journear the user's Support ID
 (`hana.supportId`, section 4) and the failed call's request ID (`error.requestId`; keep the last few in your

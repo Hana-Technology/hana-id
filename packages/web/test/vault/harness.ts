@@ -1858,6 +1858,24 @@ export function answer(tab: Tab, popup: FakeWindow, m: Record<string, unknown>, 
   tab.dispatch({ data: { v: 1, t: 'hana:approve-result', id: m.id, approved, digest }, origin: ENV.authOrigin, source: popup });
 }
 
+/** D1156: the three ways a request on show ends unapproved, and the `data.reason` each gives the SDK (0.9.0 on). */
+export const REJECT_ENDS = [
+  ['reject', 'rejected'],
+  ['close', 'window_closed'],
+  ['ttl', 'timed_out'],
+] as const;
+export type RejectEnd = (typeof REJECT_ENDS)[number][0];
+
+/**
+ * D1156: ends the request on show in `popup` (`m`) the way `end` says: Reject pressed, the window closed (the vault's
+ * 0.5 s poll), or its 5 min reached.
+ */
+export function endUnapproved(tab: Tab, popup: FakeWindow, m: Record<string, unknown>, end: RejectEnd): void {
+  if (end === 'reject') answer(tab, popup, m, false);
+  else if (end === 'close') popup.closed = true;
+  else tab.browser.timers.advance(5 * 60_000);
+}
+
 export function answerConsent(tab: Tab, popup: FakeWindow, m: Record<string, unknown>, allowed: boolean): void {
   const digest = consentDigest({ id: m.id as string, policyId: m.policyId as string, parentOrigin: m.parentOrigin as string, expiresAtMs: m.expiresAtMs as number });
   tab.dispatch({ data: { v: 1, t: 'hana:consent-result', id: m.id, allowed, digest }, origin: ENV.authOrigin, source: popup });

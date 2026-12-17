@@ -34,6 +34,7 @@ import {
   isHourlyRun,
   isLateOutcomesRun,
   isQuarterHourRun,
+  isRemovalCutoffRun,
   isSafetyRun,
   isUsageRun,
 } from '../src/cron-schedule.ts';
@@ -42,6 +43,7 @@ import { GOOGLE_JWKS_URL, ISSUER_TX_FETCHES, ISSUER_VIEWS_PER_RUN, JWKS_FETCHES_
 import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, nearBillingBacklog, nearBillingMaintenance } from '../src/near/relay-billing.ts';
 import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, nearRpc, rpcHealth } from '../src/near/rpc.ts';
 import { LATE_BATCH, LATE_MIN_AGE_MS, lateCallBudget, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
+import { REMOVALS_PER_RUN, removalCutoffRunCalls } from '../src/removal-cutoff.ts';
 import { waitForOutcome } from '../src/near/tx.ts';
 import { EMAIL_SYNC_MAX_CALLS, RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 import { IDENTITY_SYNC_BATCH, IDENTITY_SYNC_MAX_CALLS, RECORD_IDENTITY_SQL, syncIdentityUsage } from '../src/usage/identity-sync.ts';
@@ -125,6 +127,16 @@ async function seedLateRows(): Promise<void> {
   );
 }
 
+/** More passkey removals come due than a run reads (REMOVALS_PER_RUN + 1), each still waiting for its first read. */
+async function seedRemovalRows(): Promise<void> {
+  const due = Date.now() - 1_000;
+  await env.DB.batch(
+    Array.from({ length: REMOVALS_PER_RUN + 1 }, (_, i) =>
+      env.DB.prepare("INSERT INTO passkey_removals (scope_id, root_ik, provider, sub, due_at, next_check_at, recorded_at) VALUES ('s_budget', ?1, 'passkey', ?2, ?3, ?3, ?3)").bind(String(i).padStart(64, 'a'), `budget_${i}`, due - i),
+    ),
+  );
+}
+
 /** Billing records: `due` waiting for their FINAL read and `final` not copied yet. */
 async function seedBillingRows(due: number, final: number): Promise<void> {
   const now = Date.now();
@@ -168,7 +180,7 @@ const billingStore = () => env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('nea
 
 beforeEach(async () => {
   rpcHealth.clear();
-  await env.DB.batch([env.DB.prepare('DELETE FROM passkey_late_outcomes'), env.DB.prepare('DELETE FROM near_relay_billing')]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM passkey_late_outcomes'), env.DB.prepare('DELETE FROM near_relay_billing'), env.DB.prepare('DELETE FROM passkey_removals')]);
   await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
 });
 afterEach(() => {
@@ -185,6 +197,7 @@ describe('the declared worst case per minute (from the code’s constants)', () 
     sessions_floor: 10,
     issuer_keys: 23,
     late_outcomes: 21,
+    removal_cutoff: 8,
     near_billing: 11,
     evm_relay_check: 5,
     usage: 5 + ROLLUP_CALLS,
@@ -192,7 +205,8 @@ describe('the declared worst case per minute (from the code’s constants)', () 
     relay_funds: 4,
     hourly_d1: 0,
   };
-  const PER_MINUTE_4 = { ':00': 33, ':01': 31 + ROLLUP_CALLS, ':16': 26, ':02': 31, ':05': 39, ':10': 31 };
+  // D1162: the removal cut-off's 8 at :02 and :10 (every late-outcome minute but :05).
+  const PER_MINUTE_4 = { ':00': 33, ':01': 31 + ROLLUP_CALLS, ':16': 26, ':02': 39, ':05': 39, ':10': 39 };
 
   it('each job’s worst case with four endpoints is the table’s (update docs/operations.md with it)', () => {
     const got = Object.fromEntries(CRON_JOBS.map((j) => [j.job, j.worst(4)]));
@@ -204,6 +218,7 @@ describe('the declared worst case per minute (from the code’s constants)', () 
     expect(FLOOR_RUN_RETRIES).toBe(2);
     expect([JWKS_FETCHES_PER_RUN, ISSUER_VIEWS_PER_RUN, ISSUER_TX_FETCHES]).toEqual([3, 3, 8]);
     expect(lateCallBudget(4)).toBe(21);
+    expect([REMOVALS_PER_RUN, removalCutoffRunCalls(4)]).toEqual([2, 8]);
     expect([NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS]).toEqual([10, 1]);
     expect([USAGE_PARTITION_CALLS, IDENTITY_SYNC_MAX_CALLS, EMAIL_SYNC_MAX_CALLS]).toEqual([1, 2, 2]);
     expect(EVM_RELAY_CHECK_CALLS_OFF).toBe(5);
@@ -238,6 +253,8 @@ describe('the minute gates', () => {
     expect(minutes(isHourlyRun)).toEqual([10]);
     // Late outcomes skip the 8 busiest minutes (D1141 answer 3): 52 runs an hour.
     expect(minutes(isLateOutcomesRun)).toEqual(Array.from({ length: 60 }, (_, m) => m).filter((m) => m % 15 > 1));
+    // D1162: the removal cut-off on the same minutes but the safety minute (51 runs an hour).
+    expect(minutes(isRemovalCutoffRun)).toEqual(Array.from({ length: 60 }, (_, m) => m).filter((m) => m % 15 > 1 && m !== 5));
     // The gate reads the run's scheduled minute, whatever the hour or the seconds.
     expect(isSafetyRun(Date.UTC(2027, 0, 1, 23, 5, 59, 999))).toBe(true);
     expect(isSafetyRun(Date.UTC(2027, 0, 1, 23, 6))).toBe(false);
@@ -251,6 +268,7 @@ describe('the minute gates', () => {
   it('`scheduled` starts on each minute exactly the jobs the gates name (seen from their calls)', async () => {
     await seedLateRows();
     await seedBillingRows(2, 0);
+    await seedRemovalRows();
     const jobsOf = (seen: Seen[]): string[] => {
       const jobs = new Set<string>();
       for (const s of seen) {
@@ -260,6 +278,7 @@ describe('the minute gates', () => {
         else if (s.method === 'tx' && s.sender === env.RELAYER_ACCOUNT) jobs.add('late_outcomes');
         else if (s.method === 'tx' || s.requestType === 'view_access_key') jobs.add('near_billing');
         else if (s.methodName === 'get_config') jobs.add('sessions_floor');
+        else if (s.methodName === 'get_account') jobs.add('removal_cutoff');
       }
       if (ledger.calls.some((c) => /ensure_partitions/u.test(c.sql))) jobs.add('usage');
       return [...jobs].sort();
@@ -271,6 +290,7 @@ describe('the minute gates', () => {
         .sort();
     for (const m of [0, 1, 2, 5, 10, 15, 16, 46, 59]) {
       rpcHealth.clear();
+      await env.DB.exec('UPDATE passkey_removals SET next_check_at = 0');
       ledger.calls = [];
       const seen = countingFetch(noNearAnswer);
       await runAt(m);
@@ -297,16 +317,19 @@ describe('measured: every endpoint gives no answer, every backlog full', () => {
     await seedBillingRows(12, 2);
     await seedUsageRows();
     await seedPlatformApp();
+    await seedRemovalRows();
     // floor: four providers' views refused, two of them retried (FLOOR_RUN_RETRIES) = 6. Issuer keys: 3 JWKS fetches and
     // 3 views on 4 endpoints = 15 (no view answered: no transaction). Late outcomes: one `tx` read per row on 4
     // endpoints while two reads fit in 21 = 16. Billing: 2 nonce reads + 8 FINAL reads = 10, and its copy 1. Usage:
     // partitions 1, the identity and email copies 2 each (capped). Allowance and funds: 4 each.
-    // The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
-    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
+    // The roll-up's statement (ROLLUP_CALLS) after the copies at :01. The removal cut-off (D1162) at :02 and :10: one
+    // get_account on 4 endpoints for each of the 2 rows it takes (REMOVALS_PER_RUN) = 8.
+    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS }, 2: { fetches: 30, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 30, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
     const got: Record<number, { fetches: number; ledger: number }> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
       // Each run starts from the same backlog.
       await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
+      await env.DB.exec("UPDATE passkey_removals SET state = 'waiting', closed_at = NULL, next_check_at = 0");
       await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
       got[m] = await measure(m);
       expect(got[m]!.fetches + got[m]!.ledger, `minute ${m}`).toBeLessThanOrEqual(cronWorstCalls(at(m), 4));
@@ -322,6 +345,8 @@ describe('measured: every endpoint answers, every backlog full', () => {
     near.jwks = JWKS;
     near.views.get_issuer = () => ({ provider: 'google', iss_values: ['https://accounts.google.com'], kids: ['k1'] });
     near.views.get_key_changes = () => [];
+    // The removal cut-off's rows: no removal on chain (each row reads once and closes).
+    near.views.get_account = () => null;
     // One get_config serves the issuer job (paused) and the sessions floor (sessions_valid_from_ms).
     near.views.get_config = () => ({ paused: false, issuer_key_delay_ms: 86_400_000, sessions_valid_from_ms: 0 });
     near.install();
@@ -364,24 +389,28 @@ describe('measured: every endpoint answers, every backlog full', () => {
     await seedBillingRows(12, 2);
     await seedUsageRows();
     await seedPlatformApp();
+    await seedRemovalRows();
     // Every job reads once and stops: the floor its view and block (2); issuer keys 3 JWKS fetches and 3 views (the
     // chain already has Google's kid: no transaction); late outcomes one `tx` per row (10); billing a nonce per relay
     // key (2) and FINAL reads to its budget (8), and its copy (1); usage: partitions 1, the copies 2 each; allowance
     // and funds one read each. The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
     const floor = { block: 1, 'query:call_function:get_config': 1 };
     const late = { tx: LATE_BATCH };
+    // D1162: the removal cut-off's one get_account per row it takes (REMOVALS_PER_RUN), at :02 and :10.
+    const removals = { 'query:call_function:get_account': REMOVALS_PER_RUN };
     const billing = { 'query:view_access_key': 2, tx: NEAR_BILLING_FETCHES - 2 };
     const ANSWERED = {
       0: { fetches: 8, ledger: 0, reads: { jwks: 3, block: 1, 'query:call_function:get_config': 2, 'query:call_function:get_issuer': 1, 'query:call_function:get_key_changes': 1 } },
       1: { fetches: 12, ledger: 1 + 5 + ROLLUP_CALLS, reads: { ...floor, ...billing } },
-      2: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
+      2: { fetches: 14, ledger: 0, reads: { ...floor, ...late, ...removals } },
       5: { fetches: 14, ledger: 0, reads: { ...floor, ...late, 'query:view_access_key_list': 1, 'query:view_account': 1 } },
-      10: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
+      10: { fetches: 14, ledger: 0, reads: { ...floor, ...late, ...removals } },
       16: { fetches: 12, ledger: 1, reads: { ...floor, ...billing } },
     };
     const got: Record<number, { fetches: number; ledger: number; reads: Reads }> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
       await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
+      await env.DB.exec("UPDATE passkey_removals SET state = 'waiting', closed_at = NULL, next_check_at = 0");
       await env.DB.exec("UPDATE passkey_late_outcomes SET attempts = 0, dropped_seen = 0");
       await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
       got[m] = await measure(m);
@@ -840,7 +869,7 @@ describe('each reservation is enforced', () => {
     const lines2 = logLines();
     countingFetch(noNearAnswer);
     await runAt(17);
-    expect(Object.keys(budgetLine(lines2).jobs)).toEqual(['sessions_floor', 'late_outcomes']);
+    expect(Object.keys(budgetLine(lines2).jobs)).toEqual(['sessions_floor', 'removal_cutoff', 'late_outcomes']);
   });
 
   it('the issuer keys are reserved after the safety jobs, in full on their minutes', async () => {

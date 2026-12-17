@@ -160,6 +160,10 @@ a copy button, and never use it as a deposit address. See section 4 of the guide
 for now: it works only once Journear switches it on for your environment and your app. See the guide's 0.8.0 release
 notes (section 2).
 
+**From SDK 0.9.0:** a `4001` says why it wasn't signed in `error.data.reason` (`rejected`, `window_closed` or
+`timed_out`; it can be missing). Solana and Sui addresses come later: they are off until Journear switches them on.
+See the guide's 0.9.0 release notes (section 2).
+
 ## Limits worth knowing in the first week
 
 - **Test networks only**: the Stellar testnet, NEAR testnet and EVM testnets such as Sepolia, Base Sepolia and Sonic testnet

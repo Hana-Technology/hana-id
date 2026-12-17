@@ -9,6 +9,9 @@
 // REJECT_REASON_SDK_MIN or later; an older SDK gets the 4001 without it, exactly as before.
 import { ApiError, ErrorCode, type HanaErrorCode, type ProtocolError, type UserRejectedReason, apiRequestIdOf, sessionKeyFailure } from '@hana-id/core';
 
+/** The generic refusal line (signing.ts's malformed request; the test-send check's refusals): the reason says why. */
+export const REQUEST_NOT_SIGNED = 'The request could not be signed';
+
 export class VaultError extends Error {
   /** The API request this failure came from (D405), or null: only ever a well-formed request ID. */
   private apiRequestId: string | null = null;

@@ -486,10 +486,15 @@ const RECORDED = {
   },
 };
 
+/** Circle's USDC on Sui mainnet (its USDC page, row "Sui", 2026-12-17). */
+const MAINNET_USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+
 describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies', () => {
-  it('the one testnet entry: Circle’s type, 6 decimals from Circle’s decimals page, read on the day; mainnet empty', () => {
+  it('the one testnet entry: Circle’s type, 6 decimals from Circle’s decimals page, read on the day; mainnet Circle’s mainnet USDC only (piece M5b)', () => {
     expect(Object.keys(KNOWN_TOKENS.sui.testnet)).toEqual([TESTNET_USDC]);
-    expect(KNOWN_TOKENS.sui.mainnet).toEqual({});
+    // Mainnet: Circle's USDC page, row "Sui", read 2026-12-17 for the Sodax Sui reader's hub asset table.
+    expect(Object.keys(KNOWN_TOKENS.sui.mainnet)).toEqual([MAINNET_USDC]);
+    expect(KNOWN_TOKENS.sui.mainnet[MAINNET_USDC]).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-17' });
     const e = KNOWN_TOKENS.sui.testnet[TESTNET_USDC]!;
     expect(e).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-16' });
     expect(e.sources).toEqual(['https://developers.circle.com/stablecoins/usdc-contract-addresses', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
@@ -526,8 +531,9 @@ describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies'
     expect(knownToken({ kind: 'sui', network: 'testnet' }, TESTNET_USDC.toUpperCase())).toBeNull();
     expect(knownToken({ kind: 'sui', network: 'testnet' }, `${TESTNET_USDC.slice(0, 65)}0${TESTNET_USDC.slice(66)}`)).toBeNull();
     expect(knownToken({ kind: 'sui', network: 'testnet' }, '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC ')).toBeNull();
-    // Circle's mainnet type (same page) is not listed until the mainnet work.
-    expect(knownToken({ kind: 'sui', network: 'mainnet' }, '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC')).toBeNull();
+    // Circle's mainnet type (same page, listed in piece M5b) answers for mainnet only.
+    expect(knownToken({ kind: 'sui', network: 'mainnet' }, MAINNET_USDC)?.symbol).toBe('USDC');
+    expect(knownToken({ kind: 'sui', network: 'testnet' }, MAINNET_USDC)).toBeNull();
   });
 
   it('a copy: an unlisted type whose name has USDC’s shape (usdc::USDC, USDC1, USDc from another package); not for another name', () => {
@@ -537,7 +543,8 @@ describe('the reviewed list: Sui testnet USDC (Circle’s page), and its copies'
     }
     expect(imitatedSymbolOn(on, 'POINTS')).toBeNull();
     expect(imitatedSymbolOn(on, 'USDCX')).toBeNull();
-    expect(imitatedSymbolOn({ kind: 'sui', network: 'mainnet' }, 'USDC')).toBeNull();
+    // On mainnet a copy of USDC's name is one now that Circle's mainnet USDC is listed.
+    expect(imitatedSymbolOn({ kind: 'sui', network: 'mainnet' }, 'USDC')).toBe('USDC');
     expect(codeShape('USDc')).toBe(codeShape('USDC'));
   });
 });

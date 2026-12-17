@@ -35,6 +35,8 @@ describe('the network table as pinned', () => {
       { id: 'bnb', name: 'BNB Chain', kind: 'evm', chainId: 56, relayChainId: 4, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
       { id: 'avalanche', name: 'Avalanche', kind: 'evm', chainId: 43114, relayChainId: 6, assetManager: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86' },
       { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
+      // Piece M5b: Sui mainnet, read from two providers (its reader has no caller yet).
+      { id: 'sui', name: 'Sui', kind: 'sui', chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S', relayChainId: 21, assetManager: { package: '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72', module: 'asset_manager', function: 'transfer' }, config: { objectId: '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61', initialSharedVersion: 515_353_333n }, connection: { objectId: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf', initialSharedVersion: 515_353_329n } },
     ]);
     expect(SODAX_USDC_VAULT_MEMBERS.map((m) => [m.network, m.hubAsset, m.decimals])).toEqual([
       ['base', '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', 6],
@@ -44,6 +46,7 @@ describe('the network table as pinned', () => {
       ['polygon', '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', 6],
       ['avalanche', '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', 6],
       ['ethereum', '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', 6],
+      ['sui', '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', 6],
     ]);
     // BNB Chain has no member: its USDC is Binance-Peg's (D1131 point 3).
     expect(SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === 'bnb')).toBe(false);

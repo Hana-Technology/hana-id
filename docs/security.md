@@ -5861,6 +5861,22 @@ call, so it rests on gates that all fail closed:
   whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
   that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
   listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
+- **The Sui deposit reader (piece M5b, stage A2 of D1137; no caller).** `readSodaxSuiDeposit` reads a Sodax deposit on Sui
+  mainnet from the signed bytes alone and is called by nothing: no entry, signing rule or window reads it, and the
+  whole-request reader still returns `not_sodax` for a Sui request. It pins one immutable package (version 11; any
+  other version, or the same bytes on another chain, is `not_sodax`), the `Config` and connection `State` by id,
+  initial shared version and `&mut` access (`mutable === true` only: `Immutable` and `NonExclusiveWrite` are refused),
+  so a look-alike Config naming another hub can't be passed; one of three exact command lists with every input used
+  once and every coin its own object (no transfer of a remainder, no second call); the sender as the signer and gas owner; `to` as exactly the
+  signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
+  rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
+  hub asset manager, which the multisig can change with no upgrade: the upgrade watch's job, piece M5c), and a whole
+  coin's amount (`whole_coin`, never guessed, and refused by any caller until it is read again with an amount: piece
+  M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
+  deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
+  the reader before and after were run side by side over every recorded request, listing and receivers mode
+  (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
+  watch leave Sui out until pieces M5c and M5d.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

@@ -15,7 +15,7 @@ import { animationsDone, approve, clickLauncher, closeAnswered, expect, login, n
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
 const DEMO_NOTE_START = 'This app is a test version with Journear’s real-money demo on.';
-const DEMO_DETAILS = 'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.';
+const DEMO_DETAILS = 'Test app with Journear’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.';
 const evmTx = () => ({
   type: '0x2',
   chainId: `0x${EVM_CHAIN_ID.toString(16)}`,

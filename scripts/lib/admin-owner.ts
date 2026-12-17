@@ -194,7 +194,7 @@ export function passkeyPairProblem(p: PasskeyPair): string | null {
   return null;
 }
 
-export const PASSKEY_REMOVAL_LINE = 'A removal stops that address for every passkey user AT ONCE, and adding it back waits the governance delay: a second person confirms each removal before it is sent (docs/operations.md "Passkey addresses").';
+export const PASSKEY_REMOVAL_LINE = 'A removal stops that address for every passkey user AT ONCE, and adding it back waits the governance delay: confirm it yourself before sending; on a council each voter checks it (docs/operations.md "Passkey addresses").';
 
 /**
  * `passkey:origins [--add "<rp_id> <origin>"]… [--remove "<rp_id> <origin>"]…` (D1001, after the security review of

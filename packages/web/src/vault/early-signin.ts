@@ -5,7 +5,8 @@
 //   start     the ID token passed its local check: the signed lookup is sent and the early check (early-check.ts)
 //             starts beside the sign-in; nothing waits for either. The lookup is this object's, not the check's: it runs
 //             until it answers, the sign-in ends (fails, is cancelled, the page goes) or EARLY_LOOKUP_TIMEOUT_MS passes,
-//             whatever the check does (step 0 of the rethink, 2026-12-09).
+//             whatever the check does (step 0 of the rethink, 2026-12-09). A passkey sign-in's lookup may already have
+//             left beside the vault's own check (D1152, early-held.ts): handed in as `held`, it is used, not sent again.
 //   atChain   the real sign-in reached its `chain` step: THE ONE RULE. The check's result is let through only if no link
 //             is attached, the identity is still the token's, and the sign-in's path equals the check's; otherwise it is
 //             dropped, silently. A result that arrives later is let through then, until the key arrives.
@@ -257,6 +258,47 @@ export interface EarlyStartInput {
   signal: AbortSignal;
   /** The app's own setting is on (`earlyAddresses`): addresses may go to the partner's page. Off: window lines only. */
   page: boolean;
+  /**
+   * D1152: a passkey sign-in's lookup, sent while the vault's own passkey check ran (early-held.ts), handed over only
+   * after that check passed and only for this exact `token`: used in place of a new lookup. Absent: the lookup is sent
+   * now, as before.
+   */
+  held?: HeldAnswer;
+}
+
+/** D1152: a lookup already sent (early-held.ts `HeldLookup.take`): its answer, and how to end its request. */
+export interface HeldAnswer {
+  /** The lookup's answer (null for a failure or an aborted request); never rejects. */
+  readonly answer: Promise<EarlyLookupAnswer | null>;
+  /** Ends the request (its answer is then null). Idempotent. */
+  abort(): void;
+}
+
+/** What one signed lookup needs: the messages' context, the token exactly as the sign-in sends it, the session. */
+export interface LookupRequest {
+  ctx: Omit<FingerprintMessageContext, 'issuedAtMs'>;
+  token: string;
+  session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number };
+  sign(message: Bytes): Promise<Uint8Array>;
+  now(): number;
+  api: Pick<EarlyApi, 'earlyLookup'>;
+}
+
+/**
+ * The signed lookup (POST /v1/wallets/lookup): the session key's signature over core `walletLookupMessage`, then the
+ * request. Null for any failure or an aborted request; never throws. Nothing is written in the vault; the API counts the
+ * lookup in its budgets and may record it (`wallet_lookups`, D1152 point 5).
+ */
+export async function signedLookup(r: LookupRequest, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
+  try {
+    const issuedAtMs = Math.floor(r.now());
+    const signature = await r.sign(walletLookupMessage({ ...r.ctx, issuedAtMs }, r.token));
+    if (signal.aborted) return null;
+    const body = { jwt: r.token, sessionPublicKey: r.session.publicKey, expiresAtMs: r.session.expiresAtMs, salt: r.session.salt, keyIndex: 0 as const, maxUses: r.session.maxUses, issuedAtMs, signature: Array.from(signature) };
+    return parseLookupAnswer(await r.api.earlyLookup(body, signal));
+  } catch {
+    return null;
+  }
 }
 
 export interface EarlyDeps {
@@ -405,6 +447,7 @@ export class EarlySignin {
     this.mark(EARLY_MARKS.start);
     const session = { publicKey: Array.from(i.session.publicKey), expiresAtMs: i.session.expiresAtMs, salt: Array.from(i.session.salt), maxUses: i.session.maxUses };
     // The lookup, only where the check runs (an env with its second provider: off means not one extra request).
+    if (i.views === null) i.held?.abort();
     const looking = i.views === null ? Promise.resolve(null) : this.startLookup(session);
     this.check = runEarlyCheck({
       scopeId: i.scopeId,
@@ -467,7 +510,13 @@ export class EarlySignin {
     if (this.i.signal.aborted) stop();
     else this.i.signal.addEventListener('abort', stop, { once: true });
     const timer = this.timers.setTimeout(stop, EARLY_LOOKUP_TIMEOUT_MS);
-    const run = this.lookup(session, signal).then((a) => {
+    // D1152: a held lookup's request is this one's: the same ends end it.
+    const held = this.i.held;
+    if (held) {
+      if (signal.aborted) held.abort();
+      else signal.addEventListener('abort', () => held.abort(), { once: true });
+    }
+    const run = (held ? held.answer : this.lookup(session, signal)).then((a) => {
       this.timers.clearTimeout(timer);
       this.i.signal.removeEventListener('abort', stop);
       if (!signal.aborted) this.mark(EARLY_MARKS.lookedUp);
@@ -479,16 +528,8 @@ export class EarlySignin {
     return run;
   }
 
-  private async lookup(session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number }, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
-    try {
-      const issuedAtMs = Math.floor(this.i.now());
-      const signature = await this.i.sign(walletLookupMessage({ ...this.ctx, issuedAtMs }, this.i.token));
-      if (signal.aborted) return null;
-      const body = { jwt: this.i.token, sessionPublicKey: session.publicKey, expiresAtMs: session.expiresAtMs, salt: session.salt, keyIndex: 0 as const, maxUses: session.maxUses, issuedAtMs, signature: Array.from(signature) };
-      return parseLookupAnswer(await this.deps.api.earlyLookup(body, signal));
-    } catch {
-      return null;
-    }
+  private lookup(session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number }, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
+    return signedLookup({ ctx: this.ctx, token: this.i.token, session, sign: (m) => this.i.sign(m), now: () => this.i.now(), api: this.deps.api }, signal);
   }
 
   /** The one rule (see the header), at the sign-in's `chain` step. Never throws, never waits. */

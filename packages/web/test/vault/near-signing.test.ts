@@ -23,7 +23,7 @@ const tx = () =>
   base64Encode(encodeNearTransaction({ signerId: NEAR, publicKey: { type: 'ed25519', bytes: nearImplicitPublicKey(NEAR) }, nonce: 1n, receiverId: 'guestbook.testnet', blockHash: sha256(utf8('b')), actions: [{ type: 'transfer', deposit: 1n }] }));
 
 describe('approvalSubject: NEAR mainnet for a test app', () => {
-  it('is refused even with the mainnet demo on (it covers Base and Stellar only)', () => {
+  it('is refused even with the mainnet demo on (it covers Base, Arbitrum and Stellar only)', () => {
     const rules = { rawSign: 'off' as const, testApp: true, mainnetDemo: { nowMs: Date.UTC(2026, 10, 11), prices: fixedMainnetDemoPrices() } };
     let e: unknown;
     try {

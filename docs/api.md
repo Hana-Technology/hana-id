@@ -1293,9 +1293,10 @@ without the route answers `404 not_found` without CORS headers, so a browser see
 
 From the vault page only (`Origin: VAULT_ORIGIN`, `x-hana-key`, `x-hana-parent-origin`, as `/v1/vault/*`; the vault
 limits apply), and proven by the session that signed (as `/v1/identity/token`, after the security review of 2026-11-06). Body, exactly:
-`{chain: "evm" | "stellar", network: "8453" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
+`{chain: "evm" | "stellar", network: "8453" | "42161" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
 number[32], issuedAtMs, nonce: number[16], signature: number[64], walletProof: {address, signature}}` (`usdMicros` a
-decimal string, at most the cap 9990000). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
+decimal string, at most the cap 9990000; `network` a chain id in its plain decimal form, one of `MAINNET_DEMO_EVM_CHAINS`, else
+`400 bad_request`). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
 the session key's Ed25519 signature over `identityMessage` with `mainnetDemoEventPayload` (the event and the wallet
 proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); the wallet proof by the address's own key for
 this session key and app (`400 bad_wallet_proof`: another user's address can't be named); the session live on chain in
@@ -1641,7 +1642,11 @@ signature}` (the sign-in's own session parameters: `salt` 16 to 64 bytes, `maxUs
 the gate and per-IP limit → the body (`400 bad_request`; `stale_lookup` with `serverTimeMs`) → the switch (off:
 `{known: false}`) → the token as `/v1/login` checks it (its refusals as there) → the token's nonce is these session
 parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`).
-**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries) takes these
+**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries; since D1152
+the vault sends it while its own check of the answer runs, once per key the ES256 signature verifies under, usually
+two, so one candidate per sign-in has no record: it gets `200 {known: false}` at the proof check below, not
+`/v1/login`'s 409; the budgets and the `wallet_lookups` row of the real candidate are then counted before the vault's
+own check ends, D1152 point 5) takes these
 three steps in its own order, each refusal the one `/v1/login` gives: passkeys on in the env and the app's
 `login_methods` naming `passkey` (`403 login_method_disabled`; `503 config_unavailable` when the app's methods can't
 be read) → the app's passkey stop and the address's block after a verifier mismatch, as `/v1/login` has them (each,
@@ -1650,7 +1655,8 @@ or its read failing, `200 {known: false}`) → the proof read with no chain read
 (`400 nonce_mismatch`) → the signature over the lookup message, the proof's text in the token's place (`401
 invalid_signature`) → a registering proof (a sign-up: no record) is `200 {known: false}` here, before any chain read
 or budget → only then the proof verified as `/v1/login` verifies it (the passkey settings, an ordinary
-proof's record on both RPC providers agreeing; its refusals as there, with no relay margin). From the next step on a
+proof's record on both RPC providers agreeing; its refusals as there, with no relay margin, except that an ordinary
+proof whose key has no record is `200 {known: false}`, code `lookup_passkey_no_record`, D1152). From the next step on a
 passkey is a token whose identity is `("passkey", sub)` and whose path is `{scope}#passkey#{sub}#0`; one more "no"
 of its own: its removal in the scope (`get_identity` on the first two providers, agreeing, never cached) in force or
 due, or unread, is `{known: false}`
@@ -4206,7 +4212,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
 Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
 `MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's two
-balance endpoints, `https://mainnet.base.org` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+balance endpoints, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and

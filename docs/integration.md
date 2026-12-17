@@ -303,7 +303,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/core` | Shared core; a dependency of the others. `@hana-id/core/policy` validates auto-approve policies; `supportIdFromSub` (SDK releases after 0.2.0, section 15) | |
 | `@hana-id/web` | `createHana`, the EIP-1193 provider, the Stellar signer, the NEAR signer (0.4.0); `@hana-id/web/stellar-wallets-kit` for SWK | |
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
-| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, but its messages (`personal_sign`), which Sodax uses to authorise withdrawals and borrows paid out on Monad, are not. Releases after 0.8.0: `@mysten/sui` `^2.23.2` (2.23.2), optional, for `@hana-id/sodax/sui` only |
+| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, and so is the 32-byte hash message (`personal_sign`) with which Sodax authorises withdrawals and borrows paid out on Monad (a live app needs raw signing on for it: [Raw signing](#raw-signing)). Releases after 0.8.0: `@mysten/sui` `^2.23.2` (2.23.2), optional, for `@hana-id/sodax/sui` only |
 
 They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
@@ -391,6 +391,20 @@ nothing to install, and no code of yours changes. From `sandbox-dev`'s next depl
   that user's unlocked browser can use the wallet for that long.
 - Auto-approve still asks the user again at least once a day.
 - Other environments: unchanged (at most 23 h 50 min).
+
+**Coming in 0.9.0** (after 0.8.0, **not yet published**; this note grows until it is). Additive: code written for
+0.8.0 builds and works as it is.
+
+- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
+  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
+  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
+  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
+  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
+  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
+  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
+- **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
+  cause none of the three names. Journear Passport sends `data.reason` only once the SDK is 0.9.0; until then only the SDK's own two reasons appear (a waiting sign-in window closed, and the EVM provider's sign-in window closed). Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
+  gets exactly the `4001` it got before, with no reason.
 
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
@@ -994,7 +1008,8 @@ button.addEventListener('click', async () => {
   - It rejects with `4100` and `data.reason: 'signin_ended'` if the sign-in fails, is cancelled (`cancelLogin()`,
     `logout()`) or is replaced by another `login()`. `data.signin` is the sign-in's own error code, for example
     `login_cancelled` or `api_unavailable` (`hana.evm.sendSponsored` gives the reason only). Its window closes.
-  - It rejects with `4001` if the user closes the waiting window. The sign-in carries on.
+  - It rejects with `4001` if the user closes the waiting window (`data.reason: 'window_closed'`, SDK 0.9.0). The
+    sign-in carries on.
   - An address you pass that is not the signed-in wallet's is refused with `4100` once the wallet is ready, as it is
     for a signed-in user. An `eth_sendTransaction` or `eth_signTransaction` is refused (`-32602`) if your page
     switched chains while it waited.
@@ -1476,7 +1491,9 @@ the amount in your app, so describe amounts in your own page too. **Reject** and
 The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
 re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
-popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. The popup says
+popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. From SDK 0.9.0 the
+`4001` says which in `data.reason`: `'rejected'`, `'window_closed'` or `'timed_out'` ([section 13](#13-errors)).
+Reloading the popup doesn't: the request shows again. The popup says
 "Approved" only once Journear Passport has taken the approval; an approval that came too late, or after your page was
 closed or navigated away, says "Not approved" (and your app gets `4001` if it is still there to get it). If your page
 is slow to answer (for example a phone has paused its tab), the popup says "Still checking" and points the user to
@@ -1788,7 +1805,8 @@ needed (with the button fallback when SWK's own awaits cost the popup, or when i
 restoring a remembered connection on page load does: signed in, it answers silently), the sign methods open the approval popup in
 your click the same way, `disconnect()` is `hana.logout()` (Stellar Wallets Kit 2.x calls it from its own
 `disconnect()`; 1.9.x's `disconnect()` only forgets the address, so call `hana.logout()` yourself there). Errors are
-SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. Journear Passport only signs, so
+SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. SWK's shape has no
+`data`, so a `4001` there doesn't say why (`hana.stellar.sign*` do: `data.reason`). Journear Passport only signs, so
 `submit: true` is refused.
 
 ### EVM (EIP-1193)
@@ -1813,7 +1831,7 @@ const provider = new BrowserProvider(hana.ethereum);
 | `eth_chainId`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` | among `evm.chains`; another chain is `4902`. A test app switching to or adding a mainnet chain gets `4100` (`data.reason: 'mainnet_not_allowed'`) |
 | `eth_sendTransaction` | the SDK fills nonce, gas and fees from your RPC, the user approves, and the SDK broadcasts through the RPC of the chain it was filled on (even if the chain is switched during the approval). Sends run one at a time per chain, and a filled nonce is never below one past the last one this page broadcast, so back-to-back sends get consecutive nonces |
 | `eth_signTransaction` | the SDK fills a missing nonce, gas and fees from your RPC as for `eth_sendTransaction` (fields you set are kept as given; a `chainId` must be the current chain), the user approves, and you get the signed raw transaction; nothing is broadcast. It isn't queued with sends, and its nonce comes from the RPC's `pending` count (never below one past this page's last `eth_sendTransaction`), so set `nonce` yourself when you sign several before broadcasting them |
-| `personal_sign`, `eth_signTypedData_v4` | approval |
+| `personal_sign`, `eth_signTypedData_v4` | approval. A `personal_sign` of a bare 32-byte hash follows raw signing's rule ([Raw signing](#raw-signing)) |
 | `wallet_getCapabilities`, `wallet_sendCalls`, `wallet_getCallsStatus` | EIP-5792, for sponsored actions only (SDK 0.5.0; [Gas sponsorship](#gas-sponsorship-not-live)); `5710` on a chain without them |
 | `wallet_revokePermissions` | `[{ eth_accounts: {} }]` signs the user out of your app on this device, in every tab, exactly as `hana.logout()` does (the one session, so Stellar and NEAR too), and returns `null` (SDK 0.5.1). wagmi's `disconnect` sends it, so its next `connect` opens the sign-in window instead of coming back silently. No window opens for it. Naming only other permissions changes nothing (`null`: Journear Passport gives a site no other); malformed params are `-32602`; with the wallet turned off it is `4900` and signs nothing out |
 | `eth_sign` and other signing or wallet methods (`wallet_requestPermissions` and `wallet_getPermissions` too: wagmi then goes on with `eth_requestAccounts`) | `4200` |
@@ -1826,7 +1844,9 @@ one your RPC reports.
 
 One key covers every EVM chain. Contract creation (an empty `to`) works with approval, but no policy ever
 auto-approves it. Errors are `ProviderRpcError` with numeric codes. A sign-in that didn't complete is `4001`, and the
-Journear Passport code is in `error.data.code`. Logging out emits `accountsChanged []`, as wallets do, and so does a
+Journear Passport code is in `error.data.code`; when the user closed the sign-in window, `error.data.reason` is
+`'window_closed'` too (SDK 0.9.0). A signature's `4001` carries `error.data.reason` as on `hana.*`
+([section 13](#13-errors)). Logging out emits `accountsChanged []`, as wallets do, and so does a
 disconnect (`wallet_revokePermissions`). A sign-in or approval window open at that moment ends as with
 `hana.logout()`: the waiting `eth_requestAccounts` rejects with `4001` (`login_cancelled`), a waiting signature with
 `4900`. `eth_accounts` and `eth_requestAccounts` made while any sign-out runs (`logout()`, a disconnect) wait for it,
@@ -2539,7 +2559,8 @@ A blockhash is good for about a minute: build the transaction again if the user 
 
 **Messages.** `hana.solana.signMessage({ message })` signs `message` (a `Uint8Array`, or a string signed as its UTF-8)
 exactly as given: Journear adds no prefix, as every Solana wallet signs a message, and `signedMessage` is always
-exactly the bytes you sent. On Solana a message is signed the same way as a transaction, so Journear signs only two
+exactly the bytes you sent. A message whose text (an off-chain message's body) is 32 bytes, or only a 32-byte hash in
+hex, counts as raw signing ("A message that is a hash counts as raw signing", below). On Solana a message is signed the same way as a transaction, so Journear signs only two
 kinds, 1 to 65,535 bytes:
 
 - **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
@@ -2722,7 +2743,8 @@ message (Sui's personal-message intent, so the signature can never be a transact
 or a string signed **as its UTF-8 text** (unlike `signTransaction`, where a string is base64), 1 to 65,535 bytes. It
 resolves `{ bytes, signature }`, both base64, the Wallet Standard's `sui:signPersonalMessage` shape: `bytes` is always
 exactly what you sent; check it with `verifyPersonalMessageSignature(message, signature)` from `@mysten/sui/verify`.
-Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
+A message of 32 bytes, or only a 32-byte hash in hex, counts as raw signing ("A message that is a hash counts as raw
+signing", below). Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
 Hindi, Thai and Arabic included). Not text that holds invisible or direction-changing characters, blank-looking
 spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or four or more accent
 marks on one letter. Anything else is refused before the window opens (`4100`, `data.reason` says why):
@@ -2764,6 +2786,20 @@ own signing domains are never raw-signed: Stellar bytes starting with `hana-id`,
 wallet-proof digest on EVM, are `4100` (`data.reason: 'raw_reserved_domain'`) before any popup. If the vault can't
 confirm the setting with Journear Passport's API (it re-reads it at most every 10 s), the request fails with `api_unavailable`
 rather than going ahead.
+
+**A message that is a hash counts as raw signing.** A `personal_sign`, `hana.stellar.signMessage`,
+`hana.solana.signMessage` or `hana.sui.signPersonalMessage` of exactly 32 bytes (whatever they read as), or of text
+that is only a 32-byte hash in hex (`0x` and 64 hex digits, or the 64 digits alone, any case, spaces around it
+ignored), can authorise anything a contract ties to that hash, so it follows the rule above. So does a Stellar message
+that is exactly a 32-byte hash in standard base64 (44 characters ending in `=`; unlike hex, nothing around it is
+ignored, so a space or line break makes it an ordinary message); a Solana or Sui message that is exactly 32 bytes
+written in base58, with nothing around it (a bare Solana address included, so don't ask the user to sign an address
+on its own); and a Solana off-chain message whose text is one of these: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_test_apps'`) whatever its settings
+(Journear Passport refuses it for every SDK release; releases after 0.8.0 refuse it before any window opens); a live app gets `4100` (`data.reason: 'hash_message_off'`) unless raw signing is set to
+`'approval'`, and then the user approves it under raw signing's red warning. The signature itself doesn't change. Any
+other message signs as before: sign readable text (an EIP-4361 sign-in message, say) rather than a bare hash.
+
+A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, on every chain above, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a caller of any of these four methods can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
 
 ## 9. Auto-approve policies
 
@@ -3144,14 +3180,15 @@ Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze test
 `@hana-id/core`). Ask Journear to add another testnet.
 
 **Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
-exception: one Journear Passport test app may sign on Base (8453) and Stellar's public network, at most $9.99 per transaction (fee
-included), every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
+exception: one Journear Passport test app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
+included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
+where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
 the wallet's balance. Partner apps can't get it, and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
-- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains: [8453],
+- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
-  vault (`mainnetDemoChanged` when it changes, the prices included). Only then does `hana.ethereum` let Base through.
+  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`
@@ -3274,7 +3311,7 @@ window, not returned.
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `4001` | The user rejected, closed the popup, or let it time out | nothing; let them retry |
+| `4001` | The user rejected, closed the popup, or let it time out. From SDK 0.9.0, `data.reason` says which when it is known: `'rejected'`, `'window_closed'` or `'timed_out'` ([below](#why-not-signed)) | nothing; let them retry |
 | `4100` | Not logged in, wrong address, or not allowed for this app (raw signing off, no policy, a mainnet for a test app: `data.reason`) | log in, or check the call |
 | `4200` | Unsupported method (`eth_sign`, …) | use a supported method |
 | `4900` | The session or the vault is gone. `data.reason: 'signed_out'`: Journear Passport signed this device out (Journear Passport's own page, `revokeOtherDevices()` on another device, a newer sign-in in another tab of this device, or your app's settings), and the vault is fine. Without it: the vault connection is gone (frame replaced, `hana.status` `'error'`), or the session ended another way (a logout in another tab, its end on Journear Passport's side, a stored session that couldn't be opened), where the vault is fine (`hana.status` `'logged_out'`) | with `signed_out`, or with `hana.status` `'logged_out'`, ask the user to log in again (no reload); with `'error'`, create the client again or reload |
@@ -3301,6 +3338,36 @@ window, not returned.
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
 | `identity_unavailable` | `getIdentityToken()`: Journear Passport's API or signer is unavailable, or this browser couldn't keep the session (`data.reason: 'no_share'`) | retry later |
 | `session_ended` | `getIdentityToken()`: the Journear Passport session is over (`sessionExpired` fires too; `data.reason: 'signed_out'` when Journear Passport signed this device out), or ends within 30 s (`data.reason: 'session_ending'`) | treat as logged out |
+
+<a id="why-not-signed"></a>**Why a request wasn't signed: a `4001`'s `data.reason`** (SDK 0.9.0). A request that
+showed Journear Passport's window and wasn't approved rejects with `4001`, as it always has, and from SDK 0.9.0 its
+`data.reason` says why:
+
+| `data.reason` | What happened |
+|---|---|
+| `'rejected'` | The user pressed **Reject**. |
+| `'window_closed'` | The window closed, or went away, with the request on show and no answer. A sign-in window the user closed during `eth_requestAccounts` (`data.code: 'login_cancelled'`) and a waiting window closed while the wallet loads are this too. It means the window closed while the request was on show, not that the person saw it. |
+| `'timed_out'` | 5 minutes passed without an answer. A Reject, an Approve or a close that comes after those 5 minutes is this too. |
+| none | Unknown: Journear Passport's window or service before this release, a page on an older SDK, or a cause none of the three names. Never read it as a Reject. |
+
+Read it on `error.data?.reason`: a `HanaError` (`hana.stellar.*`, `hana.near.*`, `hana.solana.*`, `hana.sui.*`,
+`hana.signRaw`, `hana.evm.sendSponsored`, the Sodax adapters) and a `ProviderRpcError` (`hana.ethereum`) both carry
+it; the Stellar Wallets Kit module's errors don't (SWK's shape has no `data`), and a library that wraps provider
+errors (viem, wagmi, ethers) may drop `data`. The SDK keeps only these three names; `USER_REJECTED_REASONS` and the
+type `UserRejectedReason` are exported from `@hana-id/web`. Whatever ended the request first decides: a Reject that
+arrives as the window closes is `'rejected'` if Journear Passport took it first, `'window_closed'` if it saw the
+window closed first. Reloading the window is no end: the request shows again. Journear Passport closing its own
+window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never makes it `'window_closed'`. The
+`code`, `message` and `userMessage` are the same for all three, so code that checks `code === 4001` works as before.
+
+```ts
+hana.stellar.signTransaction(xdr).catch((e: unknown) => {
+  if (e instanceof HanaError && e.code === 4001) {
+    const why = (e.data as { reason?: string } | undefined)?.reason; // 'rejected' | 'window_closed' | 'timed_out' | undefined
+    note.textContent = why === 'timed_out' ? 'Not signed: the request timed out.' : 'Not signed: rejected or window closed.';
+  }
+});
+```
 
 <a id="getting-help"></a>**Getting help.** When a user reports a problem, send Journear the user's Support ID
 (`hana.supportId`, section 4) and the failed call's request ID (`error.requestId`; keep the last few in your

@@ -1,11 +1,12 @@
-// The deploy console's page (D1086): fetches the server's read-only JSON, renders it with render.js, and keeps it
-// fresh. Every request is a same-origin GET carrying the HttpOnly cookie the start link set. No inline script anywhere
-// (CSP script-src 'self'): the buttons are handled by delegation below. Nothing here changes anything.
-import { esc, renderContract, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
+// The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
+// Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
+// script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
+// Deploy box's: a JSON POST with the console's token (start) or the run's (answer, stop), read from /api/deploy.
+import { answerFits, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', sending: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -15,12 +16,24 @@ async function get(path) {
 }
 const q = (path, extra = {}) => `${path}?${new URLSearchParams({ env: state.env, ...extra })}`;
 
+/** A deploy action: JSON, same origin, with its token in a header only this page can read it for. */
+async function post(path, token, body) {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json', 'x-deploy-console-token': token ?? '' }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+  return out;
+}
+
 /** A deploy or a contract step runs now (the page then reads every 2 s). */
-const running = () => state.runs?.latest?.status === 'running' || state.runs?.upgrades?.[0]?.running === true;
+const running = () => state.runs?.latest?.status === 'running' || state.runs?.upgrades?.[0]?.running === true || (state.deploy?.run && !state.deploy.run.done);
+
+/** The record id of the run this console runs (its question is in the Deploy box). */
+const here = () => state.deploy?.run?.recordId ?? null;
 
 function paint() {
   $('landed').innerHTML = renderLanded(state.landed, state.wrangler, { busy: state.wranglerBusy, error: state.wranglerError });
-  $('run').innerHTML = renderRun(state.runs, { log: state.log });
+  paintDeploy();
+  $('run').innerHTML = renderRun(state.runs, { log: state.log, here: here() });
   $('run-title').textContent = runSectionTitle(state.runs);
   paintContract();
   $('history').innerHTML = renderHistory(state.runs);
@@ -69,10 +82,65 @@ async function loadRuns() {
   } catch (e) {
     state.runs = { error: e.message };
   }
-  keepOpen('run', renderRun(state.runs, { log: state.log }));
+  keepOpen('run', renderRun(state.runs, { log: state.log, here: here() }));
   $('run-title').textContent = runSectionTitle(state.runs);
   keepOpen('history', renderHistory(state.runs));
 }
+
+/** Repaints the Deploy box, keeping what was typed for the same question, its focus, and the output scrolled to the end. */
+function paintDeploy() {
+  const input = $('confirm-input');
+  const typed = input ? { question: input.dataset.question, value: input.value, focus: document.activeElement === input } : null;
+  const out = $('deploy-lines');
+  const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+  keepOpen('deploy', renderDeploy(state.deploy, { env: state.env, error: state.deployError, sending: state.sending }));
+  const next = $('confirm-input');
+  if (next && typed && typed.question === next.dataset.question) {
+    next.value = typed.value;
+    if (typed.focus) next.focus();
+  }
+  fitAnswer();
+  const lines = $('deploy-lines');
+  if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
+}
+/** The Deploy box's button is on only when the answer typed fits the question. */
+function fitAnswer() {
+  const input = $('confirm-input');
+  const b = document.querySelector('button[data-act="confirm"]');
+  if (input && b) b.disabled = state.sending || !answerFits(input.value, input.dataset.code, input.dataset.env);
+}
+async function loadDeploy() {
+  try {
+    state.deploy = await get(q('/api/deploy'));
+  } catch (e) {
+    state.deploy = { error: e.message };
+  }
+  paintDeploy();
+}
+async function act(fn) {
+  state.sending = true;
+  state.deployError = '';
+  paintDeploy();
+  try {
+    await fn();
+  } catch (e) {
+    state.deployError = e.message;
+  }
+  state.sending = false;
+  await loadDeploy();
+  void loadRuns();
+}
+const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
+const answer = () => {
+  const r = state.deploy?.run;
+  const input = $('confirm-input');
+  if (!r || !input) return;
+  return act(() => post('/api/deploy/answer', r.token, { id: r.id, question: input.dataset.question, code: input.dataset.code || null, answer: input.value.trim() }));
+};
+const stopRun = () => {
+  const r = state.deploy?.run;
+  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }));
+};
 
 async function readWrangler() {
   state.wranglerBusy = true;
@@ -109,6 +177,17 @@ document.addEventListener('click', (ev) => {
     });
   } else if (act === 'wrangler') void readWrangler();
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
+  else if (act === 'start') void startRun(b);
+  else if (act === 'confirm') void answer();
+  else if (act === 'stop-run') void stopRun();
+});
+document.addEventListener('input', (ev) => {
+  if (ev.target?.id === 'confirm-input') fitAnswer();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' || ev.target?.id !== 'confirm-input') return;
+  const b = document.querySelector('button[data-act="confirm"]');
+  if (b && !b.disabled) void answer();
 });
 
 async function start() {
@@ -128,14 +207,17 @@ async function start() {
     location.search = `?env=${encodeURIComponent(sel.value)}`;
   });
   paint();
-  await Promise.all([loadLanded(), loadContract(), loadRuns()]);
+  await Promise.all([loadLanded(), loadContract(), loadRuns(), loadDeploy()]);
   // Fresh without a button: the run every 2 s while one runs (else every 15 s), the builds every minute, the chain
   // every 30 s, the countdown every second.
   let tick = 0;
   setInterval(() => {
     tick++;
     if (document.hidden) return;
-    if (running() || tick % 15 === 0) void loadRuns();
+    if (running() || tick % 15 === 0) {
+      void loadRuns();
+      void loadDeploy();
+    }
     if (tick % 60 === 0) void loadLanded();
     if (tick % 30 === 0) void loadContract();
     else if (state.contract?.pending) paintContract();

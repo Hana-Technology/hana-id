@@ -61,7 +61,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, phase 1): a status page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`) | `feat/deploy-console-phase1` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it") |
+| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock | `feat/deploy-console-phase1`, `feat/deploy-console-phase2` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -1118,13 +1118,43 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
 | Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `sui_signPersonalMessage` (D1112); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
-| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
+| Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`). A `personal_sign` or `stellar_signMessage` whose message is a blind hash follows the same setting and the same re-read (below): `'off'` → 4100 `hash_message_off`; `'approval'` → raw signing's red window |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
 policy, a Stellar transaction or auth entry for the public network's passphrase, an EVM transaction on a chain outside
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
-`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash. NEAR
+`raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+
+Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
+`sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
+(`packages/core/src/decode/message.ts`) says a message is one when it is exactly 32 bytes, whatever they read as, or
+readable text that, trimmed, is only a 32-byte hash in hex (`(0x|0X)?` and 64 hex digits, any case). That is the form
+on-chain EIP-191 checks take (`toEthSignedMessageHash`: Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad
+withdrawals and borrows). A Stellar message is one also when its text is exactly a 32-byte hash in canonical standard
+base64 (`isBase64HashText`, `isStellarHashMessage`: 44 characters, the standard alphabet, the last data character's
+unused bits zero, one "="; not trimmed, so whitespace, 43 or 45 characters, the URL-safe alphabet, other padding and
+base64 of 31 or 33 bytes are not). Solana and Sui sign only readable text, so for them the rule reads the text the
+window shows: a Solana off-chain message's body, else the whole message (`solanaMessageText` in `solana/message.ts`,
+`isSolanaHashMessage`, `isSuiHashMessage`); there, text that is canonical base58 (the Bitcoin alphabet) of exactly 32
+bytes is a hash too (`isBase58HashText`: 32 to 44 characters, checked before decoding; not trimmed; it must decode to
+32 bytes and spell them back exactly), so a
+bare Solana address is treated as a hash; their own message rule refuses first (32 bytes that aren't text stay
+`solana_message_not_text` / `sui_message_not_text`). Every other message, readable or not, keeps its window (other
+unreadable bytes the amber one). A test app's blind hash is refused before any popup and with no API read, the
+real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`); a live app's needs its
+`raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault re-reads the setting as
+for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in `vault/signing.ts`). With raw signing
+off, a raw request or a blind hash message is refused before a dormant session wakes (`refuseEarly` in `vault.ts`,
+D1147): no unlock, no key read, no popup; a setting last known as on but checked more than 10 s ago is re-read first
+(GET /v1/app needs no key), and a failed re-read refuses there too; `sign` reuses that read while it is fresh and
+reads again when the wake took it past 10 s. With it
+on, the approval window classes the message again from its own bytes and shows it exactly as raw signing (its title,
+red box and note; the bytes only in the details; never as text); it is never auto-approved, and the signature is
+unchanged (`personal_sign`'s, SEP-53's, Solana's or Sui's of the bytes). `mainnetOfRequest` still answers null for it:
+a hash names no network. The partner client refuses a test app's blind hash itself before any window opens
+(`client/ethereum.ts`, `client/stellar.ts`, `client/solana.ts`, `client/sui.ts`); the vault's answer is the one that
+counts. NEAR (NEP-413, which names its recipient) is not covered. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or
@@ -1259,7 +1289,7 @@ details": first a free fee (D884), why Journear can't check it ("Why Journear ca
 listed token's "real token" line, then the user's whole account with Copy, a test app's line about the app (the
 test-app note word for word on a request limited to test money and on one the window can't read; with the real-money
 demo on, but on a relayed NEAR call, `TEST_APP_DEMO_DETAILS`:
-"Test app with Journear's real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you
+"Test app with Journear's real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you
 first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account."; none on
 a request for a demo mainnet, whose red banner says it, or, the demo off, on a message, raw signing, typed data
 naming no network or a relayed NEAR call, whose note in view says it),
@@ -1300,7 +1330,7 @@ and signs only on a match, deriving the chain key from PRK per signature and zer
 `hana:approve-bye` as the timeout does (D471); a request the vault sent while that bye was on its way (the next of
 a queue crossing Close now, for instance on "Still checking") was never seen and is queued again for the launcher,
 not rejected (D1055's note). A request is answerable for 5 minutes: then the vault rejects it (the
-partner gets 4001, a consent `{granted: false}`), and when it was on show with nothing to show after it, the vault
+partner gets 4001 `timed_out`, a consent `{granted: false}`), and when it was on show with nothing to show after it, the vault
 tells the window to close (`hana:approve-close`, as at a logout; D1053, `approvals.ts` `expire`), so the window never
 offers Approve for a request that can no longer be signed. "Approved" / "Allowed" only on the vault's word (D1054): the
 vault answers every result from its popup with `hana:approve-answered {id, outcome}` (`approved` only for an approval
@@ -2264,8 +2294,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    port event, then `hana.mainnetDemo.prices`).
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
-   `hana.mainnetDemo` and its EVM provider lets exactly those chains (Base) through its early D39 check.
-2. A sign request names Base or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
+   `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
+   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
+2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
    shapes Hana can value with its reviewed price table (in date), and the sum, fee included, be at most $9.99.
@@ -2275,9 +2307,27 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
    Base, Stellar, Arbitrum (chain 42161, relay id 23), Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4),
    Avalanche (43114, 6) and Ethereum (1, 2) today: id, name, chain id or passphrase, relay id, asset manager;
-   `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). The demo's listing names Base and Stellar
-   only, so a deposit on any later network is unread ("a Sodax deposit on a chain Journear doesn't list") and a swap
-   or bridge to it is refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). **Arbitrum in the demo (piece F3, D1143).**
+   The staff demo signs on Arbitrum exactly as on Base: `MAINNET_DEMO` holds Base and Arbitrum (42161: ETH and
+   Circle's USDC only, the same prices, balance from Offchain Labs' `https://arb1.arbitrum.io/rpc`) and Stellar, and
+   `MAINNET_DEMO_EVM_CHAINS` is `[8453, 42161]` (the SDK is told both from 0.9.0, Base alone before, step 1). The same
+   switch, cap and checks apply; the
+   demo doesn't wait on Journear's review of Arbitrum's entries, which gates only a partner app's card (below). The
+   USDC bridge runs between any two of Base, Arbitrum and Stellar (three-way, amending D476); same-network swaps on
+   Arbitrum are allowed, as on Base (D492), with relay id 23 for its hub wallet and `srcChain`. The fee counted is the
+   transaction's `gas × maxFeePerGas`: on Arbitrum that already includes the L1 data cost (Nitro charges it as gas
+   within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
+   network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
+   Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
+   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1, Sui 21) are destinations only: no asset manager,
+   no reviewed entry, and nothing signed on them is read. `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; no price, since the deposit on the source
+   chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
+   in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
+   0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
+   ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
+   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -2862,7 +2912,7 @@ this tab holds; a logout or new login in `'session'` mode relies on the share's 
 | Platform API (D927; spec piece P3, A3) | `{API}/v1/platform/…`, a network's backend only (never a browser: an `Origin` is refused, no CORS). Each request signed with a platform key in force here: plain ES256 over ten lines (version, `ENV_NAME`, `SIGNER_ACCOUNT`, method, path and query, key id, timestamp, nonce, `Idempotency-Key`, the body's sha256), the signature raw `r ‖ s`, both S values. Checked in order: first the per-IP flood brake on every request (D943: the Rate Limiting binding `PLATFORM_IP_LIMIT`, 100 per 10 s, approximate and per Cloudflare location, before any body read, D1, Durable Object or signature work; `429 platform:ip:requests`; the self-revoke's path 20 more; fails closed, the self-revoke's path still asking its 20 before going on; the in-Worker stand-in for the zone rule while on `workers.dev`), then the per-IP window of requests not admitted (30 a minute; past it, an id not announced here gets the one 401 with no D1 read, an announced one goes on under its own overflow for that address, and a self-revoke's signature is checked before any refusal), no `Origin`, the shapes, ±60 s, the key and signature (one identical 401 for every failure, the same work for a known or unknown key), the org's switch and the freeze mirror, the nonce (held on a pinned object per key), the key's own windows (60 a minute, 2 000 a day), for an ordinary call the org's bucket and the platform's own global bucket, never the console's (D938: the two surfaces share no bucket), for a kill switch its org's kill bucket only (D935), and the platform's own breaker apart from the console's; every limiter on its object's monotone clock, and at most 20 organisations with the platform on (D935). Two routes in P3: the key's own state (`GET /v1/platform/credential`) and its self-revoke (allowed while switched off or frozen); every admitted call is written to `platform_calls` (13 months). The app operations are piece P4's (next row) | `apps/api/src/platform/request.ts`, `routes.ts`, `ip-limit.ts`, console-core `platform-request.ts`, migration 0032 |
 | Platform app operations (D929; spec piece P4, A4, A8, A9) | Nine routes, only on the key's reach: apps its org created through the platform, on a test scope the key names, not deleted (anything else answers exactly like an app that doesn't exist). Create a test app on a scope staff marked as a shared wallet (its own User IDs and creator from the scope's row inside the batch; a name that reads like another app's on that scope refused; its first web addresses as platform proposals), list and read the apps (an allowlisted view), propose web addresses (the live rules on every scope: no loopback, no http, no mixed scripts), remove them (at once), cancel the platform's own waiting ones, suspend and resume (who holds the partner bit: a member's suspension, or one a member took over, is resumed only by a member), create and revoke publishable keys. Each write reuses the console's and staff's writer with the platform's reach in its plan read and its commit predicate (with the key in force and the org on and not frozen, but for the kill switches), an Idempotency-Key whose ledger request id answers a retry with the first result for 7 days (`platform_requests`) and `already_applied` after, and the org's quotas (2 creations an hour and 5 a day, 20 web addresses an hour and 30 a day, 30 waiting (a `429` from the plan read of a create or a proposal, after PR 160's review), 10 apps). A web address the platform proposed comes into force at least 24 h after its announcement (a `local*` test env's own delay), held by the database (`platform_origin_waits` and its triggers), with no waiver and no expedite; nothing brings it sooner until P10's owner confirmation | `apps/api/src/platform/ops.ts`, `routes.ts`, `src/changes/{cas,apps,origins,lifecycle,suspension}.ts`, console-core `platform-ops.ts`, migration 0033 |
 | Platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`) | Two reads, on the same reach as the app operations (not deleted, the org's switch on and not frozen, held in the one statement that reads the rows): `GET /v1/platform/usage` (every app) and `GET /v1/platform/apps/:appId/usage` (one, else `not_found`), per UTC day or month, from the hot DB's `app_usage_days` (never the usage ledger: no Neon wake-up), with each row's `final` state, `asOf` (the roll-up's last good run) and `stale` (none for 6 hours). Exact counts per app only, nothing across apps; built through console-core's allowlist (`platform-usage.ts`). Its own windows per key on top of the key's: 10 a minute, 100 a UTC day (a refusal gives back its address's slot of requests not admitted). A page is a keyset walk down the platform's live apps' partial index on `apps (org_id, id)` (migration 0055) and the table's primary key, so it reads about its own rows. Never billed on (statements are). Phase 3 (D1144): each row also carries `approvals`, the vault frame's own count of its approval windows by chain and kind (shown, approved, rejected, auto), from the hot DB's `app_activity_days` (migration 0057), marked `reportedByBrowser: true` (an estimate: the browser's word); a period with approvals and no ledger row has a row too | `apps/api/src/platform/usage.ts`, `routes.ts`, `request.ts` (`PLATFORM_WINDOWS.report`), console-core `platform-usage.ts`, `apps/api/migrations/0055_platform_apps_index.sql` |
-| Approval counter (D1144, the usage report's phase 3; built, deployed nowhere yet) | The vault frame counts each approval request it shows (`shown`), each approved and signed (`approved`), each rejected or closed (`rejected`) and each signed under an accepted auto-approve policy (`auto`), by chain and kind only, in memory (at most 64 keys); every 5 minutes while there are any (D1151), and when the tab is hidden or goes away (keepalive, best effort), it sends them, signed by the live session's key over core's `hana-id/activity/v1` layout, to `POST /v1/vault/activity` (at most 20 a tab an hour, at most 40 entries of at most 50 each, never retried, given up after 10 s; the counts leave the tab as the request is issued, so a report whose signing fails keeps them). Counting is a map update in a try and a report is never awaited by a request: it can't delay a window or a signature. The API checks the gate, the signature, the session on chain in the app's scope, a single-use marker and its own caps (40 an hour and 2 000 events a day a session, 50 000 events a day an app, and rows read and written a day per session, app and env: 20 000 / 400, 100 000 / 2 000 (an app a fifth of the env, D1151), 500 000 / 10 000, each report reserving its worst case and settled to D1's `meta`, an overage always added, a failed write keeping its reserve; a refused report gives back its day windows, never the session's hour; one reserve and one settle per limiter object, 7 Durable Object calls a report), then adds the counts to the app's row of the day and of the month in `app_activity_days` (one batch, two rows); no usage event, no Neon | `packages/web/src/vault/activity.ts`, `approvals.ts` (`onShown`), `vault.ts`, `packages/core/src/activity.ts`, `apps/api/src/vault/activity.ts`, `apps/api/migrations/0057_app_activity_days.sql` |
+| Approval counter (D1144, the usage report's phase 3; built, deployed nowhere yet) | The vault frame counts each approval request it shows (`shown`), each approved and signed (`approved`), each ended without an Approve (`rejected`: every D1156 reason, rejected, window closed, timed out or unmatched) and each signed under an accepted auto-approve policy (`auto`), by chain and kind only, in memory (at most 64 keys); every 5 minutes while there are any (D1151), and when the tab is hidden or goes away (keepalive, best effort), it sends them, signed by the live session's key over core's `hana-id/activity/v1` layout, to `POST /v1/vault/activity` (at most 20 a tab an hour, at most 40 entries of at most 50 each, never retried, given up after 10 s; the counts leave the tab as the request is issued, so a report whose signing fails keeps them). Counting is a map update in a try and a report is never awaited by a request: it can't delay a window or a signature. The API checks the gate, the signature, the session on chain in the app's scope, a single-use marker and its own caps (40 an hour and 2 000 events a day a session, 50 000 events a day an app, and rows read and written a day per session, app and env: 20 000 / 400, 100 000 / 2 000 (an app a fifth of the env, D1151), 500 000 / 10 000, each report reserving its worst case and settled to D1's `meta`, an overage always added, a failed write keeping its reserve; a refused report gives back its day windows, never the session's hour; one reserve and one settle per limiter object, 7 Durable Object calls a report), then adds the counts to the app's row of the day and of the month in `app_activity_days` (one batch, two rows); no usage event, no Neon | `packages/web/src/vault/activity.ts`, `approvals.ts` (`onShown`), `vault.ts`, `packages/core/src/activity.ts`, `apps/api/src/vault/activity.ts`, `apps/api/migrations/0057_app_activity_days.sql` |
 | Platform screens (D930; spec piece P5, A11) | Reads only. The partner console: Platform keys (each key's wallet settings, last use, who registered and accepted it, "Working, expires soon" in its last 30 days), Platform activity (the backend's calls, any member), each app the backend made marked "Made by your backend" with its key's label, its shared wallet and User IDs, the web addresses it asked for marked and their 24 h wait, who holds the app's suspension (Journear, an owner, or the backend, which an owner can take over), the Audit naming the key by its label with a filter. The admin portal: the org's limits, keys' last use and Activity, the Platform queue across orgs (every waiting platform web address and key), "Made by the platform" and the partner bit's holder on an app, the mainnet demo's shared-wallet warning (H3). The admin Worker's notice step sends one email per platform request (L14) with the real wait and no waiver. The owner's confirmation and its page are P10's (next row) | `apps/api/src/platform/activity.ts`, `apps/console/src/platform-keys.ts` (`activityRoute`), `apps/console/web/src/pages/PlatformActivity.tsx`, `apps/admin/src/notices.ts`, `apps/admin/public/app.js` |
 | Owner confirmations (D931; spec piece P10, A15) | A web address the platform asked for, or one staff add to a platform-created app or a shared wallet (four eyes, D917), waits 24 h after its email unless a second person confirms it, then works at once. The email's Confirm link opens the console's confirmation page (`/confirm/:changeId`: the request's web addresses, one tick box each, none ticked, no "confirm all"; Confirm hidden from a viewer and from an owner who isn't an on-chain owner of the scope); Confirm is the fresh sign-in of kind `origin.confirm`, whose callback calls `ConsoleRpc.confirmOrigins`; the API verifies the token (its nonce over exactly those changes), reads the scope's owners on chain uncached, and commits one batch whose predicate holds every rule (the request, the state, the key, the switch, the freeze, the suspension). A second staff member confirms a staff one in the admin portal's Platform queue (`AdminRpc.confirmStaffOrigins`). `origin_confirmations` (migration 0034) is the only record that lets a web address come in early, held by triggers; `staff_origin_waits` holds four-eyes staff proposals' waits. The admin Worker emails owners too, with the Confirm link, and sends the confirmation's notice with a one-click removal link per web address (`/remove/:changeId#t=`, 7 days); the queue lists confirmed web addresses for 7 days. The `local*` exception to the 24 h needs the name, testnet and a loopback API URL | `apps/api/src/changes/confirm.ts`, `apps/api/migrations/0034_origin_confirmations.sql`, `apps/console/src/confirmations.ts`, `apps/console/migrations/0007_origin_confirm_step_up.sql`, `apps/admin/src/notices.ts`, `apps/admin/public/app.js` |
 | Guarded changes (origin adds, auto-approve policies, raw signing on) | Proposed by Hana staff (the CLI, or `AdminRpc.addOrigins` / `proposeChange`) or by an on-chain `Owner::Oidc` of the scope through the console (`ConsoleRpc.changeOrigins` / `proposeChange`: a step-up token bound to the exact change and version, verified by the API: signature, console audience, `iat` ≤ 300 s, nonce, uncached owner check, single use; the console's screens are C10); in force only once announced and `appChangeDelayMs` later (24 h in production; 60 s on sandbox-dev). The admin Worker announces after its notice is accepted (batch C8); until then, in an env without an admin Worker, `admin app:changes:announce <id>` does it with no email. `AdminRpc.ackNotice` starts the clock the same way (and stores the cancel link's token hash). A change not announced within 7 days is cancelled by the API's hourly cron, which also records activations (the app reads answer a change in force as `active` before then, D701), promotes policies and raw signing, and flags origins, policies and raw signing no announced change or the 0006 baseline explains (drift, `apps/api/src/changes/drift.ts`). D915: an app on a scope Journear staff marked as shared by several partners' apps (`scopes.app_user_ids`, set by `AdminRpc.setScopeAppUserIds`, one way, refused while any app of the scope has a policy) or created by the platform (`apps.created_by_kind`) never gets an auto-approve policy: `proposeChange` (both entrypoints, in its plan read and its commit predicate), the console's `policy.set` and `admin app:settings` refuse it ("Auto-approve is off for apps that share a wallet"), the console and the admin portal show no policy editor for it, and drift flags any policy found on one (`shared_wallet_policy`). After PR 145's review: every reader of an app's settings serves no policy for such an app whatever D1 holds; only test scopes can be marked (live shared scopes need their own review first); `createApp` (`appUserIds`, the CLI's `--shared-wallet`) marks a scope it creates in the same write; migration 0026's triggers keep the mark one way against a direct write, and drift also reads the ledger's mark. The initial origins of an app whose scope `app:create` created skip the delay while the scope shows no sign of a user (`no_session` waiver: no `first_session_at`, which every session-pool relay attempt writes, no other origin ever in force, no share, session marker (written once the first session-pool relay settled; batch C4) or identity row; decided in the announcement's SQL) | `scripts/lib/admin-apps.ts`, `apps/api/src/guarded/cron.ts`, migrations 0006, 0009 and 0026 |
@@ -3399,7 +3449,17 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   vault's early check" below): started once the answer passed the vault's check and every notice it led to was
   answered (never while a removal of the passkey waits, even after `keep`: then no early part and no record write;
   a removed passkey never gets that far), from the
-  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). The one rule at the
+  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). Since D1152 the lookup
+  itself leaves earlier, the moment the answer reaches the vault, beside the check, and is held
+  (`early-held.ts` `HeldLookup`): one lookup per key the answer's ES256 signature verifies under
+  (`passkeyCandidateProofs`, at most two), because an ordinary proof names the key and only the check's chain read says
+  which. Once the check passed, the early part takes the answer of the proof that passed, character for character, as
+  its own lookup (no second one), and aborts the others. On anything else (a refused, removed or retried answer, a
+  waiting removal even after `keep`, an abort) it drops them unseen: no mark, hook, event or timing. A sign-up, an RS256
+  passkey and a retried answer get no held lookup; the early part sends its own after the check, as before. Nothing
+  else moves: the early check and its reads, the release, the confirm and every write still wait for the check. At
+  the API the lookup is counted in its budgets and, for a wallet with rows, recorded in `wallet_lookups` before the
+  check ends (D1152 point 5, accepted); the candidate with no record gets `{known: false}` before any of that. The one rule at the
   chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
   early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
   (`wallet_check_failed`), and the record is written after the sign-in (a sign-up or the first sign-in writes, a
@@ -4209,8 +4269,9 @@ read the field, with their switch on ("Reviewed program calls").
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
-  (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
-  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
+  (`readSodaxDeposit` with the session's two addresses as receivers, every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`: Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain,
+  Avalanche and Ethereum), the
+  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
   swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
@@ -4240,9 +4301,9 @@ Journear's own list of program calls it has read in full and the Tech Lead has s
 a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's fifteen: one entry per
 source network and reading (a swap and the USDC bridge from Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche and
 Ethereum; a swap only from BNB Chain, which has no vault member). Nothing on screen changes yet: the window's switch is
-off in every env, and an entry without its signed review counts as absent. The later networks' entries (Arbitrum's
-since piece F2, the five of piece F4) would show nothing even when signed until the vault sends `ownAddresses` for
-their requests: it reads with the demo's listing, which names Base and Stellar only.
+off in every env, and an entry without its signed review counts as absent. The vault sends `ownAddresses` for every
+listed network's swaps and bridges (it reads with the reviewed listing, `REVIEWED_SODAX_LISTING`, since piece F3), so
+the later networks' entries show once signed, like Base's and Stellar's.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
   names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program
@@ -4391,7 +4452,7 @@ On, a full sign-in:
 
 1. **Once the ID token passed its local check** (login step 7), starts the check beside the rest of the sign-in;
    nothing waits for it. For a passkey sign-in (D1088): once the passkey's answer passed the vault's check and any
-   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
+   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup, which (D1152) was already sent beside the vault's check and held until it passed, so here it is taken, not sent. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
    signed by the session key; no retry), `get_identity` of the signed-in identity and
    `get_wallet_fingerprints(path, 1)` of its own path on **each provider alone**. Since step 0 (D982, 2026-12-09)
    there is no display deadline: the lookup is the sign-in's early part's own (`EarlySignin.startLookup`), not the
@@ -4735,7 +4796,9 @@ page already has, e.g. "Continue signing in", which has no `login()` answer); sh
 `EARLY_CONFIRM_BACKSTOP_MS` (2 s, on `HanaClientDeps.timers`) after `loginProgress: done`. The SDK sends `discard` itself when `login()` settles
 without an end, on a new `login()`, on `destroy()` (before `destroyed`) and when the vault connection is lost (before
 `disconnect`). Nothing goes into the address state, `accountsChanged` or the adapters. React: `useHana().unconfirmedAddresses`.
-The demo app asks for them and shows the shortened lines only.
+The demo app asks for them and shows the shortened lines only: at once in its *Signed in* pill (the EVM one,
+`0x3Ab7…a5fd · loading`) and in the list under it (every early chain), for every login method, until the confirmed
+addresses replace them (D1148); its *Copy diagnostics* says when, after the click, they came (`earlyShownMs`).
 
 ### Instant sign-in step 1: the window leaves at the chain step; Journear's card (D990; live on sandbox-dev since 2026-12-10)
 
@@ -4839,7 +4902,7 @@ and the SDK closes its waiting window (a `logout()` during the load ends the att
 false, with any SDK); a transaction call is refused if the chain changed during the wait; a call
 that ends without a request lets go of its hold and the window closes when no call holds it. The SDK polls its
 window's `closed` every 0.5 s (`WAITING_WINDOW_POLL_MS`): closed after the vault's `approvalWaiting` is the user's
-"no" (4001 for every waiting call, the sign-in carries on); closed without it (an older approval page or vault
+"no" (4001 `window_closed` for every waiting call, D1156; the sign-in carries on); closed without it (an older approval page or vault
 closed it after 8 s) keeps the calls waiting, nudges the card, and the request later goes to the card's "Review in
 Journear Passport". In the vault (`approvals.ts`), a partner-opened window's hello with nothing queued asks
 `signinWait()` (`vault.ts` `signinWaitFor`: the pending sign-in is not aborted and its `chain` step began): the
@@ -4927,6 +4990,9 @@ is the same span on the vault's clock (absent when the window stayed; added only
 `lastLogin.timings.early` (also only while there is room) is the time from the sign-in's answer reaching the vault (the
 Google token, or the passkey's answer) to the early part letting a returning wallet's result through at the chain step
 (`EarlySignin.releasedAt`); absent when nothing was let through. The demo's diagnostics show it with the other stages.
+Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
+end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
+part took the held lookup.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 
@@ -5222,6 +5288,49 @@ or a limit):
   of the queue (the launcher, if it came up after 3 s, hides again on the hello). The vault holds the guarantee
   anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
   the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
+  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, built, not deployed),
+  gives up nothing either: the page answers nothing at `pagehide` (a reload and a close look the same there) and only
+  stops, its guard cleared, so the request stays on show in the vault and the reloaded page's hello gets it again,
+  after the line and "Try again" too. A page shown again from the back/forward cache (`pageshow` with `persisted`)
+  reloads itself, so it says hello the same way. Before D1155 the page sent Reject at `pagehide`, which WebKit
+  delivered (Chromium and Firefox drop it: `event.source` is null), so in Safari a reload ended the request with 4001.
+  A closed window still ends it with 4001: the vault polls the window's `closed` every 0.5 s (`approvals.ts`
+  `startClosedPoll`), whichever page opened it. That poll is a timer of the vault's frame, which browsers slow or
+  pause in a background tab, so on a phone (where the window is a tab of its own) the 4001 may come only once the
+  app's tab is in front again. A window navigated to another site keeps its request until it is closed or 5 min pass,
+  or sooner in Safari, where the vault's handle then reads closed (4001 within about 2 s; `docs/security.md`, the
+  partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both openers, three browsers) and
+  `network-change.spec.ts` "the Safari hand check" check it.
+
+**Why a request wasn't approved: the 4001's `data.reason` (D1156; built, not merged, not deployed).** The approval
+queue (`approvals.ts`) ends a request with its own `ApprovalOutcome`: `approved`; `rejected` (Reject, or Don't allow
+on a consent screen, whatever its digest); `window_closed` (the window seen closed with the request on show: the
+0.5 s poll, or a closed window found at a new partner window's hello, `partnerHello`); `timed_out` (its 5 min, the
+timer's `expire`; also a result or a close the vault sees after the 5 min when a throttled timer had not fired,
+`goneOutcome`); `unmatched` (an Approve or Allow whose digest didn't match); `cancelled` (logout, session end).
+`vault.ts` `notApproved` makes the first three a 4001 with `data.reason` and `unmatched` a 4001 without one; a
+`cancelled` or a session that changed meanwhile is 4900, as before. Both approval calls (`sign`, which every chain's
+signing method goes through, and the sponsored EVM action) use it. A consent's end gives no 4001 (`{granted: false}`,
+or the sign request goes on to its own window).
+
+- **First end wins.** `settle` takes the first outcome; the request leaves `current` as it settles, so a later Reject
+  is answered `rejected` to the window and changes nothing, and a later close finds nothing on show.
+- **The vault's own close makes no reason.** `dropPopup` stops the poll before it closes the window, and the vault
+  closes one only after the request on show was settled (an answer, `expire`, `cancelAll`).
+- **A reload is no end** (D1155): the window's hello puts the request on show back at the head of the queue; a bye
+  with an unseen request does the same.
+- **Versions.** `errors.ts` `toProtocol` drops a 4001's `reason` unless the SDK's hello names
+  `REJECT_REASON_SDK_MIN` (0.9.0; `vault.ts` `sdkTakesRejectReason`), so an older SDK gets the 4001 it was built
+  against. The SDK (`client/errors.ts` `checkedData`) keeps a 4001's `data.reason` only when it is one of core's
+  `USER_REJECTED_REASONS` and drops anything else, so a missing reason (an older vault) stays unknown. The approval
+  window sends nothing new. The SDK's own 4001 for a waiting window the person closed (`client.ts` `#watchWaiting`)
+  is `window_closed`; the EIP-1193 provider's 4001 for a sign-in closed by the user (`login_cancelled`
+  `popup_closed`) gets `data.reason: 'window_closed'` beside `data.code` (`toProviderRpcErrorOf`). The SWK module's
+  errors keep SWK's `{code, message, ext}`. The export window's 4001s carry none (not a signature).
+- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for every signing 4001, whatever
+  the reason. Tests: `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client),
+  the NEAR, Solana, Sui and sponsored-action files, `packages/core/test/protocol.test.ts`, and
+  `apps/e2e/tests/reject-reason.spec.ts` (three browsers).
 
 **WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
 back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache

@@ -140,7 +140,7 @@ export class FakeHistory {
 
 export class FakeWindow implements PageWindow {
   readonly document: Document = document;
-  readonly location: { search: string; hash: string; pathname: string; assigned: string[]; assign(url: string): void };
+  readonly location: { search: string; hash: string; pathname: string; assigned: string[]; assign(url: string): void; reloads: number; reload(): void };
   readonly history: FakeHistory = new FakeHistory(this);
   readonly replaced: string[] = [];
   readonly sessionStorage: Storage = window.sessionStorage;
@@ -160,6 +160,10 @@ export class FakeWindow implements PageWindow {
       assigned: [] as string[],
       assign(url: string) {
         loc.assigned.push(url);
+      },
+      reloads: 0,
+      reload() {
+        loc.reloads += 1;
       },
     };
     this.location = loc;

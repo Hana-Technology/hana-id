@@ -726,7 +726,10 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    operators: on a production network the manifest must also name who runs each host it will read
    (`ckdSourceOperators`, D904), three different operators among them, or it refuses before reading anything (declare
    the hosts first; on testnet nothing is asked, and sandbox-dev's three hosts are two operators). Before a mainnet
-   pin also compare the key with the MPC key material NEAR publishes and record that in the PR. The manifest change goes through a code-owner review (`/envs/` in `.github/CODEOWNERS`).
+   pin also compare the key with the MPC key material NEAR publishes and record that in the PR. Those two, the three
+   providers' agreement and the mainnet comparison, are the real controls. The Tech Lead reads the manifest change as
+   its sole code owner (`/envs/` in `.github/CODEOWNERS`, D1142); nothing in GitHub enforces that read. An agent that
+   did not run `fetch-ckd-key` may re-read the key against the three providers, as a check, not a signer.
 
 4. **Deploy the contract.** Prints the plan and changes nothing without `--yes`; re-running plans only what's
    missing. What each step does and why it blocks: root `README.md`, "deploy-contract".
@@ -992,13 +995,44 @@ accidents, not someone set on going ahead with access to `.secrets/`.
 
 - a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
   be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
-- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
-  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
-  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
-  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
-  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
-  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
-  upgrade comes after this deploy).
+- no `contract:verify` pass noted for this env, its signer account and network, and this checkout's
+  `contracts/hana-signer` source, whose code hash the signer runs now (`contract:verify` notes each pass in
+  `.secrets/<env>/contract-verified.json`, "Upgrading the contract"; a pass for another signer account or network, or
+  one noted before passes named them, is refused with `contract:verify` to run again). `deploy:all` reads the signer's
+  live code hash from the manifest's RPC, a public `view_account`, when such a pass is noted, after checking the RPC's
+  chain id is the manifest's network (testnet), each request cut off after 15 s; a hash it can't read, another
+  network, or no such account is a refusal too. **This holds whether the source changed since
+  the env's last deploy tag or not** (since 2026-12-17, D1157, PR 526's security review L1): after a release that put
+  the upgrade off (`--contract-after`, or a deploy step by step), the next deploy tag carries the new source, so "no
+  change since the tag" says nothing about the live code.
+  - **Changed since the tag** (or no earlier deploy tag to compare with, so a change can't be ruled out): upgrade the
+    contract first, or, when the release's own section puts the contract after the Workers (the v5 → v7 upgrade
+    does), run it with `--contract-after` (the summary then says the upgrade comes after this deploy).
+  - **Unchanged since the tag** (or changed only in test-only files, below): the refusal lists what to run, one choice
+    a line: nothing owed (the signer already runs this source's build): `corepack pnpm contract:verify <env>`, which
+    only reads and notes the pass; if `.secrets/<env>/contract-upgrade.json` is gone, `corepack pnpm contract:prepare
+    <env>` at this commit first (it says the signer "already runs this build"), then `contract:verify`; the upgrade
+    owed: `contract:prepare` and the steps it prints; or `--contract-after` from a terminal. When the noted pass is for
+    other source and the signer still runs that pass's code, the refusal says so first: "An earlier release put the
+    contract upgrade off …, or this source's change since builds to the same code" when that pass's commit is in this
+    checkout's history (`git merge-base --is-ancestor`), neutral words naming the commit otherwise. Its one remedy
+    then is `contract:prepare <env>` at this commit: if it says the signer already runs this build, `contract:verify`
+    notes it; if not, the steps it prints are the upgrade. With a pass, the summary says
+    `unchanged since <tag>: no contract upgrade in this release; contract:verify passed on <env> for this source …, and
+    <signer> runs that code (<hash>)`.
+  - The deploy console can't pass `--contract-after`: its run is refused the same way, and its log shows the
+    refusal, one choice a line. Its Contract panel shows the same reason, line by line, but never runs the cargo check
+    of the test-only rule (below): where the answer needs it, the panel says "needs a cargo check (runs at deploy)".
+  - The cargo check's result (which files the wasm build reads) is kept by commit, its `contracts/hana-signer` tree
+    and cargo-near's build flags in `contracts/hana-signer/target/test-only-check/sources-read.json` (gitignored), so
+    the summary, the re-read after the question and the `--confirm` run check once. Only a successful check is kept,
+    and a kept list is used only when it lists `src/lib.rs`, as the check itself requires; a file that doesn't match
+    exactly runs the check again. The file is safe to delete: `cargo clean` in the crate removes it, and the next run
+    checks again.
+  - **sandbox-dev's first `deploy:all` after this needs one `corepack pnpm contract:verify sandbox-dev`** (or the
+    allocator upgrade, which ends with one): its only `contract:verify`, the v7 upgrade of 2026-12-14, ran before
+    passes were noted (D1051). That pass, for the build made at `48a92ee0`, differs from today's source only in
+    `src/tests/`, so the same-build rule below takes it.
 
   **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
   wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
@@ -1043,7 +1077,8 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   `deploy:migrate`, `deploy:env`) still works.
 
   Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
-  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. Otherwise the
+  contract: no contract upgrade in this release`, and the gate asks the same as for an unchanged source: a noted pass
+  whose code the signer runs (D1157; before 2026-12-17 none was needed). Otherwise the
   refusal names why. Any file off the list, alone or with test-only files, is refused exactly as before. A noted pass
   for a build this checkout differs from only in test-only files (the same three points, and the pass's commit has the
   source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
@@ -1205,7 +1240,8 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
-**Watching it: the deploy console** (D1086, phase 1; it shows status and starts nothing). In a second terminal, from the same checkout:
+**Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below). In a
+second terminal, from the same checkout:
 
 ```sh
 corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
@@ -1223,7 +1259,10 @@ It shows, per testnet env, with a verdict first and details one click away:
   closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
   second Ctrl-C (or any second stop signal) ends the console at once, after a SIGKILL to the group. Under `pnpm
   deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it always takes that path:
-  the read gets SIGKILL with no grace (safe: it only reads) and the console exits 130. Any exit node sees (its stop, a
+  the read gets SIGKILL with no grace (safe: it only reads) and the console exits 130. **While the console deploys**,
+  a second signal within 1 s of the first is taken as that copy: the deploy stops before its next step (the step's
+  own command got the terminal's Ctrl-C too), records its end, and the console exits; Ctrl-C again after that second
+  quits at once. Any exit node sees (its stop, a
   crash) also sends the SIGKILL first. One it doesn't see (SIGKILL, SIGQUIT, an abort, an out-of-memory kill) leaves a
   running read to end by itself: the 180 s limit is the console's own timer and goes with it.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
@@ -1233,7 +1272,10 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
-  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`), with the gate's own
+  reason and commands, one a line (since 2026-12-17, D1157: also when the source is unchanged but no `contract:verify`
+  pass shows the signer runs it). It never runs a cargo check: when the test-only rule would need one, it says "needs
+  a cargo check (runs at deploy)".
 - **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
   waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
   restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
@@ -1247,8 +1289,69 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
   (the shared record, D1051), newest first.
 
-It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
-above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
+It has no deploy logic of its own: every read is the function the commands use (the one write above is wrangler's
+own, the same as `deploy-check --d1`'s), and the Deploy button runs `deploy:all`'s own functions.
+
+**Deploying from the console** (D1094, phase 2). The **Deploy** box runs the same steps as `pnpm deploy:all <env>`
+through the same `deployAll`, with three differences: its question is asked on the page, its text goes to the page
+(and the record, as in the terminal), and its Workers leg is `deploy:env <env> --strict` (above): every command runs
+without a terminal (stdin closed), so **the console never answers wrangler**. A Worker wrangler would ask about stops
+before its upload, and nothing after it runs. The box:
+
+- **Deploy**: `deploy:all <env>` with strict Workers. The plan (with the `!!! --strict` lines) is shown, then "Read
+  the plan below, then type `<code>` or `<env>` to deploy." with **Deploy** (on only once the answer fits) and
+  **Stop** (answers nothing: the run stops, nothing changed). A sandbox env whose manifest says `deployConfirmations:
+  "two"` asks twice, each with its own code, as in the terminal (other envs are refused by `--strict`). A `deploy:all`
+  question without its plan's code is never put to the page: the run stops. The database leg is `deploy:all`'s own:
+  its `wrangler d1 migrations apply` runs with `CI=1` and so confirms by itself, as it does in the terminal (the
+  question that counts is the plan's). The run's record is `deploy:all`'s, flagged `console`.
+- **Resume from `<step>`**: after a deploy that failed at a step (not a strict stop), `deploy:env <env> --strict
+  --from <step>`, its question "Type `<env>` to go on." The server takes only the step the env's latest record
+  offers, so no resume can be started after a strict stop, from the page or not.
+- **Run the checks again**: after any deploy, `deploy:env <env> --only check,check-watchdog,check-near-reviewed`.
+- A **strict stop** (wrangler's, or a pre-check's) shows under Last deploy what was found and "Finish in your
+  terminal, where wrangler asks:" with `corepack pnpm deploy:env <env> --from <step>`; there is no Resume or Overwrite
+  button for it. A custom-domain refusal names the terminal command too (`corepack pnpm deploy:all <env>`).
+- While a deploy runs in a terminal on this machine (any of the env's records shows `deploy:all`, `deploy:env`,
+  `deploy:prepare` or `deploy:migrate` started, not ended, its process alive; not only the newest record), the
+  buttons are off: "A deploy is running in a terminal." The check is one-way (D1094 point 4): a deploy started in a
+  terminal while the console runs one is **not** blocked, so don't start one.
+- What it can't do from the page: `--contract-after` (a deploy the contract gate refuses without it is refused here,
+  its log showing the gate's lines; D1157), `--only` and `--skip-verify-check` (use the terminal), an env
+  that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
+  console's terminal does that).
+
+How it is kept safe (`apps/deploy-console/src/server.ts`, `src/deploy.ts`): the three actions (`POST
+/api/deploy/start`, `/answer`, `/stop`) need the session cookie, an `Origin` of the console's own address and a
+`Sec-Fetch-Site` of `same-origin` (when sent; never `none`, so not from a link or a typed address), an `Origin`
+exactly `http://<the Host it was sent to>`, `content-type:
+application/json` (a form can't send it), a body of at most 4 KiB, and a token in the `x-deploy-console-token` header
+that only the page can read from `GET /api/deploy`: the action token (new after each start) to start, and the run's own
+token to answer or stop (the token is checked before anything else about the run). An answer names the run, the question and **the plan's code it was typed against**: one for
+an older question or another plan's code is refused ("the plan changed since you read it: read the new one") and never
+reaches `deployAll`, which itself checks the code and reads the plan again after the answer (a stale plan is refused
+there too). A question left 30 minutes is answered with nothing (the run stops). **One run at a time**: one in the
+console (any env), none while any of the env's records shows a deploy running (above), and a lock file
+`.secrets/<env>/deploy-console.lock` against a second console: 0600, holding the console's pid and a nonce made at its
+start, written to a private temp file and linked into place (so it is never seen half-written), removed when the run
+ends. Another console's lock is refused ("another deploy console is deploying this env (its lock:
+.secrets/<env>/deploy-console.lock)"); it is taken over when its process is dead or is this one (a reused pid, or a
+lock left behind), or when it names no owner and is more than 5 s old. A takeover happens under a second lock
+(`deploy-console.lock.break`) and reads the lock again first, so of two consoles racing for a dead lock one takes it.
+If a lock outlives its console and is refused anyway, delete the file.
+**No command injection**: the env must be one of the console's env list, the action one of three, the step one of
+`deploy:env`'s steps; the commands are argv arrays built by the same code as the terminal's (no shell). **No secret
+reaches the page**: the page gets only the run's own text lines (each redacted, at most 400 characters, the newest
+2,000), never a command's output (that goes to the console's terminal and the step logs, as in a terminal run), and
+the state and record carry no env value. The rollout reads' output goes to neither: their step log keeps only the
+`versions` (id and share), not the deployment's author email; other output is kept with email addresses masked. Tests:
+`apps/deploy-console/test/server.test.ts` (forged cross-origin, no Origin, other ports, form posts, missing or wrong
+token, oversized body, GET on an action), `test/deploy.test.ts` (tokens, stale answers, the lock, concurrent runs, bad
+input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
+rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
+terminal path unchanged).
+
+**Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
 hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
@@ -1263,7 +1366,10 @@ is not a secret name. Only after a KEY or AUTH name (`relayer key`, `auth worker
 ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words), a grammar word, an env
 name or a `<placeholder>`, and never in quotes or after `=`. After any other secret name (PASS, PWD, SECRET, TOKEN,
 CRED, …) every value is cut, as a password is often words: `PASSWORD: correct horse battery staple` is cut to the
-comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. A line is looked at up to 4,000 characters (cut at
+comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. The bare words `pass` and
+`passes` (any case) before a space are the commands' own verdicts, not a secret's name (since 2026-12-17, PR 530's
+review L4): `no contract:verify pass is noted`, `Code: PASS  <signer> runs …` stay as they are, while `pass=x`, `pass:
+x`, `--pass x`, `passphrase x`, `password x` and `db_pass x` are still cut. A line is looked at up to 4,000 characters (cut at
 a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
 slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
@@ -1282,17 +1388,21 @@ next; delete the folder when done. A mistyped env name writes nothing.
 
 **The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
 answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
-another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405). The link it prints carries a random
+another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405), except the Deploy box's three POSTs
+(above). The link it prints carries a random
 token made at each start, good once: the first visit swaps it for an HttpOnly, SameSite=Strict cookie with a new
 random value and drops it from the address bar; the link is then refused ("used already": restart the console for a
 new one). Without the cookie every path is 401. The cookie's name carries the port (`hana_deploy_console_<port>`)
 because browsers don't keep cookies apart by port: every page on 127.0.0.1, whatever its port, is sent it, so run no
 other local server you don't trust while the console runs; a console started again makes a new value, so an old
-cookie opens nothing. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
+cookie opens nothing. **Accepted risk** (PR 514's review, L5): another local program serving any port on 127.0.0.1
+gets the cookie when the browser visits it. Alone it can't deploy (a POST also needs the page's token and this
+origin), and it matters only on a machine shared with people or programs you don't trust: run the console only on
+your own. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
 D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
-either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
-decision (D1086).
+either). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
+(D1086, D1094).
 
 **The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
 `--dry-run`) writes `.secrets/<env>/runs/<run id>.jsonl` too, through the same recorder (the same redaction, 0600 in a
@@ -1332,7 +1442,7 @@ corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
 
-**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+**`deploy:env <env> --strict`** (opt-in; what the deploy console's Deploy button runs, below; D1094): every Worker step's `wrangler deploy` gets
 wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
 wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
 Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
@@ -1346,17 +1456,43 @@ command: the deploy wrapper, which passes it on and first prints `Strict deploy 
 stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
 `--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
 `wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
-wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
-replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
---strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
-security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
-and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
-`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
-Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
-terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
-commands.
+wrangler's questions have no strict stop and would be answered yes without a terminal: a gradual rollout in progress
+is replaced, and a custom domain or DNS record held by another Worker is taken over. `--strict` checks both first
+(D1094 point 3; the plan's `!!! --strict` lines say so):
+
+- **Gradual rollouts**: before each Worker step's upload, `wrangler deployments status --json` for each Worker it
+  deploys (the pages step: the vault and the sign-in Worker; demo and stamps by `--name hana-id-demo-<env>` /
+  `hana-id-stamps-<env>`, as their configs are generated inside their own step; the watchdog on its own account). It
+  goes on only with **one version at 100%**. Two or more versions (`a gradual rollout is in progress: 2 versions
+  share its traffic (60%, 40%). Finish it or roll it back in the dashboard first`), one below 100%, or a read that
+  fails or prints something unexpected (a Worker never deployed, the wrangler login) stop the step before its upload
+  as a strict stop: `the check before the upload stopped this step (strict mode). Nothing was uploaded for <worker>.`
+  The step's log keeps only each read's `versions` (not the author email wrangler prints); the terminal shows only the
+  command. A strict deploy step without a read is a bug and stops the plan (`strictReads`).
+- **Custom domains**: before anything runs, each Worker's web address and name in `envs/<env>.json` (`apiUrl`,
+  `vaultOrigin`, `authOrigin`, the email issuer's, the console's and console-auth's, the files', the admin's and the
+  watchdog's, each with its `workerName`) is compared with the same file at the env's last deploy tag (`git show
+  <tag>:envs/<env>.json`). Any change (`a Worker's web address or name changed since <tag> (<before> → <now>,
+  <field>)`), no earlier tag, or a file that can't be read there **refuses** the run, with the terminal command to
+  use instead (`deploy from your terminal, where wrangler asks: …`).
+
+And, as before (PR 452's security review), `--strict` is **refused** for an env that isn't `sandbox*`, with
+`HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell, and when any address the Worker steps deploy to (`apiUrl`,
+`vaultOrigin`, `authOrigin`, `emailIssuer.url`, `console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`,
+`watchdog.url`) is off `workers.dev`: then no Worker has a custom domain, so the takeover can't happen. A strict stop
+resumes without `--strict` (`deploy:env <env> --from <step>`), on a terminal, where wrangler shows what it found and
+asks. Without `--strict` nothing changes (the same commands, run on the terminal, no pre-check;
+`scripts/test/deploy-env.test.ts`). The terminal's `deploy:all` has no `--strict` and is unchanged; the deploy console
+runs `deploy:all`'s steps with its Workers leg as `deploy:env <env> --strict` (`strictWorkers`, below).
 
 #### Strict rehearsal (D1094)
+
+**Result (2026-12-17)**: the Tech Lead deployed sandbox-dev (`dc5f521f`, tag `sandbox-dev-2026-12-17`) with
+`deploy:env sandbox-dev --strict`. All 30 steps passed with no strict stop; all 11 Workers showed one version at 100%
+beforehand, and `HANA_DEMO_ORIGIN` and `HANA_STAMPS_ORIGIN` were unset. So our own tools (`env-secrets` included) leave
+no Worker in a state that stops every strict deploy, and phase 2 (the deploy console's Deploy button) was ready to
+build; it is built ("Deploying from the console" under "Simpler deploy"). The two checks of step 3 below now run
+inside `--strict` itself. The steps as run, for the record:
 
 Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
 own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
@@ -1858,11 +1994,16 @@ layout version (`STATE_VERSION` of the recorded commit), no pending upgrade, the
 as before; `true` means links are refused until the council's `accept_unrecorded_wallets`) and the balance; it also
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
-git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
-test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the non-test wasm build doesn't read
-them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks.
+git tree of `contracts/hana-signer` there, the code hash, the time, and since 2026-12-17 the signer account and the
+chain id its RPC answered, format `hana-id/contract-verified/v2`; an older pass is refused until `contract:verify`
+runs again) for `deploy:all`, which goes ahead only with a pass
+for this checkout's contract source whose code hash the signer still runs, or with `--contract-after` (D1051), whether
+the source changed since the last deploy tag or not (D1157: an upgrade an earlier release put off is not forgotten). A
+pass for a build the checkout differs from only in test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`,
+the test fixtures, the crate's `tests/`; "Simpler deploy", D1117) counts for it when the non-test wasm build doesn't
+read them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks. Running
+`contract:verify` again after a pass, with the same `contract-upgrade.json`, only notes the pass again: that is how an
+env whose live code was never noted (sandbox-dev's v7 upgrade predates the record) gets one.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -3462,8 +3603,8 @@ not the page's main button and needs the tick "An engineer has confirmed the key
 relayer refuse it otherwise: `key_confirmation_required`). The same applies to any pause during which the relayer saw
 a sign of a leaked key or staff closed, filled or set a slot (its `leakSeen` mark; code for engineers `leak_seen`), or
 where the network counts more of the wallet's transactions than the relayer sent (`chain_ahead`): the page then shows
-the leak steps, whatever the pause's first reason. The tick is your own recorded statement, not a second person's
-approval. After any refused, conflicting or unclear answer the page reads itself again before you can send anything. **Cancel** on a slot (`staffCancel(n)`): send a fresh cancel for slot n,
+the leak steps, whatever the pause's first reason. The tick is your own recorded statement that the engineer (the
+Tech Lead, who decides this alone, D1142) said so, not a second person's approval. After any refused, conflicting or unclear answer the page reads itself again before you can send anything. **Cancel** on a slot (`staffCancel(n)`): send a fresh cancel for slot n,
 keeping every earlier copy (whichever lands first ends it; a slot is never given up); the user's action in it then
 doesn't happen. Offered only once the slot's time limit has passed, or during a `stuck_past_deadline` pause (the API
 refuses it otherwise: `not_past_deadline`); never on a slot with 8 copies. Under **Advanced** (rarely needed: the
@@ -3920,7 +4061,7 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
-**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive.** It is committed so the probe can run the
+**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive (parked with the chain, D1161: not run for now).** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
 a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the pinned code (<hash>), awaiting the Tech Lead's re-derive …` (a pass of that check, never "the known code"), and
 the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_TECH_LEAD`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
@@ -3949,6 +4090,11 @@ and an explorer, in a PR the Tech Lead re-derives before it merges (the only sig
 the pin is a check, never the re-derive).
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
+
+**Parked (D1161, the Tech Lead 2026-12-17).** Switching on OP Sepolia and Arbitrum Sepolia waits until the Sodax work is done or a
+partner asks (Sodax runs on mainnets, where the preview doesn't run). Nothing below is owed now: not the OP Sepolia probe run
+and pin re-derive, not Arbitrum Sepolia's gates A1 to A4 or its Permit2 re-derive. The steps stay as the way to do it when it is
+unparked; both chains stay probe-only candidates. Polygon Amoy, BNB testnet and Sonic testnet are added only when a partner asks.
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -4758,7 +4904,9 @@ the environment is switched on (with the demo's app switched on too):
 1. **Chrome on the Mac.** Open the deployed demo, sign in once and sign out (so the wallet is a returning one).
    **Reload the demo before each timed sign-in** (the browser keeps only about 250 timing entries per page, and a
    reload also starts the marks afresh). Open DevTools, **Performance**, press record, then **Sign in** and pick the
-   account. Stop once the addresses show. **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
+   account. Stop once the addresses show. From the third sign-in of the same wallet the *Signed in* pill shows the
+   short EVM address marked `· loading` at once (D1148); *Copy diagnostics* then gives each login's `earlyShownMs`
+   (click to the page getting the early addresses; null when none came). **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
    five times: sign out, reload, record, sign in.
 2. **Read the numbers** in each profile. In the **Timings** track, the vault frame's marks:
    - `hana-early:start`: the early check began and Journear's lookup was sent (just after the token's signature was
@@ -4772,6 +4920,17 @@ the environment is switched on (with the demo's app switched on too):
    - `hana-early:window-left` and `hana-early:wallet-ready` (D1009): the sign-in window has gone, and the wallet
      arrived; **`window-left` to `wallet-ready`** is the wait with no window ("Timing the load after the window
      closed" above). `hana-early:card-lines` is gone with the card's lines.
+
+   **A passkey sign-in (D1152):** its lookup leaves when the passkey's answer reaches the vault, beside the vault's
+   own check, and is held until that check passes. So `hana-early:start` (set when the check has passed) comes after
+   the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
+   lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
+   from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
+   one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
+   request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`
+   limit (60 a minute); none of the lookup budgets.
 
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
@@ -4805,7 +4964,8 @@ the environment is switched on (with the demo's app switched on too):
 5. **The API's side of the lookup.** While signing in, keep
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
-   `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget; easy to confuse with the existing `lookup_no_record`: the new one means no passkey record on chain, for the wrong candidate key, and is expected on every passkey sign-in, while the existing one means the wallet has no rows); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
@@ -6850,9 +7010,11 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,consol
   code and Google's `code` and `state`. Don't turn them on.
 - Rollback: `wrangler rollback` in `apps/console` (or `apps/console-auth`). To take sign-in down at once without a
   rollback, delete console-auth's route (or the Worker): no new sign-in can complete, existing sessions keep working
-  read-only until they expire; to end those too, revoke them (`UPDATE console_sessions SET revoked_at = …` reviewed by a
-  second person, until the admin console's freeze and disable exist, C8). A schema problem is a new migration, never
-  an edit of an applied one.
+  read-only until they expire; to end those too, revoke them on `CONSOLE_DB` until the admin console's freeze and
+  disable exist (C8): `UPDATE console_sessions SET revoked_at = <now, Unix ms> WHERE revoked_at IS NULL AND
+  absolute_expires_at > <now, Unix ms> RETURNING user_id`, by the Tech Lead alone (D1142), following
+  "Hand D1 statements on live data" (restore point, the same `WHERE` counted first, the rows returned checked against
+  the count). A schema problem is a new migration, never an edit of an applied one.
 
 ### Console code-flow spike (open question 1; D295)
 
@@ -6909,7 +7071,8 @@ As "Restoring a D1 database (Time Travel)" below, from `apps/console` with its `
 The export holds members' emails and invitees' addresses: keep it under `.secrets/<env>/` (0600). What a restore loses:
 invites, grants, member and role changes and sign-ins after the point (the audit rows of those writes too); **a member
 removal, a demotion, a disable or a freeze made after the point is undone**: redo each through the admin console (or,
-until C8, a direct D1 statement reviewed by a second person) before the console route is on again. Owner grants that
+until C8, a direct D1 statement by the Tech Lead alone, D1142, following "Hand D1 statements on live data") before the
+console route is on again. Owner grants that
 matured after the point mature again on the next cron run.
 
 ## Admin Worker (`apps/admin`, batch C8)
@@ -7830,8 +7993,10 @@ corepack pnpm --filter @hana-id/scripts run deploy-check <env> --only api,pages,
 - **Rollback.**
   - The files Worker: `wrangler rollback` in `apps/files`. Logos then 404 and the pages show names only.
   - A bad logo on an app: an owner removes it (C10). Staff have `AdminRpc.setLogo` (`logoKey: null`), but the admin
-    Worker (C8) has no screen or route for it yet. Until one exists, use a reviewed `UPDATE apps SET logo_key = NULL,
-    settings_version = settings_version + 1` on the hot DB, checked by a second person. The pages stop showing the
+    Worker (C8) has no screen or route for it yet. Until one exists, the Tech Lead alone (D1142) runs on the hot DB
+    `UPDATE apps SET logo_key = NULL, settings_version = settings_version + 1 WHERE id = '<app id>' RETURNING id`,
+    following "Hand D1 statements on live data" (count first: `SELECT id, logo_key FROM apps WHERE id = '<app id>'`, one
+    row). The pages stop showing the
     logo at once. The console marks an object for its cron only after its own removals, so after a staff removal the
     object stays in the bucket until deleted by hand (`wrangler r2 object delete`).
   - Never empty or delete `STATEMENTS` (it is locked); the lock rule can't be shortened for objects already under it.
@@ -11915,7 +12080,7 @@ done by a person; nothing else has to be deployed first or with it: the API and 
 yet, an old API on v5 is unaffected, and no path, key or address changes. Testnet only, never mainnet.
 
 Before starting: this branch merged (after PRs 240 and 242), a machine with Rust 1.95.0 and cargo-near 0.22.0 (as
-for the toolchain step above), a second council member at hand to approve. `ENV=sandbox-dev`, `SIGNER` = the
+for the toolchain step above), the second council member's key on the same machine (on sandbox-dev the Tech Lead casts both votes, D1153). `ENV=sandbox-dev`, `SIGNER` = the
 manifest's `signer`, `RPC` = the manifest's `rpc`, `MEMBER` = the approving council member.
 
 1. **Check the contract is v4 with nothing pending, and that the signer can pay for the bigger code.**
@@ -12351,10 +12516,12 @@ corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove
   the list as it is now, and the council votes again. Leave the failed proposal alone: do not `Finalize` it
   (SputnikDAO lets a failed proposal be run again while it is open; this one would go through only if the list
   were again exactly the one it read).
-- **A removal is confirmed by a second, different person before it is sent** (four eyes): it stops that address
-  for every passkey user at once and cannot be undone faster than the governance delay. The command prints this
-  with every removal. With a council owner the second vote is that confirmation; each voter reads
-  `get_passkey_config` and the proposal's `pairs` and checks that only the named pair is missing.
+- **The Tech Lead confirms a removal before it is sent** (alone, D1142): it stops that address for every passkey
+  user at once and cannot be undone faster than the governance delay. The command prints this with every removal.
+  The Tech Lead reads `get_passkey_config` and the dry run's `pairs` and checks that only the named pair is missing;
+  an agent that did not write the command may read them again first, as a check, not a signer. "Alone" covers this
+  staff read only: on a council-owned contract the council still votes as for any owner call, the second vote is
+  still a different member's (on sandbox-dev both members' keys are the Tech Lead's, D1153), and each voter checks the same.
 - **`http://localhost` pairs never on mainnet.** Any program on a user's machine can serve `localhost`. The command
   refuses a localhost pair on any env whose manifest `network` is not `testnet`; on testnet it is for a developer's
   machine only, and is removed before an env is used by real users.
@@ -12443,12 +12610,12 @@ proof is accepted anywhere, and no removal can be asked.
   design's section 3; a mainnet deployment keeps 7 days, D966). sandbox-dev's link wait is 1 minute
   (`changeDelayMs` 60000 in `envs/sandbox-dev.json`), so 10 minutes is above it, as the contract requires. It is a
   decrease from 7 days, so it takes force after the governance delay. Through the council, as any owner call: one
-  person proposes (proposing is not a vote) and approves the number it prints, then a second, different person
-  approves it too:
+  member proposes (proposing is not a vote) and approves the number it prints, then a second, different member
+  approves it too; on sandbox-dev the Tech Lead casts both (D1153):
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:call set_retire_delay_ms --args '{"retire_delay_ms":600000}' --member <your council account> --yes
   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:vote <id> --member <your council account> --yes
-  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:vote <id> --member <the second person's council account> --yes
+  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:vote <id> --member <the second council account> --yes
   near contract call-function as-read-only $SIGNER get_config json-args '{}' network-config testnet now
   ```
   Expected, once the second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
@@ -12512,6 +12679,51 @@ removals and backups).
 **Removals are not switched on by this upgrade.** A removal needs a passkey wallet with a backup, so it needs the
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
+
+## Upgrading the signer to the standard allocator (v7 → v7, D1150)
+
+**Built 2026-12-17, not run on any env.** hana-signer's wasm drops wee_alloc (unmaintained, RUSTSEC-2022-0054;
+Dependabot alert #10) for Rust's standard allocator: `default-features = false` on near-sdk in
+`contracts/hana-signer/Cargo.toml`, no source change. Figures (size, code hash, gas before and after) are in
+`contract-interface.md` "Changed in the removal upgrade". Testnet only, never mainnet.
+
+- **It is an ordinary upgrade**: "Upgrading the contract" above, the five commands, nothing else. The layout stays 7,
+  so `migrate` changes no byte (`state_migrated` 7 → 7), `contract:verify` expects layout 7, and the migration flag
+  doesn't move. No method is added or removed, so the session pool's relay keys stay as they are (nothing to
+  replace, unlike the v7 upgrade). No env setting, API or site change goes with it, and no address changes.
+- **The code hash changes** (on the dev Mac `HFWuVq9J…` → `FU7KVxU2…`, 724,329 → 730,648 bytes; another machine may
+  build other bytes, so trust `contract:prepare`'s figure). `execute_upgrade` burnt about 119 Tgas of its 300 in the
+  sandbox, 1 Tgas more than before (a bigger wasm). The balance check needs about 0.08 NEAR more than the code
+  already locks.
+- **`deploy:all` after this merges**: the contract's `Cargo.toml` and `Cargo.lock` changed, so this is a contract
+  change (not a test-only one), and `deploy:all` goes ahead only with a `contract:verify` pass for this source, or
+  with `--contract-after` ("Upgrading the contract", D1051).
+- **Upgrade first (recommended).** After one release goes out with `--contract-after`, the next `deploy:all` no longer
+  reminds you: the deploy tag carries the new source (`scripts/lib/deploy-all.ts:166`), so the upgrade is then tracked
+  only by this section and Dependabot alert #10.
+- **The deploy console is refused until the upgrade is verified.** Once this reaches `develop`, the console's Deploy
+  fails the contract gate, because it can't pass `--contract-after` (`apps/deploy-console/src/deploy.ts:310` calls
+  `deployAll([r.env])`). The step-by-step commands (`deploy:prepare`, `deploy:migrate`, `deploy:env`) have no
+  contract gate.
+- **The operator's steps (option A, upgrade first):**
+  1. Release `next` into `develop`, check out its head clean, and pass `verify --full`.
+  2. `pnpm contract:prepare sandbox-dev` (expect layout 7, "the same: no layout change", a new code hash).
+  3. `contract:propose`, `contract:approve`, `contract:execute` after 60 s, `contract:verify`.
+  4. `pnpm deploy:all sandbox-dev`.
+  5. Update "What sandbox-dev runs" and `contract-interface.md`, then close alert #10.
+- **When it is live on sandbox-dev**: update "What sandbox-dev runs" and `contract-interface.md`, then close
+  Dependabot alert #10 (the other contracts' wee_alloc alerts stay: guestbook, stamps, mock-mpc and webauthn-probe
+  keep it). `pnpm deps:audit` never listed wee_alloc (it ignores cargo-audit's unmaintained warnings,
+  `scripts/dep-audit.mjs`), so its allow list has nothing to remove.
+- **Rollback**: the old build goes back the same way (propose, wait, execute); the sandbox test does it and finds no
+  byte changed (`contracts/integration-tests/tests/allocator.rs`). `contract:prepare` runs only at `origin/develop`'s
+  head or a `sandbox-dev-*` tag, so a rollback is built from a tag with the old source, such as `sandbox-dev-2026-12-17`.
+  It is a new proposal, approval and governance delay (60 s on sandbox-dev), so pausing is the instant control. After
+  it, `deploy:all` at develop's head is blocked again unless `--contract-after` is passed.
+- **Before mainnet: a reproducible build.** The figures here come from `non-reproducible-wasm`. A mainnet build still
+  needs `[package.metadata.near.reproducible_build]` with a pinned image digest, a running Docker, a
+  `reproducible-wasm` build with its hash in `CONTRACT_RELEASES`, and the size and gas figures re-taken on that
+  build. The metadata table also needs `CARGO_ALLOWED` updated.
 
 ## Removing a passkey: the API's part
 
@@ -12622,11 +12834,12 @@ sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2
 
 **Not done yet.** The order D1068 chose (a staff-only test app first, Passport Home at once, commands rather than hand
 statements) with the commands of D1069. Testnet only. **The Tech Lead runs every step that signs, deploys or writes
-the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are); the
-"2nd" is a second, different person who reads the dry run before `--yes` and, for council calls, casts the second
-vote (four eyes). An agent prepares the branches (step 2) and reads the results. Admin commands are
-`corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below: `admin <command>`); every one of
-them prints its plan and sends nothing without `--yes`.
+the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are). The
+council calls (steps 4 and 6) also need the second council vote: on sandbox-dev the Tech Lead casts both (D1153), reading
+the proposal as any voter does (`get_passkey_config`, the proposal's `pairs` or call) before the second vote. For the other steps an agent may re-read the
+dry run before `--yes`: a check, not a signer (D1142). An agent prepares the branches (step 2) and reads the
+results. Admin commands are `corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below:
+`admin <command>`); every one of them prints its plan and sends nothing without `--yes`.
 
 Names used below: the auth origin `https://hana-id-auth-sandbox-dev.tingtc.workers.dev`, so the passkey pair is
 `hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev`; the council
@@ -12635,15 +12848,15 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 
 | # | Step | Who | Commands | Check |
 |---|---|---|---|---|
-| 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so the second council key on the same machine, D81), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
+| 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so both council keys on the same machine, D1153), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
 | 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the demo's passkey button gated on its app's `GET /v1/app` and its line "Passkeys made here are temporary.", the docs (PR 414). **No full deploy of it until step 6 is done**: once it is merged, **any sandbox-dev deploy of the API or the pages sets `PASSKEYS` on**, whatever it is for; that fails closed (every passkey proof refused, nothing offered) until steps 4 to 9 | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
 | 3 | **The watchdog with the new pin, deployed first** (D1068 point 2: an exit client on chain that the watchdog has not pinned pages critical, and in force pauses the contract). Only the watchdog, from the step-2 commit | TL | `corepack pnpm --filter @hana-id/watchdog gen sandbox-dev`, then `corepack pnpm --filter @hana-id/watchdog run deploy` | `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only watchdog --d1` OK; `/status` healthy, and its `exit.pinned` lists `["passkey","hana-home"]` (step 6's command reads it there and refuses without it). A warning `exit_client_missing` for `passkey/hana-home` until step 6 is expected |
-| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + 2nd (council) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run: the 2nd reads it), then with `--yes`; the 2nd votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
+| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL (casts both votes, D1153) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run), then with `--yes`; the Tech Lead reads the proposal again as the second voter would (`get_passkey_config`, its `pairs`) and casts the second vote: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
 | 5 | **The NEAR providers check** (end of "Upgrading the signer to v6"): the `curl … "method":"tx" …` line on `rpc`, `rpcFallback` and each `apiRpcFallbacks` URL with any failed relayer transaction | TL | the `curl` line there | every entry shows `block_hash` |
-| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the 2nd's `owner:vote` refuses if the exit list on chain changed since the proposal | TL + 2nd (council) | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the 2nd reads it), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
-| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (+2nd reads) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
+| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the second vote's `owner:vote` refuses if the exit list on chain changed since the proposal | TL (casts both votes, D1153) | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the Tech Lead reads it again as the second voter would), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
+| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (an agent may re-read the dry run: a check, not a signer, D1142) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
 | 8 | **The deploy** of the step-2 commit: the API gets `PASSKEYS = "on"` and the `EMAIL_ISSUER` binding (D1069: the plain `gen` writes it with the block), the pages get `HanaEnv.passkey` | TL | COOP canary ("Before each release"); `corepack pnpm deploy:all sandbox-dev` (read the one summary, type the code) | its checks pass; the API gen's line `email issuer binding: EMAIL_ISSUER → …`; `deploy-check sandbox-dev --d1` and `--only watchdog --d1` OK |
-| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (+2nd reads) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
+| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (an agent may re-read the dry run: a check, not a signer, D1142) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
 | 10 | **Checks after** | TL, agent reads | see below | |
 
 Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
@@ -12662,7 +12875,7 @@ cancels it; Passport Home signs in with the passkey and lists the wallet; `admin
 "…" --remote --yes` (that app's passkey sign-in, until cleared); `admin app:settings <app id> --passkey off --reason "…"
 --remote --yes` (the app no longer offers passkeys; its passkey proofs get `403 login_method_disabled`); the scope's
 owner removes the client (`remove_client`; adding it back waits 60 s); `admin passkey:origins --remove "<pair>"` (every
-passkey proof refused at once; the 2nd confirms); removing the manifest block and redeploying (also closes Google and
+passkey proof refused at once; the Tech Lead confirms it first, and the council votes as for any owner call); removing the manifest block and redeploying (also closes Google and
 email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
 auth host stop working when testnet moves to its own domain (D1068 point 4).
 
@@ -12691,6 +12904,25 @@ it gave before. Against a direct contract call (no API, no vault) only the issue
 such a link, so until the issuer is deployed someone holding the matching sign-in could get its old token and send it
 themselves (a contract test pins this, for the optional rule of a later upgrade to flip). Deploy the issuer first
 when it matters. No migration, var, secret or binding; no contract change.
+
+## Hand D1 statements on live data
+
+Until a screen or route exists for them, a few rollbacks are a statement typed into a live D1 (`wrangler d1 execute
+<db> --remote --command "…"`, from `apps/api` for `DB` or `apps/console` for `CONSOLE_DB`): revoking console sessions
+(the console's rollback), redoing a change a `CONSOLE_DB` restore undid ("Restoring `CONSOLE_DB`") and clearing an
+app's logo (the files Worker's rollback). The Tech Lead runs each alone (D1142) and nothing in the tooling checks the
+statement, so every one follows these steps:
+
+1. **Note the restore point first**: `wrangler d1 time-travel info <db>`, and write down the bookmark it prints
+   ("Restoring a D1 database (Time Travel)" below).
+2. **Count the rows**: a `SELECT` with exactly the `WHERE` the change will use, and note the count.
+3. **The statement names its rows and returns them**: a `WHERE` naming the rows (`WHERE id = '<app id>'`; never a
+   whole table), ending in `RETURNING` (`… WHERE id = '<app id>' RETURNING id`).
+4. **Check the returned rows equal the count.** If they don't, stop: if the change was wrong, restore to step 1's
+   bookmark (destructive: it also undoes every other write since).
+
+Before step 3 an agent that did not write the statement may re-read it against step 2's `SELECT`: a check, not a
+signer (D1142).
 
 ## Restoring a D1 database (Time Travel)
 
@@ -12902,6 +13134,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `403 origin_not_allowed` from a loopback origin | `pk_live_` key or a non-dev env name; or no `x-hana-parent-origin` from a Hana page | use `pk_test_` in `sandbox*`/`local*`; list the origin |
 | `403 scope_conflict` | a `pk_test_` app shares its scope with a `pk_live_` app | separate scopes |
 | 4100 `raw_not_allowed_for_test_apps` / `mainnet_not_allowed` from the vault | a `pk_test_` app asked for a raw signature (whatever `raw_sign` says), or for a mainnet Stellar passphrase or an EVM chain outside the testnet allowlist (D39) | expected for test apps; use a test network |
+| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign`, Stellar, Solana or Sui message that is a bare 32-byte hash (or only its hex as text; for Stellar also its canonical base64; for Solana and Sui also 32 bytes in base58, a bare address included; for Solana an off-chain message's body too): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145, D1147; refused before a dormant session wakes) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
 | `429 rate_limited` "(per IP per minute)" or "(share per minute)" on `/v1/vault/*` with `retry-after: 60` | the vault's per-location flood limits (60/min per IP per app, 10/min per share; D95), counted per Cloudflare location and approximate | wait; not visible in the dashboard, so count the 429s in the request logs |
 | `429 rate_limited` "Too many key exports" on `/v1/login` from the export window | more than 3 exports in an hour for one user path in one app (D59) | wait for `retry-after` |
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
@@ -13076,7 +13309,13 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
 
 ## CI and git
 
-- Branches: feature branch → PR into `develop` (an org ruleset needs one approving review; the user merges);
+- Branches: feature branch → PR into `develop` (or `next`); the Tech Lead merges their own PRs. As read through
+  GitHub's API on 2026-12-17, no rule requires a review: `rules/branches/develop` and `rules/branches/next` return
+  none, `rulesets?includes_parents=true` returns none, there is no classic branch protection, and recent PRs into
+  `develop` and `next` merged with no reviews. The org ruleset settings page wasn't checked: the Tech Lead looks at
+  it once by hand (`mainnet-readiness.md` 6.7). The checks are `pnpm verify` and the agent security reviews.
+  `.github/CODEOWNERS` has one code owner, `@tzechuen` (D1142), so no ruleset or branch protection may require a
+  code-owner review: GitHub never counts the author's own approval, and that setting would block every merge;
   there is no `main` branch yet: an SDK release is the `sdk-v<x.y.z>` tag on the deployed `develop` commit (D1024);
   `next` holds the work while `develop` is frozen (the judging freeze). Remote
   `Hana-Technology/hana-id` (public since 2026-11-13).
@@ -13494,6 +13733,18 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `HANA_TEST_WORKERS=<n>` (1 to 64) sets the number outright. verify sets it on the unit steps only; vitest reads it
     through `scripts/vitest-retry.mjs` (its `maxWorkers`), and only beside `HANA_TEST_RETRY=1`, so a plain `pnpm test`
     is unchanged. The same tests run, fewer at a time, and the number is no part of a step's fingerprint (`--resume`).
+  - **A test never blocks its vitest worker for long (2026-12-17).** Every package is now on vitest 4.1.12,
+    which gives a worker's task updates no timeout. Vitest 3 (on `scripts`, `apps/deploy-console`,
+    `packages/console-core` and `packages/env` until the move) gave each call from a test worker to vitest's main
+    process 60 s for its answer, timed in the worker. The rule
+    stays: under vitest 3, a test that kept the worker's event loop busy longer (synchronous child
+    processes, `spawnSync` or `execFileSync`, one after another, with no `await` between them: vitest runs synchronous
+    tests back to back without the loop turning) leaves the answer unread, and on the next turn the timer fires first:
+    the run ends with `[vitest-worker]: Timeout calling "onTaskUpdate"`, an unhandled error with every test passed. A
+    loaded machine only stretches the block past 60 s. So a long child process in a test is awaited (`execFile` through
+    `promisify`, or `spawn`): `scripts/test/contract-test-only.test.ts` runs its real cargo checks (about a minute of
+    cargo, 85 s at load 30) in a process of its own, `scripts/test/sources-read-child.ts`. vitest 4 (the other
+    packages) has no such timeout.
   - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
     into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
     checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,

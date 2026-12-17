@@ -31,8 +31,18 @@
 // to show, is adopted and told to wait (hana:approve-wait `loading`, then `slow`, then `done`). The message carries
 // nothing of a request, and no request can be queued before the session exists (the vault refuses to sign without
 // one), so the window waits on words alone. A sign-in that fails closes it (hana:approve-close).
-// Reject, a popup closed while a request is on show, or a request older than 5 min resolves 'rejected' (4001). A
-// request that reaches its 5 min on show, with nothing to show after it, also closes the window (hana:approve-close).
+// Reject, a popup closed while a request is on show, or a request older than 5 min ends it unapproved (4001), each
+// with its own outcome, the 4001's `data.reason` (D1156): `rejected` (Reject pressed), `window_closed` (the window seen
+// closed with the request on show) and `timed_out` (its 5 min reached). The first of them the vault sees settles the
+// request; nothing after it changes the outcome. A request past its 5 min is `timed_out` whatever ended it (a late
+// timer: a Reject, an Approve or a close seen after them). The vault closing the window itself never makes a reason:
+// it closes one only after the request on show was settled (an answer, its 5 min, a logout), and stops watching it
+// first. An Approve whose digest doesn't match is `unmatched`: 4001 without a reason (none of the three is true). A
+// closed popup is seen only by polling its `closed` (CLOSED_POLL_MS): the window sends nothing as it goes, since a
+// reload goes the same way and a reloaded window gets its request again on its hello (D1155). The poll is a timer of
+// the vault's frame, which browsers slow or pause in a background tab: on a phone the 4001 may come only once the
+// app's tab is in front again. A request that reaches its 5 min on show, with nothing to show after it, also closes
+// the window (hana:approve-close).
 // A request is refused at once (4100) when MAX_PENDING_APPROVALS are already waiting or on show, or when the message
 // the popup would get fails the popup's own validator (parseWindowMessage), which would otherwise drop it silently and
 // leave the request hanging until its 5 min end.
@@ -63,7 +73,14 @@ import { windowOtherApps } from './other-apps.ts';
 import type { Launcher, LauncherHandle } from './launcher.ts';
 import { type Timers, type WindowMessageEvent, type WindowRef, randomHex128 } from './runtime.ts';
 
-export type ApprovalOutcome = 'approved' | 'rejected' | 'cancelled';
+/**
+ * How a request ended. Not approved: `rejected` (Reject pressed), `window_closed` (the window closed with it on show),
+ * `timed_out` (its 5 min), `unmatched` (an Approve or Allow whose digest didn't match: none of the three) and
+ * `cancelled` (logout, session end: 4900, not 4001).
+ */
+export type ApprovalOutcome = 'approved' | NotApproved | 'cancelled';
+/** The outcomes that end a request 4001 (vault.ts `notApproved`). */
+export type NotApproved = 'rejected' | 'window_closed' | 'timed_out' | 'unmatched';
 
 /**
  * D1064: the consent screen's answer. For an Allow taken (`approved`) the window is told nothing until `saved` is
@@ -415,7 +432,7 @@ export class Approvals {
   }
 
   /**
-   * A request reached its 5 min: rejected (4001). If it was on show and nothing came on show in its place, the window
+   * A request reached its 5 min: `timed_out` (4001). If it was on show and nothing came on show in its place, the window
    * is told to close (hana:approve-close, as at logout): it still shows the request, and an Approve pressed there could
    * answer nothing, yet the window would say it went ahead.
    */
@@ -430,7 +447,7 @@ export class Approvals {
       this.queue.splice(i, 1);
       if (this.labelWait === item) this.labelWait = null;
     }
-    this.finish(item, 'rejected');
+    this.finish(item, 'timed_out');
     this.pump();
     if (closeWindow && onShow && !this.current && this.popup) {
       this.dropPopup(true);
@@ -537,6 +554,12 @@ export class Approvals {
       }
       return;
     }
+    // A window that closed before the 0.5 s poll saw it: its request on show ends as the poll would have ended it.
+    const shown = this.popup && !this.popupUsable() ? this.current : null;
+    if (shown) {
+      this.current = null;
+      this.finish(shown, this.goneOutcome(shown));
+    }
     if (this.popup) this.dropPopup(true); // A stale, idle window.
     for (const c of this.claims) c.waiting = false;
     // Quiet sign-in (D1009): nothing to show it, and a sign-in is loading the wallet: it waits for that sign-in.
@@ -599,13 +622,21 @@ export class Approvals {
     }
   }
 
-  /** The popup closed (or said bye): the request on show is rejected; the rest wait for the launcher. */
+  /**
+   * The popup closed (or said bye): the request on show ends `window_closed`, or `timed_out` when its 5 min had
+   * already passed (a late timer, as for a late answer); the rest wait for the launcher.
+   */
   private popupGone(): void {
     this.dropPopup(false);
     const shown = this.current;
     this.current = null;
-    if (shown) this.finish(shown, 'rejected');
+    if (shown) this.finish(shown, this.goneOutcome(shown));
     this.pump();
+  }
+
+  /** A request on show whose window went away without an answer: `window_closed`, or `timed_out` past its 5 min. */
+  private goneOutcome(item: Item): NotApproved {
+    return this.d.now() - item.createdAt >= APPROVAL_TTL_MS ? 'timed_out' : 'window_closed';
   }
 
   private send(item: Item): void {
@@ -804,12 +835,14 @@ export class Approvals {
           this.expire(item, false);
           break;
         }
-        let outcome: ApprovalOutcome = 'rejected';
+        // A Reject (or Don't allow) is `rejected` whatever its digest; an Approve (Allow) is taken only when its digest
+        // matches, and one that doesn't is `unmatched` (4001 without a reason: the person pressed no Reject).
+        let outcome: ApprovalOutcome;
         if (m.t === 'hana:approve-result' && item.type === 'sign') {
-          if (m.approved && digestsEqual(m.digest, approvalDigest({ ...item.subject, id: item.id, parentOrigin: this.d.parentOrigin }))) outcome = 'approved';
+          outcome = !m.approved ? 'rejected' : digestsEqual(m.digest, approvalDigest({ ...item.subject, id: item.id, parentOrigin: this.d.parentOrigin })) ? 'approved' : 'unmatched';
         } else if (m.t === 'hana:consent-result' && item.type === 'consent') {
           const expected = consentDigest({ id: item.id, policyId: item.policyId, parentOrigin: this.d.parentOrigin, expiresAtMs: item.expiresAtMs });
-          if (m.allowed && digestsEqual(m.digest, expected)) outcome = 'approved';
+          outcome = !m.allowed ? 'rejected' : digestsEqual(m.digest, expected) ? 'approved' : 'unmatched';
         } else {
           // An approval answer to a consent screen or the reverse: ignored (the request stays), not approved.
           tellAnswered(popup, this.d.authOrigin, m.id, 'rejected');

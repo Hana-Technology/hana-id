@@ -77,7 +77,7 @@ import { plainAboveFold } from './plain-words.ts';
 
 /** A live app's note under a message Journear reads (D1007 piece 1), for the tests' app name. */
 const AGREE_LIVE = summaryString(MESSAGE_AGREE_NOTE, 'Partner App');
-import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
+import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
 
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 const TX = { chainId: '0xaa36a7', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: EVM, value: '0xde0b6b3a7640000', data: '0x' };
@@ -277,7 +277,7 @@ describe('/approve', () => {
 
     it('sits among the page’s notes, after every warning and outside the folded details, so it pushes no warning down (D809)', () => {
       // A message Journear can't read has an amber box above it and an amber note about networks; a test app adds its note.
-      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(32).fill(0xff), testApp: true, autoApprovePaused: true }));
+      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(48).fill(0xff), testApp: true, autoApprovePaused: true }));
       const line = paused()!;
       expect(line.parentElement?.matches('.request')).toBe(true);
       expect(line.closest('details')).toBeNull();
@@ -829,16 +829,67 @@ describe('/approve', () => {
     });
   });
 
-  it('Reject answers approved: false; closing with a request on screen also rejects', () => {
+  it('Reject answers approved: false', () => {
     const r = evmRequest();
     send(r);
     click(secondary());
     expect(results()[0]).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: false });
-    const r2 = evmRequest();
-    send(r2);
+    expect(results()[0]?.digest).toEqual(approvalDigest(digestInput(r)));
+  });
+
+  // D1155: `pagehide` fires for a reload as for a close; a Reject here ended a request the person only reloaded (in
+  // WebKit, which delivers it). The vault rejects a closed window's request itself (its `closed` poll).
+  it('the page going away with a request on screen answers nothing (a reload must not reject it)', () => {
+    send(evmRequest());
+    expect(primary()).toBeTruthy();
     win.dispatch('pagehide');
-    expect(results()[1]).toMatchObject({ t: 'hana:approve-result', id: r2.id, approved: false });
-    expect(results()[1]?.digest).toEqual(approvalDigest(digestInput(r2)));
+    expect(results()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    // What stays drawn (a page kept in the back/forward cache) can't be approved: Approve stays off.
+    arm();
+    click(primary());
+    expect(primary()?.disabled).toBe(true);
+    expect(results()).toEqual([]);
+  });
+
+  it('a guard armed before the page goes away approves nothing after it (the guard is cleared at pagehide)', () => {
+    send(evmRequest());
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    // The press starts (its pointerdown reaches the page), then the page goes away before the click lands.
+    win.dispatch('pointerdown', { pointerType: 'mouse' });
+    win.dispatch('pagehide');
+    bareClick(primary());
+    expect(results()).toEqual([]);
+    expect(primary()?.disabled).toBe(true);
+  });
+
+  // No test engine here (jsdom, nor Playwright's three browsers for a popup with an opener) produces a `pageshow` with
+  // `persisted: true`, so the back/forward cache's return is checked with the fake window only.
+  it('a page shown again from the back/forward cache reloads, once, so it says hello again', () => {
+    send(evmRequest());
+    win.dispatch('pagehide', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    expect(results()).toEqual([]);
+  });
+
+  it('a pageshow that is not from the back/forward cache, or before any pagehide, reloads nothing', () => {
+    send(evmRequest());
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pagehide');
+    win.dispatch('pageshow', { persisted: false });
+    expect(win.location.reloads).toBe(0);
+  });
+
+  it('the page going away with a consent screen on show answers nothing either', () => {
+    send(consentRequest());
+    win.dispatch('pagehide');
+    expect(results()).toEqual([]);
   });
 
   it('waits up to 15 s for a follow-up request, shows it without another launcher click, then says bye and closes', () => {
@@ -1116,7 +1167,7 @@ describe('/approve', () => {
       const nep413 = (over: Record<string, unknown> = {}) =>
         evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'pay\u202eevil', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...over });
       const unreadable = {
-        'personal_sign bytes': (o: Record<string, unknown>) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }),
+        'personal_sign bytes': (o: Record<string, unknown>) => message({ bytes: new Uint8Array(48).fill(0xff), ...o }),
         'personal_sign hidden character': (o: Record<string, unknown>) => message({ bytes: utf8('pay\u202eevil'), ...o }),
         'stellar message': (o: Record<string, unknown>) => stellarMessage({ bytes: utf8('pay\u202eevil'), ...o }),
         'near message': nep413,
@@ -1188,7 +1239,7 @@ describe('/approve', () => {
     const note = () => document.querySelector('p.note.test-app')?.textContent;
     const folded = () => document.querySelector('details p.test-app-details')?.textContent;
     expect(TEST_APP_DEMO_NOTE).toBe(
-      'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
+      'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base, Arbitrum and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     );
     // The consent window: the demo's note in view, as before (the test-app badge changes request windows only).
     send(consentRequest({ testApp: true, mainnetDemo: true }));
@@ -1315,7 +1366,7 @@ describe('/approve', () => {
       ['a token permission in typed data naming no network (red, two amber items)', permitNoNetwork, 'not_only_test', 'not_only_test'],
       ['a message', (o) => message(o), 'here', 'here'],
       ['a Stellar message', (o) => stellarRequest({ kind: 'stellar_message', context: {}, bytes: utf8('Sign in to Partner'), ...o }), 'here', 'here'],
-      ['a message Journear can’t read (amber)', (o) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }), 'here', 'here'],
+      ['a message Journear can’t read (amber)', (o) => message({ bytes: new Uint8Array(48).fill(0xff), ...o }), 'here', 'here'],
       [
         'a NEAR message (amber)',
         (o) => evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'Sign in', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...o }),
@@ -1334,7 +1385,7 @@ describe('/approve', () => {
     const OLD_NOTES = Object.freeze({
       plain: 'Test app: test money only. Don’t keep real money in this account.',
       notOnlyTest: 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.',
-      demo: 'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
+      demo: 'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base, Arbitrum and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     });
     const oldNoteInView = (demoOn: boolean, oldKind: 'plain' | 'not_only_test' | 'here'): string | null => {
       if (demoOn) return OLD_NOTES.demo;
@@ -1430,7 +1481,7 @@ describe('/approve', () => {
         },
       });
       expect(TEST_APP_DEMO_DETAILS).toBe(
-        'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
+        'Test app with Journear’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
       );
       // After the security review of PR 232 (the Tech Lead's ok, 2026-12-08): true with the demo on (the account may hold small real amounts).
       expect(TEST_APP_DEMO_NOT_ONLY_TEST_NOTE).toBe('Test app, but this signature isn’t limited to test money. Keep only small amounts in this account.');
@@ -2208,11 +2259,13 @@ describe('/approve after an answer (D471)', () => {
     expect(byes()).toEqual([]);
   });
 
-  it('closing with a request still on screen leaves no countdown running', () => {
+  it('closing with a request still on screen answers nothing and leaves no countdown running (D1155)', () => {
     send(evmRequest());
     win.dispatch('pagehide');
-    expect(results()[0]).toMatchObject({ approved: false });
+    expect(results()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(KEEP_OPEN_MS);
+    expect(byes()).toEqual([]);
   });
 
   it('Close now says bye and closes, once, on the same path as the timer', () => {
@@ -3256,6 +3309,26 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     expect(document.querySelector('.demo-bridge')).toBeNull();
   });
 
+  // Stage A1: a swap paying out on Solana or Sui names the receiver there in that network's own spelling, read from the
+  // bytes (the vault has bound it to the session's own address before this window opened).
+  it.each([
+    ['Solana', 'solana', new Uint8Array(32).fill(7), (b: Uint8Array) => base58.encode(b)],
+    ['Sui', 'sui', new Uint8Array(32).fill(7), (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`],
+  ] as const)('names a swap’s receiver on %s from its own decoding of the bytes', (name, to, bytes, spell) => {
+    startDemo(async () => rpcAnswer('0x0'));
+    sodaxRequest(sodaxEvmSwapDeposit('base', to, EVM, `0x${Buffer.from(bytes).toString('hex')}`));
+    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on ${name}: ${spell(bytes)}`);
+    expect(minimumLine()?.textContent).toBe('Minimum you receive: 0.9 USDC');
+    expect(pageText()).toContain('This can move about');
+  });
+
+  it('names no receiver on Solana for one of the wrong length, and no value', () => {
+    startDemo(async () => rpcAnswer('0x0'));
+    sodaxRequest(sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(31)}`));
+    expect(document.querySelector('.demo-swap')).toBeNull();
+    expect(pageText()).not.toContain('This can move about');
+  });
+
   // The hub assets and decimals pinned by packages/core/test/mainnet-demo.test.ts.
   const HUB = {
     eth: '0x70178089842be7f8e4726b33f0d1569db8021faa',
@@ -3379,6 +3452,17 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     arm();
     click(primary());
     expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
+  });
+
+  it('an Arbitrum request (piece F3, D1143) gets the banner, the value and the cap as on Base, the balance read only from Arbitrum’s pinned endpoint', async () => {
+    startDemo(async () => rpcAnswer('0x0'));
+    const arbitrum = { ...BASE_TX, chainId: '0xa4b1' };
+    send(evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest(arbitrum)), context: { chainId: 42161 }, testApp: true, mainnetDemo: true }));
+    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
+    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
+    await settle();
+    expect(pageText()).toContain('This account holds about $0.00.');
+    expect(new Set(calls)).toEqual(new Set(['https://arb1.arbitrum.io/rpc']));
   });
 
   it('the test-app badge (2026-12-08) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {

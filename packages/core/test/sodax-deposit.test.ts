@@ -12,6 +12,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { DecodedApproval } from '../src/decode/request.ts';
 import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
@@ -82,7 +83,8 @@ const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; feeBump?
 const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string } = {}): ApprovalSubject =>
   c.chain === 'base' ? evmSubject(c.tx as EvmTx, o.chainId, o.address) : stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o);
 
-const OPTIONS: SodaxReadOptions = { listing: MAINNET_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
+// The demo's listing with no review signed: Base and Stellar (Arbitrum's own cases are in mainnet-demo.test.ts).
+const OPTIONS: SodaxReadOptions = { listing: BASE_AND_STELLAR_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
 const read = (s: ApprovalSubject, options: Partial<SodaxReadOptions> = {}): SodaxDepositReading => readSodaxDeposit(decodeApprovalRequest(s), s.address, { ...OPTIONS, ...options });
 
 const NO_FEE = FIXTURES.swaps.filter((s) => s.fee === 'none');
@@ -182,10 +184,15 @@ describe('the shared module’s own pins', () => {
           { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
           { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
         ],
+        // Stage A1: Solana's and Sui's USDC members, as @sodax/types 2.4.0 lists them (the bridge delivers there only).
+        payoutUsdc: [
+          { hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 },
+          { hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6, chain: 'sui', chainName: 'Sui', relayChainId: 21 },
+        ],
       },
     });
-    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc)).toBe(true);
-    expect(SODAX.bridge.usdc.every((side) => Object.isFrozen(side))).toBe(true);
+    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc) && Object.isFrozen(SODAX.bridge.payoutUsdc)).toBe(true);
+    expect([...SODAX.bridge.usdc, ...SODAX.bridge.payoutUsdc].every((side) => Object.isFrozen(side))).toBe(true);
     expect(Object.isFrozen(SODAX.networks) && SODAX.networks.every((n) => Object.isFrozen(n))).toBe(true);
   });
 

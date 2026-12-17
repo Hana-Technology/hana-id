@@ -177,18 +177,20 @@ describe('auth origin Worker', () => {
     }
   });
 
-  it('the approval popup reaches the mainnet demo’s two balance endpoints only in a dev testnet env (D429)', async () => {
-    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org`);
+  it('the approval popup reaches the mainnet demo’s balance endpoints (Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
+    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org`);
     expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.
-    for (const path of ['/login', '/login/callback', '/export']) expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`)), path).not.toContain('mainnet.base.org');
+    for (const path of ['/login', '/login/callback', '/export']) {
+      for (const origin of ['mainnet.base.org', 'arb1.arbitrum.io', 'horizon.stellar.org']) expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`)), path).not.toContain(origin);
+    }
   });
 
   it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set, after the demo’s origins', async () => {
     const preview = 'https://a.preview.test https://b.preview-two.test';
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview, MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(
-      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
+      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
     );
     // Off (unset or empty): /approve as before.
     for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);

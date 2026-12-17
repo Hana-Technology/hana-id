@@ -220,7 +220,7 @@ describe('a swap from Base, Arbitrum or Stellar to Solana or Sui', () => {
       ['the user’s Solana address on Sui', 21n, SOLANA_BYTES],
       ['32 zero bytes on Solana (the system program)', 1n, hex(new Uint8Array(32))],
       ['32 zero bytes on Sui', 21n, hex(new Uint8Array(32))],
-    ] as const)('refuses a swap whose receiver is %s; the popup only shows it', (_n, relay, dstAddress) => {
+    ] as const)('refuses a swap whose receiver is %s', (_n, relay, dstAddress) => {
       const c = named(SWAPS, relay === 1n ? 'Base ETH → Solana USDC' : 'Base ETH → Sui USDC');
       const s = swapWith(c, (i) => ({ ...i, dstChain: relay, dstAddress }));
       expect(refused(s).reason).toBe('mainnet_demo_wrong_destination');

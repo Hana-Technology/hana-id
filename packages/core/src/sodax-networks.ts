@@ -127,8 +127,8 @@ export interface SodaxUsdcVaultPayoutMember {
 }
 
 /**
- * The sodaUSDC vault's members on Solana and Sui (stage A1): Circle's USDC on each, 6 decimals. From @sodax/types
- * 2.4.0's packaged config; the hub's `assetInfo` names exactly these spoke tokens for both, and the vault lists both as
+ * The sodaUSDC vault's members on Solana and Sui (stage A1): USDC on each, 6 decimals. From @sodax/types
+ * 2.4.0's packaged config (not yet checked against Circle's page by a person); the hub's `assetInfo` names exactly these spoke tokens for both, and the vault lists both as
  * supported with no deposit or withdrawal fee (both Sonic providers, 2026-12-16 about 16:30 UTC). Kept apart from
  * SODAX_USDC_VAULT_MEMBERS, which the reviewed program calls' entries are built from: these change no entry.
  */

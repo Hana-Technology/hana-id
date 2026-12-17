@@ -109,7 +109,8 @@ export type DemoPayoutListing = SodaxPayoutListing;
 
 /**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
- * packaged config, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
+ * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, and not yet
+ * checked against Circle's page by a person, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
  * prices re-checked against the market 2026-12-14). The fixed prices are above the market on purpose. The fixed table
  * is what is used when no live price can be. `evm` is every EVM network the demo signs on.
  */
@@ -187,7 +188,8 @@ export const MAINNET_DEMO = Object.freeze({
     sodaxAssetManager: SODAX.assetManagers.stellar,
     horizon: MAINNET_DEMO_BALANCE_ENDPOINTS.stellar,
   }) as DemoStellar,
-  // Payout only (stage A1): SOL and Circle's USDC (by mint) on Solana; SUI and Circle's USDC (by coin type) on Sui. No
+  // Payout only (stage A1): SOL and USDC (by mint) on Solana; SUI and USDC (by coin type) on Sui. The USDC identifiers
+  // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. No
   // price: what the demo values is the deposit on the source chain.
   solana: Object.freeze({
     native: Object.freeze({ symbol: 'SOL', decimals: 9, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),

@@ -3,7 +3,9 @@
 // A share is the server half of a persisted login: the vault stores PRK encrypted under K_s, and the API hands K_s
 // back only for a signed, in-order, unexpired and unrevoked request whose session the owner's "end every session" floor
 // doesn't cut off (D1077, vault/floor.ts). No endpoint here makes a chain transaction. Share creation reads the chain;
-// unlock, wake and touch read the floor from D1, and read the chain themselves only when that row is stale.
+// unlock, wake and touch read the floor from D1, and read the chain themselves only when that row is stale. After an
+// unlock or wake has answered, the share's session is read on the chain behind the answer at most once per 15 minutes,
+// and a session the chain no longer has ends the share (D1162 part B, vault/session-check.ts).
 import { getAppByKeyCached } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { hex, sha256 } from '../bytes.ts';
@@ -26,6 +28,7 @@ import { parentOriginAllowed } from './origins.ts';
 import { type SettingsRow, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
 import { cutOff, floorWaits, judgeFloor } from './floor.ts';
 import { trustedOpenedAt } from './floor-sql.ts';
+import { checkShareSessionLater } from './session-check.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom, shareBlank } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
@@ -507,7 +510,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
     });
     if (!signed) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
 
-    if (unlocks) return await unlock(env, ctx, app, row, req.counter, now, keks!, action === 'wake');
+    if (unlocks) return await unlock(env, ctx, app, row, req.counter, now, keks!, action === 'wake', exec);
     if (action === 'revoke-all') {
       if (now - row.created_at >= REVOKE_ALL_FRESH_MS) {
         return reject(ctx, 403, 'share_not_fresh', 'Revoking other devices needs a share from a login in the last 5 minutes');
@@ -539,7 +542,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
  * reload, a new frame), which is why `last_opened_at` decides nothing and the auto-approve check reads
  * `last_approved_at` alone (consent-store.ts).
  */
-async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean): Promise<Response> {
+async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean, exec?: ExecutionContext): Promise<Response> {
   // D1008: a revoked or ended share's wrapped key is blanked (shares.ts `BLANK_SHARE`, cron.ts `blankEndedShares`).
   // Such a row is answered as it always was, by the share's own state (`refusal`: 410 share_revoked or share_expired),
   // before any key is looked for. A blank on a row that is neither falls through to "unreadable" below.
@@ -554,9 +557,12 @@ async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: numb
   }
   try {
     const rewrap = kek === keks.current ? undefined : { shareEnc: await wrapShareKey(keks.current, binding, ks), kekId: keks.current.id };
-    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap } : { kind: 'slide', use: 'opened', rewrap }, env.SIGNER_ACCOUNT);
+    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap, sessionCheck: true } : { kind: 'slide', use: 'opened', rewrap, sessionCheck: true }, env.SIGNER_ACCOUNT);
     lap(ctx, 'advance');
     if (!advanced) return await refusal(env, ctx, app, row.share_id, now, true);
+    // D1162 part B: when this move claimed it (once per share per 15 minutes), the share's session is read on the chain
+    // behind this answer; a `null` ends the share, so the next unlock is refused. Nothing here waits for it.
+    if (advanced.sessionCheckDue) checkShareSessionLater(env, exec, { appId: app.id, shareId: row.share_id, sessionPk: row.session_pk }, ctx);
     return done(ctx, 200, { ks: arr(ks), counter: advanced.counter, idleUntilMs: advanced.idleUntil, absExpiresAtMs: advanced.absExpiresAt });
   } finally {
     ks.fill(0);

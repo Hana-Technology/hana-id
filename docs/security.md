@@ -2861,8 +2861,16 @@ disagreement or an unread account keeps the older line.
 Known limits: the removal's notice is not shown when the follow-up channel has no room left for it and what must
 follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
-(D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
-contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+(D1042, D1046). A signed-in browser is not signed out at once when its contract session is cut off: the vault uses
+no contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off. The API ends
+the wallet's shares itself when it relays the change (`revokeAccountShares`, best effort). Since D1162 part B the
+other cases end **one unlock late**: an unlink or removal sent straight to the contract, and a revoke that failed after
+a change the API relayed. After an unlock or wake has answered, the API reads the share's session on the chain
+(`get_session`, at most once per share per 15 minutes, behind the answer); the contract answers `null` for a cut-off
+session, and the API then revokes the share, so the next unlock is `410 share_revoked` (the usual "signed out", no
+new wording). The first unlock after the cut-off still hands back `K_s` (the Tech Lead's choice, 2026-12-17: nothing
+is added to the unlock's path). See "A share follows its session on the chain" under "How long a browser stays
+unlocked".
 
 **A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
 as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active
@@ -3885,6 +3893,37 @@ What still limits a person at an unlocked browser:
     days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
     sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
     `apps/api/scripts/test/floor-sources.test.ts`.
+- **A share follows its session on the chain** (D1162 part B; `apps/api/src/vault/session-check.ts`, migration 0057).
+  The contract's `get_session` answers `null` for a session that can no longer derive: revoked, opened before the
+  owner's floor, or cut off per wallet (contract layout v7: opened before a passkey's removal took force, or at or
+  before an unlink on that wallet). After an unlock or wake has answered, the API reads `get_session` for the share's
+  session key behind the answer (`waitUntil`, read at `final`, 3 s per provider), and a well-formed `null` revokes the
+  share with its wrapped key blanked (`markRevoked`, D1008). The next unlock or wake is `410 share_revoked`;
+  `share-status`, Passport Home and the share's consents (the auto-approve status, a new Allow) read it as revoked at
+  once, so an open tab ends within its minute. How it holds:
+  - **One unlock late, by design**: the unlock that triggers the read has already answered with `K_s`. Nothing is
+    added to the unlock's path (no chain call, no added D1 statement: the claim below is a SET of the counter move it
+    already makes). Whoever unlocked once on a device they control has the wallet key anyway; this binds a profile that
+    has not unlocked since the cut-off (a stolen profile, a device picked up later).
+  - **At most one read per share per 15 minutes** (`SESSION_CHECK_EVERY_MS`). The unlock's or wake's counter move
+    claims it (`vault_shares.session_checked_at`, and `session_check_counter`, the counter of the claiming move, so two
+    moves that see the same clock can't both claim); a share counts from its creation (which read the session live),
+    so a provider that has not seen a new session yet is never asked about it. A touch, a refused unlock and a
+    sign-out claim nothing. A failed read keeps its claim: the next try is 15 minutes on.
+  - **Only a well-formed `null` ends anything.** A failed read (a timeout, a network error, the node's error) or an
+    answer that is neither `null` nor a session changes nothing. So the case it covers ends at the first unlock or
+    wake at least 15 minutes after the share was made or last checked, plus one more unlock.
+  - **One provider's answer decides** (the env's failover client, D435). A provider that lies `null` signs that one
+    user out (they sign in again; nothing is exposed); one that lies "live" leaves the share as it was before this
+    check. Considered and not built: asking a second provider to agree before ending a share. It would halve the
+    first risk but not the larger one already accepted in D1082 (any listed provider can raise the floor and sign
+    everyone out), it adds a second read and per-provider plumbing, and a second provider lying "live" still blocks
+    the end. List only providers trusted like `rpc` (as for the floor).
+  - **Covers** an unlink or a removal sent straight to the contract, a revoke that failed after a change the API
+    relayed, a passkey's removal taking force (part A, D1162, ends those shares at once from the cron; this is its
+    back-stop), and any future contract rule that makes `get_session` answer `null`. **Not covered**: a tab that
+    already holds the key ends at its next API contact (`share-status`); a share whose browser never unlocks again
+    ends at its own limits, as before. Tests: `apps/api/test/share-session-check.test.ts`, `migration-0057.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour

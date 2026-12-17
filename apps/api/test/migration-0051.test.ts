@@ -42,7 +42,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // Followed by 0052 (D1099), 0053 (Sui) 0054 (D1132) and 0055 (its index), the last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 6);
+  expect(at).toBe(migrations.length - 7);
   await applyD1Migrations(db, migrations.slice(0, at));
   await db.prepare("INSERT INTO security_events (id, detected_at, kind, app_id, detail_json) VALUES ('se_1', 1, 'passkey_verifier_mismatch', 'app_a', '{\"nearTx\":\"t\"}')").run();
   before = await schema();

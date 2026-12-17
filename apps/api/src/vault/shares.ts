@@ -13,6 +13,11 @@
 // D1077: a share's session open time (`session_opened_at`, migration 0050, the chain's clock; NULL when unknown) and the
 // owner's "end every session" floor (`sessions_floor`, vault/floor.ts). A share the floor cuts off (floor-sql.ts) is
 // never slid or woken: `advanceShare` carries the condition, and `getShare` reads the stored floor in its own statement.
+//
+// D1162 part B: `session_checked_at` (migration 0057, the API's clock; NULL: never, `created_at` stands for it) is when
+// an unlock or wake last claimed the background read of the share's session (session-check.ts), and
+// `session_check_counter` the counter of the move that claimed it. The claim is a SET of the counter move itself
+// (`advanceShare`, `sessionCheck`), so it costs no statement of its own.
 import { cutOffSql, floorSql, notCutOffSql } from './floor-sql.ts';
 
 export interface ShareRow {
@@ -157,10 +162,21 @@ export async function capExpiry(db: D1Database, appId: string, shareId: Uint8Arr
   await db.prepare('UPDATE vault_shares SET abs_expires_at = MIN(abs_expires_at, ?3) WHERE share_id = ?1 AND app_id = ?2').bind(shareId, appId, capAt).run();
 }
 
+/**
+ * D1162 part B: at most one background read of a share's session (`get_session`) per this long, so one RPC view per
+ * share per 15 minutes in all, behind the answers of unlocks and wakes (session-check.ts).
+ */
+export const SESSION_CHECK_EVERY_MS = 15 * 60_000;
+
 export interface Advanced {
   counter: number;
   idleUntil: number;
   absExpiresAt: number;
+  /**
+   * D1162 part B: this move claimed the share's background session read (an unlock or wake asked with `sessionCheck`,
+   * and none was claimed in the last SESSION_CHECK_EVERY_MS, nor the share made then). Absent for every other move.
+   */
+  sessionCheckDue?: true;
 }
 
 /** created_at + the app's current session TTL: a lowered TTL shortens live shares too (it never lengthens them). */
@@ -173,14 +189,14 @@ export type ShareUpdate =
    * then slides `idle_until` to min(now + its idle_ttl_ms, that cap), and writes that use's time (`last_opened_at` or
    * `last_approved_at`, migration 0038); unlock may re-wrap.
    */
-  | { kind: 'slide'; use: 'opened' | 'approved'; rewrap?: { shareEnc: Uint8Array; kekId: number } }
+  | { kind: 'slide'; use: 'opened' | 'approved'; rewrap?: { shareEnc: Uint8Array; kekId: number }; sessionCheck?: boolean }
   /**
    * A quiet tab's wake (D971): an unlock that is not a person's use. The same conditions and the same cap of
    * `abs_expires_at` as a slide, but `idle_until` and both last-use times stay as they are, so the app's idle limit
    * goes on counting from the last time the app was opened or an approval pressed, and a page that keeps waking a tab
    * keeps nothing alive. It may re-wrap.
    */
-  | { kind: 'wake'; rewrap?: { shareEnc: Uint8Array; kekId: number } }
+  | { kind: 'wake'; rewrap?: { shareEnc: Uint8Array; kekId: number }; sessionCheck?: boolean }
   /** revoke: end the share. (revoke-all goes through revokeAllFrom.) */
   | { kind: 'revoke' };
 
@@ -190,6 +206,8 @@ export type ShareUpdate =
  * or gone). `signer` names the stored floor a slide or wake is judged by (D1077); a revoke never reads it.
  */
 export async function advanceShare(db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, update: ShareUpdate, signer: string): Promise<Advanced | null> {
+  // D1162 part B: only an unlock or wake asks to claim the background session read (a touch and a revoke never do).
+  const claims = update.kind !== 'revoke' && update.sessionCheck === true;
   const sets = ['counter = ?3'];
   const binds: unknown[] = [shareId, appId, counter, now];
   const where = ['share_id = ?1', 'app_id = ?2', 'counter = ?3 - 1', '?4 < idle_until', '?4 < abs_expires_at', 'revoked_at IS NULL'];
@@ -213,14 +231,27 @@ export async function advanceShare(db: D1Database, appId: string, shareId: Uint8
     where.push(notCutOffSql('?7'));
     binds.push(update.rewrap?.shareEnc ?? null, update.rewrap?.kekId ?? null, signer);
     if (update.rewrap) sets.push('share_enc = ?5', 'kek_id = ?6');
+    // D1162 part B: claim the background session read when none was claimed for SESSION_CHECK_EVERY_MS (a share never
+    // claimed counts from its creation, which read the session live). Of two moves only one can claim: the counter
+    // rule orders them, and the second sees the first's time.
+    // The claiming move also writes its own counter (`session_check_counter`): each successful move has a counter of its
+    // own, so the claim is told apart exactly even when two moves see the same clock (a Worker's clock stands still
+    // between I/O, so two requests in one isolate can).
+    if (claims) {
+      const claim = `COALESCE(session_checked_at, created_at) <= ?4 - ${SESSION_CHECK_EVERY_MS}`;
+      sets.push(`session_checked_at = CASE WHEN ${claim} THEN ?4 ELSE session_checked_at END`, `session_check_counter = CASE WHEN ${claim} THEN ?3 ELSE session_check_counter END`);
+    }
   } else if (update.kind === 'revoke') {
     sets.push('revoked_at = ?4', BLANK_SHARE);
   }
   const row = await db
-    .prepare(`UPDATE vault_shares SET ${sets.join(', ')} WHERE ${where.join(' AND ')} RETURNING counter, idle_until, abs_expires_at`)
+    .prepare(`UPDATE vault_shares SET ${sets.join(', ')} WHERE ${where.join(' AND ')} RETURNING counter, idle_until, abs_expires_at${claims ? ', session_check_counter' : ''}`)
     .bind(...binds)
-    .first<{ counter: number; idle_until: number; abs_expires_at: number }>();
-  return row ? { counter: row.counter, idleUntil: row.idle_until, absExpiresAt: row.abs_expires_at } : null;
+    .first<{ counter: number; idle_until: number; abs_expires_at: number; session_check_counter?: number | null }>();
+  if (!row) return null;
+  const advanced: Advanced = { counter: row.counter, idleUntil: row.idle_until, absExpiresAt: row.abs_expires_at };
+  if (claims && row.session_check_counter === counter) advanced.sessionCheckDue = true;
+  return advanced;
 }
 
 /**

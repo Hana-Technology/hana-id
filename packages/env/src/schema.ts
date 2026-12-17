@@ -914,6 +914,11 @@ export const manifestSchema = z
      * `local*`/`sandbox*` envs only; off in every checked-in manifest.
      */
     sui: suiSchema.optional(),
+    /**
+     * Not a manifest key (D1164): the mainnet providers go in `solana.mainnet` and `sui.mainnet`, where the chain's
+     * dev-env rule covers them. Refused loudly rather than dropped, so a misplaced block can't look accepted.
+     */
+    mainnet: z.never({ error: 'mainnet is not a top-level manifest key: the mainnet providers go in solana.mainnet and sui.mainnet (envs/README.md)' }).optional(),
   })
   .superRefine((m, ctx) => {
     localEnvRules(m, ctx);

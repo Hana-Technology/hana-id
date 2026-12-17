@@ -306,6 +306,26 @@ describe('auth origin Worker', () => {
         expect(directives(header), `${page.path} preview demo=${demo}`).toEqual(directives(authPageMetaCsp(e, page.name)));
       }
     }
+    // M2b (D1164): with every test run on, the mainnet ones (`solanaMainnetPreview`, `suiMainnetPreview`) included, the
+    // two policies still agree on every page; the mainnet origins are on /approve only.
+    const all = {
+      ...hanaEnv,
+      evmPreview: preview,
+      solanaPreview: { rpc: 'https://api.devnet.solana.test', rpcFallback: 'https://solana-devnet.two.test/public' },
+      suiPreview: { grpc: 'https://fullnode.testnet.sui.test', grpcFallback: 'https://testnet.sui-two.test' },
+      solanaMainnetPreview: { rpc: 'https://solana-rpc.mainnet.test', rpcFallback: 'https://solana-mainnet.two.test' },
+      suiMainnetPreview: { grpc: 'https://fullnode.mainnet.sui.test', grpcFallback: 'https://rpc-mainnet.sui-two.test' },
+    };
+    const allOrigins = [
+      'https://a.preview.test', 'https://b.preview-two.test', 'https://c.preview-three.test', 'https://api.devnet.solana.test', 'https://solana-devnet.two.test', 'https://fullnode.testnet.sui.test', 'https://testnet.sui-two.test',
+      'https://solana-rpc.mainnet.test', 'https://solana-mainnet.two.test', 'https://fullnode.mainnet.sui.test', 'https://rpc-mainnet.sui-two.test',
+    ].sort();
+    for (const page of AUTH_PAGES) {
+      const header = csp(await call(authWorker, authEnv({ ...vars, EVM_PREVIEW_ORIGINS: allOrigins.join(' ') }), `${AUTH}${page.path}`));
+      expect(directives(header), `${page.path} every test run`).toEqual(directives(authPageMetaCsp(all, page.name)));
+      if (page.path === '/approve') for (const o of allOrigins) expect(header, o).toContain(o);
+      else expect(header, page.path).not.toContain('mainnet');
+    }
     expect(AUTH_PAGES.map((p) => p.path)).toEqual([...AUTH_PAGE_PATHS]);
     expect(LOGO_PAGES.map((n) => AUTH_PAGES.find((p) => p.name === n)!.path)).toEqual([...AUTH_LOGO_PATHS]);
   });

@@ -13583,9 +13583,11 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `HANA_TEST_WORKERS=<n>` (1 to 64) sets the number outright. verify sets it on the unit steps only; vitest reads it
     through `scripts/vitest-retry.mjs` (its `maxWorkers`), and only beside `HANA_TEST_RETRY=1`, so a plain `pnpm test`
     is unchanged. The same tests run, fewer at a time, and the number is no part of a step's fingerprint (`--resume`).
-  - **A test never blocks its vitest worker for long (2026-12-17).** The packages still on vitest 3 (`scripts`,
-    `apps/deploy-console`, `packages/console-core`) give each call from a test worker to vitest's main process 60 s
-    for its answer, timed in the worker. A test that keeps the worker's event loop busy longer (synchronous child
+  - **A test never blocks its vitest worker for long (2026-12-17).** Every package is now on vitest 4.1.12,
+    which gives a worker's task updates no timeout. Vitest 3 (on `scripts`, `apps/deploy-console`,
+    `packages/console-core` and `packages/env` until the move) gave each call from a test worker to vitest's main
+    process 60 s for its answer, timed in the worker. The rule
+    stays: under vitest 3, a test that kept the worker's event loop busy longer (synchronous child
     processes, `spawnSync` or `execFileSync`, one after another, with no `await` between them: vitest runs synchronous
     tests back to back without the loop turning) leaves the answer unread, and on the next turn the timer fires first:
     the run ends with `[vitest-worker]: Timeout calling "onTaskUpdate"`, an unhandled error with every test passed. A

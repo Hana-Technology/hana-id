@@ -54,6 +54,7 @@ export interface SuiWindowSources {
  * request first asks for it, then kept. A given source (tests inject scripted ones) stands in for that network's, but
  * only where the build has that network's providers: without them the network has no source, whatever is given.
  */
+// A null result is memoised for the window's life, on purpose, so it fails closed.
 export function suiWindowSources(env: Pick<HanaEnv, 'suiPreview' | 'suiMainnetPreview'>, fetchImpl: PreviewFetch, given: { readonly testnet?: SuiTestRunSource | null; readonly mainnet?: SuiTestRunSource | null } = {}): SuiWindowSources {
   const build = (network: SuiCheckNetwork): SuiTestRunSource | null => {
     const has = network === 'testnet' ? env.suiPreview : env.suiMainnetPreview;

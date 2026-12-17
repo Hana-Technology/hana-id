@@ -55,6 +55,7 @@ export interface SolanaWindowSources {
  * source (tests inject scripted ones) stands in for that network's, but only where the build has that network's
  * providers: without them the network has no source, whatever is given.
  */
+// A null result is memoised for the window's life, on purpose, so it fails closed.
 export function solanaWindowSources(env: Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'>, fetchImpl: PreviewFetch, given: { readonly devnet?: SolanaTestRunSource | null; readonly mainnet?: SolanaTestRunSource | null } = {}): SolanaWindowSources {
   const build = (network: SolanaCheckNetwork): SolanaTestRunSource | null => {
     const has = network === 'devnet' ? env.solanaPreview : env.solanaMainnetPreview;

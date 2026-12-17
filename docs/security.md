@@ -7812,36 +7812,40 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 
 **Solana and Sui on mainnet (M2, D1137, D1163, D1164; built in parts, none reachable).** Nothing can ask for or get a
 mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
-- **Two providers from two companies, both answering, agreeing.** On mainnet the vault's check (M2d for Solana, PR 548,
-  in review; M2e for Sui, not built) needs exactly two providers with two origins (`solana.mainnet`, `sui.mainnet`).
+- **Two providers from two companies, both answering, agreeing.** On mainnet the vault's check (M2d for Solana, built and off, D1166;
+  M2e for Sui, not built) needs exactly two providers with two origins (`solana.mainnet`, `sui.mainnet`).
   Each must prove mainnet first, asked every time (Solana's genesis hash, Sui's chain identifier). A provider that
   fails, times out, is over the size cap or answers out of shape makes the check unavailable: one answer never stands
   in for a missing one. The window's test run (M2f) follows the same rule with its own pair (`mainnet.preview`) and
-  still backs nothing.
-- **The lag rule** (the window's runs today; the vault's in M2d and M2e). Both providers' heights must be close
+  backs no signature (it does hold Approve for token sends).
+- **The lag rule** (the window's runs today; the vault's Solana check in M2d, Sui's in M2e). Both providers' heights must be close
   (Solana's slots within `SOLANA_MAX_SLOT_GAP`, 32; Sui's checkpoints within `SUI_MAX_CHECKPOINT_GAP`, 60), else
   unavailable: a provider far behind can't vouch.
-- **One re-ask** (the vault's, M2d and M2e, as planned). When the two disagree, both are asked once more about a second later (Solana 1,200 ms, Sui 1,000 ms).
-  Still split: refused (Solana `not_valid`; Sui the stricter answer). A re-ask can never turn two "no" answers into a
-  pass.
+- **One re-ask** (Solana's is built, M2d, D1166; Sui's is planned, M2e). The re-ask happens only when exactly one
+  provider says no; two noes are refused at once. It asks both again after a pause (Solana 1,200 ms; Sui planned at
+  1,000 ms) and repeats the genesis proof and the slot-gap check (Sui: 60 checkpoints, planned). Still split:
+  refused (Solana `not_valid`; Sui the stricter answer). A re-ask can never turn two "no" answers into a pass.
 - **What it does not prove.** Solana: that the blockhash is mainnet's and still valid, not what the transaction will
   do. Sui: that each coin exists at that version and digest, owned by the sender, not that it is unspent (two
   pending transactions can name the same coin; the chain refuses the second).
 - **Two names are not always two fleets** (row 7.23). The keyless pairs (D1137 point 2: PublicNode and Tatum for
   Solana, Mysten and Suiscan for Sui) are two companies by name; who runs their nodes is the Tech Lead's probe to
-  check. **Tatum's keyless Solana mainnet endpoint allows only about 5 requests a minute** (found by PRs 545 and 548):
+  check. **Tatum's keyless Solana mainnet endpoint allows only about 5 requests a minute** (D1166, `docs/operations.md`):
   with a 1,200 ms re-ask and a genesis hash asked every time, a few requests in a minute exhaust it, and the check
   then fails closed (unavailable, nothing signed). The Solana provider pair is under review with the Tech Lead; it is
   unchanged here.
+- **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
+  `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
 - **Accepted on the test networks (D1137 point 3).** A demo build keeps one provider for Solana devnet and Sui
-  testnet, bounded by the $9.99 cap.
+  testnet. Before D1165 the real bound was the wallet's mainnet balance (D1170 corrected D1137 point 3); the cap M3 will
+  add is not built, and no Solana or Sui valuer exists yet.
 
 What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
 schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`
 (`isSolanaNetwork`, `isSuiNetwork` in `packages/core/src/approval.ts`; the request and approval-context validators in
 `protocol.ts` refuse anything else before the vault's signing code or the window's sources run); (3) the SDK version
 gates (`SOLANA_SDK_MIN`, `SUI_SDK_MIN`) and the SDK client and `@hana-id/sodax` take only the test networks; (4) the
-mainnet views are built only in a demo build; (5) the D428 staff switch does not route Solana or Sui
+Solana mainnet view is built only in a demo build (Sui's is planned in M2e); (5) the D428 staff switch does not route Solana or Sui
 (`mainnetOfRequest` returns null for both) and `assessMainnetDemo` has no Solana or Sui valuer, so such a request is
 refused; (6) the signers' own rules are unchanged (`signSolanaTransfer`'s `'devnet'`, `suiTransaction`'s testnet-only
 reservation and expiry); (7) no API change. M3 (the cap, prices, the signature event), M4 (SDK names), the Tech

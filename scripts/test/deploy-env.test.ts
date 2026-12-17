@@ -573,6 +573,8 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
     for (const other of ['  cron: * * * * *', '  schedules: * * * * *', '  Schedule: * * * * *', '   schedule: * * * * *', '\tschedule: * * * * *', '  Cron trigger * * * * *', '  scheduled: * * * * *']) {
       expect(judge(good.replace('  schedule: * * * * *', other)), other).toMatchObject({ ok: false });
     }
+    // A place whose host says "cron" or "schedule" is a place, not a schedule: a custom domain, a route, workers.dev.
+    expect(judge(apiDeployOutput({ worker: API_WORKER, places: ['cron.example.com (custom domain)', 'schedules.example.com/* (zone name: schedules.example.com)', 'https://hana-cron.sub.workers.dev'] }))).toEqual(ok);
     // L2: the right schedule plus a target that names crons in other words.
     expect(judge(apiDeployOutput({ worker: API_WORKER, places: ['api.example.test (custom domain)', 'crons: 2'] }))).toMatchObject({ ok: false, why: expect.stringContaining('"crons: 2"') });
     // L1: a schedule line anywhere outside the block fails, even with the right block: after an unknown line that ends

@@ -251,6 +251,18 @@ const SCHEDULE_TARGET = /^schedule: (.+)$/u;
 /** A line that looks like a schedule anywhere else, or a target that names schedules or crons in other words. */
 const SCHEDULE_ANYWHERE = /^\s*schedule:/iu;
 const SCHEDULE_WORDS = /schedul|cron/iu;
+/** A target's label (`schedule`, `queue`, …: words before a colon), and the shape of a place (a route, a domain, a URL). */
+const TARGET_LABEL = /^([A-Za-z][A-Za-z ]*):/u;
+const PLACE = /^\S*[./*]/u;
+/**
+ * Whether a target that isn't `schedule: <cron>` still names schedules or crons: by its label, or, with no label, in
+ * its words unless it is a place (a route, a custom domain or the workers.dev URL, whose host may say "cron").
+ */
+const namesSchedules = (t: string): boolean => {
+  const label = TARGET_LABEL.exec(t)?.[1];
+  if (label !== undefined) return SCHEDULE_WORDS.test(label);
+  return !PLACE.test(t) && SCHEDULE_WORDS.test(t);
+};
 
 /** The output's lines, carriage returns and trailing spaces dropped. */
 const outputLines = (output: string): string[] => output.split('\n').map((l) => l.replace(/\r$/u, '').trimEnd());
@@ -292,7 +304,7 @@ export function judgeApiDeploy(r: RunResult, base: Verdict, worker: string): Ver
   const inBlock = (i: number): boolean => i > block.at && i <= block.at + block.targets.length;
   const stray = lines.find((l, i) => !inBlock(i) && SCHEDULE_ANYWHERE.test(l));
   if (stray !== undefined) return { ok: false, why: `wrangler printed a schedule line outside its triggers block ("${stray.trim().slice(0, 120)}"): its output isn't the shape this check knows. Check the API's trigger by hand. ${see}` };
-  const odd = block.targets.find((t) => !SCHEDULE_TARGET.test(t) && SCHEDULE_WORDS.test(t));
+  const odd = block.targets.find((t) => !SCHEDULE_TARGET.test(t) && namesSchedules(t));
   if (odd !== undefined) return { ok: false, why: `wrangler listed a trigger that names schedules or crons in words this check doesn't know ("${odd.slice(0, 120)}"). Check the API's trigger by hand. ${see}` };
   const schedules = block.targets.flatMap((t) => SCHEDULE_TARGET.exec(t)?.[1] ?? []);
   if (schedules.length === 1 && schedules[0] === API_CRON) return base;

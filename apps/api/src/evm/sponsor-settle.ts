@@ -441,6 +441,9 @@ export const receiptBatchesFor = (hashes: number): number => Math.ceil(hashes / 
 async function readReceiptsFresh(chain: SponsorChainPort, hashes: readonly Hex[], budget: CallBudget): Promise<FreshRead> {
   const batches: Hex[][] = [];
   for (let i = 0; i < hashes.length; i += evmReceiptBatch.size) batches.push(hashes.slice(i, i + evmReceiptBatch.size));
+  // The one read past the batches is for a settlement's block time. The endpoint's chain-ID check, when this isolate
+  // has none cached, takes one more before the first batch (the run's balance read usually made it already): if that
+  // leaves a batch without room, OutOfBudget below makes the row `deferred`, never `none`.
   if (!budget.fits(batches.length + 1)) return { kind: 'deferred' };
   for (const batch of batches) {
     let got: (SponsorReceipt | null)[];
@@ -559,14 +562,21 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
     log({ event: 'evm_sponsor_reconcile', outcome: 'error', code: 'audit_unavailable' }, 'warn');
     return counts;
   }
-  const stuck = new Map<number, { rows: number; oldestMs: number; unread: number }>();
-  // `unread`: an open row past its give-up point whose receipts could not all be read this run (a read endpoint that
-  // fails or refuses JSON-RPC batches keeps such rows from ever being given up as lost).
-  const noteStuck = (row: SendRow, unread = false): void => {
+  const stuck = new Map<number, { rows: number; oldestMs: number }>();
+  // Open rows past their give-up point whose receipts were not all read this run: `unread` (a read failed, or the read
+  // endpoint refused the batch) or `deferred` (no room in the chain's share). Either keeps a row from ever being given
+  // up as lost while it lasts; they get their own hourly event, never lost behind the stuck one.
+  const unreadRows = new Map<number, { unread: number; deferred: number }>();
+  const noteStuck = (row: SendRow, notRead?: 'unread' | 'deferred'): void => {
     const age = now - row.createdAt;
     if (age > STUCK_ROW_MS) {
-      const s = stuck.get(row.chainId) ?? { rows: 0, oldestMs: 0, unread: 0 };
-      stuck.set(row.chainId, { rows: s.rows + 1, oldestMs: Math.max(s.oldestMs, age), unread: s.unread + (unread ? 1 : 0) });
+      const s = stuck.get(row.chainId) ?? { rows: 0, oldestMs: 0 };
+      stuck.set(row.chainId, { rows: s.rows + 1, oldestMs: Math.max(s.oldestMs, age) });
+    }
+    if (notRead && now - row.deadline * 1000 >= GIVE_UP_AFTER_MS) {
+      const u = unreadRows.get(row.chainId) ?? { unread: 0, deferred: 0 };
+      u[notRead]++;
+      unreadRows.set(row.chainId, u);
     }
   };
   for (const c of rows) {
@@ -577,7 +587,7 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       // D1141: no read left for its chain this run: untouched and still open (and still counted as stuck when it is).
       counts.open++;
       counts.deferred = (counts.deferred ?? 0) + 1;
-      noteStuck(row);
+      noteStuck(row, 'deferred');
       continue;
     }
     const relayer = sponsorPorts.relayer(env, row.chainId);
@@ -589,12 +599,16 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
     const own = new Set([...(row.txHash ? [row.txHash] : []), ...row.hashes, ...listed]);
     const toPoll = hashesToPoll([...own], l.value);
     const share = budgets?.(row.chainId);
-    const read = share ? await readReceiptsFresh(chain, toPoll, share) : await readReceipts(chain, toPoll);
+    const polled = share ? await readReceiptsFresh(chain, toPoll, share) : await readReceipts(chain, toPoll);
+    // More hashes than a row keeps (the relayer listed new ones once the persisted list was full): those past
+    // MAX_ROW_HASHES weren't read, so "no receipt" for the rest says nothing of them; unknown, never lost.
+    const allKnown = new Set([...own].map((h) => h.toLowerCase()));
+    const read: typeof polled = polled.kind === 'none' && allKnown.size > toPoll.length ? { kind: 'error' } : polled;
     if (read.kind === 'deferred') {
       // D1141: its chain's share has no room for all its hashes this run: open and untouched, read whole next run.
       counts.open++;
       counts.deferred = (counts.deferred ?? 0) + 1;
-      noteStuck(row);
+      noteStuck(row, 'deferred');
       continue;
     }
     const pastDeadline = now - row.deadline * 1000;
@@ -611,7 +625,7 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
         // D1141: no read left for the block's time: nothing was moved; the next run reads the receipt again.
         counts.open++;
         counts.deferred = (counts.deferred ?? 0) + 1;
-        noteStuck(row);
+        noteStuck(row, 'deferred');
       }
       continue;
     }
@@ -631,10 +645,13 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       continue;
     }
     counts.open++;
-    noteStuck(row, pastDeadline >= GIVE_UP_AFTER_MS && read.kind !== 'none');
+    noteStuck(row, read.kind === 'error' ? 'unread' : undefined);
   }
   for (const [chainId, s] of stuck) {
-    await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR)], { chainId, pending: s.rows, oldestPendingMs: s.oldestMs, receiptsUnread: s.unread }, now);
+    await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR)], { chainId, pending: s.rows, oldestPendingMs: s.oldestMs }, now);
+  }
+  for (const [chainId, u] of unreadRows) {
+    await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR), 'unread'], { chainId, receiptsUnread: u.unread, receiptsDeferred: u.deferred }, now);
   }
   if (!scope) await confirmSettled(env, config, now, counts, budgets);
   // Lowest priority, after everything else: closed slots that may still mine (D869 review L2).
@@ -803,9 +820,9 @@ export const PRUNE_ROWS = 500;
 
 /** Deletes audit rows older than 24 months (bounded; also without sponsorship configured). Never throws. */
 export async function pruneEvmSponsorSends(env: Env, now: number = Date.now()): Promise<number> {
-  // The receipt sweeps an earlier build kept (hot-DB 0056, no longer written: a row's receipts are now all read in one
-  // run): gone once their send is no longer open. Nothing before 0056.
-  await env.DB.prepare(`DELETE FROM evm_sponsor_polls WHERE send_id NOT IN (SELECT id FROM evm_sponsor_sends WHERE status IN (${OPEN_STATUSES.map((st) => `'${st}'`).join(', ')}))`)
+  // The receipt sweeps an earlier build kept (hot-DB 0056): no longer written (a row's receipts are now all read in one
+  // run), so any row left is stale. Nothing before 0056.
+  await env.DB.prepare('DELETE FROM evm_sponsor_polls')
     .run()
     .catch(() => undefined);
   try {

@@ -2169,8 +2169,9 @@ run, with or without sponsorship on).
 (the relayer's balance below `lowBalanceEth` from the cron, or below a send's 3 × worst case at send with `neededWei`;
 once a UTC day per chain; `{day, chainId, relayer, balanceWei, lowBalanceWei}`); `evm_relay_stuck` (the relayer halted
 `{halted, haltCode?}`, its oldest unmined (or, once the relayer reports it, unaccepted) transaction over 2 minutes, a send unsettled over 10 minutes, or a batch
-refused for the relayer's own reason `{rejected}`; once an hour per chain; `{chainId, pending, oldestPendingMs}`, and from
-the reconciler `receiptsUnread`: the open sends past their give-up point whose receipts could not all be read that run);
+refused for the relayer's own reason `{rejected}`; once an hour per chain; `{chainId, pending, oldestPendingMs}`; and its own
+row from the reconciler, `{chainId, receiptsUnread, receiptsDeferred}`: the open sends past their give-up point whose
+receipts weren't all read that run, a read failed or no room left);
 `evm_relay_receipt_odd` (a receipt outside its reservation, settled at it; once an hour per chain); `evm_relay_nonce_taken`
 (staff closed the relayer's record: its nonce went elsewhere; `{chainId, charged: false}`, D869; `corrected: true` when
 the row had been settled at head and was corrected); `evm_relay_closed_slot_mined` (D869: within 7 days of a close, one

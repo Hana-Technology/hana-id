@@ -246,6 +246,7 @@ describe('receiptsBatch: one JSON-RPC batch, all or nothing (the API cron’s re
       ['a receipt of another transaction', (reqs) => ok(reqs).map((x, i) => (i === 0 ? { ...x, result: mined(H(9)) } : x))],
       ['not jsonrpc 2.0', (reqs) => ok(reqs).map((x) => ({ ...x, jsonrpc: '1.0' }))],
       ['one object, not an array', (reqs) => ({ jsonrpc: '2.0', id: reqs[0]!.id, result: null })],
+      ['a string id', (reqs) => ok(reqs).map((x, i) => (i === 1 ? { ...x, id: String(x.id) } : x))],
       ['not JSON', () => 'nope'],
       ['dRPC’s free plan (HTTP 400)', (reqs) => reqs.map((r) => ({ jsonrpc: '2.0', id: r.id, error: { message: 'Batch of more than 3 requests are not allowed on free plan' } })), 400],
     ];
@@ -257,15 +258,29 @@ describe('receiptsBatch: one JSON-RPC batch, all or nothing (the API cron’s re
     }
   });
 
-  it('waits evmReceiptBatch.gapMs between two batches of one client (a provider counting each entry a second)', async () => {
+  it('an entry with `error: null` and `result: null` is "no receipt" (as for one request); a body over 2 MiB is abandoned', async () => {
+    endpoint((reqs) => reqs.map((r) => ({ jsonrpc: '2.0', id: r.id, error: null, result: null })));
+    expect(await client().receiptsBatch([H(1), H(2)])).toEqual([null, null]);
+    vi.mocked(globalThis.fetch).mockRestore();
+    endpoint((reqs) => [...ok(reqs), { jsonrpc: '2.0', id: 0, result: 'x'.repeat(2 * 1024 * 1024 + 1) }]);
+    await expect(client().receiptsBatch([H(1)])).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('waits evmReceiptBatch.gapMs between two batches to one read endpoint, from any client of the isolate, after a failed one too', { retry: 0 }, async () => {
     vi.mocked(Date.now).mockRestore();
     evmReceiptBatch.gapMs = 150;
-    const e = endpoint((reqs) => ok(reqs));
-    const c = client();
-    const t0 = Date.now();
-    await c.receiptsBatch([H(1)]);
-    await c.receiptsBatch([H(2)]);
-    expect(e.batches).toHaveLength(2);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    let n = 0;
+    const at: number[] = [];
+    const e = endpoint((reqs) => {
+      at.push(performance.now());
+      // The first answer is partial (a provider's per-second limit): it throws, and the gap still holds after it.
+      return ++n === 1 ? ok(reqs).slice(1) : ok(reqs);
+    });
+    await expect(client().receiptsBatch([H(1), H(2)])).rejects.toBeInstanceOf(EvmRpcError);
+    // A new client (the reconciler builds one per row), then two at once: each waits its turn.
+    await client().receiptsBatch([H(3)]);
+    await Promise.all([client().receiptsBatch([H(4)]), client().receiptsBatch([H(5)])]);
+    expect(e.batches).toHaveLength(4);
+    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!, `batch ${i + 1}`).toBeGreaterThanOrEqual(140);
   });
 });

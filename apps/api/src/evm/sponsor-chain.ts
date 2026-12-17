@@ -40,11 +40,12 @@ export const EVM_RPC_CHAIN_CHECK_RETRY_MS = 30_000;
 /** Fetches per client unless the caller says otherwise. */
 export const EVM_RPC_DEFAULT_MAX_REQUESTS = 45;
 /**
- * Receipts read in one JSON-RPC batch (`receiptsBatch`), and the least time between two batches of one client. A
- * provider may count each entry of a batch as a request: Base's public endpoint answers past 25 a second with an error
- * entry (code -32007), so 20 leaves room for the balance and chain-ID reads of the same second; publicnode took 100.
- * dRPC's free plan refuses any batch over 3 (HTTP 400): it is only ever a broadcast fallback here, never the read
- * endpoint. A refused or partial batch is never read as "no receipt". A test may set `gapMs` to 0.
+ * Receipts read in one JSON-RPC batch (`receiptsBatch`), and the least time between two batches to one read endpoint
+ * (per isolate, whichever client sends them: the reconciler builds one client per row). A provider may count each
+ * entry of a batch as a request: Base's public endpoint answers past 25 a second with an error entry (code -32007), so
+ * 20 a second leaves room for the few single reads (balance, chain ID, a block's time) of the same second; publicnode
+ * took 100. dRPC's free plan refuses any batch over 3 (HTTP 400): it is only ever a broadcast fallback here, never
+ * the read endpoint. A refused or partial batch is never read as "no receipt". A test may set `gapMs` to 0.
  */
 export const evmReceiptBatch = { size: 20, gapMs: 1_000 };
 const MAX_NODE_MESSAGE_CHARS = 300;
@@ -200,10 +201,17 @@ const verifiedChains = new Map<string, { chainId: number; at: number }>();
 /** Endpoint URL → when its chain-ID check last failed, per isolate. */
 const failedChecks = new Map<string, number>();
 
-/** Forgets the per-isolate chain checks (tests). */
+/**
+ * Read endpoint URL → the earliest time its next receipt batch may go, per isolate (taken before the wait, so two
+ * callers at once queue one after the other; moved on when a batch ends, failed or not).
+ */
+const nextBatchAt = new Map<string, number>();
+
+/** Forgets the per-isolate chain checks and receipt batch times (tests). */
 export function forgetVerifiedChains(): void {
   verifiedChains.clear();
   failedChecks.clear();
+  nextBatchAt.clear();
 }
 
 /** A JSON-RPC error that says the node is busy, limited or behind (no answer about the chain). */
@@ -247,7 +255,6 @@ export class SponsorChain {
   private readonly maxRequests: number;
   private id = 0;
   private used = 0;
-  private lastBatchAt = 0;
   private readonly budget: CallBudget | undefined;
 
   constructor(chainId: number, endpoints: { read: string; broadcast: readonly string[] }, opts: SponsorChainOptions = {}) {
@@ -341,8 +348,8 @@ export class SponsorChain {
    * call of the budget): each hash's receipt, or null while it is not mined, in the order asked. All or nothing: an
    * answer that isn't exactly one well-formed entry per hash (a missing, repeated or unknown id, an error entry such as
    * a provider's per-second limit, a receipt of another transaction, a wrong length, not an array) throws, so a caller
-   * never reads a partial answer as "no receipt". Waits until evmReceiptBatch.gapMs have passed since this client's last
-   * batch.
+   * never reads a partial answer as "no receipt". Waits until evmReceiptBatch.gapMs have passed since the last batch to
+   * this read endpoint from any client of this isolate.
    */
   async receiptsBatch(hashes: readonly Hex[]): Promise<(EvmReceipt | null)[]> {
     if (hashes.length === 0) return [];
@@ -350,14 +357,22 @@ export class SponsorChain {
     for (const h of hashes) if (!HASH_RE.test(h)) throw new Error('hash must be 32 bytes of 0x hex');
     const checked = await this.checkChain(this.readUrl);
     if (checked !== 'ok') throw new EvmRpcError(checked);
-    const wait = this.lastBatchAt + evmReceiptBatch.gapMs - Date.now();
-    if (this.lastBatchAt > 0 && wait > 0) await new Promise((r) => setTimeout(r, wait));
+    // This endpoint's slot: no sooner than gapMs after its last batch ended, from any client of this isolate.
+    const at = Math.max(Date.now(), nextBatchAt.get(this.readUrl) ?? 0);
+    nextBatchAt.set(this.readUrl, at + evmReceiptBatch.gapMs);
+    const wait = at - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     const ids = hashes.map(() => ++this.id);
-    const body = await this.postRaw(
-      this.readUrl,
-      hashes.map((h, i) => ({ jsonrpc: '2.0', id: ids[i], method: 'eth_getTransactionReceipt', params: [h] })),
-    );
-    this.lastBatchAt = Date.now();
+    let body: unknown;
+    try {
+      body = await this.postRaw(
+        this.readUrl,
+        hashes.map((h, i) => ({ jsonrpc: '2.0', id: ids[i], method: 'eth_getTransactionReceipt', params: [h] })),
+      );
+    } finally {
+      // The gap counts from the batch's end, whether it was answered, failed or refused.
+      nextBatchAt.set(this.readUrl, Math.max(nextBatchAt.get(this.readUrl) ?? 0, Date.now() + evmReceiptBatch.gapMs));
+    }
     if (!Array.isArray(body) || body.length !== hashes.length) throw new EvmRpcError('unavailable');
     const byId = new Map<number, unknown>();
     for (const e of body as unknown[]) {

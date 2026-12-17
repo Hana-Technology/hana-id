@@ -115,7 +115,7 @@ export const FIXTURES: readonly Fixture[] = [
     red: true,
   },
   { name: 'EVM message: one Journear reads', make: () => evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('Sign in to Partner') }), red: false },
-  { name: 'EVM message: one Journear can’t read (amber)', make: () => evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(32).fill(0xff) }), red: false },
+  { name: 'EVM message: one Journear can’t read (amber)', make: () => evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(48).fill(0xff) }), red: false },
   { name: 'raw signing', make: () => evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7) }), red: true },
   { name: 'NEAR transaction: a transfer', make: () => evmRequest(nearTx([{ type: 'transfer', deposit: 10n ** 24n }])), red: false },
   { name: 'NEAR transaction: a full-control key', make: () => evmRequest(nearTx([fullAccess()], NEAR_ME)), red: true },

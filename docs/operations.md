@@ -4823,7 +4823,9 @@ the environment is switched on (with the demo's app switched on too):
 1. **Chrome on the Mac.** Open the deployed demo, sign in once and sign out (so the wallet is a returning one).
    **Reload the demo before each timed sign-in** (the browser keeps only about 250 timing entries per page, and a
    reload also starts the marks afresh). Open DevTools, **Performance**, press record, then **Sign in** and pick the
-   account. Stop once the addresses show. **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
+   account. Stop once the addresses show. From the third sign-in of the same wallet the *Signed in* pill shows the
+   short EVM address marked `· loading` at once (D1148); *Copy diagnostics* then gives each login's `earlyShownMs`
+   (click to the page getting the early addresses; null when none came). **Save profile** to the Desktop as `instant-signin-chrome-<n>.json`. Do this
    five times: sign out, reload, record, sign in.
 2. **Read the numbers** in each profile. In the **Timings** track, the vault frame's marks:
    - `hana-early:start`: the early check began and Journear's lookup was sent (just after the token's signature was
@@ -12994,6 +12996,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `403 origin_not_allowed` from a loopback origin | `pk_live_` key or a non-dev env name; or no `x-hana-parent-origin` from a Hana page | use `pk_test_` in `sandbox*`/`local*`; list the origin |
 | `403 scope_conflict` | a `pk_test_` app shares its scope with a `pk_live_` app | separate scopes |
 | 4100 `raw_not_allowed_for_test_apps` / `mainnet_not_allowed` from the vault | a `pk_test_` app asked for a raw signature (whatever `raw_sign` says), or for a mainnet Stellar passphrase or an EVM chain outside the testnet allowlist (D39) | expected for test apps; use a test network |
+| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign` or Stellar message that is a bare 32-byte hash (or only its hex as text): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
 | `429 rate_limited` "(per IP per minute)" or "(share per minute)" on `/v1/vault/*` with `retry-after: 60` | the vault's per-location flood limits (60/min per IP per app, 10/min per share; D95), counted per Cloudflare location and approximate | wait; not visible in the dashboard, so count the 429s in the request logs |
 | `429 rate_limited` "Too many key exports" on `/v1/login` from the export window | more than 3 exports in an hour for one user path in one app (D59) | wait for `retry-after` |
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
@@ -13592,9 +13595,11 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `HANA_TEST_WORKERS=<n>` (1 to 64) sets the number outright. verify sets it on the unit steps only; vitest reads it
     through `scripts/vitest-retry.mjs` (its `maxWorkers`), and only beside `HANA_TEST_RETRY=1`, so a plain `pnpm test`
     is unchanged. The same tests run, fewer at a time, and the number is no part of a step's fingerprint (`--resume`).
-  - **A test never blocks its vitest worker for long (2026-12-17).** The packages still on vitest 3 (`scripts`,
-    `apps/deploy-console`, `packages/console-core`) give each call from a test worker to vitest's main process 60 s
-    for its answer, timed in the worker. A test that keeps the worker's event loop busy longer (synchronous child
+  - **A test never blocks its vitest worker for long (2026-12-17).** Every package is now on vitest 4.1.12,
+    which gives a worker's task updates no timeout. Vitest 3 (on `scripts`, `apps/deploy-console`,
+    `packages/console-core` and `packages/env` until the move) gave each call from a test worker to vitest's main
+    process 60 s for its answer, timed in the worker. The rule
+    stays: under vitest 3, a test that kept the worker's event loop busy longer (synchronous child
     processes, `spawnSync` or `execFileSync`, one after another, with no `await` between them: vitest runs synchronous
     tests back to back without the loop turning) leaves the answer unread, and on the next turn the timer fires first:
     the run ends with `[vitest-worker]: Timeout calling "onTaskUpdate"`, an unhandled error with every test passed. A

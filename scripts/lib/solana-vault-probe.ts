@@ -6,7 +6,7 @@
 //     network's genesis hash (a hash no cluster calls current: must be `not_valid`), then SOLANA_VAULT_PROBE_RUNS
 //     times in a row on the fresh one as the vault asks (no spacing beyond the vault's own), reporting every 429 and
 //     the two endpoints' slot gap each time (on mainnet the view itself refuses a gap over SOLANA_MAX_SLOT_GAP).
-// The network (`devnet` until the probe takes `--network`, M2c) picks the genesis hash both must prove.
+// The probe's `--network` (M2c; devnet by default) picks the genesis hash both must prove.
 import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaAddress } from '@hana-id/core';
 import { SOLANA_MAX_SLOT_GAP, SolanaRpcUnavailable, SolanaView } from '../../packages/web/src/vault/solana.ts';
 import { SOLANA_PROVIDER_SPACING_MS } from '@hana-id/core/solana-preview';

@@ -8,7 +8,7 @@
 //     its version - 1, and as another address's (each must be `not_valid`), printing what each node said of it; then
 //     SUI_VAULT_PROBE_RUNS checks in a row on the real coin as the vault asks (no spacing beyond the view's own
 //     re-ask), each with any 429, each node's checkpoint height and their gap.
-// The network (`testnet` until the probe takes `--network`, M2c) picks the chain identifier both must prove.
+// The probe's `--network` (M2c; testnet by default) picks the chain identifier both must prove.
 import { type SuiCheckNetwork, type SuiObjectRef } from '@hana-id/core';
 import type { SuiBatchObject } from '@hana-id/core/sui-preview';
 import { SUI_MAX_CHECKPOINT_GAP } from '@hana-id/core/sui-preview';

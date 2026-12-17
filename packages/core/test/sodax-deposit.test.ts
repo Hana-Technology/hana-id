@@ -12,6 +12,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { DecodedApproval } from '../src/decode/request.ts';
 import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
@@ -82,7 +83,8 @@ const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; feeBump?
 const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string } = {}): ApprovalSubject =>
   c.chain === 'base' ? evmSubject(c.tx as EvmTx, o.chainId, o.address) : stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o);
 
-const OPTIONS: SodaxReadOptions = { listing: MAINNET_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
+// The demo's listing with no review signed: Base and Stellar (Arbitrum's own cases are in mainnet-demo.test.ts).
+const OPTIONS: SodaxReadOptions = { listing: BASE_AND_STELLAR_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
 const read = (s: ApprovalSubject, options: Partial<SodaxReadOptions> = {}): SodaxDepositReading => readSodaxDeposit(decodeApprovalRequest(s), s.address, { ...OPTIONS, ...options });
 
 const NO_FEE = FIXTURES.swaps.filter((s) => s.fee === 'none');

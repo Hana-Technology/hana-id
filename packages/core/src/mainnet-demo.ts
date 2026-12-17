@@ -1,7 +1,8 @@
 // The mainnet demo exception to D39 (docs/mainnet-demo-and-key-export-spec.md, D428, D429): a `pk_test_` app that Hana
-// staff switched to `mainnet_demo` in a dev testnet env may sign on Base (8453) and Stellar's public network, one
-// transaction at a time, only when Hana can value everything the transaction can move out and the total, fee
-// included, is at most MAINNET_DEMO.txCapUsdMicros. The vault enforces it (vault/signing.ts) before any popup; the
+// staff switched to `mainnet_demo` in a dev testnet env may sign on Base (8453), Arbitrum (42161; D1131, D1143) and
+// Stellar's public network, one transaction at a time, only when
+// Hana can value everything the transaction can move out and the total, fee included, is at most
+// MAINNET_DEMO.txCapUsdMicros. The vault enforces it (vault/signing.ts) before any popup; the
 // approval popup runs the same function on the bytes it decodes itself to show the value.
 //
 // Fail closed: a shape not listed here, an asset without a configured price, a contract not pinned here, or calldata
@@ -13,6 +14,10 @@
 // (a higher price makes the cap stricter), or live prices that the vault re-checked against the same band, floor to
 // that table. The table is valid until `validUntilMs`; after that a request valued with any fixed price is refused until
 // someone reviews and rebuilds. Live prices don't depend on that date. Nothing here reads a key or the network.
+//
+// Arbitrum (piece F3) signs exactly as Base does, under the same cap and checks, its hub wallet and intents bound with
+// its own relay id. That is the staff demo only: a partner app's reviewed card still needs Journear's signed review of
+// the network's entries (reviewed-programs.ts), which this file never reads.
 import { type ApprovalSubject } from './approval.ts';
 import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
@@ -37,16 +42,20 @@ import {
   sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { MAINNET_DEMO_ARBITRUM_SDK_MIN } from './demo-config.ts';
+import { sdkAtLeast } from './support-id.ts';
 import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from './mainnet-demo-prices.ts';
 
 export { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, fixedMainnetDemoPrices, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
 export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
+export { REVIEWED_SODAX_LISTING } from './sodax-hub-assets.ts';
 
 /**
  * The hub wallet of `address` on a Sodax network (sodax-deposit.ts sodaxHubWalletOf, by the network's id), or by the
- * family the demo first named them with: `'evm'` is Base (8453), the only EVM network the demo signs on, and
- * `'stellar'` is Stellar. Never used to read a request (the reader takes the request's own network).
+ * family the demo first named them with: `'evm'` is Base (8453), the EVM network the demo first signed on (Arbitrum
+ * is only ever `'arbitrum'`), and `'stellar'` is Stellar. Never used to read a request (the reader takes the
+ * request's own network).
  */
 export function sodaxHubWalletOf(network: SodaxNetworkId | SodaxSpokeChain, address: string): string {
   return sodaxNetworkHubWalletOf(network === 'evm' ? 'base' : network, address);
@@ -88,8 +97,9 @@ export interface DemoStellar {
 
 /**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
- * packaged config, pinned by test/mainnet-demo.test.ts; prices re-checked against the market 2026-12-14). The fixed
- * prices are above the market on purpose. The fixed table is what is used when no live price can be.
+ * packaged config, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
+ * prices re-checked against the market 2026-12-14). The fixed prices are above the market on purpose. The fixed table
+ * is what is used when no live price can be. `evm` is every EVM network the demo signs on.
  */
 export const MAINNET_DEMO = Object.freeze({
   reviewedAt: '2026-12-14',
@@ -102,9 +112,10 @@ export const MAINNET_DEMO = Object.freeze({
   /** Sodax's intents contract on the hub (Sonic): the shared reader's (sodax-deposit.ts SODAX). */
   sodaxIntents: SODAX.intents,
   /**
-   * Sodax's USDC ⇄ USDC bridge between Base and Stellar, as the shared reader pins it (sodax-deposit.ts SODAX, from
-   * @sodax/sdk 2.2.0's packaged config, pinned by test/mainnet-demo.test.ts): the sodaUSDC vault, the hub asset manager,
-   * and the two USDC hub assets with their spoke decimals. A bridge of anything else is refused, and a Sodax redeploy
+   * Sodax's USDC ⇄ USDC bridge, as the shared reader pins it (sodax-deposit.ts SODAX, from @sodax/sdk's packaged
+   * config, pinned by test/mainnet-demo.test.ts): the sodaUSDC vault, the hub asset manager, and the vault's seven USDC
+   * members with their spoke decimals. The demo bridges only between two of them on different networks it lists (Base,
+   * Arbitrum and Stellar), checked by the shared reader; a bridge to any other member is refused. A bridge of anything else is refused, and a Sodax redeploy
    * of any of these fails closed.
    */
   sodaxBridge: Object.freeze({
@@ -125,6 +136,19 @@ export const MAINNET_DEMO = Object.freeze({
       }),
       sodaxAssetManager: SODAX.assetManagers.evm[8453] as string,
       balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[8453] as string,
+    }),
+    // ETH and USDC only (Circle has no EURC on Arbitrum; USDT is out), at the same prices as Base's. USDC is Circle's
+    // (its USDC contract addresses page, and Journear's token list); the hub assets are sodax-hub-assets.ts's, read from
+    // the chain (the hub's `assetInfo`, both Sonic providers, 2026-12-16).
+    42161: Object.freeze({
+      chainId: 42161,
+      name: 'Arbitrum',
+      native: Object.freeze({ symbol: 'ETH', decimals: 18, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, sodaxHubAsset: '0xDcd9578b51EF55239B6e68629D822A8D97C95b86' }),
+      tokens: Object.freeze({
+        '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' }),
+      }),
+      sodaxAssetManager: SODAX.assetManagers.evm[42161] as string,
+      balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[42161] as string,
     }),
   }) as Readonly<Record<number, DemoEvmChain>>,
   stellar: Object.freeze({
@@ -200,10 +224,13 @@ export type DemoAssessment =
 /**
  * What the vault tells the SDK about an app with the mainnet demo on (the `mainnetDemo` port event), so the page can
  * show it and its EVM provider lets exactly these chains through its early check. The vault stays the authority.
+ * `sdk` is the version the SDK's `hana:hello` named: Arbitrum is named only to an SDK at MAINNET_DEMO_ARBITRUM_SDK_MIN or
+ * later (an older one's check drops an event naming it); anything else (none, malformed, a pre-release) gets Base alone.
  */
-export function mainnetDemoState(): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
+export function mainnetDemoState(sdk: string | null | undefined): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
+  const all = Object.keys(MAINNET_DEMO.evm).map(Number);
   return {
-    evmChains: Object.keys(MAINNET_DEMO.evm).map(Number),
+    evmChains: sdkAtLeast(sdk, MAINNET_DEMO_ARBITRUM_SDK_MIN) ? all : all.filter((c) => c !== 42161),
     stellarNetworkPassphrase: MAINNET_DEMO.stellar.networkPassphrase,
     txCapUsdMicros: MAINNET_DEMO.txCapUsdMicros.toString(),
     pricesReviewedAt: MAINNET_DEMO.reviewedAt,
@@ -238,7 +265,7 @@ export function formatUsd(micros: UsdMicros): string {
   return `$${(cents / 100n).toString()}.${(cents % 100n).toString().padStart(2, '0')}`;
 }
 
-export const MAINNET_DEMO_RULE = `Journear’s mainnet demo signs at most ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} per transaction, on Base and Stellar only`;
+export const MAINNET_DEMO_RULE = `Journear’s mainnet demo signs at most ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} per transaction, on Base, Arbitrum and Stellar only`;
 
 class Refusal extends Error {
   constructor(
@@ -416,8 +443,10 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 
 /** The demo network a decoded request is for, or null when it names none of the demo's (another mainnet or none). */
 export function demoNetworkOf(decoded: DecodedApproval): DemoNetwork | null {
-  if (decoded.kind === 'evm_tx') return Object.hasOwn(MAINNET_DEMO.evm, decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
-  if (decoded.kind === 'eip712') return decoded.chainId !== null && MAINNET_DEMO_EVM_CHAINS.includes(decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
+  if (decoded.kind === 'evm_tx' || decoded.kind === 'eip712') {
+    // One list for both: MAINNET_DEMO.evm (whose keys are MAINNET_DEMO_EVM_CHAINS, pinned by the config test).
+    return decoded.chainId !== null && Object.hasOwn(MAINNET_DEMO.evm, decoded.chainId) ? { chain: 'evm', chainId: decoded.chainId } : null;
+  }
   if (decoded.kind === 'stellar_tx' || decoded.kind === 'stellar_auth_entry') {
     return decoded.networkPassphrase === MAINNET_DEMO.stellar.networkPassphrase ? { chain: 'stellar', network: 'pubnet' } : null;
   }

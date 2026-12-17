@@ -4,7 +4,9 @@
 // differential test in sodax-deposit.test.ts: the old and the new `assessMainnetDemo` must agree on every fixture and
 // mutation (the plan's piece A: no behaviour change). The config (MAINNET_DEMO, the price book) is today's, imported,
 // so a price review doesn't break the comparison; only the logic is frozen. A later, deliberate change to what the
-// demo accepts deletes this file and states its change in its own tests.
+// demo accepts deletes this file and states its change in its own tests. Piece F3 (Arbitrum joins the demo): the
+// config is the demo's without Arbitrum (BASE_AND_STELLAR_DEMO, and Base as the one EVM chain), and the refusal rule's
+// words are today's (the Tech Lead's wording); the logic is unchanged. Arbitrum's own cases: mainnet-demo-arbitrum.test.ts.
 import { type ApprovalSubject } from '../src/approval.ts';
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from '../src/decode/abi.ts';
 import { DecodeError } from '../src/decode/errors.ts';
@@ -14,7 +16,6 @@ import type { StellarAuthEntry, StellarContractCall, StellarInvocation, StellarS
 import { keccak_256 } from '@noble/hashes/sha3';
 import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, encodeStrKey } from '../src/addresses.ts';
 import { concatBytes, from0xHex, toHex } from '../src/bytes.ts';
-import { MAINNET_DEMO_EVM_CHAINS } from '../src/networks.ts';
 import { MAINNET_DEMO_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from '../src/mainnet-demo-prices.ts';
 import {
   type DemoAsset,
@@ -29,8 +30,12 @@ import {
   type DemoRoute,
   type DemoSwap,
   type UsdMicros,
-  MAINNET_DEMO,
+  MAINNET_DEMO_RULE,
 } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
+
+const MAINNET_DEMO = BASE_AND_STELLAR_DEMO;
+const MAINNET_DEMO_EVM_CHAINS: readonly number[] = [8453];
 
 
 /** `ceil(amount × price / 10^decimals)`: an asset amount in USD micros, rounded up (never under). */
@@ -57,7 +62,6 @@ function formatUsd(micros: UsdMicros): string {
   return `$${(cents / 100n).toString()}.${(cents % 100n).toString().padStart(2, '0')}`;
 }
 
-const MAINNET_DEMO_RULE = `Journear’s mainnet demo signs at most ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} per transaction, on Base and Stellar only`;
 
 class Refusal extends Error {
   constructor(

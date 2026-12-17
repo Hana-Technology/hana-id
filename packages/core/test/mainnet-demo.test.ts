@@ -124,9 +124,9 @@ const refused = (s: ApprovalSubject, now = NOW) => {
 };
 
 describe('the reviewed config', () => {
-  it('names exactly Base and Stellar’s public network, and the identifiers Circle and Sodax publish', () => {
-    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453']);
-    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453]);
+  it('names exactly Base, Arbitrum and Stellar’s public network, and the identifiers Circle and Sodax publish', () => {
+    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
+    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
     expect(MAINNET_DEMO.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
     // Circle's USDC and EURC contract addresses pages (2026-11-06).
     expect(Object.keys(BASE.tokens)).toEqual([USDC_BASE, '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42']);
@@ -150,12 +150,12 @@ describe('the reviewed config', () => {
     expect(MAINNET_DEMO.txCapUsdMicros).toBe(9_990_000n);
     expect(MAINNET_DEMO.balanceWarnUsdMicros).toBe(10_000_000n);
     expect(MAINNET_DEMO.validUntilMs - Date.parse(`${MAINNET_DEMO.reviewedAt}T00:00:00Z`)).toBe(45 * 86_400_000);
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://horizon.stellar.org']);
+    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {
-    const state = mainnetDemoState();
-    expect(state).toEqual({ evmChains: [8453], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: MAINNET_DEMO.validUntilMs });
+    const state = mainnetDemoState('0.9.0');
+    expect(state).toEqual({ evmChains: [8453, 42161], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: MAINNET_DEMO.validUntilMs });
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
     expect(event(state)).not.toBeNull();
     expect(event(null)).not.toBeNull();
@@ -452,7 +452,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
   it('pins sodaUSDC, the hub asset manager and the two USDC hub assets with their decimals (@sodax/sdk 2.2.0’s packaged config)', () => {
     expect(MAINNET_DEMO.sodaxBridge.vault).toBe('0xAbbb91c0617090F0028BDC27597Cd0D038F3A833');
     expect(MAINNET_DEMO.sodaxBridge.hubAssetManager).toBe('0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0');
-    // The vault's members (Arbitrum's since piece F2, four more since F4): the demo bridges only between the two its listing has.
+    // The vault's members (Arbitrum's since piece F2, four more since F4): the demo bridges only between those its
+    // listing has (Base, Arbitrum and Stellar).
     expect(MAINNET_DEMO.sodaxBridge.usdc).toEqual([
       { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
       { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
@@ -462,7 +463,7 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
       { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
       { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
     ]);
-    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453']);
+    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
     expect(MAINNET_DEMO.sodaxBridge.hubWalletFactory).toBe('0xA0ed3047D358648F2C0583B415CffCA571FDB544');
     // The same hub assets and decimals as the swap's own pins.
     expect(BASE.tokens[USDC_BASE]).toMatchObject({ sodaxHubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6 });

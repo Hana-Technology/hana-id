@@ -1,5 +1,5 @@
 // The mainnet demo exception to D39 in the vault (D428, D429; docs/mainnet-demo-and-key-export-spec.md): a pk_test_
-// app with `mainnetDemo` on, in a dev testnet build, signs on Base and Stellar's public network through the approval
+// app with `mainnetDemo` on, in a dev testnet build, signs on Base, Arbitrum and Stellar's public network through the approval
 // popup, under the per-transaction cap; everything else stays refused before any popup. The valuation's own cases
 // are in packages/core/test/mainnet-demo.test.ts.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { STELLAR_MAINNET_PASSPHRASE, TEST_APP_NETWORK_RULE, identityMessage, mai
 import { functionSelector } from '@hana-id/core/decode';
 import { Asset, Operation } from '@stellar/stellar-base';
 import { APP_ID, Browser, ENV, type Google, HOUR, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
-import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
+import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -30,11 +30,17 @@ const usdcTransfer = (to: string, amount: bigint) => `${functionSelector('transf
 /** A plain ETH send on Base worth about $8 at the table's $8,000 (and a fee of 100,000 wei). */
 const send = (over: Record<string, string> = {}) => evmTx({ chainId: BASE, to: EVM_VAULT, value: `0x${(10n ** 15n).toString(16)}`, data: '0x', ...over });
 
-async function session(o: { demo?: boolean; env?: typeof ENV; policy?: Record<string, unknown> } = {}) {
+/** The demo's two EVM networks: the tests below that hold for both run on each. */
+const NETWORKS = [
+  ['Base', 8453, BASE, USDC_BASE],
+  ['Arbitrum', 42161, '0xa4b1', SODAX_USDC.arbitrum.usdc],
+] as const;
+
+async function session(o: { demo?: boolean; env?: typeof ENV; policy?: Record<string, unknown>; sdk?: string } = {}) {
   const browser = new Browser();
   browser.backend.serverNow = () => NOW;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, ...(o.policy ? { settings: { autoApprovePolicy: o.policy } } : {}) }), ...(o.env ? { env: o.env } : {}) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, ...(o.policy ? { settings: { autoApprovePolicy: o.policy } } : {}) }), ...(o.env ? { env: o.env } : {}), ...(o.sdk ? { sdk: o.sdk } : {}) });
   tabs.push(t);
   const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
@@ -46,12 +52,12 @@ const approvePopups = (t: Tab) => t.opened.filter((w) => w.url.endsWith('/approv
 const demoEvents = (t: Tab) => t.browser.backend.calls.filter((c) => c.path === '/v1/mainnet-demo/events');
 
 describe('the mainnet demo in the vault', () => {
-  it("off: a Base transaction is refused at once, as D39 says (the setting is re-read when older than 10 s)", async () => {
+  it.each(NETWORKS)("off: a %s transaction is refused at once, as D39 says (the setting is re-read when older than 10 s)", async (_n, chainId, hex) => {
     const s = await session({ demo: false });
     s.t.browser.timers.advance(11_000);
     const before = s.t.browser.backend.count("/v1/app");
-    const reply = await s.t.request('eth_signTransaction', { tx: send() });
-    expect(reply.error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 8453 } });
+    const reply = await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) });
+    expect(reply.error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId } });
     expect(s.t.browser.backend.count('/v1/app')).toBe(before + 1);
     await sleepReal(20);
     expect(approvePopups(s.t)).toHaveLength(0);
@@ -83,6 +89,19 @@ describe('the mainnet demo in the vault', () => {
     const message = identityMessage({ signer: ENV.signer, appId: APP_ID, sessionPublicKey: Uint8Array.from(b.sessionPublicKey as number[]), issuedAtMs: b.issuedAtMs as number, nonce: Uint8Array.from(b.nonce as number[]), payload });
     const key = await crypto.subtle.importKey('raw', Uint8Array.from(b.sessionPublicKey as number[]), { name: 'Ed25519' }, false, ['verify']);
     expect(await crypto.subtle.verify({ name: 'Ed25519' }, key, Uint8Array.from(b.signature as number[]), message)).toBe(true);
+  });
+
+  it('on, for a page on sdk-v0.8.0 (its hello says 0.8.0): told Base alone, which its check takes, and a Base send is signed', async () => {
+    const s = await session({ sdk: '0.8.0' });
+    expect(s.t.events.filter((e) => e.event === 'mainnetDemo').map((e) => (e.data as { evmChains: number[] }).evmChains)).toEqual([[8453]]);
+    const tx = send();
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ context: { chainId: 8453 }, mainnetDemo: true });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
   });
 
   it('on: a Stellar public-network payment under the cap is signed through the popup', async () => {
@@ -216,35 +235,77 @@ describe('the mainnet demo in the vault', () => {
     expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
   });
 
-  it('fails closed when the setting can’t be confirmed, and stops within 10 s of being turned off', async () => {
+  const arbitrum = (over: Record<string, string> = {}) => send({ chainId: '0xa4b1', ...over });
+  it.each([
+    ['a send on Arbitrum', 42161, () => arbitrum()],
+    ['a USDC transfer on Arbitrum', 42161, () => arbitrum({ to: SODAX_USDC.arbitrum.usdc, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) })],
+    ['a Sodax swap from Arbitrum to Base', 42161, (evm: string) => arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', evm, evm) })],
+    ['a Sodax swap from Base to Arbitrum', 8453, (evm: string) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'arbitrum', evm, evm) })],
+  ] as const)('on: Arbitrum signs as Base does (D1143): %s goes through the popup, is signed and reported', async (_n, chainId, make) => {
+    const s = await session();
+    const tx = make(s.evm);
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ context: { chainId }, testApp: true, mainnetDemo: true });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+    await s.t.waitUntil(() => demoEvents(s.t).length > 0, 'the demo event');
+    expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: String(chainId), kind: 'evm_tx', walletProof: { address: s.evm } });
+  });
+
+  it('on: on Arbitrum, over the cap, typed data and a swap paying someone else stay refused before any popup, as on Base', async () => {
+    const s = await session();
+    expect((await s.t.request('eth_signTransaction', { tx: arbitrum({ value: '0x470de4df820000' }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_over_cap', chain: 'evm', chainId: 42161 } });
+    const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], M: [{ name: 'a', type: 'uint256' }] }, primaryType: 'M', domain: { chainId: 42161 }, message: { a: '1' } });
+    expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
+    const toOther = arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, EVM_VAULT) });
+    expect((await s.t.request('eth_signTransaction', { tx: toOther })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 42161 } });
+    await sleepReal(20);
+    expect(approvePopups(s.t)).toHaveLength(0);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  });
+
+  it.each(NETWORKS)('%s: fails closed when the setting can’t be confirmed, and stops within 10 s of being turned off', async (_n, chainId, hex) => {
     const s = await session();
     s.t.browser.backend.overrides.set('/v1/app', async () => new Response('{"error":"down","code":"config_unavailable"}', { status: 503 }));
     s.t.browser.timers.advance(11_000);
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: "api_unavailable", data: { reason: "mainnet_demo_unconfirmed" } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: "api_unavailable", data: { reason: "mainnet_demo_unconfirmed" } });
     s.t.browser.backend.overrides.delete('/v1/app');
     s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
     s.t.browser.timers.advance(11_000);
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chainId } });
   });
 
-  it('a production build never reads or honours the setting', async () => {
+  it.each(NETWORKS)('a production build never reads or honours the setting: %s', async (_n, chainId, hex) => {
     const s = await session({ env: { ...ENV, name: 'production', devEnv: false } });
     const before = s.t.browser.backend.count('/v1/app');
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chainId } });
     expect(s.t.browser.backend.count('/v1/app')).toBe(before);
   });
 
-  it('tells the SDK its state with the rules (before ready when the page inlined it), and again when GET /v1/app changes it', async () => {
+  // An SDK names Arbitrum only from MAINNET_DEMO_ARBITRUM_SDK_MIN: sdk-v0.8.0's check drops an event naming it (the demo
+  // would be off for that page, on Base too). A hello naming no version, a malformed one or a pre-release gets Base alone.
+  it.each([
+    ['0.9.0', [8453, 42161]],
+    ['1.2.3', [8453, 42161]],
+    ['0.8.0', [8453]],
+    ['0.0.0', [8453]],
+    ['0.9.0-rc.1', [8453]],
+    ['0.9', [8453]],
+    ['garbage', [8453]],
+  ] as const)('tells an SDK whose hello says %s its state with the rules (before ready when the page inlined it), and again when GET /v1/app changes it', async (sdk, evmChains) => {
     const browser = new Browser();
     browser.backend.serverNow = () => NOW;
     browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-    const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+    const t = await readyTab(browser, { googleJwk: g.jwk, sdk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
     tabs.push(t);
     const names = t.events.map((e) => e.event);
     expect(names.indexOf('mainnetDemo')).toBeGreaterThanOrEqual(0);
     expect(names.indexOf('mainnetDemo')).toBeLessThan(names.indexOf('ready'));
     const demoEvents = () => t.events.filter((e) => e.event === 'mainnetDemo').map((e) => e.data);
-    expect(demoEvents()).toEqual([{ evmChains: [8453], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) }]);
+    expect(demoEvents()).toEqual([{ evmChains, stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) }]);
     // Turned off: the next GET /v1/app (here the re-read before a mainnet request) tells the SDK null.
     await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
     t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };
@@ -382,7 +443,7 @@ describe('the mainnet demo in the vault', () => {
     });
   });
 
-  it('never auto-approves a demo request, even under an accepted policy that covers it', async () => {
+  it.each(NETWORKS)('never auto-approves a demo request on %s, even under an accepted policy that covers it', async (_n, chainId, hex, usdc) => {
     const policy = {
       v: 1,
       label: 'Payments',
@@ -391,11 +452,11 @@ describe('the mainnet demo in the vault', () => {
       evm: {
         chains: [
           {
-            chainId: 8453,
+            chainId,
             maxValueWei: '1000000000',
             maxValueWeiPerDay: '5000000000',
             maxFeeWei: '1000000000',
-            contracts: [{ address: USDC_BASE, name: 'USDC', selectors: [{ selector: functionSelector('transfer(address,uint256)'), signature: 'transfer(address,uint256)', addressArgs: 'self-or-listed' }] }],
+            contracts: [{ address: usdc, name: 'USDC', selectors: [{ selector: functionSelector('transfer(address,uint256)'), signature: 'transfer(address,uint256)', addressArgs: 'self-or-listed' }] }],
             addresses: [EVM_VAULT],
           },
         ],
@@ -411,9 +472,9 @@ describe('the mainnet demo in the vault', () => {
     const popup = openApproval(s.t);
     answerConsent(s.t, popup, await popup.next('hana:consent-request'), true);
     expect((await grant).result).toMatchObject({ granted: true });
-    const reply = s.t.request('eth_signTransaction', { tx: send({ to: USDC_BASE, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) }) });
+    const reply = s.t.request('eth_signTransaction', { tx: send({ chainId: hex, to: usdc, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) }) });
     const m = await popup.next('hana:approve-request');
-    expect(m).toMatchObject({ context: { chainId: 8453 } });
+    expect(m).toMatchObject({ context: { chainId } });
     answer(s.t, popup, m, true);
     expect((await reply).error).toBeUndefined();
     expect(s.t.events.filter((e) => e.event === 'autoApproved')).toHaveLength(0);

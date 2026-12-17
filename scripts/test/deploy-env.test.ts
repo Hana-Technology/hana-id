@@ -1410,12 +1410,14 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   it('dotEnvScanOf: the given scan; none only for dotEnv: null; otherwise the files, an injected env or not', () => {
     const given = () => ['x'];
     const injected: DeployEnvDeps[] = [{ env: {} }, { env: { PATH: '/bin' } }, { env: {}, readManifestText: () => null }];
+    const givenWithEnv: DeployEnvDeps = { env: {}, dotEnv: given };
+    const noneWithEnv: DeployEnvDeps = { env: {}, dotEnv: null };
     expect(dotEnvScanOf({ dotEnv: given })).toBe(given);
-    expect(dotEnvScanOf({ env: {}, dotEnv: given } satisfies DeployEnvDeps)).toBe(given);
+    expect(dotEnvScanOf(givenWithEnv)).toBe(given);
     expect(dotEnvScanOf({})).toBe(defaultDotEnvScan);
     for (const deps of injected) expect(dotEnvScanOf(deps)).toBe(defaultDotEnvScan);
     expect(dotEnvScanOf({ dotEnv: null })).toBe(NO_DOTENV_SCAN);
-    expect(dotEnvScanOf({ env: {}, dotEnv: null } satisfies DeployEnvDeps)).toBe(NO_DOTENV_SCAN);
+    expect(dotEnvScanOf(noneWithEnv)).toBe(NO_DOTENV_SCAN);
     expect(NO_DOTENV_SCAN()).toEqual([]);
   });
 

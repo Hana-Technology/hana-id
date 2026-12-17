@@ -14,7 +14,8 @@ import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText,
 import { LOGIN_TIMING_DETAILS, isTimings } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
-import { APP_ID, Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, google, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
+import type { VaultConfig } from '../../src/vault/config.ts';
+import { APP_ID, Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -157,7 +158,7 @@ function returning(o: { app?: Record<string, unknown> | null; state?: 'on_chain'
  */
 async function tab(
   b: Browser,
-  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false } = {},
+  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false; config?: VaultConfig } = {},
 ): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
@@ -174,6 +175,7 @@ async function tab(
   const t = await readyTab(b, {
     googleJwk: g.jwk,
     env: PK_ENV,
+    ...(o.config ? { config: o.config } : {}),
     sdk: SDK,
     options: {
       earlyObserver: {
@@ -562,7 +564,21 @@ describe('D1152: the lookup leaves beside the vault’s own passkey check, held 
     expect(timings.early).toBeGreaterThanOrEqual(0);
   });
 
-  it('no write starts before the check: while it runs only the read-only lookups leave; the confirm follows the key', async () => {
+  it('a pk_live_ app: the held lookup is used just the same, and neither `earlyLead` nor any other timing is in the result', async () => {
+    const results: EarlyResult[] = [];
+    const works: Promise<unknown>[] = [];
+    const r = returning();
+    holdCheck(r, { afterMs: 40 });
+    const t = await tab(r.b, { results, works, untilReleased: true, config: makeConfig({ publishableKey: 'pk_live_1111111111111111111111' }) });
+    const { reply: out } = await passkeyLogin(t, r.d);
+    await idle(works);
+    expect(out.error).toBeUndefined();
+    expect(lookupsOf(r.b)).toHaveLength(2);
+    expect(results.map((x) => x.kind)).toEqual(['found']);
+    expect(timingsOf(out)).toBeUndefined();
+  });
+
+  it('no write starts before the check: while it runs only the lookups leave; the confirm follows the key', async () => {
     const works: Promise<unknown>[] = [];
     const r = returning({ state: 'on_chain' });
     holdCheck(r, { afterMs: 60 });
@@ -626,10 +642,18 @@ describe('D1152: the lookup leaves beside the vault’s own passkey check, held 
     for (const endpoint of [ENV.rpc, RPC_FALLBACK]) r.b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? { generation: 1, entries: [] } : undefined));
     r.b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: r.key[chain], state: 'pending', salt: saltHex(chain) })) });
     let atCheck = -1;
+    let held = false;
     r.b.backend.rpcGate = (body) => {
-      // The check's identity read of the new passkey: no lookup has left by then.
-      if (atCheck < 0 && body.params?.method_name === 'get_identity') atCheck = lookupsOf(r.b).length;
-      return undefined;
+      // The check's identity read of the new passkey, held 100 ms (time enough for any lookup sent beside the check to
+      // leave): none has left by its end. Removing the sign-up guard of `passkeyCandidateProofs` fails this.
+      if (held || body.params?.method_name !== 'get_identity') return undefined;
+      held = true;
+      return new Promise<void>((res) =>
+        setTimeout(() => {
+          atCheck = lookupsOf(r.b).length;
+          res();
+        }, 100),
+      );
     };
     const t = await tab(r.b, { results, works, hold: false });
     const { run, pending } = await start(t);

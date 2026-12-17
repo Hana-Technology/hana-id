@@ -4,7 +4,7 @@
 // record's key, which the vault's check learns only from the chain (passkey.ts `findRecord`). So the lookup is sent
 // once for each key the answer's ES256 signature verifies under (`passkeyCandidateProofs`: two, at most
 // HELD_CANDIDATES_MAX), each signed by this sign-in's session key; the API verifies each proof as it always does (a
-// candidate with no record is refused there, before any budget). Nothing else moves: the early check, its reads, the
+// candidate with no record is answered `{known: false}` there, before any budget). Nothing else moves: the early check, its reads, the
 // release at `chain`, the confirm, the withdrawal and the record write all wait for the vault's check as before.
 //
 // The rules (the Tech Lead, 2026-12-17):
@@ -14,7 +14,16 @@
 //   - Dropped unseen on everything else: a failed check, a refused or removed passkey, a removal waiting, a sign-up, a
 //     retry with another answer, an abort, a stopped page (`drop`, or `take` of a proof it doesn't hold). Nothing is
 //     marked, observed, timed or told to the page for a dropped lookup, so a page can't tell it from no lookup.
-//   - Read-only. A lookup writes nothing; no confirm, withdrawal or record write starts here.
+//   - No vault write. No confirm, withdrawal, report or record write starts here. The server is another matter
+//     (D1152 point 5, accepted by the Tech Lead): for the candidate whose record exists it counts the identity's
+//     lookup budget (30 an hour), the app's lookup budget and the session key's count, and, for a wallet with rows,
+//     inserts a `wallet_lookups` row (what the confirm, discard and unverified routes accept as proof of a lookup,
+//     and what the withdrawal alarm counts). Now that happens before the vault's check, also for a sign-in the vault
+//     then refuses or holds back (a waiting removal, a removed passkey, a refusal only the vault makes, a retried
+//     answer, an abort). The candidate with no record is answered `{known: false}` before any of it.
+//   - Proofs leave the browser, and the session key signs the lookup, before the vault has judged the answer: the
+//     same API and the same domain-separated lookup message as before. A lookup signature can't stand in for
+//     `/v1/login`'s own signature (the session key's counter-1 signature over the CKD payload).
 //
 // SECURITY: holds proofs (credentials while fresh) and their answers only in memory, never logs or marks them; the
 // answers are not reachable from outside but through `take`. Address impact: none (nothing here is a derivation input).

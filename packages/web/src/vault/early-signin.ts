@@ -286,7 +286,8 @@ export interface LookupRequest {
 
 /**
  * The signed lookup (POST /v1/wallets/lookup): the session key's signature over core `walletLookupMessage`, then the
- * request. Null for any failure or an aborted request; never throws. Read-only: the API answers, nothing is written.
+ * request. Null for any failure or an aborted request; never throws. Nothing is written in the vault; the API counts the
+ * lookup in its budgets and may record it (`wallet_lookups`, D1152 point 5).
  */
 export async function signedLookup(r: LookupRequest, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
   try {

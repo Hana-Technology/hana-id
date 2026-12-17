@@ -98,6 +98,15 @@ async function passkeyStart(page: Page, name: string): Promise<Page> {
   return popup;
 }
 
+/** The lookups' HTTP statuses (D1152: the candidate with no record is a quiet 200, never a 409 in the console). */
+function lookupStatuses(page: Page): number[] {
+  const seen: number[] = [];
+  page.on('response', (res) => {
+    if (res.request().method() === 'POST' && res.url().endsWith('/v1/wallets/lookup')) seen.push(res.status());
+  });
+  return seen;
+}
+
 /** The lookups the page's vault sent, with whether each carried a passkey proof. */
 function lookups(page: Page): { passkey: boolean }[] {
   const seen: { passkey: boolean }[] = [];
@@ -124,6 +133,7 @@ test('a passkey wallet: the first sign-in writes its records, a second confirms 
     await nameSdk(page, SDK);
     await openPartner(page, app, { unconfirmed: true });
     const sent = lookups(page);
+    const statuses = lookupStatuses(page);
 
     // 1. The first sign-in: no record yet, nothing to the page; the records are written after it, in the background.
     let undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
@@ -181,6 +191,9 @@ test('a passkey wallet: the first sign-in writes its records, a second confirms 
     expect(sent.every((x) => x.passkey)).toBe(true);
     expect(sent.length).toBeGreaterThanOrEqual(3);
     expect(sent.length).toBeLessThanOrEqual(6);
+    // Every lookup answered 200, the wrong candidate's included (`{known: false}`, not 409).
+    expect(statuses.length).toBe(sent.length);
+    expect(statuses.every((st) => st === 200)).toBe(true);
   } finally {
     await control('/__e2e/instant-signin', { on: false });
   }

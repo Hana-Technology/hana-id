@@ -4739,7 +4739,11 @@ the environment is switched on (with the demo's app switched on too):
    the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
    lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
    from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
-   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal).
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
+   one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
+   request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`
+   limit (60 a minute); none of the lookup budgets.
 
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
@@ -4773,7 +4777,8 @@ the environment is switched on (with the demo's app switched on too):
 5. **The API's side of the lookup.** While signing in, keep
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
-   `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per

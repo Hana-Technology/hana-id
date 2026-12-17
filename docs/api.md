@@ -1562,8 +1562,9 @@ the gate and per-IP limit → the body (`400 bad_request`; `stale_lookup` with `
 parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`).
 **A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries; since D1152
 the vault sends it while its own check of the answer runs, once per key the ES256 signature verifies under, usually
-two, so one candidate per sign-in has no record and is refused at the proof check below, as any unknown passkey is;
-the route itself is unchanged) takes these
+two, so one candidate per sign-in has no record: it gets `200 {known: false}` at the proof check below, not
+`/v1/login`'s 409; the budgets and the `wallet_lookups` row of the real candidate are then counted before the vault's
+own check ends, D1152 point 5) takes these
 three steps in its own order, each refusal the one `/v1/login` gives: passkeys on in the env and the app's
 `login_methods` naming `passkey` (`403 login_method_disabled`; `503 config_unavailable` when the app's methods can't
 be read) → the app's passkey stop and the address's block after a verifier mismatch, as `/v1/login` has them (each,
@@ -1572,7 +1573,8 @@ or its read failing, `200 {known: false}`) → the proof read with no chain read
 (`400 nonce_mismatch`) → the signature over the lookup message, the proof's text in the token's place (`401
 invalid_signature`) → a registering proof (a sign-up: no record) is `200 {known: false}` here, before any chain read
 or budget → only then the proof verified as `/v1/login` verifies it (the passkey settings, an ordinary
-proof's record on both RPC providers agreeing; its refusals as there, with no relay margin). From the next step on a
+proof's record on both RPC providers agreeing; its refusals as there, with no relay margin, except that an ordinary
+proof whose key has no record is `200 {known: false}`, code `lookup_passkey_no_record`, D1152). From the next step on a
 passkey is a token whose identity is `("passkey", sub)` and whose path is `{scope}#passkey#{sub}#0`; one more "no"
 of its own: its removal in the scope (`get_identity` on the first two providers, agreeing, never cached) in force or
 due, or unread, is `{known: false}`

@@ -2561,8 +2561,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const nonce = passkeySessionNonce(x.session);
     // D1152 (amends D1088): the early lookup leaves now, beside the vault's own check of this answer, and is held: its
     // answer goes to the early part only once that check passed for the very proof it carries; otherwise it is dropped
-    // unseen. Only the read-only lookup moves: the early check, the release, the confirm and every write wait as before.
-    const heldLookup = this.holdEarlyLookup(x.app, first, nonce, x);
+    // unseen. Only the lookup moves (its server-side budgets and `wallet_lookups` row with it, D1152 point 5): the early
+    // check, the release, the confirm and every write wait as before. Started inside the `try` that zeroes the nonce.
+    let heldLookup: HeldLookup | null = null;
     let signIn: PasskeySignIn;
     /** The answer that signed in (piece 6-4 reads its flags and id for the later backup). */
     let used: RelayPasskeyAnswer = first;
@@ -2572,6 +2573,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let backup: string | null = x.firstBackup ?? null;
     let signupBackup: string | null = null;
     try {
+      heldLookup = this.holdEarlyLookup(x.app, first, nonce, x);
       const input = {
         env,
         scopeId: config.scopeId,
@@ -3002,9 +3004,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    */
   private holdEarlyLookup(app: AppConfig, answer: RelayPasskeyAnswer, nonce: Uint8Array, x: PasskeyRun): HeldLookup | null {
     const { ctx } = this;
-    const host = ctx.early;
-    if (!host || !earlySwitches(app).check || this.aborted || host.page.stopped) return null;
     try {
+      const host = ctx.early;
+      if (!host || !earlySwitches(app).check || this.aborted || host.page.stopped) return null;
       if (ctx.near.independent(this.abortCtl.signal) === null) return null;
       const proofs = passkeyCandidateProofs(answer, { scopeId: ctx.config.scopeId, expiresAtMs: x.passkeyExpiresAtMs, nonce }, HELD_CANDIDATES_MAX);
       if (proofs.length === 0) return null;

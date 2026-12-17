@@ -3417,7 +3417,9 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   its own lookup (no second one), and aborts the others. On anything else (a refused, removed or retried answer, a
   waiting removal even after `keep`, an abort) it drops them unseen: no mark, hook, event or timing. A sign-up, an RS256
   passkey and a retried answer get no held lookup; the early part sends its own after the check, as before. Nothing
-  else moves: the early check and its reads, the release, the confirm and every write still wait for the check. The one rule at the
+  else moves: the early check and its reads, the release, the confirm and every write still wait for the check. At
+  the API the lookup is counted in its budgets and, for a wallet with rows, recorded in `wallet_lookups` before the
+  check ends (D1152 point 5, accepted); the candidate with no record gets `{known: false}` before any of that. The one rule at the
   chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
   early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
   (`wallet_check_failed`), and the record is written after the sign-in (a sign-up or the first sign-in writes, a

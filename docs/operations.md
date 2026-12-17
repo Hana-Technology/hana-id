@@ -4262,20 +4262,35 @@ delinquent mainnet validators' identities (public System accounts; read 10 at a 
 mainnet addresses, only the addresses: never a key). `--token-from` is refused on mainnet for now: the token run's
 mints, frozen account and token list are devnet's, and mainnet's token list comes with M3.
 
-The Tech Lead's step (the M2 plan's step 2, test-run part):
+**One provider: the staff demo's mode (D1173).** The staff mainnet demo runs Solana mainnet on PublicNode alone
+(Tatum is dropped; the code takes any one https endpoint meeting the rules, PublicNode is the chosen one), so with
+`--network mainnet` `--rpc` may be given once (on devnet, or more than two, the probe
+refuses). The output's first and last lines say so: `one provider: the staff mainnet demo's one-provider mode
+(D1173). Its accepted risk: …; live apps need a second independent provider before they sign on Solana mainnet
+(docs/mainnet-readiness.md row 7.31)`. The checks are the same on the one endpoint; the window's engine runs on it
+alone (`oneProvider`, as a demo build's window does), and `--vault-origin` builds the vault's reader as a demo
+build's vault does (`demoBuild: true`; its lines say there is no slot gap to compare). A pass in this mode is a pass
+for the staff demo only.
+
+The Tech Lead's step (the M2 plan's step 2, test-run part, and the vault's check), for the staff demo:
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run solana-provider-probe --network mainnet \
-  --rpc https://solana-rpc.publicnode.com --rpc https://solana-mainnet.gateway.tatum.io \
-  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/solana-mainnet-probe
+  --rpc https://solana-rpc.publicnode.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --vault-origin https://hana-id-vault-sandbox-dev.tingtc.workers.dev --record /tmp/solana-mainnet-probe
 ```
 
-A pass: both lines `…: mainnet (genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d)`; `CORS ok` for both; each
-`… alone: ok: …, the sender −5001 (the amount and the 5000-lamport fee), the recipient +1`; `both together: the run,
-agreed at slot …`; `Approve’s re-check: ok`; no `refused for its rate limit` line; and the last line `result: both
-endpoints support the Solana mainnet test run` (exit 0). **Any `refused for its rate limit` line means no pass, even
-at exit 0** (the M2 plan's "no 429"): the window would hit that limit too. Write the line down (it carries the
-provider's own limit headers and words). The vault's own check from the vault's origin is `--vault-origin` (M2d,
+(Take both origins from `envs/sandbox-dev.json`, `authOrigin` and `vaultOrigin`.) A pass: the one-provider line
+first; `…: mainnet (genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d)`; `CORS ok`; `… alone: ok: …, the sender
+−5001 (the amount and the 5000-lamport fee), the recipient +1`; `the window’s engine on the one provider: the run,
+read at slot …`; `Approve’s re-check: ok`; the vault's check `valid` on the fresh hash, `not_valid` on devnet's genesis
+hash and 10 `valid` in a row; no `refused for its rate limit` line; `result: the one endpoint supports the Solana
+mainnet test run and the vault’s network check in the one-provider mode (D1173: the staff demo only)` (exit 0); and
+the one-provider line last. **Any `refused for its rate limit` line means no pass, even at exit 0** (the M2 plan's
+"no 429"): the window would hit that limit too. Write the line down (it carries the provider's own limit headers and
+words). With two `--rpc` endpoints the probe checks a pair as before (the pass line then says `both endpoints`): the
+run a second independent provider needs before live apps sign (row 7.31). The vault's own check from the vault's origin is `--vault-origin` (M2d,
 above: the plan's step 2 in full).
 
 **2026-12-17 (Claude, read-only, origin `https://auth.example`):** PublicNode (`https://solana-rpc.publicnode.com`)

@@ -73,7 +73,7 @@ type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' 
  * apps/api's EVM_PREVIEW_ORIGINS carries). Empty with every switch off.
  */
 export function previewOrigins(env: Partial<Pick<HanaEnv, PreviewFields>>): string[] {
-  const solana = [env.solanaPreview, env.solanaMainnetPreview].flatMap((p) => (p ? [originOf(p.rpc), originOf(p.rpcFallback)] : []));
+  const solana = [env.solanaPreview, env.solanaMainnetPreview].flatMap((p) => (p ? [p.rpc, ...(p.rpcFallback !== undefined ? [p.rpcFallback] : [])].map(originOf) : []));
   const sui = [env.suiPreview, env.suiMainnetPreview].flatMap((p) => (p ? [originOf(p.grpc), originOf(p.grpcFallback)] : []));
   const all = [...Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]), ...solana, ...sui];
   return [...new Set(all)].sort();

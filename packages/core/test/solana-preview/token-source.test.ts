@@ -169,3 +169,27 @@ describe('the network asked for (M2a, D1163): the token check proves it every ti
     expect(await on('devnet', main, tokenAnswers()).source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
   });
 });
+
+// D1173: the token-send check on the staff mainnet demo's one provider: its one reading stands for both sides, so the
+// exact-change rules still decide; with mainnet's genesis hash only.
+describe('one provider (D1173, the staff mainnet demo)', () => {
+  const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  const one = (answers: Record<string, Answer[]>) => {
+    let t = 0;
+    const ta = scripted('https://a.example', answers, () => t);
+    const source = solanaTestRunSource({ endpoints: [ta], network: 'mainnet', oneProvider: true, now: () => t, sleep: async (ms) => void (t += ms) });
+    return { ta, source };
+  };
+
+  it('the exact send on the one provider: exact, each call once', async () => {
+    const { ta, source } = one({ ...tokenAnswers(), getGenesisHash: [{ result: MAINNET }] });
+    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'exact', setupFee: SETUP_FEE, opened: true, recipient: 'wallet' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction']);
+  });
+
+  it('H devnet’s genesis hash: unavailable (chain), nothing else asked', async () => {
+    const { ta, source } = one({ ...tokenAnswers(), getGenesisHash: [{ result: GENESIS }] });
+    expect(await source.tokenCheck(TOKEN_REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
+  });
+});

@@ -21,6 +21,12 @@
 // optionally, the window's mainnet test run (`mainnet.preview`, two again). Nested in the block, so it exists only where
 // the block may: a testnet `local*`/`sandbox*` env. Nothing reads it to sign yet: the port still takes only `devnet`
 // (M3 opens mainnet). D1137 point 3: with it present, the devnet `rpcFallback` stays optional in a dev env.
+//
+// D1173: the staff mainnet demo may run Solana mainnet on one provider (PublicNode): `mainnet.rpcFallback` and
+// `mainnet.preview.rpcFallback` may be left out, but only in an env whose mainnet use is the staff demo (a testnet
+// `local*`/`sandbox*` env, the same mark the vault's and the window's demo build read: `devEnv` on testnet), never in
+// a live or production env. Two given: every two-provider rule above still applies. Before live apps sign on Solana
+// mainnet a second independent provider is a must (mainnet-readiness row 7.31).
 import { sponsorRpcUrlProblem } from './evm-sponsor.ts';
 import { isDevEnv, isLocalEnv, privateSuffixOf, siteOf } from './origins.ts';
 import { urlString, z } from './zod.ts';
@@ -36,17 +42,32 @@ export const solanaPreviewSchema = z
   .strict();
 
 /**
- * The mainnet providers (M2b): the vault's pair (`rpc`, `rpcFallback`: both required, two companies) and optionally the
- * window's mainnet test run (`preview`, the test run's shape). Public endpoints only, as the devnet ones.
+ * The window's mainnet test run (M2b): solanaPreviewSchema's shape, except that `rpcFallback` may be left out in the
+ * staff mainnet demo only (D1173; solanaProblems refuses it anywhere else).
+ */
+export const solanaMainnetPreviewSchema = z
+  .object({
+    /** A public Solana mainnet JSON-RPC endpoint that answers simulateTransaction (https, no key). */
+    rpc: urlString(),
+    /** A second one, run by another company: required outside the staff mainnet demo (D1173). */
+    rpcFallback: urlString().optional(),
+  })
+  .strict();
+
+/**
+ * The mainnet providers (M2b): the vault's pair (`rpc`, `rpcFallback`: two companies) and optionally the window's
+ * mainnet test run (`preview`). Public endpoints only, as the devnet ones. `rpcFallback` (and `preview.rpcFallback`)
+ * may be left out only in the staff mainnet demo (D1173: one provider, PublicNode); solanaProblems refuses one
+ * provider anywhere else.
  */
 export const solanaMainnetSchema = z
   .object({
     /** A public Solana mainnet JSON-RPC endpoint (https, no path, no key: the URL is in the page). */
     rpc: urlString(),
-    /** A second one, run by another company (outside `local*` envs): both must answer and agree. */
-    rpcFallback: urlString(),
-    /** Optional: the approval window's mainnet test run, on two providers (solanaPreviewSchema's shape). */
-    preview: solanaPreviewSchema.optional(),
+    /** A second one, run by another company: both must answer and agree. Required outside the staff mainnet demo (D1173). */
+    rpcFallback: urlString().optional(),
+    /** Optional: the approval window's mainnet test run (solanaMainnetPreviewSchema). */
+    preview: solanaMainnetPreviewSchema.optional(),
   })
   .strict();
 
@@ -68,6 +89,13 @@ export const solanaSchema = z
 export type SolanaBlock = z.output<typeof solanaSchema>;
 export type SolanaPreview = z.output<typeof solanaPreviewSchema>;
 export type SolanaMainnet = z.output<typeof solanaMainnetSchema>;
+export type SolanaMainnetPreview = z.output<typeof solanaMainnetPreviewSchema>;
+
+/**
+ * Whether an env's mainnet use is the staff demo (D1173): a testnet `local*`/`sandbox*` env, the manifest's side of the
+ * vault's and the window's demo build (`devEnv` on testnet). Only there may a Solana mainnet block name one provider.
+ */
+export const isSolanaMainnetDemoEnv = (m: { name: string; network: string }): boolean => m.network === 'testnet' && isDevEnv(m.name);
 
 export interface SolanaProblem {
   path: (string | number)[];
@@ -119,9 +147,11 @@ export function solanaPreviewUrlProblem(value: string, localEnv: boolean): strin
  * registrable domain. Outside `local*`/`sandbox*` envs (mainnet-readiness row 7.24) `rpcFallback` is required: two
  * providers from two companies must vouch for the devnet check, never one. `preview`: two usable endpoints
  * (solanaPreviewUrlProblem), two origins, and outside `local*` envs two registrable domains. `mainnet` (M2b): its pair
- * as `rpcFallback`'s rule but both required (sponsorRpcUrlProblem), its `preview` as `preview`'s; and no mainnet
- * endpoint on a host the block's devnet endpoints use, on any port (in `local*` envs, an origin), and none under a
- * shared hosting suffix (PSL private section, `privateSuffixOf`) outside `local*`: one host can't be two networks.
+ * as `rpcFallback`'s rule (sponsorRpcUrlProblem), its `preview` as `preview`'s; and no mainnet endpoint on a host
+ * the block's devnet endpoints use, on any port (in `local*` envs, an origin), and none under a shared hosting suffix
+ * (PSL private section, `privateSuffixOf`) outside `local*`: one host can't be two networks. Each mainnet pair's
+ * `rpcFallback` is required outside the staff mainnet demo (isSolanaMainnetDemoEnv, D1173); left out there, its one
+ * provider still meets every single-endpoint rule, and two given meet every pair rule.
  */
 export function solanaProblems(m: { name: string; network: string; solana?: SolanaBlock | undefined }): SolanaProblem[] {
   const s = m.solana;
@@ -163,18 +193,23 @@ export function solanaProblems(m: { name: string; network: string; solana?: Sola
     // The host, on any port; in `local*` envs, where every provider is a loopback port, the origin.
     const hostKey = (u: string): string | null => safe(() => (local ? new URL(u).origin : new URL(u).hostname));
     const testHosts = new Set([s.rpc, ...(s.rpcFallback !== undefined ? [s.rpcFallback] : []), ...(s.preview ? [s.preview.rpc, s.preview.rpcFallback] : [])].map(hostKey).filter((h): h is string => h !== null));
-    const pair = (path: string[], a: string, b: string, rule: (v: string, local: boolean) => string | null, asker: string) => {
+    const demo = isSolanaMainnetDemoEnv(m);
+    const pair = (path: string[], a: string, b: string | undefined, rule: (v: string, local: boolean) => string | null, asker: string) => {
       const label = ['solana', ...path].join('.');
       const pa = rule(a, local);
       if (pa) at([...path, 'rpc'], `${label}.rpc ${pa}`);
-      const pb = rule(b, local);
+      if (b === undefined && !demo) at([...path, 'rpcFallback'], `${label}.rpcFallback is required outside the staff mainnet demo (a testnet local*/sandbox* env): one provider is the demo's accepted risk only, never a live or production env's (D1173; docs/mainnet-readiness.md row 7.31)`);
+      const pb = b === undefined ? null : rule(b, local);
       if (pb) at([...path, 'rpcFallback'], `${label}.rpcFallback ${pb}`);
       if (pa || pb) return;
-      const oa = safe(() => new URL(a).origin);
-      const ob = safe(() => new URL(b).origin);
-      if (oa === ob) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another endpoint (origin) than rpc: ${asker} asks both and compares their answers`);
-      else if (!local && safe(() => siteOf(oa as string)) === safe(() => siteOf(ob as string))) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are ${safe(() => siteOf(oa as string))}): two companies must agree`);
-      for (const [f, u] of [['rpc', a], ['rpcFallback', b]] as const) {
+      if (b !== undefined) {
+        const oa = safe(() => new URL(a).origin);
+        const ob = safe(() => new URL(b).origin);
+        if (oa === ob) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another endpoint (origin) than rpc: ${asker} asks both and compares their answers`);
+        else if (!local && safe(() => siteOf(oa as string)) === safe(() => siteOf(ob as string))) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are ${safe(() => siteOf(oa as string))}): two companies must agree`);
+      }
+      const named: (readonly ['rpc' | 'rpcFallback', string])[] = b === undefined ? [['rpc', a]] : [['rpc', a], ['rpcFallback', b]];
+      for (const [f, u] of named) {
         const k = hostKey(u);
         if (k !== null && testHosts.has(k)) at([...path, f], `${label}.${f} must not be on a host the block's devnet endpoints use (${k}${local ? '' : ', on any port'}): one host can't be asked to be two networks`);
         const h = safe(() => new URL(u).hostname);
@@ -208,8 +243,11 @@ export function solanaRules(m: Parameters<typeof solanaProblems>[0], ctx: z.Refi
 /** The endpoints in the order the vault asks them: `rpc`, then `rpcFallback` when set. */
 export const solanaEndpoints = (s: SolanaBlock): string[] => [s.rpc, ...(s.rpcFallback !== undefined ? [s.rpcFallback] : [])];
 
-/** The mainnet pair in the order the vault will ask it (M2b): `mainnet.rpc`, then `mainnet.rpcFallback`; empty without `mainnet`. */
-export const solanaMainnetEndpoints = (s: SolanaBlock): string[] => (s.mainnet ? [s.mainnet.rpc, s.mainnet.rpcFallback] : []);
+/**
+ * The mainnet providers in the order the vault will ask them (M2b): `mainnet.rpc`, then `mainnet.rpcFallback` when set
+ * (left out only in the staff mainnet demo, D1173); empty without `mainnet`.
+ */
+export const solanaMainnetEndpoints = (s: SolanaBlock): string[] => (s.mainnet ? [s.mainnet.rpc, ...(s.mainnet.rpcFallback !== undefined ? [s.mainnet.rpcFallback] : [])] : []);
 
 /**
  * Every endpoint's origin, the devnet ones and the `mainnet` pair's, sorted, each once: what the vault page's CSP
@@ -229,6 +267,6 @@ export function solanaOrigins(s: SolanaBlock | undefined): string[] {
  */
 export function solanaPreviewOrigins(s: SolanaBlock | undefined): string[] {
   if (!s) return [];
-  const pairs = [s.preview, s.mainnet?.preview].filter((p): p is SolanaPreview => p !== undefined);
-  return [...new Set(pairs.flatMap((p) => [new URL(p.rpc).origin, new URL(p.rpcFallback).origin]))].sort();
+  const pairs = [s.preview, s.mainnet?.preview].filter((p): p is SolanaMainnetPreview => p !== undefined);
+  return [...new Set(pairs.flatMap((p) => [p.rpc, ...(p.rpcFallback !== undefined ? [p.rpcFallback] : [])].map((u) => new URL(u).origin)))].sort();
 }

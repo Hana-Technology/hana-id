@@ -7953,7 +7953,7 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 | Fake usage reports | The API takes a report only for a network the vault signs on (`MAINNET_DEMO_EVM_CHAINS`, Stellar's public network). Each report is proven by a live session (its key's signature over the event, single use) and by the address's own wallet proof for that session and app, so no one can report for another user or address; the row names the session's user. That the signature happened is still the vault's word: rate-limited per app, labelled "reported by the vault", nothing acts on them | `src/mainnet-demo.ts` |
 | Hiding a key export from staff | Each user's events are capped per kind in the staff view, so no number of signature reports can push an export out; exports are written by the API itself | `src/directory/read.ts` `withEvents` |
 
-**Solana and Sui on mainnet (M2, D1137, D1163, D1164; built in parts, none reachable).** Nothing can ask for or get a
+**Solana and Sui on mainnet (M2, D1137, D1163, D1164, D1173; built in parts, none reachable).** Nothing can ask for or get a
 mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
 - **Two providers from two companies, both answering, agreeing.** On mainnet the vault's check (M2d for Solana, built and off, D1166;
   M2e for Sui, not built) needs exactly two providers with two origins (`solana.mainnet`, `sui.mainnet`).
@@ -7961,6 +7961,22 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   fails, times out, is over the size cap or answers out of shape makes the check unavailable: one answer never stands
   in for a missing one. The window's test run (M2f) follows the same rule with its own pair (`mainnet.preview`) and
   backs no signature (it does hold Approve for token sends).
+- **Solana in the staff mainnet demo: one provider, PublicNode (D1173; built, off).** Where the env's mainnet use is
+  the staff demo (a testnet `local*`/`sandbox*` env), `solana.mainnet` and `solana.mainnet.preview` may name one
+  provider; the schema refuses one anywhere else. The code takes any one https host that meets the rules below;
+  PublicNode is the provider the Tech Lead chose (D1173), and no manifest names it yet. The vault's `SolanaView` takes one only when the vault says it is a
+  demo build (`demoBuild: true`, the gate that builds the view), with the same refusals (https only, no IP literal or
+  `localhost`, no credentials, the genesis hash asked every time); that provider alone must say valid, never re-asked.
+  The window's source takes one only for a test app's request in a demo build (`devEnv` on testnet and the request's
+  `testApp: true`, the vault's `pk_test_` mark, as the vault's `demoBuild`), checked on every request, its one reading
+  standing for both sides of the agreement. A live app, a production build or a mainnet env gets no mainnet view and
+  no one-provider source: its mainnet request is 4200. The one-provider view is built for any `pk_test_` app in a
+  testnet dev env, not only the staff demo's: until M3, no request reaches it (the port takes only devnet), and from M3
+  on the demo's scope rests on the staff switch (`freshMainnetDemo`) and the request's subject being checked before
+  `checkSolanaNetwork` asks the provider. **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
+  swap's test run, the only check on swaps out of Solana (D1135), so the cap does not bound it; the loss is limited to
+  what the demo wallet holds on Solana. A second independent provider is a must before live apps sign on Solana mainnet
+  (`docs/mainnet-readiness.md` row 7.31). Sui is unchanged: two providers.
 - **The lag rule** (the window's runs today; the vault's Solana check in M2d, Sui's in M2e). Both providers' heights must be close
   (Solana's slots within `SOLANA_MAX_SLOT_GAP`, 32; Sui's checkpoints within `SUI_MAX_CHECKPOINT_GAP`, 60), else
   unavailable: a provider far behind can't vouch.
@@ -7971,12 +7987,10 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
 - **What it does not prove.** Solana: that the blockhash is mainnet's and still valid, not what the transaction will
   do. Sui: that each coin exists at that version and digest, owned by the sender, not that it is unspent (two
   pending transactions can name the same coin; the chain refuses the second).
-- **Two names are not always two fleets** (row 7.23). The keyless pairs (D1137 point 2: PublicNode and Tatum for
-  Solana, Mysten and Suiscan for Sui) are two companies by name; who runs their nodes is the Tech Lead's probe to
-  check. **Tatum's keyless Solana mainnet endpoint allows only about 5 requests a minute** (D1166, `docs/operations.md`):
-  with a 1,200 ms re-ask and a genesis hash asked every time, a few requests in a minute exhaust it, and the check
-  then fails closed (unavailable, nothing signed). The Solana provider pair is under review with the Tech Lead; it is
-  unchanged here.
+- **Two names are not always two fleets** (row 7.23). The keyless Sui pair (D1137 point 2: Mysten and Suiscan) is two
+  companies by name; who runs their nodes is the Tech Lead's probe to check. For Solana there is no keyless pair:
+  Tatum, D1137 point 2's second, was dropped (D1173: its keyless endpoint allows about 5 requests a minute, PRs 545
+  and 548), so the staff demo runs on PublicNode alone (above) and live apps wait for a second independent provider.
 - **Two slot-gap constants.** Core's `solana-preview/agree.ts` and the vault's `solana.ts` each hold
   `SOLANA_MAX_SLOT_GAP`; both are 32 and must stay equal.
 - **Accepted on the test networks (D1137 point 3).** A demo build keeps one provider for Solana devnet and Sui

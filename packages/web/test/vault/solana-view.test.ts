@@ -407,3 +407,127 @@ describe('SolanaView.currentBlockhash on mainnet', () => {
     expect(order.indexOf(`${B} getGenesisHash`)).toBeLessThan(order.indexOf(`${A} isBlockhashValid`));
   });
 });
+
+// D1173: the staff mainnet demo's one provider (PublicNode). Only when the vault says it is a demo build
+// (`demoBuild: true`); every other mainnet view still needs exactly two. Hostile cases are marked H.
+describe('SolanaView on mainnet with one provider: the staff demo only (D1173)', () => {
+  const MAINNET_SLOT = 300_000_000;
+  const single =
+    (...turns: { valid: boolean; slot?: unknown; genesis?: string }[]): Answer =>
+    (() => {
+      let n = 0;
+      let g = 0;
+      return (method: string, id: number) => {
+        if (method === 'getGenesisHash') return ok(id, turns[Math.min(g++, turns.length - 1)]!.genesis ?? SOLANA_MAINNET_GENESIS_HASH);
+        const t = turns[Math.min(n++, turns.length - 1)]!;
+        return ok(id, { context: 'slot' in t ? { slot: t.slot } : { slot: MAINNET_SLOT }, value: t.valid });
+      };
+    })();
+  const demoView = (answer: Answer, timeoutMs?: number) => {
+    const f = fake({ [A]: answer });
+    const waits: number[] = [];
+    const v = new SolanaView([A], f.fetchFn, timeoutMs, { network: 'mainnet', demoBuild: true, sleep: async (ms) => void waits.push(ms) });
+    return { v, calls: f.calls, waits };
+  };
+
+  it('valid when the one provider proves mainnet and says true: its genesis hash, then the blockhash; no re-ask', async () => {
+    const { v, calls, waits } = demoView(single({ valid: true }));
+    expect(await v.currentBlockhash(HASH)).toBe('valid');
+    expect(calls.map((c) => [c.url, c.method, c.params])).toEqual([
+      [A, 'getGenesisHash', []],
+      [A, 'isBlockhashValid', [HASH, { commitment: 'processed' }]],
+    ]);
+    expect(waits).toEqual([]);
+  });
+
+  it('H it says false: not_valid at once, never re-asked (the same node again is no second word)', async () => {
+    const { v, calls, waits } = demoView(single({ valid: false }, { valid: true }));
+    expect(await v.currentBlockhash(HASH)).toBe('not_valid');
+    expect(calls).toHaveLength(2);
+    expect(waits).toEqual([]);
+  });
+
+  it('H its genesis hash is asked on every request: re-pointed at devnet (or testnet) between two requests, caught', async () => {
+    const { v, calls } = demoView(single({ valid: true }, { valid: true, genesis: SOLANA_DEVNET_GENESIS_HASH }, { valid: true, genesis: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' }));
+    expect(await v.currentBlockhash(HASH)).toBe('valid');
+    await expect(v.currentBlockhash(HASH)).rejects.toThrow('Solana RPC: the provider is not on mainnet');
+    await expect(v.currentBlockhash(HASH)).rejects.toThrow(SolanaRpcUnavailable);
+    // Nothing more was asked of it once it named another cluster.
+    expect(calls.map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getGenesisHash', 'getGenesisHash']);
+  });
+
+  it.each<[string, Answer]>([
+    ['an answer without a slot', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_MAINNET_GENESIS_HASH) : ok(id, { value: true }))],
+    ['a negative slot', single({ valid: true, slot: -1 })],
+    ['a string slot', single({ valid: true, slot: '1' })],
+    ['a value that isn’t a boolean', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_MAINNET_GENESIS_HASH) : ok(id, { context: { slot: 1 }, value: 'true' }))],
+    ['a JSON-RPC error', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_MAINNET_GENESIS_HASH) : new Response(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'x' } })))],
+    ['HTTP 429', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_MAINNET_GENESIS_HASH) : new Response('{}', { status: 429 }))],
+    ['a fetch that fails', () => 'throw'],
+    ['a wrong id', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_MAINNET_GENESIS_HASH) : ok(id + 1, { context: { slot: 1 }, value: true }))],
+  ])('H %s: unavailable (fail closed), never valid', async (_, answer) => {
+    await expect(demoView(answer).v.currentBlockhash(HASH)).rejects.toThrow(SolanaRpcUnavailable);
+  });
+
+  it('H a provider that hangs past its time limit (after proving mainnet): unavailable', async () => {
+    const fetchFn = (async (_: RequestInfo | URL, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+      if (b.method === 'getGenesisHash') return ok(b.id, SOLANA_MAINNET_GENESIS_HASH);
+      return new Promise<Response>((_r, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    }) as typeof fetch;
+    await expect(new SolanaView([A], fetchFn, 20, { network: 'mainnet', demoBuild: true }).currentBlockhash(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it.each<[string, string, RegExp]>([
+    ['plain http', 'http://a.example', /not https/u],
+    ['http on the loopback', 'http://127.0.0.1:8899', /not https/u],
+    ['credentials', 'https://user:pw@a.example', /credentials/u],
+    ['a trailing-dot host', 'https://a.example.', /ends in a dot/u],
+    ['an IPv4 host', 'https://8.8.8.8', /is an IP address/u],
+    ['an IPv4 host in its number spelling', 'https://2130706433', /is an IP address/u],
+    ['an IPv6 host', 'https://[2001:db8::1]', /is an IP address/u],
+    ['localhost', 'https://localhost:8899', /is localhost/u],
+    ['a name under localhost', 'https://solana.localhost', /is localhost/u],
+    ['a URL that doesn’t parse', 'not a url', /not a URL/u],
+  ])('H one provider with %s: refused even in a demo build', (_, url, why) => {
+    expect(() => new SolanaView([url], fake({}).fetchFn, undefined, { network: 'mainnet', demoBuild: true })).toThrow(why);
+  });
+
+  it.each<[string, unknown]>([
+    ['absent', undefined],
+    ['false', false],
+    ['a truthy string', 'true'],
+    ['1', 1],
+    ['an object', {}],
+  ])('H demoBuild %s: one provider is refused (exactly two)', (_, demoBuild) => {
+    expect(() => new SolanaView([A], fake({}).fetchFn, undefined, { network: 'mainnet', ...(demoBuild === undefined ? {} : { demoBuild: demoBuild as boolean }) })).toThrow('Solana mainnet: exactly two providers');
+  });
+
+  it('H a demo build still refuses none, three, and two on one host; two hosts keep the agreement rules', async () => {
+    const opts = { network: 'mainnet' as const, demoBuild: true };
+    expect(() => new SolanaView([], fake({}).fetchFn, undefined, opts)).toThrow('Solana: no provider');
+    expect(() => new SolanaView([A, B, 'https://c.example'], fake({}).fetchFn, undefined, opts)).toThrow('Solana mainnet: one provider (the staff demo, D1173) or two');
+    expect(() => new SolanaView([A, `${A}:8443`], fake({}).fetchFn, undefined, opts)).toThrow(/two hosts/u);
+    // Two in a demo build: both must vouch, one re-ask on a split, as M2d.
+    const waits: number[] = [];
+    const f = fake({ [A]: single({ valid: true }), [B]: single({ valid: false }) });
+    const two = new SolanaView([A, B], f.fetchFn, undefined, { ...opts, sleep: async (ms) => void waits.push(ms) });
+    expect(await two.currentBlockhash(HASH)).toBe('not_valid');
+    expect(waits).toEqual([SOLANA_MAINNET_REASK_MS]);
+  });
+
+  it('H the endpoints are copied at construction: changing the caller’s array afterwards changes nothing', async () => {
+    const list = [A];
+    const f = fake({ [A]: single({ valid: true }), [B]: single({ valid: true }) });
+    const v = new SolanaView(list, f.fetchFn, undefined, { network: 'mainnet', demoBuild: true });
+    list.push(B);
+    list[0] = 'https://8.8.8.8';
+    expect(await v.currentBlockhash(HASH)).toBe('valid');
+    expect(f.calls.map((c) => c.url)).toEqual([A, A]);
+  });
+
+  it('devnet is unchanged by demoBuild: one devnet provider was always enough', async () => {
+    const v = new SolanaView([A], fake({ [A]: devnet(true) }).fetchFn, undefined, { demoBuild: true });
+    expect(await v.currentBlockhash(HASH)).toBe('valid');
+  });
+});

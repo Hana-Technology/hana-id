@@ -1204,7 +1204,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       quietly(() => hint.rendered(primary !== null));
     };
     // M2f: the request's own network picks the source (the decoded context: what the digest binds).
-    const solanaSource: SolanaTestRunSource | null = decoded?.kind === 'solana_tx' ? (solanaSources?.forNetwork(decoded.network) ?? null) : null;
+    const solanaSource: SolanaTestRunSource | null = decoded?.kind === 'solana_tx' ? (solanaSources?.forNetwork(decoded.network, { testApp: msg.testApp === true }) ?? null) : null;
     const suiSource: SuiTestRunSource | null = decoded?.kind === 'sui_tx' ? (suiSources?.forNetwork(decoded.network) ?? null) : null;
     const forThis: WindowPreview | null =
       // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not

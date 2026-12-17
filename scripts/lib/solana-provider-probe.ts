@@ -40,7 +40,15 @@ export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts [--n
   programs' refusals. With --vault-origin (the env's vaultOrigin): the vault's own network check too, through its
   reader: CORS from that origin, a fresh blockhash (valid), the other network's genesis hash (not valid), and 10
   checks in a row, each with any 429 and the two endpoints' slot gap.
+  With --network mainnet, --rpc may be given once: the staff mainnet demo's one-provider mode (D1173), which the
+  output says on its first and last lines; live apps need a second independent provider (mainnet-readiness row 7.31).
   Exits 1 when an endpoint or the pair can't give the test run.`;
+
+/** The line the probe prints first and last in the one-provider mode (D1173). */
+export const ONE_PROVIDER_NOTE = "one provider: the staff mainnet demo's one-provider mode (D1173). Its accepted risk: this provider alone vouches for mainnet and the test run, with no second company to agree; live apps need a second independent provider before they sign on Solana mainnet (docs/mainnet-readiness.md row 7.31)";
+
+/** How many --rpc endpoints: two, or one with --network mainnet only (D1173). */
+const ENDPOINTS_RULE = "give exactly two --rpc endpoints, from different companies (one only with --network mainnet: the staff demo's one-provider mode, D1173)";
 
 /** The probe send's amount, in lamports. */
 export const PROBE_LAMPORTS = 1n;
@@ -70,7 +78,8 @@ export function plainSendMessage(from: string, to: string, lamports: bigint, blo
 export interface SolanaProbeOptions {
   /** The network both endpoints must be on; default `devnet`. */
   network?: SolanaCheckNetwork;
-  rpcs: [string, string];
+  /** Two endpoints; one only with `network: 'mainnet'` (the staff demo's one-provider mode, D1173). */
+  rpcs: readonly [string, string] | readonly [string];
   origin: string;
   from?: string;
   to?: string;
@@ -122,8 +131,12 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   // The token run's mints, frozen account and token list are devnet's; mainnet's come with the mainnet token list (M3).
   if (network !== 'devnet' && o.tokenFrom !== undefined) throw new CliError('--token-from is devnet only for now: the mainnet token run comes with the mainnet token list (M3)');
   const genesisHash = SOLANA_GENESIS_HASH_OF[network];
+  const count: number = o.rpcs.length;
+  const single = count === 1;
+  if (count !== 1 && count !== 2) throw new CliError(ENDPOINTS_RULE);
+  if (single && network !== 'mainnet') throw new CliError(ENDPOINTS_RULE);
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
-  if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
+  if (!single && new URL(o.rpcs[0]).origin === new URL(o.rpcs[1] as string).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
   if (o.vaultOrigin !== undefined && !isBareOrigin(o.vaultOrigin)) throw new CliError(`--vault-origin ${o.vaultOrigin}: must be a bare origin (the env's vaultOrigin, such as https://vault.example)`);
   if ((o.from === undefined) !== (o.to === undefined)) throw new CliError('give both --from and --to, or neither');
@@ -163,7 +176,8 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
       },
     };
   };
-  const transports = o.rpcs.map(transport) as [PreviewTransport, PreviewTransport];
+  const transports = o.rpcs.map(transport) as [PreviewTransport, PreviewTransport] | [PreviewTransport];
+  if (single) o.log(ONE_PROVIDER_NOTE);
   let id = 0;
   const ask = async (t: PreviewTransport, method: string, params: unknown[]): Promise<unknown> => {
     const call = ++id;
@@ -283,19 +297,24 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
     else fail(`${t.name} alone: ${r.line} (${now() - started} ms)`);
   }
 
-  // Both together, through the window's own engine (a fresh source: its genesis check, its spacing, its retry).
-  const source = solanaTestRunSource({ network, endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
+  // Both together, through the window's own engine (a fresh source: its genesis check, its spacing, its retry); in the
+  // one-provider mode (D1173) the engine on that one, as a demo build's window runs it.
+  const source = single
+    ? solanaTestRunSource({ network, endpoints: [transports[0]], oneProvider: true, spacingMs: spacing, now, sleep: (ms) => sleep(ms) })
+    : solanaTestRunSource({ network, endpoints: transports as [PreviewTransport, PreviewTransport], spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
+  const together = single ? 'the window’s engine on the one provider' : 'both together';
   const started = now();
   const run = await source.run({ transfer, messageBytes }, signal());
-  if (run.kind === 'run' && !notAsShown(transfer, run)) o.log(`both together: the run, agreed at slot ${run.slot}, exactly the send and nothing else (${now() - started} ms)`);
-  else fail(`both together: ${run.kind}${'why' in run ? ` (${run.why})` : ''}${run.kind === 'run' ? ', but it shows something other than exactly the send' : ''} (${now() - started} ms)`);
+  if (run.kind === 'run' && !notAsShown(transfer, run)) o.log(`${together}: the run, ${single ? 'read' : 'agreed'} at slot ${run.slot}, exactly the send and nothing else (${now() - started} ms)`);
+  else fail(`${together}: ${run.kind}${'why' in run ? ` (${run.why})` : ''}${run.kind === 'run' ? ', but it shows something other than exactly the send' : ''} (${now() - started} ms)`);
   const recheck = await source.recheck({ transfer, messageBytes }, signal());
-  if (recheck === 'ok') o.log('Approve’s re-check: ok (both ran it again; neither says it fails)');
+  if (recheck === 'ok') o.log(single ? 'Approve’s re-check: ok (the one provider ran it again; it doesn’t say it fails)' : 'Approve’s re-check: ok (both ran it again; neither says it fails)');
   else fail(`Approve’s re-check: ${recheck}`);
 
   if (o.tokenFrom !== undefined) {
     await solanaTokenProbe({
-      transports,
+      // Devnet only (refused on mainnet above), so always two here.
+      transports: transports as [PreviewTransport, PreviewTransport],
       ask,
       log: o.log,
       fail,
@@ -335,9 +354,10 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   }
   o.log(
     failures === 0
-      ? `result: both endpoints support the Solana ${network === 'devnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}${o.vaultOrigin !== undefined ? ' and the vault’s network check' : ''}`
+      ? `result: ${single ? 'the one endpoint supports' : 'both endpoints support'} the Solana ${network === 'devnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}${o.vaultOrigin !== undefined ? ' and the vault’s network check' : ''}${single ? ' in the one-provider mode (D1173: the staff demo only)' : ''}`
       : `result: ${failures} check(s) failed: see above`,
   );
+  if (single) o.log(ONE_PROVIDER_NOTE);
   return failures === 0 ? 0 : 1;
 }
 
@@ -347,7 +367,7 @@ export async function solanaProviderProbeCli(argv: readonly string[], log: (line
   const network = args.str('network') ?? 'devnet';
   if (!isSolanaCheckNetwork(network)) throw new CliError(`--network ${network}: must be devnet or mainnet`);
   const rpcs = args.list('rpc');
-  if (rpcs.length !== 2) throw new CliError('give exactly two --rpc endpoints, from different companies');
+  if (!(rpcs.length === 2 || (rpcs.length === 1 && network === 'mainnet'))) throw new CliError(ENDPOINTS_RULE);
   const origin = args.required('origin');
   const from = args.str('from');
   const to = args.str('to');
@@ -362,7 +382,7 @@ export async function solanaProviderProbeCli(argv: readonly string[], log: (line
     ...(tokenFrom ? { tokenFrom } : {}),
     ...(tokenTo ? { tokenTo } : {}),
     ...(tokenHanded ? { tokenHanded } : {}),
-    rpcs: [rpcs[0] as string, rpcs[1] as string],
+    rpcs: rpcs.length === 1 ? [rpcs[0] as string] : [rpcs[0] as string, rpcs[1] as string],
     origin,
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),

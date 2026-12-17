@@ -46,6 +46,15 @@ export const SDK_FIXTURES = CAPTURED as unknown as {
    */
   f4Swaps: Captured[];
   f4Bridges: Captured[];
+  /** Stage A1 of Solana and Sui mainnet: the receivers there (Solana base58, Sui 0x and 64 hex). */
+  solanaUser: string;
+  suiUser: string;
+  /**
+   * Stage A1: from Base's, Arbitrum's and Stellar's coin and USDC to Solana's SOL and USDC and Sui's SUI and USDC (no
+   * fee), Base USDC to each USDC with each kind of fee, and the USDC bridge from those three to Solana and to Sui.
+   */
+  solsuiSwaps: Captured[];
+  solsuiBridges: Captured[];
 };
 
 /**

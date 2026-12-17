@@ -1037,11 +1037,15 @@ of moves that see the same clock only one claims; a share never claimed counts f
 SET of that one statement: no added statement and no chain call before the answer. Once the answer is given
 (`waitUntil`), `checkShareSession` reads `get_session` for the share's session key at `final` (3 s per provider,
 through the env's failover client). A well-formed `null` (revoked, below the owner's floor, or cut off per wallet:
-contract layout v7) revokes the share with `markRevoked` (its key blanked), so the next unlock, `share-status` and the
+contract layout v7; also a session pruned after its expiry), read in a block under 60 s old and newer than the
+share's `created_at` (the block's time read from the same provider, only on this path), revokes the share with
+`markRevoked` (its key blanked), so the next unlock, `share-status` and the
 share's consents read it as revoked; a live session changes nothing; a failed or malformed read changes nothing and
 keeps its claim. One `get_session` view per share per 15 minutes at most, behind unlocks and wakes only. Logs:
-`share_session_ended` (warn), `share_session_check_failed` (warn; `code` `near_unavailable` or `malformed`; `error`
-with `storage_unavailable`).
+`share_session_ended` (warn), `share_session_check_failed` (warn; `code` the transport's reason, `rpc_error`, `internal`, `malformed`,
+`old_block`, `block_before_share`, `no_block_time` or `block_<reason>`; `error` with `storage_unavailable`). The claim is
+made only when the request has an execution context to hand the read to. The contract's `get_session` carries a
+one-line comment that the API ends shares on its `null` (`sessions.rs`; the wasm hash is unchanged).
 
 `/v1/vault/touch` follows the same settings rules and slides `idle_until` without returning `K_s` (the vault sends it
 at most every 10 min after an approved signature, `TOUCH_EVERY_MS`). The hourly cron deletes shares past

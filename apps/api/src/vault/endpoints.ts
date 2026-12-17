@@ -557,12 +557,15 @@ async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: numb
   }
   try {
     const rewrap = kek === keks.current ? undefined : { shareEnc: await wrapShareKey(keks.current, binding, ks), kekId: keks.current.id };
-    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap, sessionCheck: true } : { kind: 'slide', use: 'opened', rewrap, sessionCheck: true }, env.SIGNER_ACCOUNT);
+    // D1162 part B: claim the background read only where it can run (an execution context to hand it to), so no claim
+    // is spent with no read behind it.
+    const sessionCheck = exec !== undefined;
+    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap, sessionCheck } : { kind: 'slide', use: 'opened', rewrap, sessionCheck }, env.SIGNER_ACCOUNT);
     lap(ctx, 'advance');
     if (!advanced) return await refusal(env, ctx, app, row.share_id, now, true);
     // D1162 part B: when this move claimed it (once per share per 15 minutes), the share's session is read on the chain
     // behind this answer; a `null` ends the share, so the next unlock is refused. Nothing here waits for it.
-    if (advanced.sessionCheckDue) checkShareSessionLater(env, exec, { appId: app.id, shareId: row.share_id, sessionPk: row.session_pk }, ctx);
+    if (advanced.sessionCheckDue) checkShareSessionLater(env, exec, { appId: app.id, shareId: row.share_id, sessionPk: row.session_pk, createdAt: row.created_at }, ctx);
     return done(ctx, 200, { ks: arr(ks), counter: advanced.counter, idleUntilMs: advanced.idleUntil, absExpiresAtMs: advanced.absExpiresAt });
   } finally {
     ks.fill(0);

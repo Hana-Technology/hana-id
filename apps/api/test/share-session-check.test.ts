@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { consentStatus } from '../src/vault/consent-store.ts';
 import { clearRequestReads } from '../src/vault/floor.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
-import { checkShareSession } from '../src/vault/session-check.ts';
+import { SESSION_CHECK_BLOCK_MAX_AGE_MS, checkShareSession } from '../src/vault/session-check.ts';
 import { SESSION_CHECK_EVERY_MS } from '../src/vault/shares.ts';
 import { type Chain, ORIGIN, type SeededApp, call, chain, seedApp } from './helpers.ts';
 import { HOUR, act, actionBody, createShareBody, spentSession, vaultHeaders, watchedD1 } from './vault-helpers.ts';
@@ -194,23 +194,24 @@ describe('a null ends the share', () => {
 });
 
 describe('no usable answer changes nothing', () => {
-  for (const [name, fail] of [
-    ['the node answers an error', (near: Chain) => void delete near.views.get_session],
+  for (const [name, code, fail] of [
+    ['the node answers an error', 'rpc_error', (near: Chain) => void delete near.views.get_session],
     [
       'the fetch fails',
+      'network',
       (near: Chain) =>
         void (near.views.get_session = () => {
           throw new TypeError('Network connection lost.');
         }),
     ],
   ] as const) {
-    it(`an RPC failure (${name}): the share stays live, the next unlock answers K_s, and one warn line says so`, async () => {
+    it(`an RPC failure (${name}): the share stays live, the next unlock answers K_s, and one warn line gives the reason (${code})`, async () => {
       const { app, near } = await setup();
       const s = await made(app, near);
       await due(s);
       fail(near);
       const lines = await linesOf(async () => expect((await act(app, s, 'unlock', 1)).status).toBe(200));
-      expect(checkLines(lines)).toEqual([expect.objectContaining({ event: 'share_session_check_failed', level: 'warn', code: 'near_unavailable' })]);
+      expect(checkLines(lines)).toEqual([expect.objectContaining({ event: 'share_session_check_failed', level: 'warn', code })]);
       const row = await raw(s);
       expect(row.revoked_at).toBeNull();
       expect(row.share_enc_len).toBeGreaterThan(0);
@@ -243,6 +244,59 @@ describe('no usable answer changes nothing', () => {
     expect(checkLines(lines)).toEqual([]);
     expect((await raw(s)).revoked_at).toBeNull();
     expect((await act(app, s, 'unlock', 2)).status).toBe(200);
+  });
+});
+
+describe('a null from a provider behind the chain ends nothing', () => {
+  it('a null read in a block 60 s old or more: the share stays live, one line says old_block, the next unlock answers K_s', async () => {
+    expect(SESSION_CHECK_BLOCK_MAX_AGE_MS).toBe(60_000);
+    const { app, near, cut } = await setup();
+    const s = await made(app, near);
+    await due(s);
+    cut.add(JSON.stringify(s.spk));
+    near.finalBlockTimeMs = Date.now() - SESSION_CHECK_BLOCK_MAX_AGE_MS - 1_000;
+    const lines = await linesOf(async () => expect((await act(app, s, 'unlock', 1)).status).toBe(200));
+    expect(checkLines(lines)).toEqual([expect.objectContaining({ event: 'share_session_check_failed', code: 'old_block', blockAgeMs: expect.any(Number) })]);
+    expect((await raw(s)).revoked_at).toBeNull();
+    near.finalBlockTimeMs = null;
+    const next = await act(app, s, 'unlock', 2);
+    expect(next.status).toBe(200);
+    expect(((await next.json()) as { ks: number[] }).ks).toEqual(s.ks);
+  });
+
+  it('a null read in a recent block that is not newer than the share: nothing changes (block_before_share)', async () => {
+    const { app, near, cut } = await setup();
+    const s = await made(app, near);
+    cut.add(JSON.stringify(s.spk));
+    const createdAt = (await raw(s)).created_at;
+    const share = { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt };
+    const ctx = { requestId: 'r', endpoint: 'unlock' };
+    near.finalBlockTimeMs = createdAt;
+    const lines = await linesOf(async () => expect(await checkShareSession(env, share, ctx)).toBe('stale'));
+    expect(checkLines(lines)).toEqual([expect.objectContaining({ code: 'block_before_share' })]);
+    expect((await raw(s)).revoked_at).toBeNull();
+    // One ms newer than the share: the null is believed.
+    near.finalBlockTimeMs = createdAt + 1;
+    expect(await checkShareSession(env, share, ctx)).toBe('ended');
+    expect((await raw(s)).revoked_at).not.toBeNull();
+  });
+
+  it('a null whose block time can’t be read ends nothing; the block is read only on the way to ending a share', async () => {
+    const { app, near, cut } = await setup();
+    const live = await made(app, near);
+    await due(live);
+    const blocksBefore = near.rpcMethods.filter((m) => m === 'block').length;
+    expect((await act(app, live, 'unlock', 1)).status).toBe(200);
+    // A live session: no block read.
+    expect(near.rpcMethods.filter((m) => m === 'block').length).toBe(blocksBefore);
+    const s = await made(app, near);
+    await due(s);
+    cut.add(JSON.stringify(s.spk));
+    near.onRead = () => Promise.reject(new TypeError('Network connection lost.'));
+    const lines = await linesOf(async () => expect((await act(app, s, 'unlock', 1)).status).toBe(200));
+    near.onRead = undefined;
+    expect(checkLines(lines)).toEqual([expect.objectContaining({ event: 'share_session_check_failed', code: expect.stringMatching(/^block_/u) })]);
+    expect((await raw(s)).revoked_at).toBeNull();
   });
 });
 
@@ -325,7 +379,7 @@ describe('a race with a concurrent unlock', () => {
     const { app, near, cut } = await setup();
     const s = await made(app, near);
     cut.add(JSON.stringify(s.spk));
-    const share = { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk) };
+    const share = { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: (await raw(s)).created_at };
     let ended = false;
     const { db } = watchedD1(async (sql) => {
       if (!ended && sql.startsWith('UPDATE vault_shares SET counter')) {
@@ -346,7 +400,7 @@ describe('a race with a concurrent unlock', () => {
     cut.add(JSON.stringify(s.spk));
     const t = Date.now() - 1000;
     await env.DB.prepare("UPDATE vault_shares SET revoked_at = ?2, share_enc = x'' WHERE share_id = ?1").bind(Uint8Array.from(s.shareId), t).run();
-    expect(await checkShareSession(env, { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk) }, { requestId: 'r', endpoint: 'unlock' })).toBe('ended');
+    expect(await checkShareSession(env, { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: (await raw(s)).created_at }, { requestId: 'r', endpoint: 'unlock' })).toBe('ended');
     expect((await raw(s)).revoked_at).toBe(t);
   });
 });

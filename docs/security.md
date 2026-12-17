@@ -3913,12 +3913,22 @@ What still limits a person at an unlocked browser:
   - **Only a well-formed `null` ends anything.** A failed read (a timeout, a network error, the node's error) or an
     answer that is neither `null` nor a session changes nothing. So the case it covers ends at the first unlock or
     wake at least 15 minutes after the share was made or last checked, plus one more unlock.
-  - **One provider's answer decides** (the env's failover client, D435). A provider that lies `null` signs that one
-    user out (they sign in again; nothing is exposed); one that lies "live" leaves the share as it was before this
-    check. Considered and not built: asking a second provider to agree before ending a share. It would halve the
-    first risk but not the larger one already accepted in D1082 (any listed provider can raise the floor and sign
-    everyone out), it adds a second read and per-provider plumbing, and a second provider lying "live" still blocks
-    the end. List only providers trusted like `rpc` (as for the floor).
+  - **One provider's answer decides** (the env's failover client, D435). A provider that lies `null` signs out every
+    user whose check lands on it while it lies (each signs in again; nothing is exposed), not just one; one that lies
+    "live" leaves the share as it was before this check. Considered and not built: asking a second provider to agree
+    before ending a share. It would narrow that risk, but not the larger one already accepted in D1082 (any listed
+    provider can raise the floor and sign everyone out), it adds a second read and per-provider plumbing, and a second
+    provider lying "live" still blocks the end. List only providers trusted like `rpc` (as for the floor).
+  - **A provider behind the chain ends nothing** (PR 539's review). A stuck provider answers a genuine-looking `null`
+    for every session opened after its last block. So a `null` ends a share only when the block it was read in (read
+    from the same provider, only on that path: one more call) is under 60 s old and newer than the share's
+    `created_at`; otherwise nothing changes (`share_session_check_failed`, `old_block`, `block_before_share` or
+    `no_block_time`). The first read coming 15 minutes after the share was made guards only against short lag.
+  - **`null` also means a session pruned after its expiry** (`get_session` in `contracts/hana-signer/src/sessions.rs`
+    hides it once gone). Such a share is at or past its own end, so the only effect is `410 share_revoked` instead of
+    `share_expired` in the last seconds of a share.
+  - The read's 3 s bound counts as a provider failure like any other: a provider that times out is asked after the
+    others for 30 s by that isolate's requests (`RPC_DOWN_MS`, `rpcHealth`), as for any API view.
   - **Covers** an unlink or a removal sent straight to the contract, a revoke that failed after a change the API
     relayed, a passkey's removal taking force (part A, D1162, ends those shares at once from the cron; this is its
     back-stop), and any future contract rule that makes `get_session` answer `null`. **Not covered**: a tab that

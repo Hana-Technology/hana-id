@@ -14,6 +14,13 @@ Commands and flags are from `scripts/`, `apps/api/scripts/gen-wrangler.ts`, `app
 
 Never print, log, paste or commit any of these. The scripts never print them either.
 
+wrangler's own logs: every wrangler the scripts start runs with `WRANGLER_LOG_SANITIZE=true`. With `false`, wrangler
+copies each request's body, a `secret put`'s value included, to its debug log file; the shell's value is dropped, and
+a `.env` file wrangler loads can't turn it back off. The scripts that upload a secret's value (`env-secrets`,
+`vault-kek`, `email-issuer`, `identity-key`, `usage-setup`) also set `WRANGLER_WRITE_LOGS=false`, so wrangler writes
+no log file for them (`packages/env/src/wrangler-env.ts`, PR 528's security review). A secret upload typed by hand
+(the playbooks' `wrangler secret put`/`bulk` commands) gets neither: run it in a shell without `WRANGLER_LOG_SANITIZE`.
+
 | Secret | Where | Written by |
 |---|---|---|
 | Full-access keys of `signer`, `relayer`, `owner` | `~/.near-credentials/testnet/<account>.json` (or `<account>/*.json`) | near CLI `save-to-legacy-keychain`; scripts only read them |
@@ -1636,15 +1643,39 @@ nothing else in the pre-flight writes.
 - for the stamps step, a manifest with `near.demoStamps` but no `near.demoStampsPublishableKey`, or
   `HANA_STAMPS_PUBLISHABLE_KEY` set in the shell to another key.
 
-The plan names any of `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`, `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_API_TOKEN` that are set in the shell (names only, never values): every command gets them, and they change
-where a site points or which account wrangler acts on. When the manifest names `cloudflare.accountId` (sandbox-dev
+The plan names any of these that are set in the shell or in a `.env`/`.env.*` file in an app's folder (wrangler loads
+`.env` and `.env.local` from the folder it runs in into its own environment; such a name shows as
+`apps/api/.env:NAME`, PR 528's security review). Names only, never values, and never a value read from those files.
+deploy:prepare, deploy:migrate and deploy:all name them too, and deploy:all's confirmation code covers the names set,
+so a variable set after the summary refuses its code. The line ends with the names (`… values not shown; check they
+are meant for <env>: A, B`), so the run record's redaction keeps it whole. Every command gets them, and they change
+where a site points, which login and account wrangler acts with, which API it calls, how it connects or what it
+builds. Several carry credentials. The wrangler ones are those of wrangler 4.172.1 that change the account, the API
+endpoint, the login, the credentials or the built code (PR 527's review), with the old `CF_*` names it still reads
+when the new one is unset:
+
+- the sites: `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`;
+- the account and login: `CLOUDFLARE_ACCOUNT_ID` (`CF_ACCOUNT_ID`), `CLOUDFLARE_API_TOKEN` (`CF_API_TOKEN`),
+  `CLOUDFLARE_API_KEY` (`CF_API_KEY`) and `CLOUDFLARE_EMAIL` (`CF_EMAIL`), `CLOUDFLARE_AUTH_PROFILE` (another saved
+  wrangler login; the account is pinned, so a login without it is refused by wrangler), `CLOUDFLARE_AUTH_USE_KEYRING`
+  (where the saved login is read from);
+- the API: `CLOUDFLARE_API_HEADERS` (headers wrangler adds to every API call, which can carry credentials),
+  `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_API_ENVIRONMENT` (staging), `CLOUDFLARE_COMPLIANCE_REGION`;
+- the login, its refresh and Access: `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL` (a deploy with no saved login starts
+  the login flow), `WRANGLER_TOKEN_URL`, `WRANGLER_CLIENT_ID`, `WRANGLER_CF_AUTHORIZATION_TOKEN`,
+  `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`;
+- the bundle: `WRANGLER_BUILD_CONDITIONS`, `WRANGLER_BUILD_PLATFORM`, `NODE_ENV`;
+- the connection: `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NODE_EXTRA_CA_CERTS`,
+  `NODE_TLS_REJECT_UNAUTHORIZED`.
+
+When the manifest names `cloudflare.accountId` (sandbox-dev
 since 2026-12-09), every step on the API's account (the gens, the rollback point, the migration lists, the deploys of
 files, api, pages, email-issuer, console, console-auth, admin, demo and stamps, and `check`) gets
 `CLOUDFLARE_ACCOUNT_ID=<that id>`, shown in the plan. The watchdog's steps (its gen, its D1 list, its deploy,
 `check-watchdog`) get `watchdog.cloudflare.accountId` (after PR 273's review); `usage-migrate` and the NEAR checks get
 nothing added. The pre-flight refuses a shell `CLOUDFLARE_ACCOUNT_ID` naming another account than either (its message
-names only the manifest's account): unset it, or set it to that account. Both gens always run, so with the watchdog on
+names only the manifest's account): unset it, or set it to that account. `CF_ACCOUNT_ID`, wrangler's old name for it, is
+checked the same way (PR 528's security review). Both gens always run, so with the watchdog on
 its own account the shell's must be unset. It also prints what changed since the env's previous
 `<env>-YYYY-MM-DD` tag: migration files (a note;
 the pre-flight asks each database which are pending) and a loud warning when `contracts/hana-signer` changed (a
@@ -11772,7 +11803,8 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
   (Workers Scripts, D1, Workers Routes/Zone DNS for the Custom Domains, Hyperdrive, R2 and Access as needed), kept in
   the shell only as `HANA_FROM_CLOUDFLARE_API_TOKEN` / `HANA_TO_CLOUDFLARE_API_TOKEN` for `d1-move` and as
   `CLOUDFLARE_API_TOKEN` for the other commands. Revoke both tokens after the move. Every `gen` refuses a shell
-  `CLOUDFLARE_ACCOUNT_ID` that isn't the manifest's account for that Worker, so set it per step:
+  `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`, wrangler's old name) that isn't the manifest's account for that Worker,
+  so set it per step:
 
   ```sh
   export OLD=<old account id> NEW=<new account id> ENV=sandbox-dev

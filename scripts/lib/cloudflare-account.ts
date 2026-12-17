@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Manifest, accountIdEnv } from '@hana-id/env';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 /**
  * `{CLOUDFLARE_ACCOUNT_ID}` for a wrangler command on the env's main account, or `{}` when the manifest names none.
@@ -82,7 +83,7 @@ export const defaultListSecrets: ListSecrets = (worker, cwd, env) => {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 4 * 1024 * 1024,
-    env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env },
+    env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }),
   });
   // The names on success aren't needed; on a failure its words say why.
   return { status: r.status, output: r.status === 0 ? '' : `${r.stdout ?? ''}\n${r.stderr ?? ''}` };

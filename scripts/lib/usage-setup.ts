@@ -31,6 +31,7 @@ import { NEON_API_KEY_FILE, NeonApi, readNeonApiKey, scrub } from './neon-api.ts
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
 import { ownerUrlProblem, redact, type SqlConn } from './usage-migrate.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
+import { wranglerSecretEnv } from '@hana-id/env/wrangler-env';
 
 export const USAGE_SETUP_USAGE = `Usage: usage-setup.ts <env> <roles | hyperdrive | user-id-key> [--yes] [--account-id <id>] [--new-worker]
   roles        LOGIN for usage_writer and usage_admin (SQL as the Neon owner, over DATABASE_URL_DIRECT from
@@ -109,7 +110,7 @@ export function defaultUsageSetupDeps(connect: UsageSetupDeps['connect'], readNe
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     wrangler: (args, input, env) => {
-      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...(env && Object.keys(env).length ? { env: { ...process.env, ...env } } : {}) });
+      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerSecretEnv(process.env, env ?? {}) });
       if (res.error) throw res.error;
       return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
     },

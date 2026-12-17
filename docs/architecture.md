@@ -2264,7 +2264,7 @@ The test runs' sources take the network to prove: `solanaTestRunSource({network}
 since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
 (`testnet` or `mainnet`; required too) its chain identifier; anything else (`mainnet-beta`, `null`, left out, another
 case) throws when the source is built. The window's factories (`auth/preview/solana-test-run.ts`, `sui-test-run.ts`)
-pass the network they are built for (`devnet` and `testnet` unless named, mainnet's in a demo build). Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
+pass the network each is built for (devnet or testnet; mainnet's in a demo build). Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
 runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
 and no window passes a network yet (M2f). The two provider probes do (M2c): `solana-provider-probe --network
 mainnet` and `sui-provider-probe --network mainnet` build their sources with it and check each endpoint's identity

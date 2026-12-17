@@ -689,10 +689,17 @@ describe('checkSuiNetwork', () => {
       expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
     });
 
-    it('H a token send the M2 rule refuses (an expiry naming mainnet): refused by the rule, not checked without its token coins; nothing fetched', async () => {
+    it('H a testnet request’s token send with an expiry naming mainnet: refused by testnet’s rule, not checked without its token coins; nothing fetched, the mainnet pair present', async () => {
       const s = suiViews();
-      const e = await refusal(checkSuiNetwork(s.views, suiTokenSend(OWNER_ADDR, { gasCoins: [GAS], tokenCoins: [TOKEN], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER }), OWNER_ADDR, 'mainnet'));
-      expect(e.data).toEqual({ reason: 'sui_other_network', chain: 'sui', network: 'mainnet' });
+      const e = await refusal(checkSuiNetwork(s.views, suiTokenSend(OWNER_ADDR, { gasCoins: [GAS], tokenCoins: [TOKEN], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER }), OWNER_ADDR, 'testnet'));
+      expect(e.data).toEqual({ reason: 'sui_other_network', chain: 'sui' });
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('H a testnet request sending mainnet USDC: refused by testnet’s rule (sui_other_network), nothing fetched, the mainnet pair present', async () => {
+      const s = suiViews();
+      const e = await refusal(checkSuiNetwork(s.views, mainnetToken, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.data]).toEqual([ErrorCode.unauthorized, { reason: 'sui_other_network', chain: 'sui' }]);
       expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
     });
 

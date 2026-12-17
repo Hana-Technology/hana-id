@@ -356,8 +356,9 @@ In short: **you learn why a request wasn't signed**, and the SDK is ready for **
 - Changed: **a message that is a hash is refused sooner in a test app.** A `personal_sign` or
   `hana.stellar.signMessage` of exactly 32 bytes, or of text that is only a 32-byte hash in hex, is refused by the
   SDK itself before any window opens (`4100`, `data.reason: 'hash_message_not_allowed_for_test_apps'`). Journear
-  Passport refused it already, for every release. A live app is unchanged: such a message needs raw signing on, and
-  `personal_sign` can fail with `raw_sign_unconfirmed` when Journear can't confirm the setting
+  Passport refused it already, for every release. The same goes for `hana.solana.signMessage` and
+  `hana.sui.signPersonalMessage` (off with those chains). A live app is unchanged: such a message needs raw signing
+  on, and any of the four methods can fail with `raw_sign_unconfirmed` when Journear can't confirm the setting
   ([Raw signing](#raw-signing)).
 
 Since 0.8.0, from Journear Passport's side (every SDK release; nothing to change):
@@ -365,6 +366,12 @@ Since 0.8.0, from Journear Passport's side (every SDK release; nothing to change
 - **A message that is a hash counts as raw signing**, as above: a test app gets `4100`, and a live app gets `4100`
   (`data.reason: 'hash_message_off'`) unless raw signing is set to `'approval'`, when the user approves it under raw
   signing's red warning.
+- **A Stellar message that is a hash in base64 counts too**: text that is exactly a 32-byte hash in standard base64
+  (44 characters ending in `=`) follows the same rule. Unlike hex, nothing around it is ignored: with a space or a
+  line break it is an ordinary message. On Solana and Sui (off for now), a message that is exactly 32 bytes written
+  in base58 counts too, a bare Solana address included.
+- **With raw signing off, a live app's raw or hash request is refused before anything else happens**: no unlock and
+  no window.
 - **Reloading an approval window no longer rejects its request**: the window comes back with the same request.
 - **A window that fails to load reloads itself once**, then says "Couldn’t load." instead of staying blank. A
   sign-in whose last step got no answer is sent once more, then offers "Try again".

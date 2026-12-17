@@ -100,7 +100,6 @@ import {
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
   SOLANA_SDK_MIN,
-  decodeSolanaMessage,
   SUI_SDK_MIN,
   decodeSuiTransactionData,
   isSuiCoinReservation,
@@ -156,9 +155,9 @@ import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginReques
 import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
-import { base58 } from '@scure/base';
 import { NearView } from './near.ts';
-import { SolanaRpcUnavailable, SolanaView } from './solana.ts';
+import { checkSolanaNetwork } from './chain-network.ts';
+import { SolanaView } from './solana.ts';
 import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, SuiView } from './sui.ts';
 import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
@@ -960,6 +959,12 @@ export class Vault {
   private near: NearView | null = null;
   /** Solana phase 1: the devnet providers' reader, only in a build with the `solana` switch on (else null). */
   private solana: SolanaView | null = null;
+  /**
+   * M2d (D1166): Solana mainnet's two providers' reader, only in a demo build (a test app in a dev testnet env) whose env
+   * has `solanaMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet provider. No
+   * request reaches it in M2: the port takes only devnet.
+   */
+  private solanaMainnet: SolanaView | null = null;
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
   private sui: SuiView | null = null;
   private approvals: Approvals | null = null;
@@ -1226,6 +1231,17 @@ export class Vault {
     this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback }, this.env.signer, this.env.relayer, fetchFn);
     const sol = this.env.solana;
     this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
+    const solMainnet = this.env.solanaMainnet;
+    this.solanaMainnet = null;
+    if (sol && solMainnet && this.demoBuild) {
+      // A pair the view refuses (D1166: two https hosts) leaves mainnet off, not the vault: a mainnet request then gets
+      // 4200, still fail closed.
+      try {
+        this.solanaMainnet = new SolanaView([solMainnet.rpc, solMainnet.rpcFallback], fetchFn, undefined, { network: 'mainnet' });
+      } catch (e) {
+        console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}).`);
+      }
+    }
     const sui = this.env.sui;
     this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
@@ -4812,10 +4828,11 @@ export class Vault {
       await this.checkNearDelegate(subject.bytes, s);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    // Solana phase 1: the message names no network either; its recent blockhash must be a current devnet one on every
-    // provider the build names, each first proved devnet by its genesis hash, before any popup.
+    // Solana phase 1: the message names no network either; its recent blockhash must be a current one of the network
+    // the request names (devnet: the port takes no other) on that network's providers, each first proved on it by its
+    // genesis hash, before any popup (chain-network.ts).
     if (request.method === 'solana_signTransaction') {
-      await this.checkSolanaBlockhash(subject.bytes);
+      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet }, subject.bytes, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
@@ -4910,12 +4927,6 @@ export class Vault {
    *   4100 `near_network_mismatch`; Hana has no mainnet RPC, so the popup shows mainnet as the app's claim.
    */
   /**
-   * Solana phase 1: a Solana transaction is signed only for devnet. Its message names no network, so its recent
-   * blockhash must be current on every devnet provider the build names (SolanaView: each first proved devnet by its
-   * genesis hash). Any provider failing is a failure (`api_unavailable`, reason `solana_rpc_unavailable`); a blockhash
-   * any of them doesn't vouch for is refused (4100 `solana_blockhash_unknown`): a mainnet transaction's is, or a stale one.
-   */
-  /**
    * Sui phase 1: a Sui transaction is signed only for testnet. Its bytes name the network only through the objects it
    * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
    * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
@@ -4946,25 +4957,6 @@ export class Vault {
       throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
     }
     if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' });
-  }
-
-  private async checkSolanaBlockhash(messageBytes: Uint8Array): Promise<void> {
-    if (!this.solana) throw new VaultError(ErrorCode.unsupportedMethod, 'Solana is off in this Journear Passport environment');
-    const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
-    let answer: 'valid' | 'not_valid';
-    try {
-      answer = await this.solana.devnetBlockhash(blockhash);
-    } catch (e) {
-      if (!(e instanceof SolanaRpcUnavailable)) throw e;
-      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Solana devnet, try again', { reason: 'solana_rpc_unavailable' });
-    }
-    if (answer !== 'valid') {
-      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s recent blockhash is not a current Solana devnet one: use a fresh one from a devnet RPC', {
-        reason: 'solana_blockhash_unknown',
-        chain: 'solana',
-        blockhash,
-      });
-    }
   }
 
   private async checkNearBlock(txBytes: Uint8Array, claimed: 'testnet' | 'mainnet'): Promise<void> {

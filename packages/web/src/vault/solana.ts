@@ -1,9 +1,15 @@
-// The vault's Solana devnet check (Solana phase 1): before any popup, a transaction's recent blockhash must be a
-// current devnet one on every provider the build names (the manifest's `solana.rpc`, and `rpcFallback` when set), and
-// each provider must first prove it is devnet by its genesis hash (core's SOLANA_DEVNET_GENESIS_HASH). A Solana
-// message names no network: the blockhash is what ties it to one, so a mainnet-valid message is refused here and never
-// reaches the window. Public JSON-RPC only: no key, no credentials, no referrer.
-import { SOLANA_DEVNET_GENESIS_HASH } from '@hana-id/core';
+// The vault's Solana network check. Before any popup, a transaction's recent blockhash must be a current blockhash of
+// the network it is checked for, on providers that first prove that network by its genesis hash (core's
+// SOLANA_GENESIS_HASH_OF). A Solana message names no network: the blockhash is what ties it to one, so this check is
+// the binding (the signer's own `'devnet'` only picks a token list), and a mainnet-valid message checked as devnet is
+// refused here and never reaches the window. Public JSON-RPC only: no key, no credentials, no referrer.
+//
+// - devnet (Solana phase 1, unchanged): every provider the build names (the manifest's `solana.rpc`, and
+//   `rpcFallback` when set) must vouch;
+// - mainnet (M2d, D1166): exactly two providers from two companies (`solana.mainnet`, D1164) must both answer, prove
+//   mainnet, vouch, and read within SOLANA_MAX_SLOT_GAP slots of each other; one re-ask on a split answer. No request
+//   reaches it in M2: the port takes only devnet (core isSolanaNetwork), and the view is built only in a demo build.
+import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaCheckNetwork } from '@hana-id/core';
 
 type Fetch = typeof fetch;
 
@@ -12,10 +18,22 @@ export const SOLANA_RPC_TIMEOUT_MS = 8_000;
 /** The largest answer read (both calls answer well under 1 KiB): a bigger one fails closed before it is parsed. */
 export const SOLANA_RPC_MAX_BYTES = 16 * 1024;
 
-/** What a check found: every provider vouched for the blockhash, or at least one said it is not current on devnet. */
+/**
+ * Mainnet (D1166): the most context slots the two providers' isBlockhashValid answers may be apart (about 13 s at
+ * 400 ms a slot); further apart, the one behind can't vouch and the check is unavailable. A blockhash stays valid for
+ * 150 slots, so a fresh one is well inside it on both.
+ */
+export const SOLANA_MAX_SLOT_GAP = 32;
+/** Mainnet (D1166): the wait before the one re-ask of both providers when exactly one said `false` (the keyless spacing). */
+export const SOLANA_MAINNET_REASK_MS = 1_200;
+
+/** What a check found: every provider vouched for the blockhash, or at least one said it is not current on the network. */
 export type SolanaBlockhashAnswer = 'valid' | 'not_valid';
 
-/** A provider that failed, timed out, answered out of shape, or is not devnet (its genesis hash): the check fails closed. */
+/**
+ * A provider that failed, timed out, answered out of shape, or is not on the view's network (its genesis hash), or
+ * (mainnet) two providers too many slots apart: the check fails closed.
+ */
 export class SolanaRpcUnavailable extends Error {
   constructor(message: string) {
     super(message);
@@ -64,17 +82,62 @@ async function readCapped(res: Response, max: number): Promise<string> {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** What the view needs beyond its endpoints and fetch: the network (default devnet) and, for tests, the re-ask's wait. */
+export interface SolanaViewOptions {
+  /** The network every provider must prove by its genesis hash (core's SOLANA_GENESIS_HASH_OF). Default `devnet`. */
+  readonly network?: SolanaCheckNetwork;
+  /** Tests only: the wait before mainnet's one re-ask (default a real timer of SOLANA_MAINNET_REASK_MS). */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** One provider's answer: whether it called the blockhash current, and the slot its answer was read at. */
+interface ProviderAnswer {
+  readonly valid: boolean;
+  /** `context.slot` (a safe non-negative integer), read on mainnet only; null on devnet, where nothing compares it. */
+  readonly slot: number | null;
+}
+
 export class SolanaView {
   private readonly fetchFn: Fetch;
+  private readonly network: SolanaCheckNetwork;
+  private readonly genesisHash: string;
+  private readonly sleep: (ms: number) => Promise<void>;
   private nextId = 1;
 
   constructor(
     private readonly endpoints: readonly string[],
     fetchFn?: Fetch,
     private readonly timeoutMs: number = SOLANA_RPC_TIMEOUT_MS,
+    options: SolanaViewOptions = {},
   ) {
+    // Only a missing network means devnet: anything else that isn't a check network (null included) throws (D1163).
+    const network: unknown = options.network === undefined ? 'devnet' : options.network;
+    if (!isSolanaCheckNetwork(network)) throw new Error('Solana: the network is devnet or mainnet');
     if (endpoints.length === 0) throw new Error('Solana: no provider');
+    // Mainnet (D1166): exactly two https providers on two hosts. The manifest schema already asks for more (D1164: two
+    // registrable domains, no shared hosting suffix, which needs the Public Suffix List this page doesn't carry); the
+    // view checks again what it can without it, so a mainnet answer can never rest on one host asked twice (the same
+    // URL, another path, another port, or a trailing-dot spelling of the same name).
+    if (network === 'mainnet') {
+      if (endpoints.length !== 2) throw new Error('Solana mainnet: exactly two providers');
+      const hosts = endpoints.map((u) => {
+        let url: URL;
+        try {
+          url = new URL(u);
+        } catch {
+          throw new Error('Solana mainnet: a provider is not a URL');
+        }
+        if (url.protocol !== 'https:') throw new Error('Solana mainnet: a provider is not https');
+        if (url.username !== '' || url.password !== '') throw new Error('Solana mainnet: a provider URL carries credentials');
+        if (url.hostname === '' || url.hostname.endsWith('.')) throw new Error('Solana mainnet: a provider host ends in a dot');
+        return url.hostname;
+      });
+      if (hosts[0] === hosts[1]) throw new Error('Solana mainnet: the two providers must be on two hosts');
+    }
+    this.network = network;
+    this.genesisHash = SOLANA_GENESIS_HASH_OF[network];
     this.fetchFn = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+    this.sleep = options.sleep ?? ((ms) => new Promise<void>((r) => globalThis.setTimeout(r, ms)));
   }
 
   /** The `result` of one JSON-RPC call to `url`; throws SolanaRpcUnavailable on any failure or error answer. */
@@ -115,27 +178,64 @@ export class SolanaView {
 
   /**
    * One provider's answer: whether `blockhash` is current on it (isBlockhashValid at `processed`). Asked with its
-   * genesis hash every time: a provider re-pointed at another cluster mid-page is caught at the next request, not
-   * trusted from an earlier answer. The two calls go one after the other, never at once (Solana phase 2: a keyless
-   * provider may allow one request at a time and answer a second with 429); the genesis hash first, and nothing else
-   * is asked of a provider that isn't devnet.
+   * genesis hash every time: a provider re-pointed at another cluster mid-page is caught at the next request (or at
+   * mainnet's re-ask), not trusted from an earlier answer. The two calls go one after the other, never at once (Solana
+   * phase 2: a keyless provider may allow one request at a time and answer a second with 429); the genesis hash
+   * first, and nothing else is asked of a provider that isn't on the view's network. On mainnet the answer's
+   * `context.slot` is read too (a safe non-negative integer, else out of shape), for the slot-gap rule.
    */
-  private async validOn(url: string, blockhash: string): Promise<boolean> {
+  private async validOn(url: string, blockhash: string): Promise<ProviderAnswer> {
     const genesis = await this.call(url, 'getGenesisHash', []);
-    if (genesis !== SOLANA_DEVNET_GENESIS_HASH) throw new SolanaRpcUnavailable('Solana RPC: the provider is not on devnet');
+    if (genesis !== this.genesisHash) throw new SolanaRpcUnavailable(`Solana RPC: the provider is not on ${this.network}`);
     const r = await this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed' }]);
     if (!isObj(r) || typeof r.value !== 'boolean') throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered out of shape');
-    return r.value;
+    if (this.network !== 'mainnet') return { valid: r.value, slot: null };
+    const slot = isObj(r.context) ? r.context.slot : undefined;
+    if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered no slot');
+    return { valid: r.value, slot };
+  }
+
+  /** Every provider's answer, the providers side by side (each one's calls in turn); throws when any fails. */
+  private answers(blockhash: string): Promise<ProviderAnswer[]> {
+    return Promise.all(this.endpoints.map((url) => this.validOn(url, blockhash)));
   }
 
   /**
-   * Whether `blockhash` is a current devnet blockhash on every provider (the providers side by side, each one's calls
-   * in turn): 'valid' only when all of them say so;
-   * 'not_valid' when every one answered and one said no. Throws SolanaRpcUnavailable when any provider fails (or is
-   * not devnet): no single answer can stand in for a missing one.
+   * Whether `blockhash` is a current blockhash of the view's network.
+   *
+   * Devnet (unchanged from Solana phase 1): every provider the build names must prove devnet and vouch: 'valid' only
+   * when all of them say so; 'not_valid' when every one answered and one said no.
+   *
+   * Mainnet (D1166): both providers must prove mainnet and say `true`, at context slots at most SOLANA_MAX_SLOT_GAP
+   * apart (a provider that far behind the other can't vouch: unavailable). Both `false`: 'not_valid' at once. Exactly
+   * one `false`: both are asked once more (their genesis hash too), after SOLANA_MAINNET_REASK_MS, and only two `true`
+   * then is 'valid' (a hash one node saw a moment before the other); it can never turn two `false` into a pass.
+   *
+   * Throws SolanaRpcUnavailable when any provider fails, times out, answers out of shape or is not on the network: no
+   * single answer can stand in for a missing one.
    */
-  async devnetBlockhash(blockhash: string): Promise<SolanaBlockhashAnswer> {
-    const answers = await Promise.all(this.endpoints.map((url) => this.validOn(url, blockhash)));
-    return answers.every(Boolean) ? 'valid' : 'not_valid';
+  async currentBlockhash(blockhash: string): Promise<SolanaBlockhashAnswer> {
+    if (this.network !== 'mainnet') {
+      const answers = await this.answers(blockhash);
+      return answers.every((a) => a.valid) ? 'valid' : 'not_valid';
+    }
+    const first = await this.mainnetAnswers(blockhash);
+    const yes = first.filter((a) => a.valid).length;
+    if (yes === 2) return 'valid';
+    if (yes === 0) return 'not_valid';
+    await this.sleep(SOLANA_MAINNET_REASK_MS);
+    const again = await this.mainnetAnswers(blockhash);
+    return again.every((a) => a.valid) ? 'valid' : 'not_valid';
+  }
+
+  /**
+   * Both mainnet providers' answers, refused (unavailable) when their slots are more than SOLANA_MAX_SLOT_GAP apart.
+   * Each slot is the provider's own word: the gap stops an honest node that lags, not a lying one (a liar can give any
+   * slot); the defence against a liar is that both must prove mainnet and vouch.
+   */
+  private async mainnetAnswers(blockhash: string): Promise<[ProviderAnswer, ProviderAnswer]> {
+    const [a, b] = (await this.answers(blockhash)) as [ProviderAnswer, ProviderAnswer];
+    if (Math.abs((a.slot as number) - (b.slot as number)) > SOLANA_MAX_SLOT_GAP) throw new SolanaRpcUnavailable('Solana RPC: the two providers are too many slots apart');
+    return [a, b];
   }
 }

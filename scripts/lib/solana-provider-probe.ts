@@ -28,15 +28,19 @@ import { CliError, parseCli } from './cli.ts';
 import { corsCheck } from './evm-preview-probe.ts';
 import { probeFetch } from './probe-fetch.ts';
 import { solanaTokenProbe } from './solana-token-probe.ts';
+import { solanaVaultProbe } from './solana-vault-probe.ts';
 
-export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts [--network devnet|mainnet] --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--token-from <address> [--token-to <address>] [--token-handed <address>]] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
+export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts [--network devnet|mainnet] --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--token-from <address> [--token-to <address>] [--token-handed <address>]] [--vault-origin <vaultOrigin>] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
   Checks two Solana endpoints for the approval window's test run on --network (devnet by default; mainnet is
   mainnet-beta): the network's genesis hash (it stops on any other), CORS for --origin, getMultipleAccounts and
   simulateTransaction of an unsigned 1-lamport send (nothing signed or sent, on either network), each call to one
   endpoint --spacing-ms apart (default ${SOLANA_PROVIDER_SPACING_MS}); then the window's engine on both together.
   With --token-from (devnet only: an address holding devnet USDC and a little SOL): the token-send check's run too
   (phase 3b): a 1-unit USDC send to a fresh address and to --token-to, through the window's engine, and the
-  programs' refusals. Exits 1 when an endpoint or the pair can't give the test run.`;
+  programs' refusals. With --vault-origin (the env's vaultOrigin): the vault's own network check too, through its
+  reader: CORS from that origin, a fresh blockhash (valid), the other network's genesis hash (not valid), and 10
+  checks in a row, each with any 429 and the two endpoints' slot gap.
+  Exits 1 when an endpoint or the pair can't give the test run.`;
 
 /** The probe send's amount, in lamports. */
 export const PROBE_LAMPORTS = 1n;
@@ -76,6 +80,8 @@ export interface SolanaProbeOptions {
   tokenHanded?: string;
   /** Tests only: the token run's fresh recipient. */
   tokenFresh?: string;
+  /** M2d: the env's vaultOrigin; when set, the vault's own network check runs too (solana-vault-probe.ts). */
+  vaultOrigin?: string;
   record?: string;
   spacingMs?: number;
   timeoutMs?: number;
@@ -119,6 +125,7 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
+  if (o.vaultOrigin !== undefined && !isBareOrigin(o.vaultOrigin)) throw new CliError(`--vault-origin ${o.vaultOrigin}: must be a bare origin (the env's vaultOrigin, such as https://vault.example)`);
   if ((o.from === undefined) !== (o.to === undefined)) throw new CliError('give both --from and --to, or neither');
   for (const a of [o.from, o.to]) if (a !== undefined && !isSolanaAddress(a)) throw new CliError(`${a} is not a Solana address`);
   if (o.from !== undefined && o.from === o.to) throw new CliError('--from and --to must be different addresses');
@@ -304,17 +311,39 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
     });
   }
 
+  if (o.vaultOrigin !== undefined) {
+    // The vault's reader asks as the vault does (its own order and re-ask, not this probe's spacing).
+    await solanaVaultProbe({
+      rpcs: o.rpcs,
+      vaultOrigin: o.vaultOrigin,
+      network,
+      fetchImpl,
+      signal,
+      log: o.log,
+      fail,
+      sleep,
+      onAnswer: (url, request, answer) => {
+        all.push({ url, request, answer });
+        if (o.record) writeFileSync(join(o.record, `${String(++n).padStart(2, '0')}-${new URL(url).hostname}-vault-${(request as { method?: string }).method ?? 'call'}.json`), `${JSON.stringify({ url, request, answer }, null, 2)}\n`);
+      },
+    });
+  }
+
   if (o.record) {
     const bundle = { _about: `REAL answers recorded by scripts/solana-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Solana ${network}; only public addresses and chain data)`, real: true, network, origin: o.origin, records: all };
     writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
   }
-  o.log(failures === 0 ? `result: both endpoints support the Solana ${network === 'devnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
+  o.log(
+    failures === 0
+      ? `result: both endpoints support the Solana ${network === 'devnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}${o.vaultOrigin !== undefined ? ' and the vault’s network check' : ''}`
+      : `result: ${failures} check(s) failed: see above`,
+  );
   return failures === 0 ? 0 : 1;
 }
 
 /** The CLI: parses argv and runs the probe. */
 export async function solanaProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['network', 'origin', 'from', 'to', 'token-from', 'token-to', 'token-handed', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
+  const args = parseCli(argv, { strings: ['network', 'origin', 'from', 'to', 'token-from', 'token-to', 'token-handed', 'vault-origin', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
   const network = args.str('network') ?? 'devnet';
   if (!isSolanaCheckNetwork(network)) throw new CliError(`--network ${network}: must be devnet or mainnet`);
   const rpcs = args.list('rpc');
@@ -326,8 +355,10 @@ export async function solanaProviderProbeCli(argv: readonly string[], log: (line
   const tokenFrom = args.str('token-from');
   const tokenTo = args.str('token-to');
   const tokenHanded = args.str('token-handed');
+  const vaultOrigin = args.str('vault-origin');
   return solanaProviderProbe({
     network,
+    ...(vaultOrigin ? { vaultOrigin } : {}),
     ...(tokenFrom ? { tokenFrom } : {}),
     ...(tokenTo ? { tokenTo } : {}),
     ...(tokenHanded ? { tokenHanded } : {}),

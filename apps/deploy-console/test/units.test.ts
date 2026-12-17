@@ -318,3 +318,57 @@ describe('readViaWrangler', () => {
     expect(other.pieces.every((p) => p.problem !== null)).toBe(true);
   });
 });
+
+describe('stop signals while the console deploys', () => {
+  /** A console whose deploy is busy until its stop runs out (2.5 s after the first signal); it exits 0 then. */
+  async function busyConsole() {
+    const dir = tempDir();
+    const stoppedFile = join(dir, 'stopped');
+    const file = join(dir, 'busy.mts');
+    writeFileSync(
+      file,
+      `import { writeFileSync } from 'node:fs';
+       import { onStopSignals } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'data.ts'))};
+       onStopSignals(() => {
+         writeFileSync(${JSON.stringify(stoppedFile)}, '');
+         setTimeout(() => process.exit(0), 2_500);
+       }, { busy: () => true });
+       ${ORPHAN_GUARD}`,
+    );
+    const proc = spawn(process.execPath, ['--import', 'tsx', file], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore' });
+    if (proc.pid) started.pids.push(proc.pid);
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => proc.on('exit', (code, signal) => r({ code, signal })));
+    await new Promise((r) => setTimeout(r, 1_500));
+    return { proc, exited, stopped: () => existsSync(stoppedFile) };
+  }
+
+  it("one Ctrl-C passed on twice (the terminal's and pnpm's) lets the deploy stop and end on its own", { retry: 0, timeout: 20_000 }, async () => {
+    const c = await busyConsole();
+    c.proc.kill('SIGINT');
+    c.proc.kill('SIGINT');
+    expect(await c.exited).toEqual({ code: 0, signal: null });
+    expect(c.stopped()).toBe(true);
+  });
+
+  it('Ctrl-C pressed again after a second quits at once', { retry: 0, timeout: 20_000 }, async () => {
+    const c = await busyConsole();
+    c.proc.kill('SIGINT');
+    for (let i = 0; i < 200 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 1_200));
+    c.proc.kill('SIGINT');
+    expect(await c.exited).toEqual({ code: 130, signal: null });
+  });
+});
+
+describe('ignoreOutputErrors', () => {
+  it('a write error on a closed terminal no longer throws; added once', async () => {
+    const { EventEmitter } = await import('node:events');
+    const { ignoreOutputErrors } = await import('../src/data.ts');
+    const out = new EventEmitter();
+    expect(() => out.emit('error', new Error('EPIPE'))).toThrow('EPIPE');
+    ignoreOutputErrors([out]);
+    ignoreOutputErrors([out]);
+    expect(out.listenerCount('error')).toBe(1);
+    expect(() => out.emit('error', new Error('EIO'))).not.toThrow();
+  });
+});

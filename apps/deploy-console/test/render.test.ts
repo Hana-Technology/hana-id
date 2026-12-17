@@ -1,6 +1,6 @@
 // The page's views (D1086): a verdict first, details on demand, every value escaped.
 import { describe, expect, it } from 'vitest';
-import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
+import { answerFits, duration, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
 
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
@@ -236,5 +236,73 @@ describe('the History view: an upgrade is one row with its legs (D1093)', () => 
   });
   it('escaped', () => {
     noInjection(renderHistory({ latest: null, history: [{ at: EVIL, run: null, tag: null, upgrade: upgrade({ codeHash: EVIL, proposal: EVIL, status: EVIL, legs: [leg(EVIL, EVIL, EVIL, EVIL)] }) }] }));
+  });
+});
+
+describe('renderRun: a strict stop and the console\'s own run', () => {
+  it('a strict stop says what was found and that it is finished in the terminal, with the command', () => {
+    const html = renderRun({ latest: run({ status: 'fail', failedAt: 'api', why: 'the check before the upload stopped this step (strict mode). Nothing was uploaded for hana-id-api-sandbox-dev.', stop: { worker: 'hana-id-api-sandbox-dev', reason: 'a gradual rollout is in progress: 2 versions share its traffic (60%, 40%)' }, resume: 'corepack pnpm deploy:env sandbox-dev --from api' }), upgrades: [], history: [] });
+    expect(html).toContain('Nothing was uploaded for hana-id-api-sandbox-dev. a gradual rollout is in progress');
+    expect(html).toContain('Finish in your terminal, where wrangler asks:<div class="cmd"><code>corepack pnpm deploy:env sandbox-dev --from api</code>');
+    noInjection(renderRun({ latest: run({ status: 'fail', why: 'x', stop: { worker: EVIL, reason: EVIL }, resume: EVIL }), upgrades: [], history: [] }));
+  });
+  it("the console's own run is not \"waiting in the terminal\": its question is in the Deploy box", () => {
+    const r = { latest: run({ waiting: 'confirm' }), upgrades: [], history: [] };
+    expect(renderRun(r)).toContain('Waiting for you in the terminal');
+    expect(renderRun(r, { here: '20261216T060000Z-deploy-all-3f2a1b' })).not.toContain('Waiting for you');
+  });
+});
+
+describe('renderDeploy', () => {
+  const crun = (over: object = {}) => ({ id: 'r1', token: 't1', env: 'sandbox-dev', kind: 'deploy', from: null, startedAt: '2026-12-17T06:00:00Z', lines: ['════ sandbox-dev: ready to deploy?', 'line two'], question: null, done: false, exit: null, error: null, recordId: null, ...over });
+  const state = (over: object = {}) => ({ token: 'a', run: null, busy: null, elsewhere: false, next: { resume: null, checks: false }, ...over });
+
+  it('idle: Deploy, and Resume and the checks only when offered', () => {
+    const html = renderDeploy(state(), { env: 'sandbox-dev' });
+    expect(html).toContain('data-act="start" data-kind="deploy">Deploy</button>');
+    expect(html).not.toContain('Resume from');
+    expect(html).not.toContain('Run the checks again');
+    expect(html).toContain('The same steps as <code>pnpm deploy:all sandbox-dev</code>. If wrangler has a question, the step stops and you finish it in your terminal.');
+    const more = renderDeploy(state({ next: { resume: 'pages', checks: true } }));
+    expect(more).toContain('data-kind="resume" data-from="pages">Resume from pages</button>');
+    expect(more).toContain('data-kind="checks">Run the checks again</button>');
+  });
+
+  it('busy here or in a terminal: the buttons are off and it says why', () => {
+    expect(renderDeploy(state({ elsewhere: true }))).toContain('A deploy is running in a terminal.');
+    expect(renderDeploy(state({ elsewhere: true }))).toContain('data-kind="deploy" disabled>');
+    expect(renderDeploy(state({ busy: 'sandbox-x' }))).toContain('The console is deploying sandbox-x.');
+  });
+
+  it("a run's question: the code and the env name, the button off until the answer fits, and Stop", () => {
+    const html = renderDeploy(state({ run: crun({ question: { id: 'q1', code: 'sandbox-dev-7f3a2c', env: 'sandbox-dev' } }) }));
+    expect(html).toContain('Read the plan below, then type <code>sandbox-dev-7f3a2c</code> or <code>sandbox-dev</code> to deploy.');
+    expect(html).toContain('data-question="q1" data-code="sandbox-dev-7f3a2c" data-env="sandbox-dev"');
+    expect(html).toContain('data-act="confirm" disabled>Deploy</button>');
+    expect(html).toContain('data-act="stop-run">Stop</button>');
+    expect(html).toContain('<pre class="log" id="deploy-lines">════ sandbox-dev: ready to deploy?\nline two</pre>');
+    // deploy:env's question (a resume, the checks): the env name only.
+    const env = renderDeploy(state({ run: crun({ kind: 'resume', from: 'pages', question: { id: 'q2', code: null, env: 'sandbox-dev' } }) }));
+    expect(env).toContain('Resuming from pages');
+    expect(env).toContain('Type <code>sandbox-dev</code> to go on.');
+    expect(env).toContain('>Go on</button>');
+    expect(answerFits(' sandbox-dev-7f3a2c ', 'sandbox-dev-7f3a2c', 'sandbox-dev')).toBe(true);
+    expect(answerFits('sandbox-dev', 'sandbox-dev-7f3a2c', 'sandbox-dev')).toBe(true);
+    expect(answerFits('sandbox-dev-7f3a2d', 'sandbox-dev-7f3a2c', 'sandbox-dev')).toBe(false);
+    expect(answerFits('', '', 'sandbox-dev')).toBe(false);
+    expect(answerFits('sandbox', '', 'sandbox-dev')).toBe(false);
+  });
+
+  it('after a run: how it ended, and its output folded', () => {
+    expect(renderDeploy(state({ run: crun({ done: true, exit: 0, token: null }) }))).toContain('Finished.');
+    const failed = renderDeploy(state({ run: crun({ done: true, exit: 1, token: null }) }));
+    expect(failed).toContain('Stopped. What happened is under Last deploy.');
+    expect(failed).toContain('<details><summary>Output of the last run here</summary>');
+  });
+
+  it('escapes everything', () => {
+    noInjection(renderDeploy(state({ busy: EVIL, next: { resume: EVIL, checks: true }, run: crun({ done: true, exit: 1, error: EVIL, lines: [EVIL] }) }), { env: EVIL, error: EVIL }));
+    noInjection(renderDeploy(state({ run: crun({ from: EVIL, kind: 'resume', lines: [EVIL], question: { id: EVIL, code: EVIL, env: EVIL } }) }), { error: EVIL }));
+    expect(renderDeploy({ error: EVIL })).toContain('&lt;img');
   });
 });

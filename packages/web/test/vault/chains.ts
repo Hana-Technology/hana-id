@@ -208,14 +208,21 @@ export const SODAX_USDC = {
   optimism: { chainId: 10, relay: 24n, usdc: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', hubAsset: '0xb7C213CbD24967dE9838fa014668FDDB338f724B' },
 } as const;
 
+/** USDC on Solana and Sui (Circle's), with its Sodax hub asset and its network's relay id: payout only (stage A1). */
+export const SODAX_PAYOUT_USDC = {
+  solana: { relay: 1n, hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' },
+  sui: { relay: 21n, hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' },
+} as const;
+
 /**
- * A Sodax swap of 1 USDC from `from` to `to` (Base, Arbitrum or Optimism), as @sodax/sdk's constructCreateIntentData encodes it
- * (approve then createIntent on the hub), from `signer`'s own hub wallet on `from` (relay id) and delivered to
- * `recipient` (an EVM address) on `to`; the deposit to Sodax's asset manager, the same address on both.
+ * A Sodax swap of 1 USDC from `from` to `to` (Base, Arbitrum or Optimism; or Solana or Sui, paid out only), as @sodax/sdk's
+ * constructCreateIntentData encodes it (approve then createIntent on the hub), from `signer`'s own hub wallet on `from`
+ * (relay id) and delivered to `recipient` on `to` (an EVM address, or the 32 bytes of a Solana or Sui address as hex);
+ * the deposit to Sodax's asset manager on `from`.
  */
-export function sodaxEvmSwapDeposit(from: keyof typeof SODAX_USDC, to: keyof typeof SODAX_USDC, signer: string, recipient: string, deadline = SWAP_DEADLINE): string {
+export function sodaxEvmSwapDeposit(from: keyof typeof SODAX_USDC, to: keyof typeof SODAX_USDC | keyof typeof SODAX_PAYOUT_USDC, signer: string, recipient: string, deadline = SWAP_DEADLINE): string {
   const src = SODAX_USDC[from];
-  const dst = SODAX_USDC[to];
+  const dst = to === 'solana' || to === 'sui' ? SODAX_PAYOUT_USDC[to] : SODAX_USDC[to];
   const hubWallet = sodaxHubWalletOf(from, signer) as Hex;
   const approve = encodeFunctionData({ abi: HUB_ABI, functionName: 'approve', args: ['0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef', 1_000_000n] });
   const intent = encodeFunctionData({

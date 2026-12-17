@@ -299,7 +299,7 @@ describe('checkSuiNetwork', () => {
       expect((await refusal(checkSuiNetwork(views, plain, OWNER_ADDR, 'testnet'))).data).toEqual({ reason: 'sui_mainnet_check_unavailable', chain: 'sui' });
     });
 
-    it('both checks run at the same time: mainnet is asked before testnet answers', async () => {
+    it('both checks run at the same time: mainnet is asked before testnet answers', { retry: 0 }, async () => {
       let release: () => void = () => undefined;
       const gate = new Promise<void>((r) => (release = r));
       const g = graphql(both);

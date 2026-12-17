@@ -759,3 +759,32 @@ describe('redact, round 3 (PR 443\'s review)', () => {
     expect(words.every((w) => /^[a-z]{2,14}$/u.test(w) && !bip.has(w))).toBe(true);
   });
 });
+
+describe("redact: the bare words pass and passes are verdicts, not secret names (PR 530's review, L4)", () => {
+  const SIGNER = 'hana-id-signer-dev1.testnet';
+  it.each([
+    'REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and no contract:verify pass is noted for this env. Upgrade the contract first',
+    `REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-17, but no contract:verify pass shows ${SIGNER} runs this source's build`,
+    `${SIGNER} runs code 11111111111111111111111111111111, not the Gf8V8qkz the noted contract:verify pass checked`,
+    'the last contract:verify pass on sandbox-dev (2026-12-14T09:00:00.000Z, a build made at 48a92ee0e0e0) was for other contract source than this checkout\'s',
+    `  - nothing owed: corepack pnpm contract:verify sandbox-dev (it only reads, and notes the pass)`,
+    `  Code:            PASS  ${SIGNER} runs HFWuVq9J, the build contract:prepare made at 48a92ee0e0e0`,
+    'every step passes cleanly',
+    'Pass one',
+  ])('keeps %s', (line) => {
+    expect(redact(line)).toBe(line);
+  });
+  it.each([
+    ['passphrase x', 'passphrase hunter2x9', 'hunter2x9'],
+    ['password x', 'password hunter2x9', 'hunter2x9'],
+    ['db_pass x', 'db_pass hunter2x9', 'hunter2x9'],
+    ['DB_PASS x', 'export DB_PASS hunter2x9', 'hunter2x9'],
+    ['pass=x', 'pass=hunter2x9', 'hunter2x9'],
+    ['pass: x', 'pass: hunter2x9', 'hunter2x9'],
+    ['--pass x', 'login --pass hunter2x9', 'hunter2x9'],
+    ['passwd x', 'passwd hunter2x9', 'hunter2x9'],
+    ['the password is x', 'the password is hunter2x9', 'hunter2x9'],
+  ])('still cuts %s', (_what, line, secret) => {
+    expect(redact(line)).not.toContain(secret);
+  });
+});

@@ -83,9 +83,12 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
   [ErrorCode.unauthorized]: {
     mainnet_not_allowed: TEST_APP,
     raw_not_allowed_for_test_apps: TEST_APP,
+    // A message that is a blind hash follows the raw-signing rule, and says what raw signing's refusals say.
+    hash_message_not_allowed_for_test_apps: TEST_APP,
     too_many_pending: `Too many requests are waiting for you in ${P}. Approve or reject those first, then try again.`,
     invalid_request: `${P} couldn’t use this request, so nothing was signed or sent. Try again, or tell the app’s team.`,
     raw_sign_off: `This app can’t ask for this kind of signature. ${NOTHING_SIGNED}`,
+    hash_message_off: `This app can’t ask for this kind of signature. ${NOTHING_SIGNED}`,
     raw_reserved_domain: CHECK_STOP,
     near_network_mismatch: CHECK_STOP,
     near_block_unknown: `${P} couldn’t check this request, so it wasn’t signed. Try again.`,

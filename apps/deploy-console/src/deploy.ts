@@ -1,0 +1,361 @@
+// The console's Deploy, Resume and "Run the checks again" buttons: they run deploy:all (or deploy:env for a resume or
+// the checks) in this process, through the same functions the terminal runs, with the page answering their typed
+// question. The console has no deploy step of its own:
+//
+//   - Deploy runs `deployAll([env], …)` with `strictWorkers`: install, prepare, the summary, the question (the plan's
+//     code or the env name, asked through the page), the database changes, then `deploy:env --strict`, its checks and
+//     the tag. An env with two confirmations is asked twice, as in the terminal.
+//   - Resume runs `deployEnv([env, '--strict', '--from', step])`; the checks `deployEnv([env, '--only', <checks>])`.
+//     Each asks for the env name, through the page.
+//   - No step runs on a terminal: every command's stdin is closed. A step that asks for one is refused (`pipedRun`).
+//     wrangler's questions become a stop (`--strict`, and its two pre-checks: a gradual rollout, the web addresses), and
+//     the page shows the terminal command that finishes it. Nothing here answers wrangler.
+//   - One run at a time: one per console (in memory), none while a deploy is recorded as running on that env (a
+//     terminal's), and a lock file in .secrets/<env>/ (0600) against a second console.
+//   - Every request that changes something carries a token: the console's action token to start (new after each
+//     start), the run's own token to answer or stop. The answer names the question and the code it saw; a question
+//     whose code is not that one (the plan changed) is refused, and deploy:all reads the plan again after the answer.
+//   - The page gets the run's own text lines (the summary, the plan, the results), each redacted, never a command's
+//     output (that goes to the console's terminal and the step logs, as in a terminal run).
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants as fsConstants, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { type DeployAllDeps, codeInQuestion, deployAll } from '@hana-id/scripts/lib/deploy-all.ts';
+import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunResult, SELECTABLE, deployEnv, spawnRunner } from '@hana-id/scripts/lib/deploy-env.ts';
+import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
+import { type Recorder, type RunCommand, createRecorder, redact } from '@hana-id/scripts/lib/run-record.ts';
+import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
+import { processAlive } from './runs.ts';
+import { tokenMatches } from './server.ts';
+
+export const RUN_KINDS = ['deploy', 'resume', 'checks'] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
+/** The lock file of a console's run, in .secrets/<env>/. */
+export const LOCK_FILE = 'deploy-console.lock';
+/** The most lines of a run's text kept for the page. */
+export const LINES_KEPT = 2_000;
+/** The most of one line the page gets. */
+export const LINE_MAX = 400;
+
+/** What an action answers: done, or refused with an HTTP status and why. */
+export type ActionResult = { ok: true; id?: string } | { ok: false; status: number; why: string };
+
+/** The question waiting for the page: deploy:all's (the plan's code or the env name) or deploy:env's (the env name). */
+export interface QuestionView {
+  id: string;
+  /** The plan's code (deploy:all), or null when only the env name is asked (deploy:env). */
+  code: string | null;
+  env: string;
+}
+
+export interface RunStateView {
+  id: string;
+  /** The run's token, while it runs: the page sends it with an answer or a stop. */
+  token: string | null;
+  env: string;
+  kind: RunKind;
+  from: string | null;
+  startedAt: string;
+  lines: string[];
+  question: QuestionView | null;
+  done: boolean;
+  exit: number | null;
+  error: string | null;
+  /** The run record's id (.secrets/<env>/runs/<id>.jsonl), once open. */
+  recordId: string | null;
+}
+
+export interface DeployStateView {
+  /** The token a start must carry; a new one after each start. */
+  token: string;
+  /** This env's run: the one running, or the last one this console ran. */
+  run: RunStateView | null;
+  /** The env a run of this console is busy with, or null. */
+  busy: string | null;
+}
+
+interface Run {
+  id: string;
+  token: string;
+  env: string;
+  kind: RunKind;
+  from: string | null;
+  startedAt: string;
+  lines: string[];
+  question: (QuestionView & { resolve: (answer: string) => void; timer: NodeJS.Timeout }) | null;
+  done: boolean;
+  exit: number | null;
+  error: string | null;
+  recorder: Recorder | null;
+}
+
+export interface ControllerDeps {
+  /** The envs the console deploys (a fixed list: consoleEnvs). */
+  envs: () => string[];
+  /** Whether a deploy command (deploy:all, deploy:env, deploy:prepare, deploy:migrate) is recorded as running on the env. */
+  runningElsewhere: (env: string) => boolean;
+  deployAll?: typeof deployAll;
+  deployEnv?: typeof deployEnv;
+  recorder?: (command: RunCommand) => Recorder;
+  /** The folder of the env's lock file (default .secrets/<env>/). */
+  lockDir?: (env: string) => string;
+  alive?: (pid: number) => boolean;
+  pid?: number;
+  now?: () => number;
+  random?: () => string;
+  /** How long a question waits before it counts as no answer (default: the plan's age limit, 30 minutes). */
+  questionMs?: number;
+  /** The console's terminal: each line of the run is printed there too, as in a terminal run. */
+  echo?: (line: string) => void;
+  /** Stand-ins for tests: merged into deployAll's deps (and deploy:env's, for a resume or the checks). */
+  extra?: Partial<DeployAllDeps>;
+  /** The runner of deploy:env's steps (default pipedRun). */
+  envRun?: DeployEnvDeps['run'];
+}
+
+/**
+ * deploy:env's runner in the console: every command without a terminal (stdin closed, output to the step's log and the
+ * console's terminal). A step that asks for a terminal (a deploy without --strict) is refused, never run: the console
+ * never lets wrangler ask.
+ */
+export function pipedRun(c: Cmd, logPath: string, o: RunOptions): Promise<RunResult> {
+  if (o.terminal) return Promise.resolve({ code: 1, output: 'Deploy refused: the deploy console runs no step on a terminal; run this one in your own terminal\n' });
+  return spawnRunner(c, logPath, { stdin: 'ignore' });
+}
+
+const randomToken = (): string => randomBytes(32).toString('base64url');
+
+/** The `from` a resume may name: a deploy or check step deploy:env knows. */
+const isStep = (v: unknown): v is string => typeof v === 'string' && SELECTABLE.includes(v);
+
+/** Takes the env's lock file (0600, O_EXCL): false when another live process holds it. A lock left by a dead process is taken over. */
+export function takeLock(file: string, pid: number, alive: (pid: number) => boolean): boolean {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+      try {
+        writeSync(fd, `${pid}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      let holder = Number.NaN;
+      try {
+        holder = Number(readFileSync(file, 'utf8').trim());
+      } catch {
+        // unreadable: treated as held
+        return false;
+      }
+      if (Number.isInteger(holder) && holder > 0 && (holder === pid || alive(holder))) return false;
+      rmSync(file, { force: true });
+    }
+  }
+  return false;
+}
+
+/** Removes the lock file when it is this process's. */
+export function dropLock(file: string, pid: number): void {
+  try {
+    if (Number(readFileSync(file, 'utf8').trim()) === pid) rmSync(file, { force: true });
+  } catch {
+    // gone already
+  }
+}
+
+export interface DeployController {
+  state: (env: string) => DeployStateView;
+  start: (body: unknown, token: string | undefined) => ActionResult;
+  answer: (body: unknown, token: string | undefined) => ActionResult;
+  stop: (body: unknown, token: string | undefined) => ActionResult;
+  /** The console is stopping: a waiting question is answered "no", and the run stops before its next step. */
+  interrupt: () => void;
+  /** Whether a run of this console runs now. */
+  busy: () => boolean;
+  /** Resolves once no run runs. */
+  idle: () => Promise<void>;
+}
+
+const refuse = (status: number, why: string): ActionResult => ({ ok: false, status, why });
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+export function deployController(deps: ControllerDeps): DeployController {
+  const now = deps.now ?? Date.now;
+  const random = deps.random ?? randomToken;
+  const pid = deps.pid ?? process.pid;
+  const alive = deps.alive ?? processAlive;
+  const echo = deps.echo ?? ((l: string) => console.log(l));
+  const lockFile = (env: string) => join((deps.lockDir ?? ((e: string) => {
+    const d = secretsDir(e);
+    ensureSecretDir(d);
+    return d;
+  }))(env), LOCK_FILE);
+  let actionToken = random();
+  let active: Run | null = null;
+  /** The last run per env, kept for the page after it ends. */
+  const last = new Map<string, Run>();
+  let interrupted = false;
+  let waiters: (() => void)[] = [];
+
+  const view = (r: Run): RunStateView => ({
+    id: r.id,
+    token: r.done ? null : r.token,
+    env: r.env,
+    kind: r.kind,
+    from: r.from,
+    startedAt: r.startedAt,
+    lines: r.lines.slice(-400),
+    question: r.question ? { id: r.question.id, code: r.question.code, env: r.question.env } : null,
+    done: r.done,
+    exit: r.exit,
+    error: r.error,
+    recordId: r.recorder?.id() ?? null,
+  });
+
+  /** Answers the waiting question (once). */
+  const settle = (r: Run, answer: string) => {
+    const q = r.question;
+    if (!q) return;
+    r.question = null;
+    clearTimeout(q.timer);
+    q.resolve(answer);
+  };
+
+  async function launch(r: Run, release: () => void): Promise<void> {
+    const command: RunCommand = r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
+    const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c)))(command);
+    r.recorder = rec;
+    const log = (line: string) => {
+      echo(line);
+      rec.log(line);
+      for (const l of line.split('\n')) r.lines.push(redact(l).slice(0, LINE_MAX));
+      if (r.lines.length > LINES_KEPT) r.lines.splice(0, r.lines.length - LINES_KEPT);
+    };
+    const ask = (question: string): Promise<string> =>
+      new Promise((resolve) => {
+        if (interrupted) return resolve('');
+        echo(`${question.trim()} (answer it in the deploy console's page)`);
+        // No answer in time counts as none: the run stops, nothing changed (deploy:all's plan is too old by then anyway).
+        const timer = setTimeout(() => settle(r, ''), deps.questionMs ?? PREPARE_MAX_AGE_MS);
+        r.question = { id: random(), code: codeInQuestion(question), env: r.env, resolve, timer };
+      });
+    const extra = deps.extra ?? {};
+    const common = { ...extra, interactive: () => true, ask, log, onEvent: rec.onEvent, interrupted: () => interrupted || (extra.interrupted?.() ?? false) };
+    const envRun = deps.envRun ?? pipedRun;
+    let code = 1;
+    try {
+      if (r.kind === 'deploy') {
+        code = await (deps.deployAll ?? deployAll)([r.env], { ...common, strictWorkers: true, envDeps: { ...extra.envDeps, logDir: rec.logDir, run: envRun } });
+      } else {
+        const argv = r.kind === 'resume' ? [r.env, '--strict', '--from', r.from!] : [r.env, '--only', CHECK_STEPS.join(',')];
+        const { envDeps: ed, ...rest } = common;
+        code = await (deps.deployEnv ?? deployEnv)(argv, { ...rest, ...ed, logDir: rec.logDir, run: envRun });
+      }
+    } catch (e) {
+      r.error = redact((e as Error)?.message ?? String(e)).slice(0, 300);
+      log(`deploy console: the run stopped with an error: ${r.error}`);
+      code = 1;
+    } finally {
+      if (r.question) settle(r, '');
+      try {
+        rec.finish(code);
+      } catch {
+        // the recorder never throws; kept safe anyway
+      }
+      r.exit = code;
+      r.done = true;
+      release();
+      active = null;
+      const w = waiters;
+      waiters = [];
+      for (const f of w) f();
+    }
+  }
+
+  return {
+    state: (env) => {
+      const r = active?.env === env ? active : (last.get(env) ?? null);
+      return { token: actionToken, run: r ? view(r) : null, busy: active?.env ?? null };
+    },
+
+    start: (body, token) => {
+      if (!tokenMatches(token, actionToken)) return refuse(403, 'reload the page and try again');
+      const b = obj(body);
+      const env = b.env;
+      if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
+      if (!RUN_KINDS.includes(b.kind as RunKind)) return refuse(400, 'unknown action');
+      const kind = b.kind as RunKind;
+      if (kind === 'resume' ? !isStep(b.from) : b.from !== undefined) return refuse(400, 'unknown step');
+      if (interrupted) return refuse(409, 'the console is stopping');
+      if (active) return refuse(409, `a deploy runs already (${active.env})`);
+      if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
+      const file = lockFile(env);
+      if (!takeLock(file, pid, alive)) return refuse(409, 'another deploy console is deploying this env');
+      const r: Run = { id: random(), token: random(), env, kind, from: kind === 'resume' ? (b.from as string) : null, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null };
+      active = r;
+      last.set(env, r);
+      actionToken = random();
+      void launch(r, () => dropLock(file, pid));
+      return { ok: true, id: r.id };
+    },
+
+    answer: (body, token) => {
+      const b = obj(body);
+      const r = active;
+      if (!r || b.id !== r.id) return refuse(409, 'that deploy is not running');
+      if (!tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      const q = r.question;
+      if (!q || b.question !== q.id) return refuse(409, 'that question is not waiting any more');
+      // The confirmation is bound to the plan the page showed: another code means the plan changed since.
+      if (q.code !== null && b.code !== q.code) return refuse(409, 'the plan changed since you read it: read the new one');
+      if (typeof b.answer !== 'string' || b.answer.length > 200) return refuse(400, 'type the answer');
+      settle(r, b.answer);
+      return { ok: true };
+    },
+
+    stop: (body, token) => {
+      const b = obj(body);
+      const r = active;
+      if (!r || b.id !== r.id) return refuse(409, 'that deploy is not running');
+      if (!tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      if (!r.question) return refuse(409, 'it can be stopped here only at a question; Ctrl-C in the console\'s terminal stops it before its next step');
+      settle(r, '');
+      return { ok: true };
+    },
+
+    interrupt: () => {
+      interrupted = true;
+      if (active) settle(active, '');
+    },
+
+    busy: () => active !== null,
+
+    idle: () => (active ? new Promise<void>((resolve) => waiters.push(resolve)) : Promise.resolve()),
+  };
+}
+
+/** The deploy commands a console run must not overlap (each changes the env, or the record deploy:all reads). */
+export const DEPLOY_COMMANDS: readonly string[] = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate'];
+
+/** What the buttons offer after the env's latest deploy run (runs.ts latestDeploy). */
+export interface NextActions {
+  /** Resume from this step (deploy:env --strict --from), or null. */
+  resume: string | null;
+  /** Run the checks again. */
+  checks: boolean;
+}
+
+/**
+ * Resume is offered only for a deploy that failed at a step with a plain `deploy:env <env> --from <step>` resume, and
+ * never for a strict stop: that one is finished in a terminal, where wrangler asks. The checks, after any deploy that
+ * ended.
+ */
+export function nextActions(latest: { command: string; status: string; env: string; resume: string | null; stop?: unknown } | null): NextActions {
+  if (!latest || latest.status === 'running') return { resume: null, checks: false };
+  const deploy = latest.command === 'deploy:all' || latest.command === 'deploy:env';
+  const m = /^corepack pnpm deploy:env ([a-z0-9-]+) --from ([a-z-]+)(?: --strict)?$/u.exec(latest.resume ?? '');
+  const resume = deploy && latest.status === 'fail' && !latest.stop && m && m[1] === latest.env && isStep(m[2]) ? m[2]! : null;
+  return { resume, checks: deploy };
+}

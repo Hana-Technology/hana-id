@@ -1,4 +1,4 @@
-// The deploy console's HTTP server (D1086): read-only, on 127.0.0.1 only.
+// The deploy console's HTTP server (D1086; phase 2's buttons, D1094): on 127.0.0.1 only.
 //
 // What keeps the local port as safe as the terminal:
 //   - it listens on 127.0.0.1 only (never 0.0.0.0 or ::), and answers only a Host of 127.0.0.1:<port> or
@@ -9,8 +9,13 @@
 //     the token; the link then works no more, and every other request needs that cookie, compared in constant time.
 //     The server logs no request, so the token is nowhere else;
 //   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
-//     method but GET and HEAD gets 405: nothing here deploys or signs, and the one route that runs a command (the wrangler
-//     reads, the same as deploy-check --d1's) runs on a GET only;
+//     method but GET and HEAD gets 405, except a POST to the three deploy actions (start, answer, stop);
+//   - a POST must also name this origin (Origin, required) and, when the browser says, come from it (Sec-Fetch-Site
+//     same-origin), be JSON (application/json, which a form or another site's simple request can't send), at most 4 KiB,
+//     and carry a token in x-deploy-console-token that only this origin's page can read: the console's action token to
+//     start (a new one after each start), the run's own token to answer or stop. The deploy layer (./deploy.ts) checks
+//     the tokens, that the answer is to the question waiting and its plan's code, one run at a time, and the env from
+//     the fixed list; the page's input never reaches a shell (every command is an argv array);
 //   - a strict CSP (scripts, styles and fonts from this origin only; no inline script; no frames), nosniff, no
 //     referrer, no caching;
 //   - static files from a fixed list, read at start; the brand's stylesheets and fonts from packages/brand (D772).
@@ -21,6 +26,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redact } from '@hana-id/scripts/lib/run-record.ts';
+import type { ActionResult } from './deploy.ts';
 
 export const HOST = '127.0.0.1';
 export const TOKEN_PARAM = 't';
@@ -46,7 +52,24 @@ export interface ConsoleData {
   log: (env: string, run: string, log: string) => Promise<string[]>;
 }
 
+/** The deploy actions: the only POSTs, each with a JSON body and a token. */
+export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop'] as const;
+/** The header carrying an action's token. */
+export const TOKEN_HEADER = 'x-deploy-console-token';
+/** The largest action body read. */
+export const BODY_MAX = 4096;
+
+/** The deploy actions the routes call (./deploy.ts deployController): each checks its own token. */
+export interface ConsoleActions {
+  state: (env: string) => unknown;
+  start: (body: unknown, token: string | undefined) => ActionResult;
+  answer: (body: unknown, token: string | undefined) => ActionResult;
+  stop: (body: unknown, token: string | undefined) => ActionResult;
+}
+
 export interface GuardRequest {
+  /** The path, without the query (a POST is allowed on ACTION_PATHS only). */
+  path?: string;
   method: string | undefined;
   host: string | undefined;
   origin: string | undefined;
@@ -76,13 +99,42 @@ export function tokenMatches(given: string | null | undefined, token: string): b
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** The checks every request passes before any route: method, Host, Origin, Sec-Fetch-Site (not the token: see route). */
+/**
+ * The checks every request passes before any route: method, Host, Origin, Sec-Fetch-Site (not the cookie or a token: see
+ * the routes). A POST, on the deploy actions only, must name this origin and may not come from a link or the address
+ * bar (Sec-Fetch-Site none).
+ */
 export function guard(r: GuardRequest, port: number): GuardResult {
-  if (r.method !== 'GET' && r.method !== 'HEAD') return { ok: false, status: 405, why: 'read-only: GET and HEAD only' };
+  const action = r.method === 'POST' && (ACTION_PATHS as readonly string[]).includes(r.path ?? '');
+  if (r.method !== 'GET' && r.method !== 'HEAD' && !action) return { ok: false, status: 405, why: 'GET and HEAD only, and POST to the deploy actions' };
   if (!r.host || !ownHosts(port).includes(r.host.toLowerCase())) return { ok: false, status: 421, why: 'this server answers only 127.0.0.1 and localhost on its own port' };
   if (r.origin !== undefined && !ownHosts(port).map((h) => `http://${h}`).includes(r.origin.toLowerCase())) return { ok: false, status: 403, why: 'cross-origin request refused' };
-  if (r.secFetchSite !== undefined && r.secFetchSite !== 'same-origin' && r.secFetchSite !== 'none') return { ok: false, status: 403, why: 'cross-site request refused' };
+  if (action && r.origin === undefined) return { ok: false, status: 403, why: 'a request that changes something must come from this page' };
+  if (r.secFetchSite !== undefined && r.secFetchSite !== 'same-origin' && (action || r.secFetchSite !== 'none')) return { ok: false, status: 403, why: 'cross-site request refused' };
   return { ok: true };
+}
+
+/** A request's body, up to `max` bytes; null when it is longer (the rest is not read). */
+function readBody(req: IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (b: Buffer) => {
+      size += b.length;
+      if (size > max) {
+        over = true;
+        req.pause();
+        resolve(null);
+        return;
+      }
+      chunks.push(b);
+    });
+    req.on('end', () => {
+      if (!over) resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', reject);
+  });
 }
 
 interface StaticFile {
@@ -112,6 +164,8 @@ export interface ConsoleServerOptions {
   /** 0: any free port. */
   port: number;
   data: ConsoleData;
+  /** The deploy buttons; without them the console is status only (every action path is 404). */
+  actions?: ConsoleActions;
   files?: Map<string, StaticFile>;
 }
 
@@ -135,14 +189,14 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
   let session: string | null = null;
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const head = req.method === 'HEAD';
-    const g = guard({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers['sec-fetch-site'] as string | undefined, cookie: req.headers.cookie }, port);
-    if (!g.ok) return send(res, g.status, 'text/plain; charset=utf-8', `${g.why}\n`, g.status === 405 ? { allow: 'GET, HEAD' } : {}, head);
     let url: URL;
     try {
       url = new URL(req.url ?? '/', `http://${HOST}:${port}`);
     } catch {
       return send(res, 400, 'text/plain; charset=utf-8', 'bad request\n', {}, head);
     }
+    const g = guard({ path: url.pathname, method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers['sec-fetch-site'] as string | undefined, cookie: req.headers.cookie }, port);
+    if (!g.ok) return send(res, g.status, 'text/plain; charset=utf-8', `${g.why}\n`, g.status === 405 ? { allow: 'GET, HEAD' } : {}, head);
     const name = cookieName(port);
     // The link the command printed: swap its token for the cookie, and drop it from the address bar.
     const given = url.searchParams.get(TOKEN_PARAM);
@@ -157,6 +211,30 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
     if (session === null || !tokenMatches(cookieValue(req.headers.cookie, name), session)) {
       return url.pathname.startsWith('/api/') ? json(res, 401, { error: 'open the link the command printed' }, head) : send(res, 401, 'text/html; charset=utf-8', UNAUTH_PAGE, {}, head);
     }
+    if (req.method === 'POST') {
+      // Only an action path gets here (guard), from this origin, with the cookie.
+      if (!o.actions) return json(res, 404, { error: 'not found' });
+      const type = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+      if (type !== 'application/json') return json(res, 415, { error: 'send JSON' });
+      const raw = await readBody(req, BODY_MAX);
+      if (raw === null) {
+        // The rest of the body is never read: the connection closes once the answer is out.
+        res.on('finish', () => req.destroy());
+        return send(res, 413, 'application/json; charset=utf-8', JSON.stringify({ error: 'too large' }), { connection: 'close' });
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return json(res, 400, { error: 'send JSON' });
+      }
+      const given = req.headers[TOKEN_HEADER];
+      const token = typeof given === 'string' ? given : undefined;
+      const act = url.pathname === '/api/deploy/start' ? o.actions.start : url.pathname === '/api/deploy/answer' ? o.actions.answer : o.actions.stop;
+      const r = act(body, token);
+      return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.why });
+    }
+    if ((ACTION_PATHS as readonly string[]).includes(url.pathname)) return send(res, 405, 'text/plain; charset=utf-8', '', { allow: 'POST' }, head);
     const file = files.get(url.pathname);
     if (file) return send(res, 200, file.type, file.body, {}, head);
     if (!url.pathname.startsWith('/api/')) return send(res, 404, 'text/plain; charset=utf-8', 'not found\n', {}, head);
@@ -176,6 +254,9 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
           return json(res, 200, await o.data.contract(env), head);
         case '/api/runs':
           return json(res, 200, await o.data.runs(env), head);
+        case '/api/deploy':
+          if (!o.actions) return json(res, 404, { error: 'not found' }, head);
+          return json(res, 200, await o.actions.state(env), head);
         case '/api/log': {
           const run = url.searchParams.get('run') ?? '';
           const log = url.searchParams.get('log') ?? '';

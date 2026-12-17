@@ -1,8 +1,10 @@
-// `pnpm deploy:console [env] [--port <n>]` (D1086): the deploy console, a read-only page on 127.0.0.1 for the operator
-// of this checkout. It prints one link (with this start's token) and runs until Ctrl-C. See ./server.ts for what keeps
-// the port safe, and docs/operations.md "Simpler deploy" for what it shows.
+// `pnpm deploy:console [env] [--port <n>]` (D1086, D1094): the deploy console, a page on 127.0.0.1 for the operator of
+// this checkout: status, and a Deploy button that runs deploy:all's steps (./deploy.ts). It prints one link (with this
+// start's token) and runs until Ctrl-C. See ./server.ts for what keeps the port safe, and docs/operations.md "Deploy
+// console" for what it shows and does.
 import { randomBytes } from 'node:crypto';
-import { consoleData, onStopSignals } from './data.ts';
+import { consoleActions, consoleData, deployRunning, onStopSignals } from './data.ts';
+import { deployController } from './deploy.ts';
 import { consoleEnvs, consoleManifest } from './envs.ts';
 import { DEFAULT_PORT, parseArgs, USAGE } from './args.ts';
 import { HOST, TOKEN_PARAM, startConsoleServer } from './server.ts';
@@ -31,22 +33,32 @@ async function main(): Promise<number> {
   }
   const token = randomBytes(32).toString('base64url');
   const data = consoleData();
+  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e) });
+  const actions = consoleActions(controller);
   let started;
   try {
-    started = await startConsoleServer({ token, port: args.port ?? DEFAULT_PORT, data });
+    started = await startConsoleServer({ token, port: args.port ?? DEFAULT_PORT, data, actions });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || args.port !== null) throw e;
-    started = await startConsoleServer({ token, port: 0, data });
+    started = await startConsoleServer({ token, port: 0, data, actions });
   }
   const env = args.env ?? envs[0]!;
-  console.log(`Deploy console (status only) on ${HOST}:${started.port}. Open:\n\n  http://${HOST}:${started.port}/?${TOKEN_PARAM}=${token}&env=${env}\n`);
-  console.log('It shows status only: deploys still run in your terminal (pnpm deploy:all <env>). The link works once, in one browser tab; Ctrl-C stops the console.');
+  console.log(`Deploy console on ${HOST}:${started.port}. Open:\n\n  http://${HOST}:${started.port}/?${TOKEN_PARAM}=${token}&env=${env}\n`);
+  console.log('Deploy from the page or from your terminal (pnpm deploy:all <env>). The link works once, in one browser tab. Ctrl-C stops the console, and a deploy it runs stops before its next step.');
   await new Promise<void>((resolve) => {
-    // Ctrl-C, a kill or the terminal closing: the wrangler reads (in their own process groups) are stopped first.
-    onStopSignals(() => {
-      started.server.close(() => resolve());
-      started.server.closeAllConnections();
-    });
+    // Ctrl-C, a kill or the terminal closing: the wrangler reads (in their own process groups) are stopped first; a
+    // deploy the console runs stops before its next step (its commands got the terminal's Ctrl-C too), ends its
+    // record, and then the console ends.
+    onStopSignals(
+      () => {
+        if (controller.busy()) console.log('\nStopping: the deploy stops before its next step. Ctrl-C again quits at once.');
+        controller.interrupt();
+        started.server.close();
+        started.server.closeAllConnections();
+        void controller.idle().then(() => resolve());
+      },
+      { busy: () => controller.busy() },
+    );
   });
   return 0;
 }

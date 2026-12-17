@@ -13,7 +13,8 @@ import { consoleEnvs, consoleManifest } from './envs.ts';
 import { deployTags } from './git.ts';
 import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
-import type { ConsoleData } from './server.ts';
+import type { ConsoleActions, ConsoleData } from './server.ts';
+import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -75,6 +76,9 @@ export function stopWranglerReads(graceMs = 1_000): void {
     }, graceMs);
 }
 
+/** While a deploy runs, a second stop signal this soon after the first is the same Ctrl-C passed on by pnpm. */
+export const BUSY_REPEAT_MS = 1_000;
+
 /** The signals that stop the console: Ctrl-C, a kill, and the terminal closing (PR 441's follow-up, 5). */
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
@@ -83,16 +87,24 @@ export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
  * pressed again) ends the console at once, as it did before, but SIGKILLs the reads' groups first: before, the second
  * signal's default action ended the console within the grace and left a read that ignored SIGTERM running. Under
  * `pnpm deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it takes this path
- * every time: the reads get SIGKILL with no grace, which is safe as they only read.
+ * every time: the reads get SIGKILL with no grace, which is safe as they only read. While `busy` (a deploy the console
+ * runs) a second signal within BUSY_REPEAT_MS of the first is that copy and is let go, so the deploy can stop before
+ * its next step and record its end; one after that ends the console at once.
  */
-export function onStopSignals(stop: () => void): void {
+export function onStopSignals(stop: () => void, o: { busy?: () => boolean; now?: () => number } = {}): void {
   let done = false;
+  let firstAt = 0;
+  const now = o.now ?? Date.now;
   const onSignal = (sig: NodeJS.Signals) => {
     if (done) {
+      // A deploy of the console runs: the copy of the same Ctrl-C (pnpm's, about 1 ms later) is not a second press, so
+      // the deploy stops at its next step and records its end, as Ctrl-C does in the terminal. A press after it quits.
+      if (o.busy?.() && now() - firstAt < BUSY_REPEAT_MS) return;
       killWranglerReadsNow();
       process.exit(128 + (osConstants.signals[sig] ?? 0));
     }
     done = true;
+    firstAt = now();
     stopWranglerReads();
     stop();
   };
@@ -180,6 +192,26 @@ export interface DataDeps {
   fetch?: typeof fetch;
   root?: string;
   wranglerRead?: (env: string) => Promise<unknown>;
+}
+
+/** Whether a deploy command is recorded as running on the env (from this machine's run records). */
+export function deployRunning(env: string, o: { root?: string } = {}): boolean {
+  const latest = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) }).latest;
+  return latest !== null && latest.status === 'running' && DEPLOY_COMMANDS.includes(latest.command);
+}
+
+/** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
+export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
+  return {
+    state: (env) => {
+      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const s = controller.state(env);
+      return { ...s, elsewhere: !s.busy && runs.latest?.status === 'running' && DEPLOY_COMMANDS.includes(runs.latest.command), next: nextActions(runs.latest) };
+    },
+    start: controller.start,
+    answer: controller.answer,
+    stop: controller.stop,
+  };
 }
 
 export function consoleData(deps: DataDeps = {}): ConsoleData {

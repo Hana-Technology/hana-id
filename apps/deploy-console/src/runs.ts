@@ -61,6 +61,8 @@ export interface RunView {
   partly: string | null;
   rollback: string | null;
   tag: { name: string | null; pushed: boolean; why?: string } | null;
+  /** A step stopped before its upload because wrangler would have asked (deploy:env --strict): finished in a terminal. */
+  stop: { worker: string; reason: string } | null;
   /** A contract step's upgrade (D1093); null for the deploy commands. */
   upgrade: UpgradeInfo | null;
 }
@@ -271,6 +273,7 @@ export function runView(id: string, events: readonly RecordedEvent[], o: { now: 
     partly: end?.partly ?? openApply,
     rollback: end?.rollback ?? null,
     tag: tagE ? { name: tagE.tag, pushed: tagE.pushed, ...(tagE.why ? { why: tagE.why } : {}) } : null,
+    stop: end?.stop ?? null,
     upgrade: isContractCommand(start.command) ? (upgradeOf(events) ?? { codeHash: null, proposal: null, member: null, layout: null }) : null,
   };
 }

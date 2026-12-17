@@ -36,7 +36,7 @@ import { gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type SourcesRead, sourcesReadAt, testOnlyChange } from './contract-test-only.ts';
 import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
-import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, STRICT_PLAN_LINES, addressRefusals, askOnTerminal, defaultManifestText, deployEnv, planListing, planSteps, previousDeployTag, showCmd, strictRefusals } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
 import { NearRpc } from './near.ts';
 import { type OnEvent, type RunEvent, safeOnEvent } from './run-record.ts';
@@ -106,7 +106,17 @@ export interface DeployAllDeps extends PrepareDeps, MigrateDeps {
   contractSourcesRead?: SourcesRead;
   /** The signer's live code hash (NEAR RPC view_account on the manifest's rpc; null: no such account). */
   liveCodeHash?: (m: Manifest) => Promise<string | null>;
+  /**
+   * The deploy console's run: the Workers leg is `deploy:env --strict` (no terminal; a Worker changed outside our
+   * deploy or a gradual rollout stops its step with nothing uploaded), its plan and code are that plan's, and the
+   * summary refuses what --strict refuses (an env not sandbox*, a custom domain, a web address or Worker name changed
+   * since the last deploy tag) before any code is given. Without it (the terminal) nothing changes.
+   */
+  strictWorkers?: boolean;
 }
+
+/** The code in deploy:all's question ("Type the code (<code>) or the env name (<env>) …"), or null. */
+export const codeInQuestion = (question: string): string | null => /\(([a-z0-9-]+-[0-9a-f]{6})\)/u.exec(question)?.[1] ?? null;
 
 /** What a confirmation code is made from: the plan, as exactly as the run can name it. */
 export interface CodeInputs {
@@ -135,7 +145,7 @@ export function confirmCode(i: CodeInputs): string {
 }
 
 /** deploy:env's whole plan as the code binds it: one line per step. */
-export const planKey = (m: Manifest): string[] => planSteps(m, { treeClean: () => true }).map((s) => JSON.stringify([s.id, s.kind, s.skip, s.cmd, s.shows ?? null]));
+export const planKey = (m: Manifest, strict = false): string[] => planSteps(m, { treeClean: () => true, ...(strict ? { strict } : {}) }).map((s) => JSON.stringify([s.id, s.kind, s.skip, s.cmd, s.shows ?? null]));
 
 export interface ContractState {
   /** The summary's line. */
@@ -270,7 +280,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
     start: (head) => {
       if (t.started) return;
       t.started = true;
-      raw({ type: 'run-started', command: 'deploy:all', env: a.env, head, flags: [...(a.given !== undefined ? ['--confirm'] : []), ...(a.contractAfter ? ['--contract-after'] : [])] });
+      raw({ type: 'run-started', command: 'deploy:all', env: a.env, head, flags: [...(a.given !== undefined ? ['--confirm'] : []), ...(a.contractAfter ? ['--contract-after'] : []), ...(deps.strictWorkers ? ['console'] : [])] });
     },
     started: false,
     changed: false,
@@ -315,6 +325,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
   const file = join(dir, RECORD_FILE);
   const readRecord = deps.readRecord ?? readSecretJson;
   const nonceFile = join(dir, NONCE_FILE);
+  const strict = deps.strictWorkers === true;
   const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoRoot.length + 1) : p);
   const refuse = (lines: string[], after = 'Nothing was changed.'): number => {
     t.why = lines.join(' · ') || null;
@@ -367,13 +378,15 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
     const contract = await contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter, liveCodeHash, signer: pre.manifest.signer, ...(deps.contractSourcesRead ? { sourcesRead: deps.contractSourcesRead } : {}) });
     const hash = recordHash(raw);
     const shell = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
-    const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest), confirmations, contractAfter, shell, nonce: withNonce });
-    return { code, head: pre.head, tree: pre.tree, recordHash: hash, record: raw as PrepareRecord, secrets: found, contract, confirmations, listing: planListing(planSteps(pre.manifest, { treeClean: () => true })) };
+    const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest, strict), confirmations, contractAfter, shell, nonce: withNonce });
+    return { code, head: pre.head, tree: pre.tree, recordHash: hash, record: raw as PrepareRecord, secrets: found, contract, confirmations, listing: planListing(planSteps(pre.manifest, { treeClean: () => true, ...(strict ? { strict } : {}) })) };
   };
   const blockers = (p: Plan): string[] => [
     ...p.secrets.missing.map((x) => `this build needs ${x.worker} ${x.name}, and the deployed ${x.worker} Worker doesn't have it: add it first (its section in docs/operations.md says how it is made): corepack pnpm --filter @hana-id/scripts run env-secrets ${env} --worker ${x.worker} --secret ${x.name} --yes`),
     ...p.secrets.unread.map((x) => `the secret names of a Worker could not be read (${x}), so a missing one can't be ruled out. If it is a Worker's first deploy, use the steps one by one (deploy:prepare, deploy:migrate, deploy:env)`),
     ...(p.contract.blocked ? [p.contract.blocked] : []),
+    // The console's run: what deploy:env --strict would refuse, before any code is given (nothing has changed yet).
+    ...(strict ? [...strictRefusals(env, m, processEnv), ...addressRefusals({ git, env, head: p.head, manifestText: (deps.readManifestText ?? defaultManifestText)(env), then: `corepack pnpm deploy:all ${env}` })] : []),
   ];
   const waitingOf = (p: Plan) => p.record.databases.filter((d) => d.pending.length);
   const confirmLine = (n: 'one' | 'two') =>
@@ -386,9 +399,10 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
     const waiting = waitingOf(p);
     const covers = waiting.length && (p.confirmations === 'one' || stage === 'all') ? (p.confirmations === 'one' ? 'the database changes above, then the Workers below' : 'the database changes above (the Workers below get their own confirmation after them)') : 'the Workers below';
     log(`  This confirmation covers: ${covers}.`);
-    log(`\nThe Workers (deploy:env ${env}, ${waiting.length ? 'after the database changes' : 'no database change waiting'}; it stops at the first failure):`);
+    log(`\nThe Workers (deploy:env ${env}${strict ? ' --strict' : ''}, ${waiting.length ? 'after the database changes' : 'no database change waiting'}; it stops at the first failure):`);
     for (const l of p.listing) log(l);
     log('  then, once its check of every piece passes: the deploy tag, made on this commit and pushed to origin (never --force)');
+    if (strict) for (const l of STRICT_PLAN_LINES) log(l);
   };
 
   let code = given ?? null;
@@ -471,7 +485,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
       }
     }
     leg('workers');
-    log(`\n════ ${waitingOf(plan).length ? 4 : 3}. the Workers (deploy:env ${env}) ════`);
+    log(`\n════ ${waitingOf(plan).length ? 4 : 3}. the Workers (deploy:env ${env}${strict ? ' --strict' : ''}) ════`);
     const envDeps: DeployEnvDeps = {
       ...(deps.readManifestText ? { readManifestText: deps.readManifestText } : {}),
       ...(deps.git ? { git: deps.git } : {}),
@@ -495,7 +509,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
       // The commit and tree confirmed (M2): a HEAD moved during the database changes is refused there.
       expect: { head: plan.head, tree: plan.tree },
     };
-    return deployEnv([env, '--yes'], envDeps);
+    return deployEnv([env, '--yes', ...(strict ? ['--strict'] : [])], envDeps);
   }
   // Only when the databases still had changes after two rounds of migrating: something keeps adding them.
   return refuse(['the databases still list changes after the ones confirmed were applied: something else is adding migrations'], 'No Worker was deployed.');

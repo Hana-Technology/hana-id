@@ -1,0 +1,6 @@
+# Verified on 2026-12-17: `feat/deploy-console-phase2`
+
+- `docs/operations.md`: "Simpler deploy"'s deploy console (the Deploy box, Resume, Run the checks again, the strict stop finished in the terminal, the POST guard, tokens, plan-bound answer, lock, redaction; a second Ctrl-C while deploying) checked against `apps/deploy-console/src/{server,deploy,data,main}.ts` and `public/`; `deploy:env --strict`'s two pre-checks (the rollout read per Worker, the address comparison with the last deploy tag) against `scripts/lib/deploy-env.ts` and `deploy-all.ts` (`strictWorkers`); the 2026-12-17 strict rehearsal result as reported by the Tech Lead (not merged, not deployed)
+- `docs/README.md`: the operations.md index line's deploy console part (no longer status only; the buttons, `--strict`'s pre-checks, the rehearsal) against the same code (not merged, not deployed)
+- `docs/architecture.md`: the `apps/deploy-console` row (phase 2's Deploy box, `--strict` Workers, the POST guard) against `apps/deploy-console/src/deploy.ts` and `server.ts` (not merged, not deployed)
+- `docs/roadmap.md`: the deploy console row (the rehearsal passed 2026-12-17; phase 2 built on this branch, not merged) (not merged, not deployed)

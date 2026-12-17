@@ -1,4 +1,4 @@
-// What `wrangler deploy` prints for the API Worker, in wrangler 4.151.1's own shape, for the deploy tests. No log of a
+// What `wrangler deploy` prints for the API Worker, in wrangler 4.172.1's own shape, for the deploy tests. No log of a
 // real API deploy is kept in the repo, so the lines are built the way that wrangler builds them (its `triggersDeploy`,
 // read in the installed wrangler-dist/cli.js; deploy-env.test.ts checks those calls are still there):
 //

@@ -147,7 +147,7 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     env,
     listSecrets: (worker, _cwd, e) => {
       listed.push({ worker, env: e });
-      // wrangler 4.151.1's own words (in colour) when the Worker isn't on that account.
+      // wrangler 4.172.1's own words (in colour) when the Worker isn't on that account.
       return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${worker}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
     },
   });
@@ -201,6 +201,10 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     setUp();
     const before = text;
     expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).toThrow(/names another Cloudflare account/u);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
+    // D1159: a wrangler endpoint setting in the shell, the same: refused by name before the edit or any upload.
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_API_BASE_URL: 'https://iss-secret-3.example' }))).toThrow(/^CLOUDFLARE_API_BASE_URL is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*iss-secret-3)/u);
     expect(listed).toEqual([]);
     expect(puts).toEqual([]);
     expect(text).toBe(before);

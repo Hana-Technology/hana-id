@@ -330,3 +330,77 @@ describe('the network the source is asked for (M2a, D1163): devnet by default, o
     expect([...ta.calls, ...tb.calls]).toEqual([]);
   });
 });
+
+// D1173: the staff mainnet demo's test run on one provider (PublicNode). Only with `oneProvider: true` on mainnet;
+// its one reading stands for both sides of the agreement, so every rule but the second company's word still holds.
+// Hostile cases are marked H.
+describe('one provider: the staff mainnet demo only (D1173)', () => {
+  const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  const mainnetAnswers = (o: Parameters<typeof goodAnswers>[1] = {}) => ({ ...goodAnswers(1000, o), getGenesisHash: [{ result: MAINNET }] });
+  const one = (answers: Record<string, Answer[]>) => {
+    const c = clock();
+    const ta = scripted('https://a.example', answers, c.now);
+    return { ta, source: solanaTestRunSource({ endpoints: [ta], network: 'mainnet', oneProvider: true, now: c.now, sleep: c.sleep }) };
+  };
+
+  it('runs on the one provider: genesis, accounts, the run, each once; named one(…)', async () => {
+    const { ta, source } = one(mainnetAnswers());
+    expect(source.name).toBe('one(https://a.example)');
+    expect(await source.run(REQUEST(), live())).toMatchObject({ kind: 'run', slot: 1002 });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction']);
+    expect(await source.recheck(REQUEST(), live())).toBe('ok');
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash', 'getMultipleAccounts', 'simulateTransaction', 'simulateTransaction']);
+  });
+
+  it('a run that fails is would_fail, and a re-check that fails is fails (one answer suffices both ways)', async () => {
+    const { source } = one(mainnetAnswers({ err: { InstructionError: [0, { Custom: 1 }] } }));
+    expect(await source.run(REQUEST(), live())).toMatchObject({ kind: 'would_fail' });
+    expect(await source.recheck(REQUEST(), live())).toBe('fails');
+  });
+
+  it('H another cluster’s genesis hash (devnet’s): unavailable (chain), nothing else asked, no re-check', async () => {
+    const { ta, source } = one({ ...goodAnswers(), getGenesisHash: [{ result: GENESIS }] });
+    expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((x) => x.method)).toEqual(['getGenesisHash']);
+    expect(await source.recheck(REQUEST(), live())).toBe('cannot');
+  });
+
+  it('H the genesis hash is asked on every run: re-pointed between two runs, caught', async () => {
+    const { source } = one({ ...mainnetAnswers(), getGenesisHash: [{ result: MAINNET }, { result: GENESIS }] });
+    expect(await source.run(REQUEST(), live())).toMatchObject({ kind: 'run' });
+    expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(await source.recheck(REQUEST(), live())).toBe('cannot');
+  });
+
+  it('H a simulation below the accounts’ slot: malformed, as with two', async () => {
+    const { source } = one({ ...mainnetAnswers(), simulateTransaction: [simAnswer(999)] });
+    expect(await source.run(REQUEST(), live())).toEqual({ kind: 'unavailable', why: 'malformed' });
+  });
+
+  it('H a request whose bytes aren’t the send it names: unavailable, nothing asked', async () => {
+    const { ta, source } = one(mainnetAnswers());
+    expect(await source.run({ transfer: { ...TRANSFER, lamports: AMOUNT + 1n }, messageBytes: MESSAGE() }, live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(ta.calls).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['oneProvider left out', { network: 'mainnet' }],
+    ['oneProvider false', { network: 'mainnet', oneProvider: false }],
+    ['oneProvider a truthy string', { network: 'mainnet', oneProvider: 'true' }],
+    ['devnet', { network: 'devnet', oneProvider: true }],
+    ['the network left out (devnet)', { oneProvider: true }],
+  ])('H one endpoint with %s: throws at once', (_, o) => {
+    const ta = scripted('https://a.example', mainnetAnswers());
+    expect(() => solanaTestRunSource({ endpoints: [ta], ...o } as never)).toThrow(/one endpoint only for the staff mainnet demo/u);
+    expect(ta.calls).toEqual([]);
+  });
+
+  it('H none, three, or two with oneProvider: throws', () => {
+    const ta = scripted('https://a.example', {});
+    const tb = scripted('https://b.example.net', {});
+    expect(() => solanaTestRunSource({ endpoints: [] as never, network: 'mainnet', oneProvider: true })).toThrow(/two endpoints/u);
+    expect(() => solanaTestRunSource({ endpoints: [ta, tb, scripted('https://c.example', {})] as never, network: 'mainnet' })).toThrow(/two endpoints/u);
+    expect(() => solanaTestRunSource({ endpoints: [ta, tb], network: 'mainnet', oneProvider: true })).toThrow(/for one endpoint only/u);
+    expect(() => solanaTestRunSource({ endpoints: [ta, tb], network: 'mainnet', oneProvider: false })).toThrow(/for one endpoint only/u);
+  });
+});

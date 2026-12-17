@@ -123,12 +123,14 @@ export interface HanaEnv {
    */
   readonly suiPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
   /**
-   * Solana mainnet (the env manifest's `solana.mainnet`): the two public mainnet providers, run by different
-   * companies, the vault will ask whether a transaction's recent blockhash is mainnet's (both must answer, and agree;
-   * never one). A build constant: no page, vault message or partner can change it. Nothing reads it yet: the port
-   * still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
+   * Solana mainnet (the env manifest's `solana.mainnet`): the public mainnet providers the vault will ask whether a
+   * transaction's recent blockhash is mainnet's: two, run by different companies (both must answer, and agree), or in
+   * the staff mainnet demo only one (`rpcFallback` absent; the manifest refuses that anywhere else, and the vault's
+   * view takes one only in a demo build). A build constant: no page, vault message or partner can change it.
+   * The vault builds its mainnet view from it only in a demo build (a test app in a dev testnet env), and no request
+   * reaches that view yet: the port still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
    */
-  readonly solanaMainnet?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
+  readonly solanaMainnet?: Readonly<{ readonly rpc: string; readonly rpcFallback?: string }>;
   /**
    * Sui mainnet (the env manifest's `sui.mainnet`): the two public mainnet gRPC-web providers, run by
    * different companies, the vault will ask about a transaction's coins (both must answer, and agree; never one). A
@@ -137,10 +139,11 @@ export interface HanaEnv {
   readonly suiMainnet?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
   /**
    * The approval window's mainnet test run of a Solana send (the env manifest's `solana.mainnet.preview`): two
-   * public mainnet providers, two companies. It never gates signing. `/approve`'s CSP `connect-src` names their origins.
-   * Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
+   * public mainnet providers, two companies, or in the staff mainnet demo only one (`rpcFallback` absent; the window
+   * builds a one-provider source only in a demo build). It never gates signing. `/approve`'s CSP
+   * `connect-src` names their origins. Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
    */
-  readonly solanaMainnetPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
+  readonly solanaMainnetPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback?: string }>;
   /**
    * The approval window's mainnet test run of a Sui send (the env manifest's `sui.mainnet.preview`): two public
    * mainnet gRPC-web providers, two companies. It never gates signing. `/approve`'s CSP `connect-src` names their

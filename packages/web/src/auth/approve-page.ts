@@ -63,8 +63,8 @@ import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
-import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
-import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
+import { type SolanaWindowSources, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
+import { type SuiWindowSources, suiWindowPreview, suiWindowSources } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
@@ -466,6 +466,10 @@ export interface ApprovePageDeps {
   solanaTestRun?: SolanaTestRunSource | null;
   /** The Sui test run's source (tests inject a scripted one; default: the build's `suiPreview` providers). */
   suiTestRun?: SuiTestRunSource | null;
+  /** The Solana mainnet test run's source (M2f; tests inject one; default: the build's `solanaMainnetPreview` providers). */
+  solanaMainnetTestRun?: SolanaTestRunSource | null;
+  /** The Sui mainnet test run's source (M2f; tests inject one; default: the build's `suiMainnetPreview` providers). */
+  suiMainnetTestRun?: SuiTestRunSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -592,16 +596,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
   const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
   /**
-   * The Solana test run's source (Solana phase 2): one per window, so each provider's calls stay spaced across the
-   * requests it shows; only with the build's switch on (`env.solanaPreview`; and the Solana switch, without which no
-   * Solana request is read at all). Null otherwise: nothing of it runs.
+   * The Solana test run's sources (Solana phase 2; by network since M2f): one per window and network, so each
+   * provider's calls stay spaced across the requests it shows; only with the Solana switch (without which no Solana
+   * request is read at all). Devnet's from the build's `env.solanaPreview`, built at once as before; mainnet's from
+   * `env.solanaMainnetPreview`, built only when a mainnet request first asks. A network without its providers, or any
+   * other name, has none: nothing of the test run runs, and a token send's check holds Approve ("couldn't check").
+   * Only devnet reaches a window today (core approval.ts isSolanaNetwork), so the mainnet source is never built.
    */
-  const solanaSource: SolanaTestRunSource | null = env.solana && env.solanaPreview ? (deps.solanaTestRun !== undefined ? deps.solanaTestRun : solanaWindowSource(env, balanceFetch as PreviewFetch)) : null;
-  /**
-   * The Sui test run's source (Sui phase 2, D1112): one per window; only with the build's switch on (`env.suiPreview`;
-   * and the Sui switch, without which no Sui request is read at all). Null otherwise: nothing of it runs.
-   */
-  const suiSource: SuiTestRunSource | null = env.sui && env.suiPreview ? (deps.suiTestRun !== undefined ? deps.suiTestRun : suiWindowSource(env, balanceFetch as PreviewFetch)) : null;
+  const solanaSources: SolanaWindowSources | null = env.solana ? solanaWindowSources(env, balanceFetch as PreviewFetch, { devnet: deps.solanaTestRun, mainnet: deps.solanaMainnetTestRun }) : null;
+  /** The Sui test run's sources (Sui phase 2, D1112; by network since M2f), as Solana's: testnet's at once, mainnet's when first asked. */
+  const suiSources: SuiWindowSources | null = env.sui ? suiWindowSources(env, balanceFetch as PreviewFetch, { testnet: deps.suiTestRun, mainnet: deps.suiMainnetTestRun }) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -1199,6 +1203,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       guard.rendered();
       quietly(() => hint.rendered(primary !== null));
     };
+    // M2f: the request's own network picks the source (the decoded context: what the digest binds).
+    const solanaSource: SolanaTestRunSource | null = decoded?.kind === 'solana_tx' ? (solanaSources?.forNetwork(decoded.network, { testApp: msg.testApp === true }) ?? null) : null;
+    const suiSource: SuiTestRunSource | null = decoded?.kind === 'sui_tx' ? (suiSources?.forNetwork(decoded.network) ?? null) : null;
     const forThis: WindowPreview | null =
       // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
       // (without providers it holds Approve with "couldn't check": the vault refuses those first).

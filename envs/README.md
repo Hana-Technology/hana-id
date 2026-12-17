@@ -469,27 +469,36 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
 "solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }
 ```
 
-`solana.mainnet` (optional, M2b, D1164, D1137; **off in every env**; nothing signs for mainnet yet: the port still
+`solana.mainnet` (optional, M2b, D1164, D1137, D1173; **off in every env**; nothing signs for mainnet yet: the port still
 takes only `devnet`, M3 opens mainnet). The mainnet providers. Nested in `solana`, so it can exist only where the
 block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is refused.
 
-- `rpc` and `rpcFallback`, **both required**: the two public, key-free mainnet endpoints the vault will ask whether a
-  transaction is on mainnet (both must answer and agree; there is no one-provider shape). The URL rules are `rpc`'s
-  above. Two origins, and outside `local*` envs two registrable domains, neither under a shared hosting suffix (the
+- `rpc` (required) and `rpcFallback`: the public, key-free mainnet endpoints the vault will ask whether a transaction
+  is on mainnet (both must answer and agree). **`rpcFallback` may be left out only where the env's mainnet use is the
+  staff demo** (a testnet `local*`/`sandbox*` env; any one https host meeting the rules; D1173: the demo runs Solana
+  mainnet on PublicNode alone, the chosen provider, an
+  accepted risk bounded by the demo wallet's Solana balance); anywhere else one provider is refused
+  (`solana.mainnet.rpcFallback is required outside the staff mainnet demo …`), and before live apps sign on Solana
+  mainnet a second independent provider is a must (`docs/mainnet-readiness.md` row 7.31). The URL rules are `rpc`'s
+  above, for the one provider too. Two origins, and outside `local*` envs two registrable domains, neither under a shared hosting suffix (the
   Public Suffix List's private section, such as `workers.dev`, `vercel.app` or `github.io`: two tenants there are
   not two companies). **The two must be run by independent operators**, which the schema can't see (one company can
   own two domains, or resell another's nodes): the Tech Lead checks it before the pair goes into a manifest.
 - `preview` (optional): `{ "rpc": …, "rpcFallback": … }`, the approval window's mainnet test run, with `preview`'s
-  rules above (both required, a short plain path allowed). It may use the vault pair's origins.
+  rules above (a short plain path allowed); `rpcFallback` may be left out in the staff demo only, as above. It may use
+  the vault pair's origins.
+- Two given (anywhere): every pair rule here applies as written.
 - No mainnet endpoint may be on a host the block's devnet endpoints use (`rpc`, `rpcFallback`, `preview`), on any
   port (in `local*` envs, where all are loopback ports, an origin): one host can't be asked to be two networks.
 - With it, one devnet provider is still enough in a dev env (D1137 point 3: `rpcFallback` stays optional there).
-- `gen` and the page build put `HanaEnv.solanaMainnet` (`{ rpc, rpcFallback }`) and, with `preview`,
+- `gen` and the page build put `HanaEnv.solanaMainnet` (`{ rpc, rpcFallback? }`) and, with `preview`,
   `HanaEnv.solanaMainnetPreview` into the pages' envs. `gen-wrangler` adds the pair's origins to `SOLANA_RPC_ORIGINS`
   (the vault page's CSP; no new var) and `mainnet.preview`'s to the auth Worker's `EVM_PREVIEW_ORIGINS`, so only
   `/approve`'s CSP names those. Without the sub-block every field, var and policy is exactly as before. `gen-wrangler`
   refuses more than 4 origins in either var (the most the vault page reads).
 - A top-level `mainnet` key is refused, with a message pointing here and to `sui.mainnet`.
+
+The staff demo's shape (D1173, sandbox-dev; not in any manifest yet):
 
 ```json
 "solana": {
@@ -497,11 +506,12 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
   "rpc": "https://api.devnet.solana.com",
   "mainnet": {
     "rpc": "https://solana-rpc.publicnode.com",
-    "rpcFallback": "https://solana-mainnet.gateway.tatum.io",
-    "preview": { "rpc": "https://solana-rpc.publicnode.com", "rpcFallback": "https://solana-mainnet.gateway.tatum.io" }
+    "preview": { "rpc": "https://solana-rpc.publicnode.com" }
   }
 }
 ```
+
+A live or production env would add each `rpcFallback`: a second independent provider, not chosen yet (row 7.31).
 
 `sui` (optional, Sui phase 1, D1095, D1103; testnet `local*`/`sandbox*` envs only; **off in every env**: no
 checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Sui: the address in

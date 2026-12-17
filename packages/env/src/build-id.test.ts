@@ -138,7 +138,7 @@ describe('stampedDeploy', () => {
   it('deploys exactly one resolved config, by its absolute path, stamped', () => {
     const { wrangler, lines, d } = deps({ '/w/wrangler.jsonc': config('sandbox-dev') });
     expect(stampedDeploy([], d)).toBe(0);
-    expect(wrangler).toHaveBeenCalledWith(['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3'], { PATH: '/bin' });
+    expect(wrangler).toHaveBeenCalledWith(['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3'], { PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
     expect(lines.join('\n')).toContain('0485faa1c2d3');
     // -c (relative or absolute, once) and --dry-run.
     const a = deps({ '/w/wrangler.vault.jsonc': config(null), '/abs/x.jsonc': config('sandbox-dev') });
@@ -270,8 +270,27 @@ describe('stampedDeploy', () => {
     // A .env with other variables is fine; wrangler gets the environment without the refused names.
     const ok = deps({ '/w/wrangler.jsonc': config('sandbox-dev'), '/w/.env': 'CLOUDFLARE_ACCOUNT_ID=abc\n# CLOUDFLARE_ENV=x is a comment\n' });
     expect(stampedDeploy([], ok.d)).toBe(0);
-    expect(ok.wrangler.mock.calls[0]![1]).toEqual({ PATH: '/bin' });
-    expect(wranglerEnv({ PATH: '/bin', CLOUDFLARE_ENV: 'x', WRANGLER_CI_OVERRIDE_NAME: 'y', CLOUDFLARE_API_TOKEN: 't' })).toEqual({ PATH: '/bin', CLOUDFLARE_API_TOKEN: 't' });
+    expect(ok.wrangler.mock.calls[0]![1]).toEqual({ PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
+    expect(wranglerEnv({ PATH: '/bin', CLOUDFLARE_ENV: 'x', WRANGLER_CI_OVERRIDE_NAME: 'y', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'false' })).toEqual({ PATH: '/bin', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'true' });
+  });
+
+  it("D1159: wrangler's endpoint settings refused, in the environment or a .env file wrangler would load, named and never shown", () => {
+    for (const name of ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION']) {
+      const shell = deps({ '/w/wrangler.jsonc': config('sandbox-dev') }, { env: { PATH: '/bin', [name]: 'https://deploy-secret-31.example' } });
+      expect(stampedDeploy([], shell.d), name).toBe(1);
+      expect(shell.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in the shell): it sends wrangler's API calls or login elsewhere; unset it and run again.`);
+      expect(shell.lines.join('\n')).not.toContain('deploy-secret-31');
+      expect(shell.wrangler).not.toHaveBeenCalled();
+      const file = deps({ '/c/wrangler.jsonc': config('sandbox-dev'), '/c/.env.local': `export ${name}=https://deploy-secret-31.example` });
+      expect(stampedDeploy(['-c', '/c/wrangler.jsonc'], file.d), name).toBe(1);
+      expect(file.lines.join('\n')).toContain(`Deploy refused: ${name} is set (in .env.local)`);
+      expect(file.lines.join('\n')).not.toContain('/c/');
+      // A .env.example (never loaded by wrangler) naming it is no refusal.
+      const example = deps({ '/c/wrangler.jsonc': config('sandbox-dev'), '/c/.env.example': `${name}=https://x.example` });
+      expect(stampedDeploy(['-c', '/c/wrangler.jsonc'], example.d), name).toBe(0);
+      expect(file.lines.join('\n')).not.toContain('deploy-secret-31');
+      expect(file.wrangler).not.toHaveBeenCalled();
+    }
   });
 
   it('after PR 159’s third review: a config with an env section, or a __proto__/constructor/prototype key at any depth, is refused', () => {

@@ -128,6 +128,10 @@ describe("vault-kek: the manifest's Cloudflare account, checked before any key f
     expect(() => go(['init', '--yes'], 0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) })).toThrow(/names another Cloudflare account/u);
     expect(listed).toEqual([]);
     expect(existsSync(file('current'))).toBe(false);
+    // D1159: a wrangler endpoint setting in the shell, the same: refused by name before any key file or upload.
+    expect(() => go(['init', '--yes'], 0, { WRANGLER_TOKEN_URL: 'https://kek-secret-1.example' })).toThrow(/^WRANGLER_TOKEN_URL is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*kek-secret-1)/u);
+    expect(listed).toEqual([]);
+    expect(existsSync(file('current'))).toBe(false);
   });
 });
 

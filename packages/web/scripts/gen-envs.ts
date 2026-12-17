@@ -70,9 +70,10 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     // Sui phase 2 (D1112): the approval window's test run, on its two gRPC providers (never the vault's).
     ...(m.sui?.preview ? { suiPreview: { grpc: m.sui.preview.grpc, grpcFallback: m.sui.preview.grpcFallback } } : {}),
     // M2b (D1164): the mainnet providers, two each, only with the sub-blocks. Absent: off. Nothing signs for mainnet yet.
-    ...(m.solana?.mainnet ? { solanaMainnet: { rpc: m.solana.mainnet.rpc, rpcFallback: m.solana.mainnet.rpcFallback } } : {}),
+    // D1173: Solana's second may be absent in the staff mainnet demo (the schema refuses that anywhere else).
+    ...(m.solana?.mainnet ? { solanaMainnet: { rpc: m.solana.mainnet.rpc, ...(m.solana.mainnet.rpcFallback !== undefined ? { rpcFallback: m.solana.mainnet.rpcFallback } : {}) } } : {}),
     ...(m.sui?.mainnet ? { suiMainnet: { grpc: m.sui.mainnet.grpc, grpcFallback: m.sui.mainnet.grpcFallback } } : {}),
-    ...(m.solana?.mainnet?.preview ? { solanaMainnetPreview: { rpc: m.solana.mainnet.preview.rpc, rpcFallback: m.solana.mainnet.preview.rpcFallback } } : {}),
+    ...(m.solana?.mainnet?.preview ? { solanaMainnetPreview: { rpc: m.solana.mainnet.preview.rpc, ...(m.solana.mainnet.preview.rpcFallback !== undefined ? { rpcFallback: m.solana.mainnet.preview.rpcFallback } : {}) } } : {}),
     ...(m.sui?.mainnet?.preview ? { suiMainnetPreview: { grpc: m.sui.mainnet.preview.grpc, grpcFallback: m.sui.mainnet.preview.grpcFallback } } : {}),
   };
 }
@@ -142,7 +143,8 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 export function solanaPreviewProblems(m: Manifest): string[] {
   if (!m.solana || hanaEnv(m) === null) return [];
   const pairs = [['solana.preview', m.solana.preview], ['solana.mainnet.preview', m.solana.mainnet?.preview]] as const;
-  return pairs.flatMap(([at, p]) => (p ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(p[f]) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`])) : []));
+  // `rpcFallback` absent: the staff mainnet demo's one provider (D1173), only `mainnet.preview`'s (the schema's rule).
+  return pairs.flatMap(([at, p]) => (p ? (['rpc', 'rpcFallback'] as const).flatMap((f) => { const u: string | undefined = p[f]; return u === undefined || isEndpointUrl(u) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`]; }) : []));
 }
 
 /** Whether the gRPC-web transport (core sui-preview) takes `url`: an https origin (http on a loopback host), no path. */
@@ -186,7 +188,8 @@ export function mainnetCheckProblems(m: Manifest): string[] {
   const sol = m.solana?.mainnet;
   const sui = m.sui?.mainnet;
   return [
-    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(sol[f]) && bareOrigin(sol[f]) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts (https, no path or query).`])) : []),
+    // `rpcFallback` absent: the staff mainnet demo's one provider (D1173; the schema's rule).
+    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => { const u: string | undefined = sol[f]; return u === undefined || (isEndpointUrl(u) && bareOrigin(u)) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts (https, no path or query).`]; }) : []),
     ...(sui ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(sui[f]) ? [] : [`envs/${m.name}.json sui.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
   ];
 }

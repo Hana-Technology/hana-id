@@ -7,7 +7,7 @@
   "scripts": {
     "gen": "tsx scripts/gen-wrangler.ts",
     "dev": "wrangler dev",
-    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0059_passkey_removals.sql",
+    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0060_share_session_checked.sql",
     "deploy:pages": "pnpm --filter @hana-id/web build && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc",
     "deploy:pages:strict": "pnpm --filter @hana-id/web build && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc --strict && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc --strict",
     "cf-typegen": "wrangler types --env-interface Env src/worker-configuration.d.ts",
@@ -31,7 +31,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.4.4",
+    "@cloudflare/vitest-plugin": "1.11.1",
     "@cloudflare/workers-types": "5.20261016.1",
     "@electric-sql/pglite": "0.5.11",
     "@hana-id/env": "workspace:*",
@@ -40,6 +40,6 @@
     "tsx": "4.23.15",
     "typescript": "^5.7.0",
     "vitest": "4.1.12",
-    "wrangler": "4.151.1"
+    "wrangler": "4.172.1"
   }
 }

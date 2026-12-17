@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
 import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, LIVE_READ_TIMEOUT_MS, NEEDS_CARGO, NONCE_FILE, SOURCES_READ_CACHE_FORMAT, cachedSourcesRead, codeInQuestion, confirmCode, contractState, deployAll, liveCodeHashOf, nonceProblem, planKey } from '../lib/deploy-all.ts';
@@ -22,6 +22,10 @@ import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
 import { apiDeployOutput } from './wrangler-output.ts';
+import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
+
+// This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
+vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
 import { type RunEvent, createRecorder, listRuns, runsDir } from '../lib/run-record.ts';
 
 const ENV = 'sandbox-dev';
@@ -207,6 +211,8 @@ interface RunOpts {
   logDir?: () => string;
   /** The deploy console's run (strictWorkers). */
   strict?: boolean;
+  /** The noted names .env files set (deploy-env.ts DotEnvScan). */
+  dotEnv?: (() => string[]) | 'files';
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
@@ -251,6 +257,8 @@ function session(o: { w?: World; git?: GitState; verified?: unknown } = {}) {
       git: fakeGit(g),
       readStamp: () => stampOf(),
       env: r.env ?? {},
+      // The test's scan, or none (`null`, the only opt-out; dotEnvScanOf); 'files': the real scan (on dotenv-fs.ts's fakes).
+      ...(r.dotEnv === 'files' ? {} : { dotEnv: r.dotEnv ?? null }),
       log: (l) => lines.push(l),
       now: () => (clock.t += 1000),
       secretsEnvDir: () => SECRETS,
@@ -346,6 +354,64 @@ describe('deploy:all without a terminal: the first run prints the summary and a 
 });
 
 describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
+  // PR 528's security review, L5 and M1: the confirmation code covers the noted names, the shell's and a .env file's.
+  it.each([
+    ['CLOUDFLARE_AUTH_PROFILE in the shell', { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login' } }],
+    ['CLOUDFLARE_API_HEADERS in the shell', { env: { CLOUDFLARE_API_HEADERS: '{"x":"y"}' } }],
+    ['HTTPS_PROXY in the shell', { env: { HTTPS_PROXY: 'http://proxy' } }],
+    ['a .env file setting CLOUDFLARE_API_TOKEN', { dotEnv: () => ['apps/api/.env:CLOUDFLARE_API_TOKEN'] }],
+  ] as [string, RunOpts][])('a code made without %s is refused with it, and a code made with it goes ahead', async (_what, o) => {
+    const s = session();
+    const plain = codeIn((await s.run([ENV])).out);
+    const refused = await s.run([ENV, '--confirm', plain], o);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain(`REFUSED: the code ${plain} is not this plan's`);
+    expect(changes(refused.ran)).toEqual([]);
+    const withIt = codeIn((await s.run([ENV], o)).out);
+    expect((await s.run([ENV, '--confirm', withIt], o)).code).toBe(0);
+  });
+
+  // D1159: wrangler's settings that send the API calls or the login elsewhere refuse deploy:all before its summary or code.
+  it.each(['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'])('refuses %s, in the shell or a .env file: no code, nothing changed', async (name) => {
+    const why = (where: string) => `${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+    const s = session();
+    for (const [o, where] of [[{ env: { [name]: 'https://endpoint-secret-6.example' } }, 'in the shell'], [{ dotEnv: () => [`apps/api/.env:${name}`] }, 'in apps/api/.env']] as [RunOpts, string][]) {
+      const r = await s.run([ENV], o);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(why(where));
+      expect(r.out).not.toContain('endpoint-secret-6');
+      expect(r.out).not.toMatch(/--confirm sandbox-dev-[0-9a-f]{6}/u);
+      expect(changes(r.ran)).toEqual([]);
+      expect(r.envRan).toEqual([]);
+    }
+  });
+
+  // PR 528's review: an injected env alone doesn't switch the .env scan off; dotEnv: null does, for deploy:env's leg too.
+  it('an injected env without dotEnv still reads the .env files (the code covers them); dotEnv: null reads none, in any leg', async () => {
+    fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=someone-secret@example.com\n' });
+    try {
+      const s = session();
+      const plain = codeIn((await s.run([ENV], { env: { PATH: '/bin' } })).out);
+      expect(dotEnvFiles.read).toEqual([]);
+      const first = await s.run([ENV], { env: { PATH: '/bin' }, dotEnv: 'files' });
+      expect(first.out).toContain('apps/api/.env:CF_EMAIL');
+      expect(first.out).not.toContain('someone-secret');
+      expect(dotEnvFiles.read.length).toBeGreaterThan(0);
+      expect(codeIn(first.out)).not.toBe(plain);
+      const read = dotEnvFiles.read.length;
+      // The scan's deploy:env leg too: the full run reads the files again after the confirmation.
+      expect((await s.run([ENV, '--confirm', codeIn(first.out)], { env: { PATH: '/bin' }, dotEnv: 'files' })).code).toBe(0);
+      expect(dotEnvFiles.read.length).toBeGreaterThan(read + 1);
+      // dotEnv: null is passed on to deploy:env (not dropped as falsy): a whole run reads no file.
+      fakeDotEnv({ 'apps/api/.env': 'CF_EMAIL=x@example.com\n' });
+      const again = codeIn((await s.run([ENV], { env: { PATH: '/bin' } })).out);
+      expect((await s.run([ENV, '--confirm', again], { env: { PATH: '/bin' } })).code).toBe(0);
+      expect(dotEnvFiles.read).toEqual([]);
+    } finally {
+      fakeDotEnv();
+    }
+  });
+
   it('the right code: migrate exactly the record, then deploy:env, its checks and the tag; prepare is not run again', async () => {
     const s = session();
     const code = codeIn((await s.run([ENV])).out);
@@ -576,6 +642,7 @@ describe('deploy:all: the database step decides whether the Workers go', () => {
       git: fakeGit({}),
       readStamp: () => stampOf(),
       env: {},
+      dotEnv: null,
       log: (l) => lines.push(l),
       now: () => s.clock.t,
       secretsEnvDir: () => SECRETS,
@@ -1189,6 +1256,7 @@ describe('deploy:all deploys exactly what deploy:env deploys (the same code path
       git: fakeGit({}),
       readStamp: () => stampOf(),
       env: {},
+      dotEnv: null,
       log: () => undefined,
       now: () => (clock.t += 1000),
       interactive: () => true,

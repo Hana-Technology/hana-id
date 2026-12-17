@@ -13,7 +13,7 @@ import { syncAccount, syncAfterLogin } from '../src/directory/sync.ts';
 import { linkChangeNonce, linkAccountNonce, linkNewNonce } from '../src/session-crypto.ts';
 import { sessionStanding } from '../src/session-standing.ts';
 import { emailAud, emailEnv, emailToken, ikSync, setLoginMethods, withEmail } from './email-helpers.ts';
-import { bytes, call, chain, google, newSessionKey, seedApp, sessionKeyPair, uid } from './helpers.ts';
+import { bindingMember, bytes, call, chain, google, newSessionKey, seedApp, sessionKeyPair, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { adminRpc, consoleRpc, member, newOrg, orgApp, rid } from './rpc-helpers.ts';
 import { mint, verifyToken } from './identity-helpers.ts';
@@ -681,12 +681,12 @@ function dbRefusing(chainName: string, error: string): D1Database {
   const real = env.DB;
   return new Proxy(real, {
     get(target, prop) {
-      if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+      if (prop !== 'prepare') return bindingMember(target, prop);
       return (sql: string) => {
         const stmt = target.prepare(sql);
         return new Proxy(stmt, {
           get(t, p) {
-            if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+            if (p !== 'bind') return bindingMember(t, p);
             return (...args: unknown[]) => {
               const bound = t.bind(...args);
               if (!sql.includes('INSERT INTO end_user_wallets') || args[1] !== chainName) return bound;

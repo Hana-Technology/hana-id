@@ -37,7 +37,7 @@ import type { DecodedApproval } from './request.ts';
 import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
-import { isHashDecodedMessage, isHashMessageText, isStellarHashDecodedMessage } from './message.ts';
+import { isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from './message.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
 import { MuxedAccount } from '@stellar/stellar-base';
 import type { StellarContractCall, StellarInvocation, StellarOperation, StellarScVal } from './stellar.ts';
@@ -2614,8 +2614,8 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'solana_message':
     case 'sui_message':
       // Always readable (the message rule refused anything else); the text, or a Solana off-chain message's body. A
-      // blind hash (that text is 32 bytes, or only a 32-byte hash in hex) is said as raw signing is, as above.
-      if (decoded.message.text !== null && isHashMessageText(decoded.message.text)) return rawSigning();
+      // blind hash (that text is 32 bytes, only a 32-byte hash in hex, or 32 bytes in base58) is said as raw signing is.
+      if (decoded.message.text !== null && isSolanaSuiHashText(decoded.message.text)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);

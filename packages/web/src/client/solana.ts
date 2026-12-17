@@ -21,7 +21,8 @@
 //   key or could be read as a transaction, a message others must also sign. Resolves `{ signature, signedMessage,
 //   publicKey }` as bytes (Wallet Standard's `solana:signMessage` shape); `signedMessage` is always exactly the bytes
 //   sent. A "Sign In With Solana" message shows the site it signs in to. A message that is a blind hash (its text, or
-//   an off-chain message's body, is 32 bytes or only a 32-byte hash in hex) follows the raw-signing rule: a test app's
+//   an off-chain message's body, is 32 bytes, only a 32-byte hash in hex, or 32 bytes in base58, a bare address
+//   included) follows the raw-signing rule: a test app's
 //   is 4100 `hash_message_not_allowed_for_test_apps` here, before any window; a live app's needs its raw signing on
 //   (else 4100 `hash_message_off`, from the vault).
 // - offchainMessage(text): the version 1 off-chain message of `text` for `address` alone, for signMessage.

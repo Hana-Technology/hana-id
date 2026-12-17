@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isHashMessageText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1044,8 +1044,9 @@ export const SOLANA_MESSAGE_DETAILS = Object.freeze({ title: 'Solana message', k
 function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
   const m = decoded.signable;
   const words = SOLANA_MESSAGE_DETAILS;
-  // A blind hash (the text is 32 bytes, or only a 32-byte hash in hex), classed from these very bytes: shown as raw
-  // signing is (the summary's red line, raw signing's note), never as text, its bytes only in the details.
+  // A blind hash (the text is 32 bytes, only a 32-byte hash in hex, or 32 bytes in base58), classed from these very
+  // bytes: shown as raw signing is (the summary's red line, raw signing's note), never as text, its bytes only in the
+  // details.
   const hash = isBlindHashText(decoded.message);
   return {
     alerts: NO_ALERTS,
@@ -1065,8 +1066,8 @@ function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana
   };
 }
 
-/** A Solana or Sui message whose text (all they sign) is a blind hash: `isHashMessageText`, as the vault's rule reads it. */
-const isBlindHashText = (m: { readonly text: string | null }): boolean => m.text !== null && isHashMessageText(m.text);
+/** A Solana or Sui message whose text (all they sign) is a blind hash: `isSolanaSuiHashText`, as the vault's rule reads it. */
+const isBlindHashText = (m: { readonly text: string | null }): boolean => m.text !== null && isSolanaSuiHashText(m.text);
 
 /** The fold's title for a Sui personal message (approved with the phase's other wording). */
 export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });

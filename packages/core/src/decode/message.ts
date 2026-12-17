@@ -3,6 +3,7 @@
 // message read differently from what is signed. A message that is a blind hash (`isHashMessage`: 32 bytes, or text
 // that is only a 32-byte hash in hex) follows the raw-signing rule and is shown as raw signing is.
 import { isDisplaySafeText } from '../display-safe.ts';
+import { base58 } from '@scure/base';
 import { utf8 } from '../bytes.ts';
 import { toHex0x } from './hex.ts';
 
@@ -88,4 +89,28 @@ export function isStellarHashDecodedMessage(m: DecodedMessage): boolean {
 /** `isStellarHashDecodedMessage` of the message's bytes. */
 export function isStellarHashMessage(bytes: Uint8Array): boolean {
   return isStellarHashDecodedMessage(decodeMessage(bytes));
+}
+
+/**
+ * Text that is exactly 32 bytes in canonical base58 (the Bitcoin alphabet, as Solana and Sui print keys and hashes):
+ * only alphabet characters (no 0, O, I or l), nothing trimmed (whitespace anywhere is not), decoding to exactly 32
+ * bytes (each leading "1" a leading zero byte) that spell back to the same text. A bare Solana address is such text.
+ * The decoder is strict: any other character, whitespace included, throws.
+ */
+export function isBase58HashText(text: string): boolean {
+  let bytes: Uint8Array;
+  try {
+    bytes = base58.decode(text);
+  } catch {
+    return false;
+  }
+  return bytes.length === HASH_MESSAGE_BYTES && base58.encode(bytes) === text;
+}
+
+/**
+ * The text of a Solana or Sui message (all they sign) is a blind hash: `isHashMessageText`, or exactly 32 bytes in
+ * canonical base58 (`isBase58HashText`). The vault, the window and the partner client all ask this.
+ */
+export function isSolanaSuiHashText(text: string): boolean {
+  return isHashMessageText(text) || isBase58HashText(text);
 }

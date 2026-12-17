@@ -28,8 +28,8 @@
 //   `sui:signPersonalMessage` shape: `bytes` is always exactly what was sent; check it with @mysten/sui
 //   `verifyPersonalMessageSignature`. A message whose first line ends " wants you to sign in with your Sui account:"
 //   shows the site it signs in to; its second line must be exactly the user's address (0x and 64 lowercase hex),
-//   otherwise it is refused (4100, `sui_sign_in_other_address`). A message that is a blind hash (32 bytes of text, or
-//   text that is only a 32-byte hash in hex) follows the raw-signing rule: a test app's is 4100
+//   otherwise it is refused (4100, `sui_sign_in_other_address`). A message that is a blind hash (32 bytes of text, text
+//   that is only a 32-byte hash in hex, or 32 bytes in base58) follows the raw-signing rule: a test app's is 4100
 //   `hash_message_not_allowed_for_test_apps` here, before any window; a live app's needs its raw signing on (else
 //   4100 `hash_message_off`, from the vault).
 //

@@ -36,7 +36,8 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { type SignRequest, approvalSubject } from '../../src/vault/signing.ts';
 import { VaultError } from '../../src/vault/errors.ts';
 import { Browser, ENV, type Google, HOUR, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, apiError, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
-import { stellarMessageSignedBy } from './chains.ts';
+import { PASSPHRASE, payment, stellarMessageSignedBy, stellarTx, stellarTxSignedBy } from './chains.ts';
+import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -118,6 +119,8 @@ const HASH_TEXTS: [string, string][] = [
   ['32 readable characters', READABLE_32],
   ['the hash’s hex with 0x', `0x${HASH_HEX}`],
   ['the hash’s hex in upper case without 0x, a newline after it', `${HASH_HEX.toUpperCase()}\n`],
+  ['the hash in base58', base58.encode(HASH)],
+  ['a bare Solana address (32 bytes in base58)', base58.encode(new Uint8Array(32).fill(0xff))],
 ];
 const solanaHashes = (me: string): [string, Uint8Array][] => [
   ...HASH_TEXTS.map(([n, text]): [string, Uint8Array] => [n, utf8(text)]),
@@ -403,6 +406,38 @@ describe('raw signing off: refused before a dormant session wakes', () => {
     const reply = await s.t.request('personal_sign', [hex0x(HASH), s.a.evm]);
     expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'raw_sign_unconfirmed' } });
     await noWake(s, before);
+  });
+
+  it('confirmed on before the wake, switched off while it wakes: sign() re-reads the setting once the check is 10 s old, and refuses', async () => {
+    const s = await dormant('stellar', 'approval');
+    const before = unlocks(s);
+    const reads = appReads(s);
+    // The unlock (the wake) takes the clock past POLICY_FRESH_MS, and raw signing is switched off meanwhile.
+    s.t.browser.backend.overrides.set('/v1/vault/unlock', () => {
+      s.t.browser.backend.overrides.delete('/v1/vault/unlock');
+      s.t.browser.backend.rawSign = 'off';
+      s.t.browser.timers.now += POLICY_FRESH_MS;
+      return undefined;
+    });
+    const reply = await s.t.request('stellar_signMessage', { message: HASH_B64 });
+    expect(reply.error).toEqual({ code: 4100, message: HASH_MESSAGE_OFF_RULE, data: { reason: 'hash_message_off' } });
+    // It woke (refuseEarly's read said on), then sign() read again and found it off: two reads, no window.
+    expect(unlocks(s)).toBe(before + 1);
+    expect(appReads(s)).toBe(reads + 2);
+    await nothingShown(s);
+  });
+
+  it('a request that needs no raw signing skips the pre-wake read: with GET /v1/app failing and the setting stale, a transaction still wakes and signs', async () => {
+    const s = await dormant('stellar', 'approval');
+    s.t.browser.backend.overrides.set('/v1/app', () => apiError(503, 'config_unavailable'));
+    const before = unlocks(s);
+    const reads = appReads(s);
+    const xdr = stellarTx(s.a.stellar, [payment()]);
+    const { reply } = await approved(s, 'stellar_signTransaction', { xdr, networkPassphrase: PASSPHRASE });
+    expect(reply.error).toBeUndefined();
+    expect(stellarTxSignedBy((reply.result as { signedTxXdr: string }).signedTxXdr, s.a.stellar)).toBe(true);
+    expect(unlocks(s)).toBe(before + 1);
+    expect(appReads(s)).toBe(reads);
   });
 
   it('with raw signing on (confirmed), a blind hash wakes the session as before, reads the setting once, and is signed after approval', async () => {

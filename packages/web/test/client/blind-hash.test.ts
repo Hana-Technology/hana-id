@@ -147,6 +147,8 @@ describe('hana.solana.signMessage and hana.sui.signPersonalMessage', () => {
     ['32 readable characters as bytes', utf8(READABLE_32)],
     ['the hash’s hex as a string', `0x${HASH_HEX}`],
     ['the hash’s hex with a newline, as bytes', utf8(`${HASH_HEX}\n`)],
+    ['a hash in base58', base58.encode(Uint8Array.from({ length: 32 }, (_, i) => (i * 29 + 3) & 0xff))],
+    ['a bare Solana address', SOLANA],
     ...(chain === 'solana' ? ([['an off-chain message whose body is the hash’s hex', encodeSolanaOffchainMessageV1([SOLANA_KEY], HASH_HEX)]] as [string, Uint8Array][]) : []),
   ];
 
@@ -165,8 +167,9 @@ describe('hana.solana.signMessage and hana.sui.signPersonalMessage', () => {
 
     it(`${chain}: a test app’s message that isn’t a hash, and every live app’s, go to the vault`, async () => {
       await chainIn(chain);
-      for (const text of [READABLE_32.slice(0, 31), `${READABLE_32}!`, `Sign this: 0x${HASH_HEX}`]) await sign(chain, text);
-      expect(s.vault.seen(method(chain))).toHaveLength(3);
+      const b58 = base58.encode(Uint8Array.from({ length: 32 }, (_, i) => (i * 29 + 3) & 0xff));
+      for (const text of [READABLE_32.slice(0, 31), `${READABLE_32}!`, `Sign this: 0x${HASH_HEX}`, ` ${b58}`, base58.encode(new Uint8Array(33).fill(9))]) await sign(chain, text);
+      expect(s.vault.seen(method(chain))).toHaveLength(5);
       s.client.destroy();
       await chainIn(chain, LIVE_PK);
       for (const [, message] of HASHES(chain)) await sign(chain, message);

@@ -88,6 +88,9 @@ const HASHES: [string, () => Req, Uint8Array][] = [
   ['a Solana off-chain message whose body is the hash’s hex', () => solana(offchain(HASH_HEX)), offchain(HASH_HEX)],
   ['a Solana off-chain message whose body is 32 readable characters', () => solana(offchain(READABLE_32)), offchain(READABLE_32)],
   ['a Sui message, 32 readable characters', () => sui(utf8(READABLE_32)), utf8(READABLE_32)],
+  ['a Solana message, the hash in base58', () => solana(utf8(base58.encode(HASH))), utf8(base58.encode(HASH))],
+  ['a Solana off-chain message whose body is a bare address', () => solana(offchain(base58.encode(SOLANA_ME))), offchain(base58.encode(SOLANA_ME))],
+  ['a Sui message, the hash in base58', () => sui(utf8(base58.encode(HASH))), utf8(base58.encode(HASH))],
   ['a Sui message, the hash’s hex in upper case, with a newline', () => sui(utf8(`${HASH_HEX.toUpperCase()}\n`)), utf8(`${HASH_HEX.toUpperCase()}\n`)],
 ];
 
@@ -221,6 +224,11 @@ describe('every other message keeps today’s window', () => {
     ['a Solana off-chain message whose body is 33 characters', () => solana(offchain(`${READABLE_32}!`))],
     ['a Sui message of 33 characters', () => sui(utf8(`${READABLE_32}!`))],
     ['a Sui message holding a hash in a sentence', () => sui(utf8(`Sign this: 0x${HASH_HEX}`))],
+    ['a Solana message, base58 of 33 bytes', () => solana(utf8(base58.encode(Uint8Array.from([...HASH, 1]))))],
+    ['a Solana message, base58 of 32 bytes with a space before', () => solana(utf8(` ${base58.encode(HASH)}`))],
+    ['a Sui message, base58 of 31 bytes', () => sui(utf8(base58.encode(HASH.subarray(0, 31))))],
+    ['a Stellar message, base58 of 32 bytes (only Solana and Sui read base58)', () => stellar(utf8(base58.encode(HASH)))],
+    ['personal_sign, base58 of 32 bytes', () => personal(utf8(base58.encode(HASH)))],
   ])('%s: the text, the blue note, no red box', (_, make) => {
     show(make(), ON);
     expect(redBox()).toBeNull();

@@ -2771,13 +2771,15 @@ rather than going ahead.
 `hana.solana.signMessage` or `hana.sui.signPersonalMessage` of exactly 32 bytes (whatever they read as), or of text
 that is only a 32-byte hash in hex (`0x` and 64 hex digits, or the 64 digits alone, any case, spaces around it
 ignored), can authorise anything a contract ties to that hash, so it follows the rule above. So does a Stellar message
-that is exactly a 32-byte hash in standard base64 (44 characters ending in `=`), and a Solana off-chain message whose
-text is one: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_test_apps'`) whatever its settings
+that is exactly a 32-byte hash in standard base64 (44 characters ending in `=`; unlike hex, nothing around it is
+ignored, so a space or line break makes it an ordinary message); a Solana or Sui message that is exactly 32 bytes
+written in base58, with nothing around it (a bare Solana address included, so don't ask the user to sign an address
+on its own); and a Solana off-chain message whose text is one of these: a test app gets `4100` (`data.reason: 'hash_message_not_allowed_for_test_apps'`) whatever its settings
 (Journear Passport refuses it for every SDK release; releases after 0.8.0 refuse it before any window opens); a live app gets `4100` (`data.reason: 'hash_message_off'`) unless raw signing is set to
 `'approval'`, and then the user approves it under raw signing's red warning. The signature itself doesn't change. Any
 other message signs as before: sign readable text (an EIP-4361 sign-in message, say) rather than a bare hash.
 
-A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, on every chain above, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a `personal_sign` caller can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
+A message whose length varies, for example a template with a counter, name or amount, will sometimes be exactly 32 bytes and then be treated as a blind hash, on every chain above, so don't sign variable-length messages that can hit 32 bytes. The fail-closed error a caller of any of these four methods can get is `raw_sign_unconfirmed` ("Could not confirm that raw signing is on for this app").
 
 ## 9. Auto-approve policies
 

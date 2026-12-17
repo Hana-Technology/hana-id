@@ -4150,26 +4150,29 @@ both limits).
   (`toEthSignedMessageHash(bytes32)`: a Safe owner's signature, an ERC-4337 account's operation, Sodax's MPC relay
   withdrawing or borrowing on Monad) and names no network, so the window can't say what it does. A Stellar message
   also when its text is exactly a 32-byte hash in canonical standard base64 (44 characters ending in "=", the
-  standard alphabet, the unused bits zero, not trimmed). Solana and Sui sign only readable text, so the rule reads the
+  standard alphabet, the unused bits zero, not trimmed); a Solana or Sui message also when its text is canonical
+  base58 (the Bitcoin alphabet) of exactly 32 bytes, not trimmed, so a bare Solana address is treated as a hash. Solana and Sui sign only readable text, so the rule reads the
   text the window shows (a Solana off-chain message's body, else the whole message) after the chain's own message
   rule. The vault refuses it, before any popup or policy and with no API read, for every test app, the real-money
   demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a live app unless its `raw_sign` is
   `'approval'` (4100 `hash_message_off`; re-read before the request when the last check is 10 s old, failing closed,
   as for a raw request). With raw signing off, that refusal (and a raw request's, `raw_sign_off`) comes before a
   dormant session wakes: no unlock, no key read, no popup (D1147, `refuseEarly`); the re-read of a stale setting and
-  its fail-closed refusal come before the wake too. With it on, the window classes the message again from its own
+  its fail-closed refusal come before the wake too, and `sign` reads it again when the wake took the check past 10 s. With it on, the window classes the message again from its own
   bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
   "Reject first" layout of the red window is off (its build switch is off everywhere, D1070), so a blind hash gets the
   same red window as raw signing, with "Approve" as the main button. Length decides, not readability: an app picks the
   hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per try, extrapolated), so a
-  readable 32-byte message is a hash too, on Solana and Sui as well. Not caught, by design: a hash in base58 text, in
-  base64 for a chain other than Stellar or in any non-canonical base64 (whitespace, URL-safe, other padding), one
+  readable 32-byte message is a hash too, on Solana and Sui as well. Not caught, by design: a hash in base58 text on EVM or Stellar,
+  in base64 for a chain other than Stellar, in any non-canonical base64 (whitespace, URL-safe, other padding) or base58
+  (whitespace, a character outside the alphabet, 31 or 33 bytes), one
   padded to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or
   in UTF-16; a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which
-  names its recipient) is out of this rule. Code: `isHashMessage`, `isStellarHashMessage` (`packages/core/src/decode/message.ts`),
+  names its recipient) is out of this rule. Code: `isHashMessage`, `isStellarHashMessage`, `isBase58HashText` (`packages/core/src/decode/message.ts`),
   `solanaMessageText` (`solana/message.ts`), `isBlindHashRequest`, `isSolanaHashMessage`, `isSuiHashMessage`
   (`networks.ts`), `approvalSubject` (`vault/signing.ts`), `refuseEarly` (`vault/vault.ts`); tests:
   `packages/core/test/hash-message.test.ts`, `packages/core/test/hash-message-followups.test.ts`,
+  `packages/core/test/hash-message-base58-spelling.test.ts`,
   `packages/web/test/vault/blind-hash.test.ts`, `packages/web/test/vault/blind-hash-followups.test.ts`,
   `packages/web/test/auth/blind-hash-window.test.ts`, `packages/web/test/client/blind-hash.test.ts`, and the e2e
   `approval.spec.ts` "a message that is a blind hash". The partner client refuses a test app's blind hash too, before

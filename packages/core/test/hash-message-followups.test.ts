@@ -24,7 +24,7 @@ import {
   toHex,
   utf8,
 } from '../src/index.ts';
-import { decodeMessage, isBase64HashText, isHashMessageText, isStellarHashDecodedMessage } from '../src/decode/message.ts';
+import { decodeMessage, isBase58HashText, isBase64HashText, isHashMessageText, isSolanaSuiHashText, isStellarHashDecodedMessage } from '../src/decode/message.ts';
 import { decodeApprovalRequest, summarizeApproval } from '../src/decode/index.ts';
 import { base58 } from '@scure/base';
 
@@ -231,6 +231,70 @@ describe('the window’s summary: raw signing’s, word for word, worked out fro
     for (const s of [solana(utf8(text)), sui(utf8(text))]) {
       expect(s).not.toEqual(raw);
       expect(s.warnings.some((w) => w.level === 'danger')).toBe(false);
+    }
+  });
+});
+
+describe('Solana and Sui: exactly 32 bytes in canonical base58 (the Tech Lead’s option A on the review’s L2)', () => {
+  const zeroLed = Uint8Array.from({ length: 32 }, (_, i) => (i < 2 ? 0 : (i * 41 + 7) & 0xff));
+  const HASH_B58 = base58.encode(HASH);
+  const CAUGHT: [string, string][] = [
+    ['a hash in base58', HASH_B58],
+    ['a value with two leading zero bytes ("11" first)', base58.encode(zeroLed)],
+    ['32 zero bytes (32 "1"s)', '1'.repeat(32)],
+    ['a bare Solana address (decodes to its 32-byte key)', SOLANA],
+    ['a real-looking address of 44 characters', base58.encode(new Uint8Array(32).fill(0xff))],
+  ];
+  const swap = (t: string, i: number, c: string) => `${t.slice(0, i)}${c}${t.slice(i + 1)}`;
+  const NEAR_MISSES: [string, string][] = [
+    ['31 bytes', base58.encode(HASH.subarray(0, 31))],
+    ['33 bytes', base58.encode(Uint8Array.from([...HASH, 1]))],
+    ['a "0" in it', swap(HASH_B58, 5, '0')],
+    ['an "O" in it', swap(HASH_B58, 5, 'O')],
+    ['an "I" in it', swap(HASH_B58, 5, 'I')],
+    ['an "l" in it', swap(HASH_B58, 5, 'l')],
+    ['a leading zero byte spelled without its "1" (31 bytes)', base58.encode(zeroLed).slice(1)],
+    ['one "1" too many in front (33 bytes)', `1${base58.encode(zeroLed)}`],
+    ['31 "1"s', '1'.repeat(31)],
+    ['a space before', ` ${HASH_B58}`],
+    ['a newline after', `${HASH_B58}\n`],
+    ['a space inside', swap(HASH_B58, 10, ' ')],
+    ['a "solana:" prefix', `solana:${HASH_B58}`],
+  ];
+
+  it('the fixtures are what they say', () => {
+    expect(base58.decode(HASH_B58)).toHaveLength(32);
+    expect(base58.encode(zeroLed).startsWith('11')).toBe(true);
+    expect(base58.encode(zeroLed)[2]).not.toBe('1');
+    expect(SOLANA).toBe(base58.encode(SOLANA_KEY));
+    for (const [, t] of NEAR_MISSES.slice(2, 6)) expect(t).toHaveLength(HASH_B58.length);
+  });
+
+  it.each(CAUGHT)('caught: %s, as a Solana or Sui message, a Solana off-chain body, and in the window’s summary', (_, text) => {
+    expect(isBase58HashText(text)).toBe(true);
+    expect(isSolanaSuiHashText(text)).toBe(true);
+    expect(isSolanaHashMessage(utf8(text))).toBe(true);
+    expect(isSuiHashMessage(utf8(text))).toBe(true);
+    expect(isSolanaHashMessage(encodeSolanaOffchainMessageV1([SOLANA_KEY], text))).toBe(true);
+    expect(isBlindHashRequest(req('solana_signMessage', m64(utf8(text))))).toBe(true);
+    expect(isBlindHashRequest(req('sui_signPersonalMessage', m64(utf8(text))))).toBe(true);
+    const raw = summarizeApproval(decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: EVM, context: {}, bytes: HASH }), { address: EVM });
+    expect(summarizeApproval(decodeApprovalRequest({ kind: 'solana_message', chain: 'solana', address: SOLANA, context: {}, bytes: utf8(text) }), { address: SOLANA })).toEqual(raw);
+    expect(summarizeApproval(decodeApprovalRequest({ kind: 'sui_message', chain: 'sui', address: SUI, context: {}, bytes: utf8(text) }), { address: SUI })).toEqual(raw);
+  });
+
+  it.each(NEAR_MISSES)('not caught: %s', (_, text) => {
+    expect(isBase58HashText(text)).toBe(false);
+    expect(isSolanaHashMessage(utf8(text))).toBe(false);
+    expect(isSuiHashMessage(utf8(text))).toBe(false);
+    expect(isBlindHashRequest(req('solana_signMessage', m64(utf8(text))))).toBe(false);
+  });
+
+  it('only Solana and Sui read base58: personal_sign and Stellar messages of the same text are not hashes', () => {
+    for (const text of [HASH_B58, SOLANA]) {
+      expect(text.length).toBeGreaterThan(32);
+      expect(isBlindHashRequest(req('personal_sign', [`0x${toHex(utf8(text))}`, EVM]))).toBe(false);
+      expect(isBlindHashRequest(req('stellar_signMessage', { message: text }))).toBe(false);
     }
   });
 });

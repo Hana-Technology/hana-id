@@ -1136,7 +1136,9 @@ base64 (`isBase64HashText`, `isStellarHashMessage`: 44 characters, the standard 
 unused bits zero, one "="; not trimmed, so whitespace, 43 or 45 characters, the URL-safe alphabet, other padding and
 base64 of 31 or 33 bytes are not). Solana and Sui sign only readable text, so for them the rule reads the text the
 window shows: a Solana off-chain message's body, else the whole message (`solanaMessageText` in `solana/message.ts`,
-`isSolanaHashMessage`, `isSuiHashMessage`); their own message rule refuses first (32 bytes that aren't text stay
+`isSolanaHashMessage`, `isSuiHashMessage`); there, text that is canonical base58 (the Bitcoin alphabet) of exactly 32
+bytes is a hash too (`isBase58HashText`: not trimmed, it must decode to 32 bytes and spell them back exactly), so a
+bare Solana address is treated as a hash; their own message rule refuses first (32 bytes that aren't text stay
 `solana_message_not_text` / `sui_message_not_text`). Every other message, readable or not, keeps its window (other
 unreadable bytes the amber one). A test app's blind hash is refused before any popup and with no API read, the
 real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`); a live app's needs its
@@ -1144,7 +1146,8 @@ real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_
 for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in `vault/signing.ts`). With raw signing
 off, a raw request or a blind hash message is refused before a dormant session wakes (`refuseEarly` in `vault.ts`,
 D1147): no unlock, no key read, no popup; a setting last known as on but checked more than 10 s ago is re-read first
-(GET /v1/app needs no key), and a failed re-read refuses there too; `sign` reuses that read while it is fresh. With it
+(GET /v1/app needs no key), and a failed re-read refuses there too; `sign` reuses that read while it is fresh and
+reads again when the wake took it past 10 s. With it
 on, the approval window classes the message again from its own bytes and shows it exactly as raw signing (its title,
 red box and note; the bytes only in the details; never as text); it is never auto-approved, and the signature is
 unchanged (`personal_sign`'s, SEP-53's, Solana's or Sui's of the bytes). `mainnetOfRequest` still answers null for it:

@@ -11,7 +11,7 @@
 //   the request says which network it is for.
 // The partner client applies the same rules to eth_sendTransaction and wallet_switchEthereumChain/addEthereumChain,
 // for a clear error before anything is filled or switched; the vault's check is the one that counts.
-import { isHashMessage, isHashMessageText, isStellarHashMessage } from './decode/message.ts';
+import { isHashMessage, isSolanaSuiHashText, isStellarHashMessage } from './decode/message.ts';
 import { readableText, solanaMessageText } from './solana/message.ts';
 import { type PortRequest, type SignMethod, approvalContent } from './protocol.ts';
 import { normalizeTypedData, typedDataChainId } from './typed-data.ts';
@@ -191,7 +191,8 @@ const HASH_RULE_METHODS: ReadonlySet<SignMethod> = new Set<SignMethod>(['persona
  * `solana_signMessage` or `sui_signPersonalMessage` whose message is exactly 32 bytes, or text that is only a 32-byte
  * hash in hex (`isHashMessage`); for Stellar also text that is exactly a 32-byte hash in canonical standard base64
  * (`isStellarHashMessage`). For EVM and Stellar, of the bytes signed. For Solana and Sui, of the text the window
- * shows (their own rule signs only readable text): a Solana off-chain message's body, else the bytes as text, so 32
+ * shows (their own rule signs only readable text; base58 of 32 bytes counts there too): a Solana off-chain message's
+ * body, else the bytes as text, so 32
  * bytes that aren't text are their own rule's refusal, never this one's. Such a message follows the raw-signing rule:
  * refused for every test app, and for a live app unless its raw signing is `approval`. False for every other method,
  * and for a message that doesn't parse (refused as malformed elsewhere).
@@ -212,17 +213,21 @@ export function isBlindHashRequest(request: Extract<PortRequest, { method: SignM
 
 /**
  * A Solana message (the bytes signed) that is a blind hash: the text it shows, an off-chain message's body or else the
- * whole message, is 32 bytes, or only a 32-byte hash in hex. False when it shows no readable text.
+ * whole message, is 32 bytes, only a 32-byte hash in hex, or exactly 32 bytes in canonical base58
+ * (`isSolanaSuiHashText`). False when it shows no readable text.
  */
 export function isSolanaHashMessage(bytes: Uint8Array): boolean {
   const text = solanaMessageText(bytes);
-  return text !== null && isHashMessageText(text);
+  return text !== null && isSolanaSuiHashText(text);
 }
 
-/** A Sui personal message (its bytes) that is a blind hash: readable text of 32 bytes, or only a 32-byte hash in hex. */
+/**
+ * A Sui personal message (its bytes) that is a blind hash: readable text of 32 bytes, only a 32-byte hash in hex, or
+ * exactly 32 bytes in canonical base58 (`isSolanaSuiHashText`).
+ */
 export function isSuiHashMessage(bytes: Uint8Array): boolean {
   const text = readableText(bytes);
-  return text !== null && isHashMessageText(text);
+  return text !== null && isSolanaSuiHashText(text);
 }
 
 export { isHashMessage, isStellarHashMessage };

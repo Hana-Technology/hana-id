@@ -13488,6 +13488,16 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `HANA_TEST_WORKERS=<n>` (1 to 64) sets the number outright. verify sets it on the unit steps only; vitest reads it
     through `scripts/vitest-retry.mjs` (its `maxWorkers`), and only beside `HANA_TEST_RETRY=1`, so a plain `pnpm test`
     is unchanged. The same tests run, fewer at a time, and the number is no part of a step's fingerprint (`--resume`).
+  - **A test never blocks its vitest worker for long (2026-12-17).** The packages still on vitest 3 (`scripts`,
+    `apps/deploy-console`, `packages/console-core`) give each call from a test worker to vitest's main process 60 s
+    for its answer, timed in the worker. A test that keeps the worker's event loop busy longer (synchronous child
+    processes, `spawnSync` or `execFileSync`, one after another, with no `await` between them: vitest runs synchronous
+    tests back to back without the loop turning) leaves the answer unread, and on the next turn the timer fires first:
+    the run ends with `[vitest-worker]: Timeout calling "onTaskUpdate"`, an unhandled error with every test passed. A
+    loaded machine only stretches the block past 60 s. So a long child process in a test is awaited (`execFile` through
+    `promisify`, or `spawn`): `scripts/test/contract-test-only.test.ts` runs its real cargo checks (about a minute of
+    cargo, 85 s at load 30) in a process of its own, `scripts/test/sources-read-child.ts`. vitest 4 (the other
+    packages) has no such timeout.
   - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
     into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
     checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,

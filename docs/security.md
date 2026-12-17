@@ -3690,7 +3690,11 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   the Solana devnet providers from `SOLANA_RPC_ORIGINS`, and with the `sui` switch the Sui testnet GraphQL providers
   from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none; with a
   `solana.mainnet` or `sui.mainnet` sub-block, M2b, D1164, the same vars also carry its two mainnet providers' origins,
-  which the schema keeps off the test-network ones' origins, so 4 is the most a manifest can give; no env has one); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  which the schema keeps off the test-network ones' hosts, so 4 is the most a manifest can give; `gen-wrangler`
+  refuses more and the page logs `chain_origins_truncated` if a hand-set var has more; no env has one. The schema
+  asks the two mainnet providers for two registrable domains, neither under a shared hosting suffix (the Public
+  Suffix List's private section), but it can't see who runs them: that they are independent operators is the Tech
+  Lead's check before a pair goes into a manifest); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.

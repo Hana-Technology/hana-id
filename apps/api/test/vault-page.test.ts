@@ -167,10 +167,21 @@ describe('GET {vaultOrigin}/vault', () => {
       expect(csp(await vaultPage(app.key))).toBe(
         `${NONE} https://api.devnet.solana.test https://solana-devnet.fallback.test https://solana-mainnet.gateway.test https://solana-rpc.mainnet.test https://fullnode.mainnet.sui.test https://graphql.testnet.sui.test https://rpc-mainnet.suiscan.test https://sui-testnet.fallback.test`,
       );
-      // Over the cap (four each, which no manifest can exceed): the rest are dropped, never a looser policy.
+      // Over the cap (four each, which no manifest can exceed and gen-wrangler refuses): the rest are dropped, never a
+      // looser policy, and the cut is logged.
       env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test', 'https://e.test']);
       delete env.SUI_GRAPHQL_ORIGINS;
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://a.test https://b.test https://c.test https://d.test`);
+      const cut = errors.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('chain_origins_truncated'));
+      expect(cut).toHaveLength(1);
+      expect(JSON.parse(cut[0]!)).toMatchObject({ event: 'vault_page', outcome: 'error', code: 'chain_origins_truncated', removed: 1 });
+      // At the cap: nothing logged.
+      errors.mockClear();
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test']);
+      await vaultPage(app.key);
+      expect(errors.mock.calls.some((c) => String(c[0]).includes('chain_origins_truncated'))).toBe(false);
+      errors.mockRestore();
       // A wildcard or a path among the mainnet ones: that one is dropped, the rest stay.
       env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', '*', 'https://solana-rpc.mainnet.test/rpc', 'https://solana-mainnet.gateway.test']);
       expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://api.devnet.solana.test https://solana-mainnet.gateway.test`);

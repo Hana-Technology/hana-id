@@ -169,15 +169,24 @@ export function suiPreviewProblems(m: Manifest): string[] {
 /**
  * Why an env's mainnet vault pairs (`solana.mainnet`, `sui.mainnet`; M2b, D1164) can't go into the pages, one message
  * each (empty = fine, or no sub-block): the Solana pair must be URLs the vault's JSON-RPC transport accepts
- * (isEndpointUrl), the Sui pair origins the gRPC-web transport accepts, so a pair the vault couldn't use never builds.
+ * (isEndpointUrl) with no path or query, as the schema says (an API key can't ride in either); the Sui pair origins
+ * the gRPC-web transport accepts. So a pair the vault couldn't use, or one carrying a key, never builds.
  * The dev-env rule is the whole block's (solanaDevEnvProblem, suiDevEnvProblem).
  */
 export function mainnetCheckProblems(m: Manifest): string[] {
+  const bareOrigin = (url: string): boolean => {
+    try {
+      const u = new URL(url);
+      return u.pathname === '/' && u.search === '' && !url.includes('?') && !url.includes('#');
+    } catch {
+      return false;
+    }
+  };
   if (hanaEnv(m) === null) return [];
   const sol = m.solana?.mainnet;
   const sui = m.sui?.mainnet;
   return [
-    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(sol[f]) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
+    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(sol[f]) && bareOrigin(sol[f]) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts (https, no path or query).`])) : []),
     ...(sui ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(sui[f]) ? [] : [`envs/${m.name}.json sui.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
   ];
 }

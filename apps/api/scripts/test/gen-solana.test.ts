@@ -2,7 +2,7 @@
 // reads it, test/vault-page.test.ts) and SOLANA_WALLETS "on" (the API's own Solana switch, D1099), absent without the block, refused outside a testnet local*/sandbox* env.
 import { loadEnv, type Manifest, manifestSchema } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
-import { LOCAL_D1_ID, solanaVars, wranglerConfig } from '../gen-wrangler.ts';
+import { LOCAL_D1_ID, MAX_VAULT_CHAIN_ORIGINS, solanaVars, vaultChainOrigins, wranglerConfig } from '../gen-wrangler.ts';
 
 const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, passkey: _p, evm: _v, ...base } = loadEnv('sandbox-dev');
 const block = { network: 'devnet', rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.gateway.tatum.io' };
@@ -43,6 +43,14 @@ describe('SOLANA_RPC_ORIGINS with `solana.mainnet` (M2b, D1164)', () => {
     expect(Object.keys(v).filter((k) => k.includes('SOLANA')).sort()).toEqual(['SOLANA_RPC_ORIGINS', 'SOLANA_WALLETS']);
     // D1137 point 3: one devnet provider with the mainnet pair.
     expect(JSON.parse(vars(withSolana({ network: 'devnet', rpc: block.rpc, mainnet })).SOLANA_RPC_ORIGINS!)).toEqual(['https://api.devnet.solana.com', 'https://solana-mainnet.gateway.tatum.io', 'https://solana-rpc.publicnode.com']);
+  });
+
+  it('at most the 4 origins the vault page reads: the widest manifest fits, one more throws (never a silent cut)', () => {
+    expect(MAX_VAULT_CHAIN_ORIGINS).toBe(4);
+    expect(JSON.parse(vars(withSolana({ ...block, mainnet })).SOLANA_RPC_ORIGINS!)).toHaveLength(4);
+    const four = ['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test'];
+    expect(vaultChainOrigins(withSolana(), 'SOLANA_RPC_ORIGINS', four)).toEqual(four);
+    expect(() => vaultChainOrigins(withSolana(), 'SOLANA_RPC_ORIGINS', [...four, 'https://e.test'])).toThrow('envs/sandbox-dev.json gives SOLANA_RPC_ORIGINS 5 origins; the vault page reads at most 4');
   });
 
   it('absent sub-block: byte for byte what it was', () => {

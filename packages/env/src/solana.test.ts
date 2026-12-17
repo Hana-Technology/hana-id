@@ -209,10 +209,10 @@ describe('solana.mainnet: two mainnet providers, never one', () => {
     expect(solanaDevEnvProblem({ name: 'sandbox-dev', network: 'mainnet', solana: block })).toMatch(/testnet only/u);
   });
 
-  it('only inside the block: dropped at the top level (it switches nothing on), refused without the block’s own fields', () => {
-    const top = manifestSchema.parse({ ...raw(), mainnet: MAINNET });
-    expect(top).not.toHaveProperty('mainnet');
-    expect(top.solana).toBeUndefined();
+  it('only inside the block: refused loudly at the top level, refused without the block’s own fields', () => {
+    expect(messages({ ...raw(), mainnet: MAINNET })).toEqual(['mainnet: mainnet is not a top-level manifest key: the mainnet providers go in solana.mainnet and sui.mainnet (envs/README.md)']);
+    expect(messages({ ...raw(), mainnet: {} })).toHaveLength(1);
+    expect(messages({ ...raw(), mainnet: null })).toHaveLength(1);
     expect(messages({ ...raw(), solana: { mainnet: MAINNET } }).join('\n')).toMatch(/solana\.(network|rpc)/u);
   });
 
@@ -235,12 +235,28 @@ describe('solana.mainnet: two mainnet providers, never one', () => {
 
   it('a mainnet endpoint on an origin the block’s devnet endpoints use is refused (one host, two networks)', () => {
     const PREVIEW = { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' };
-    expect(problems(withMainnet({ rpc: ONE.rpc, rpcFallback: MAINNET.rpcFallback }))).toEqual(["solana.mainnet.rpc must not be on an origin the block's devnet endpoints use (https://api.devnet.solana.com): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: TWO.rpcFallback }, TWO))).toEqual(["solana.mainnet.rpcFallback must not be on an origin the block's devnet endpoints use (https://solana-devnet.gateway.tatum.io): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: 'https://solana-devnet.api.onfinality.io' }, { ...ONE, preview: PREVIEW }))).toEqual(["solana.mainnet.rpcFallback must not be on an origin the block's devnet endpoints use (https://solana-devnet.api.onfinality.io): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ ...MAINNET, preview: { rpc: MAINNET.rpc, rpcFallback: 'https://solana-devnet.gateway.tatum.io/public' } }, TWO))).toEqual(["solana.mainnet.preview.rpcFallback must not be on an origin the block's devnet endpoints use (https://solana-devnet.gateway.tatum.io): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ rpc: ONE.rpc, rpcFallback: MAINNET.rpcFallback }))).toEqual(["solana.mainnet.rpc must not be on a host the block's devnet endpoints use (api.devnet.solana.com, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: TWO.rpcFallback }, TWO))).toEqual(["solana.mainnet.rpcFallback must not be on a host the block's devnet endpoints use (solana-devnet.gateway.tatum.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: 'https://solana-devnet.api.onfinality.io' }, { ...ONE, preview: PREVIEW }))).toEqual(["solana.mainnet.rpcFallback must not be on a host the block's devnet endpoints use (solana-devnet.api.onfinality.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { rpc: MAINNET.rpc, rpcFallback: 'https://solana-devnet.gateway.tatum.io/public' } }, TWO))).toEqual(["solana.mainnet.preview.rpcFallback must not be on a host the block's devnet endpoints use (solana-devnet.gateway.tatum.io, on any port): one host can't be asked to be two networks"]);
     // The mainnet test run may use the vault's mainnet pair (the plan's example does).
     expect(problems(withMainnet(MAINNET, TWO))).toEqual([]);
+  });
+
+  it('L1: another port, or another scheme, on a test-network host is the same host', () => {
+    expect(problems(withMainnet({ rpc: 'https://api.devnet.solana.com:8443', rpcFallback: MAINNET.rpcFallback }))).toEqual(["solana.mainnet.rpc must not be on a host the block's devnet endpoints use (api.devnet.solana.com, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { rpc: 'https://api.devnet.solana.com:444', rpcFallback: MAINNET.rpcFallback } }))[0]).toMatch(/^solana\.mainnet\.preview\.rpc must not be on a host/u);
+  });
+
+  it('M1: a pair under a shared hosting suffix (PSL private section) is refused outside local*: two tenants are not two companies', () => {
+    const shared = (s: string) => `solana.mainnet.rpcFallback is under the shared hosting suffix ${s}: two tenants there are not two companies; name each provider's own domain`;
+    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: 'https://rpc.workers.dev' }))).toEqual([shared('workers.dev')]);
+    expect(problems(withMainnet({ rpc: 'https://a.workers.dev', rpcFallback: 'https://b.workers.dev' }))).toEqual([`solana.mainnet.rpc is under the shared hosting suffix workers.dev: two tenants there are not two companies; name each provider's own domain`, shared('workers.dev')]);
+    expect(problems(withMainnet({ rpc: MAINNET.rpc, rpcFallback: 'https://x.vercel.app' }))).toEqual([shared('vercel.app')]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { rpc: MAINNET.rpc, rpcFallback: 'https://x.github.io' } }))).toEqual([`solana.mainnet.preview.rpcFallback is under the shared hosting suffix github.io: two tenants there are not two companies; name each provider's own domain`]);
+    // ICANN domains pass; the test-network rules are unchanged (no such check there).
+    expect(problems(withMainnet(MAINNET))).toEqual([]);
+    expect(problems({ ...ONE, preview: { rpc: 'https://a.workers.dev', rpcFallback: 'https://b.workers.dev' } })).toEqual([]);
   });
 
   it.each([

@@ -24,7 +24,7 @@
 // reads it to sign yet: the port still takes only `testnet` (M3 opens mainnet). D1137 point 3: with it present, the
 // testnet `graphqlFallback` stays optional in a dev env.
 import { sponsorRpcUrlProblem } from './evm-sponsor.ts';
-import { isDevEnv, isLocalEnv, siteOf } from './origins.ts';
+import { isDevEnv, isLocalEnv, privateSuffixOf, siteOf } from './origins.ts';
 import { urlString, z } from './zod.ts';
 
 /** The one path a Sui GraphQL endpoint has. */
@@ -109,8 +109,9 @@ export function suiPreviewUrlProblem(value: string, localEnv: boolean): string |
  * `sandbox*`) only; each endpoint usable (suiGraphqlUrlProblem); a second endpoint another origin, and outside `local*`
  * envs another registrable domain. `preview`: two usable endpoints (suiPreviewUrlProblem), two origins, and outside
  * `local*` envs two registrable domains. `mainnet` (M2b): its pair and its `preview` as `preview`'s (origins only, two
- * origins, two companies outside `local*`), both required; and no mainnet endpoint on an origin the block's testnet
- * endpoints use (one host can't be asked to be two networks).
+ * origins, two companies outside `local*`), both required; no mainnet endpoint on a host the block's testnet endpoints
+ * use, on any port (in `local*` envs, an origin), and none under a shared hosting suffix (PSL private section,
+ * `privateSuffixOf`) outside `local*`: one host can't be two networks, and two tenants of one host aren't two companies.
  */
 export function suiProblems(m: { name: string; network: string; sui?: SuiBlock | undefined }): SuiProblem[] {
   const s = m.sui;
@@ -147,7 +148,9 @@ export function suiProblems(m: { name: string; network: string; sui?: SuiBlock |
   }
   if (s.mainnet !== undefined) {
     const mn = s.mainnet;
-    const testOrigins = new Set([s.graphql, ...(s.graphqlFallback !== undefined ? [s.graphqlFallback] : []), ...(s.preview ? [s.preview.grpc, s.preview.grpcFallback] : [])].map((u) => safe(() => new URL(u).origin)).filter((o): o is string => o !== null));
+    // The host, on any port; in `local*` envs, where every provider is a loopback port, the origin.
+    const hostKey = (u: string): string | null => safe(() => (local ? new URL(u).origin : new URL(u).hostname));
+    const testHosts = new Set([s.graphql, ...(s.graphqlFallback !== undefined ? [s.graphqlFallback] : []), ...(s.preview ? [s.preview.grpc, s.preview.grpcFallback] : [])].map(hostKey).filter((h): h is string => h !== null));
     const pair = (path: string[], a: string, b: string, asker: string) => {
       const label = ['sui', ...path].join('.');
       const pa = suiPreviewUrlProblem(a, local);
@@ -160,8 +163,11 @@ export function suiProblems(m: { name: string; network: string; sui?: SuiBlock |
       if (oa === ob) at([...path, 'grpcFallback'], `${label}.grpcFallback must be another endpoint (origin) than grpc: ${asker} asks both and compares their answers`);
       else if (!local && safe(() => siteOf(oa as string)) === safe(() => siteOf(ob as string))) at([...path, 'grpcFallback'], `${label}.grpcFallback must be another provider (registrable domain) than grpc outside local* envs (both are ${safe(() => siteOf(oa as string))}): two companies must agree`);
       for (const [f, u] of [['grpc', a], ['grpcFallback', b]] as const) {
-        const o = safe(() => new URL(u).origin);
-        if (o !== null && testOrigins.has(o)) at([...path, f], `${label}.${f} must not be on an origin the block's testnet endpoints use (${o}): one host can't be asked to be two networks`);
+        const k = hostKey(u);
+        if (k !== null && testHosts.has(k)) at([...path, f], `${label}.${f} must not be on a host the block's testnet endpoints use (${k}${local ? '' : ', on any port'}): one host can't be asked to be two networks`);
+        const h = safe(() => new URL(u).hostname);
+        const shared = !local && h !== null ? privateSuffixOf(h) : null;
+        if (shared) at([...path, f], `${label}.${f} is under the shared hosting suffix ${shared}: two tenants there are not two companies; name each provider's own domain`);
       }
     };
     pair(['mainnet'], mn.grpc, mn.grpcFallback, 'the vault');

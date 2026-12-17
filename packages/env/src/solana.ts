@@ -22,7 +22,7 @@
 // the block may: a testnet `local*`/`sandbox*` env. Nothing reads it to sign yet: the port still takes only `devnet`
 // (M3 opens mainnet). D1137 point 3: with it present, the devnet `rpcFallback` stays optional in a dev env.
 import { sponsorRpcUrlProblem } from './evm-sponsor.ts';
-import { isDevEnv, isLocalEnv, siteOf } from './origins.ts';
+import { isDevEnv, isLocalEnv, privateSuffixOf, siteOf } from './origins.ts';
 import { urlString, z } from './zod.ts';
 
 /** The test run's two providers: both must give the same answer before the window says anything. */
@@ -120,7 +120,8 @@ export function solanaPreviewUrlProblem(value: string, localEnv: boolean): strin
  * providers from two companies must vouch for the devnet check, never one. `preview`: two usable endpoints
  * (solanaPreviewUrlProblem), two origins, and outside `local*` envs two registrable domains. `mainnet` (M2b): its pair
  * as `rpcFallback`'s rule but both required (sponsorRpcUrlProblem), its `preview` as `preview`'s; and no mainnet
- * endpoint on an origin the block's devnet endpoints use (one host can't be asked to be two networks).
+ * endpoint on a host the block's devnet endpoints use, on any port (in `local*` envs, an origin), and none under a
+ * shared hosting suffix (PSL private section, `privateSuffixOf`) outside `local*`: one host can't be two networks.
  */
 export function solanaProblems(m: { name: string; network: string; solana?: SolanaBlock | undefined }): SolanaProblem[] {
   const s = m.solana;
@@ -159,7 +160,9 @@ export function solanaProblems(m: { name: string; network: string; solana?: Sola
   }
   if (s.mainnet !== undefined) {
     const mn = s.mainnet;
-    const testOrigins = new Set([s.rpc, ...(s.rpcFallback !== undefined ? [s.rpcFallback] : []), ...(s.preview ? [s.preview.rpc, s.preview.rpcFallback] : [])].map((u) => safe(() => new URL(u).origin)).filter((o): o is string => o !== null));
+    // The host, on any port; in `local*` envs, where every provider is a loopback port, the origin.
+    const hostKey = (u: string): string | null => safe(() => (local ? new URL(u).origin : new URL(u).hostname));
+    const testHosts = new Set([s.rpc, ...(s.rpcFallback !== undefined ? [s.rpcFallback] : []), ...(s.preview ? [s.preview.rpc, s.preview.rpcFallback] : [])].map(hostKey).filter((h): h is string => h !== null));
     const pair = (path: string[], a: string, b: string, rule: (v: string, local: boolean) => string | null, asker: string) => {
       const label = ['solana', ...path].join('.');
       const pa = rule(a, local);
@@ -172,8 +175,11 @@ export function solanaProblems(m: { name: string; network: string; solana?: Sola
       if (oa === ob) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another endpoint (origin) than rpc: ${asker} asks both and compares their answers`);
       else if (!local && safe(() => siteOf(oa as string)) === safe(() => siteOf(ob as string))) at([...path, 'rpcFallback'], `${label}.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are ${safe(() => siteOf(oa as string))}): two companies must agree`);
       for (const [f, u] of [['rpc', a], ['rpcFallback', b]] as const) {
-        const o = safe(() => new URL(u).origin);
-        if (o !== null && testOrigins.has(o)) at([...path, f], `${label}.${f} must not be on an origin the block's devnet endpoints use (${o}): one host can't be asked to be two networks`);
+        const k = hostKey(u);
+        if (k !== null && testHosts.has(k)) at([...path, f], `${label}.${f} must not be on a host the block's devnet endpoints use (${k}${local ? '' : ', on any port'}): one host can't be asked to be two networks`);
+        const h = safe(() => new URL(u).hostname);
+        const shared = !local && h !== null ? privateSuffixOf(h) : null;
+        if (shared) at([...path, f], `${label}.${f} is under the shared hosting suffix ${shared}: two tenants there are not two companies; name each provider's own domain`);
       }
     };
     pair(['mainnet'], mn.rpc, mn.rpcFallback, sponsorRpcUrlProblem, 'the vault');

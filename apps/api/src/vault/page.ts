@@ -182,6 +182,8 @@ export function solanaRpcOrigins(raw: string | undefined): string[] {
     const o = originOf(url);
     if (o && o === url && /^https?:\/\/[^\s;,']+$/u.test(o) && !out.includes(o)) out.push(o);
   }
+  // gen-wrangler refuses more (MAX_VAULT_CHAIN_ORIGINS); a hand-set var past it is cut, and the cut is logged.
+  if (out.length > 4) log({ event: 'vault_page', outcome: 'error', code: 'chain_origins_truncated', removed: out.length - 4 }, 'error');
   return out.slice(0, 4);
 }
 

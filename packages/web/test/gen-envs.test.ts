@@ -703,8 +703,14 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
 
   it('an endpoint the vault’s or the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
     const badSol = { ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpcFallback: 'http://solana-mainnet.example.org' } } } as Manifest;
-    expect(mainnetCheckProblems(badSol)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpcFallback is not an endpoint the vault accepts.']);
+    expect(mainnetCheckProblems(badSol)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpcFallback is not an endpoint the vault accepts (https, no path or query).']);
     expect(() => envsModule([badSol])).toThrow(/solana\.mainnet\.rpcFallback is not an endpoint the vault accepts/u);
+    // N3: a path or a query (where a key could ride) is refused as the schema refuses it.
+    for (const bad of ['https://solana-mainnet.example.org/abc123', 'https://solana-mainnet.example.org/?api-key=x', 'https://solana-mainnet.example.org?', 'https://solana-mainnet.example.org/#k']) {
+      const m = { ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpc: bad } } } as Manifest;
+      expect(mainnetCheckProblems(m), bad).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
+    }
+    expect(mainnetCheckProblems({ ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpc: 'https://solana-rpc.publicnode.com/' } } } as Manifest)).toEqual([]);
     for (const bad of ['http://fullnode.mainnet.sui.io', 'https://fullnode.mainnet.sui.io/v2']) {
       const m = { ...on, sui: { ...on.sui, mainnet: { ...on.sui!.mainnet!, grpc: bad } } } as Manifest;
       expect(mainnetCheckProblems(m)).toEqual(['envs/sandbox-dev.json sui.mainnet.grpc is not an endpoint the vault accepts.']);

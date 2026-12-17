@@ -190,10 +190,10 @@ describe('sui.mainnet: two mainnet gRPC providers, never one', () => {
     expect(suiDevEnvProblem({ name: 'sandbox-dev', network: 'mainnet', sui: block })).toMatch(/testnet only/u);
   });
 
-  it('only inside the block: dropped at the top level (it switches nothing on), refused without the block’s own fields', () => {
-    const top = manifestSchema.parse({ ...raw(), mainnet: MAINNET });
-    expect(top).not.toHaveProperty('mainnet');
-    expect(top.sui).toBeUndefined();
+  it('only inside the block: refused loudly at the top level, refused without the block’s own fields', () => {
+    expect(messages({ ...raw(), mainnet: MAINNET })).toEqual(['mainnet: mainnet is not a top-level manifest key: the mainnet providers go in solana.mainnet and sui.mainnet (envs/README.md)']);
+    expect(messages({ ...raw(), mainnet: {} })).toHaveLength(1);
+    expect(messages({ ...raw(), mainnet: null })).toHaveLength(1);
     expect(messages({ ...raw(), sui: { mainnet: MAINNET } }).join('\n')).toMatch(/sui\.(network|graphql)/u);
   });
 
@@ -214,11 +214,27 @@ describe('sui.mainnet: two mainnet gRPC providers, never one', () => {
   });
 
   it('a mainnet endpoint on an origin the block’s testnet endpoints use is refused (one host, two networks)', () => {
-    expect(problems(withMainnet({ grpc: 'https://graphql.testnet.sui.io', grpcFallback: MAINNET.grpcFallback }))).toEqual(["sui.mainnet.grpc must not be on an origin the block's testnet endpoints use (https://graphql.testnet.sui.io): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://sui-testnet.example.org' }, TWO))).toEqual(["sui.mainnet.grpcFallback must not be on an origin the block's testnet endpoints use (https://sui-testnet.example.org): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: PREVIEW.grpcFallback }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.grpcFallback must not be on an origin the block's testnet endpoints use (https://testnet.sui.rpcpool.com): one host can't be asked to be two networks"]);
-    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: PREVIEW.grpc, grpcFallback: MAINNET.grpcFallback } }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.preview.grpc must not be on an origin the block's testnet endpoints use (https://fullnode.testnet.sui.io): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ grpc: 'https://graphql.testnet.sui.io', grpcFallback: MAINNET.grpcFallback }))).toEqual(["sui.mainnet.grpc must not be on a host the block's testnet endpoints use (graphql.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://sui-testnet.example.org' }, TWO))).toEqual(["sui.mainnet.grpcFallback must not be on a host the block's testnet endpoints use (sui-testnet.example.org, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: PREVIEW.grpcFallback }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.grpcFallback must not be on a host the block's testnet endpoints use (testnet.sui.rpcpool.com, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: PREVIEW.grpc, grpcFallback: MAINNET.grpcFallback } }, { ...ONE, preview: PREVIEW }))).toEqual(["sui.mainnet.preview.grpc must not be on a host the block's testnet endpoints use (fullnode.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
     expect(problems(withMainnet(MAINNET, { ...TWO, preview: PREVIEW }))).toEqual([]);
+  });
+
+  it('L1: another port, or another scheme, on a test-network host is the same host', () => {
+    expect(problems(withMainnet({ grpc: 'https://graphql.testnet.sui.io:8443', grpcFallback: MAINNET.grpcFallback }))).toEqual(["sui.mainnet.grpc must not be on a host the block's testnet endpoints use (graphql.testnet.sui.io, on any port): one host can't be asked to be two networks"]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: 'https://graphql.testnet.sui.io:444', grpcFallback: MAINNET.grpcFallback } }))[0]).toMatch(/^sui\.mainnet\.preview\.grpc must not be on a host/u);
+  });
+
+  it('M1: a pair under a shared hosting suffix (PSL private section) is refused outside local*: two tenants are not two companies', () => {
+    const shared = (s: string) => `sui.mainnet.grpcFallback is under the shared hosting suffix ${s}: two tenants there are not two companies; name each provider's own domain`;
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://rpc.workers.dev' }))).toEqual([shared('workers.dev')]);
+    expect(problems(withMainnet({ grpc: 'https://a.workers.dev', grpcFallback: 'https://b.workers.dev' }))).toEqual([`sui.mainnet.grpc is under the shared hosting suffix workers.dev: two tenants there are not two companies; name each provider's own domain`, shared('workers.dev')]);
+    expect(problems(withMainnet({ grpc: MAINNET.grpc, grpcFallback: 'https://x.vercel.app' }))).toEqual([shared('vercel.app')]);
+    expect(problems(withMainnet({ ...MAINNET, preview: { grpc: MAINNET.grpc, grpcFallback: 'https://x.github.io' } }))).toEqual([`sui.mainnet.preview.grpcFallback is under the shared hosting suffix github.io: two tenants there are not two companies; name each provider's own domain`]);
+    // ICANN domains pass; the test-network rules are unchanged (no such check there).
+    expect(problems(withMainnet(MAINNET))).toEqual([]);
+    expect(problems({ ...ONE, preview: { grpc: 'https://a.workers.dev', grpcFallback: 'https://b.workers.dev' } })).toEqual([]);
   });
 
   it.each([

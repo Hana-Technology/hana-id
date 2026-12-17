@@ -475,16 +475,21 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
 
 - `rpc` and `rpcFallback`, **both required**: the two public, key-free mainnet endpoints the vault will ask whether a
   transaction is on mainnet (both must answer and agree; there is no one-provider shape). The URL rules are `rpc`'s
-  above. Two origins, and outside `local*` envs two registrable domains.
+  above. Two origins, and outside `local*` envs two registrable domains, neither under a shared hosting suffix (the
+  Public Suffix List's private section, such as `workers.dev`, `vercel.app` or `github.io`: two tenants there are
+  not two companies). **The two must be run by independent operators**, which the schema can't see (one company can
+  own two domains, or resell another's nodes): the Tech Lead checks it before the pair goes into a manifest.
 - `preview` (optional): `{ "rpc": …, "rpcFallback": … }`, the approval window's mainnet test run, with `preview`'s
   rules above (both required, a short plain path allowed). It may use the vault pair's origins.
-- No mainnet endpoint may share an origin with the block's devnet endpoints (`rpc`, `rpcFallback`, `preview`): one
-  host can't be asked to be two networks.
+- No mainnet endpoint may be on a host the block's devnet endpoints use (`rpc`, `rpcFallback`, `preview`), on any
+  port (in `local*` envs, where all are loopback ports, an origin): one host can't be asked to be two networks.
 - With it, one devnet provider is still enough in a dev env (D1137 point 3: `rpcFallback` stays optional there).
 - `gen` and the page build put `HanaEnv.solanaMainnet` (`{ rpc, rpcFallback }`) and, with `preview`,
   `HanaEnv.solanaMainnetPreview` into the pages' envs. `gen-wrangler` adds the pair's origins to `SOLANA_RPC_ORIGINS`
   (the vault page's CSP; no new var) and `mainnet.preview`'s to the auth Worker's `EVM_PREVIEW_ORIGINS`, so only
-  `/approve`'s CSP names those. Without the sub-block every field, var and policy is exactly as before.
+  `/approve`'s CSP names those. Without the sub-block every field, var and policy is exactly as before. `gen-wrangler`
+  refuses more than 4 origins in either var (the most the vault page reads).
+- A top-level `mainnet` key is refused, with a message pointing here and to `sui.mainnet`.
 
 ```json
 "solana": {
@@ -541,11 +546,12 @@ only where the block can: a testnet `local*`/`sandbox*` env; anywhere else the w
 - `grpc` and `grpcFallback`, **both required**: the two public, key-free mainnet gRPC-web endpoints the vault will ask
   about a transaction's coins (both must answer and agree; there is no one-provider shape). Each a bare `https`
   origin, as `sui.preview`'s (no path, so no GraphQL URL; plain http to loopback only in `local*` envs). Two origins,
-  and outside `local*` envs two registrable domains.
+  and outside `local*` envs two registrable domains, neither under a shared hosting suffix (as `solana.mainnet`'s).
+  **The two must be run by independent operators**, which the schema can't see: the Tech Lead checks it.
 - `preview` (optional): `{ "grpc": …, "grpcFallback": … }`, the approval window's mainnet test run, with
   `sui.preview`'s rules. It may use the vault pair's origins.
-- No mainnet endpoint may share an origin with the block's testnet endpoints (`graphql`, `graphqlFallback`,
-  `preview`): one host can't be asked to be two networks.
+- No mainnet endpoint may be on a host the block's testnet endpoints use (`graphql`, `graphqlFallback`, `preview`), on
+  any port (in `local*` envs, an origin): one host can't be asked to be two networks.
 - With it, one testnet provider is still enough in a dev env (D1137 point 3: `graphqlFallback` stays optional there).
 - `gen` and the page build put `HanaEnv.suiMainnet` (`{ grpc, grpcFallback }`) and, with `preview`,
   `HanaEnv.suiMainnetPreview` into the pages' envs. `gen-wrangler` adds the pair's origins to `SUI_GRAPHQL_ORIGINS`

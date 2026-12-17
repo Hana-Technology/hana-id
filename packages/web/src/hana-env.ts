@@ -126,13 +126,13 @@ export interface HanaEnv {
    * Solana mainnet (the env manifest's `solana.mainnet`): the two public mainnet providers, run by different
    * companies, the vault will ask whether a transaction's recent blockhash is mainnet's (both must answer, and agree;
    * never one). A build constant: no page, vault message or partner can change it. Nothing reads it yet: the port
-   * still takes only `devnet` (M3 opens mainnet). Absent: no mainnet check, no fetch, no origin.
+   * still takes only `devnet`. Absent: no mainnet check, no fetch, no origin.
    */
   readonly solanaMainnet?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
   /**
    * Sui mainnet (the env manifest's `sui.mainnet`): the two public mainnet gRPC-web providers, run by
    * different companies, the vault will ask about a transaction's coins (both must answer, and agree; never one). A
-   * build constant. Nothing reads it yet: the port still takes only `testnet` (M3). Absent: no mainnet check, no fetch.
+   * build constant. Nothing reads it yet: the port still takes only `testnet`. Absent: no mainnet check, no fetch.
    */
   readonly suiMainnet?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
   /**

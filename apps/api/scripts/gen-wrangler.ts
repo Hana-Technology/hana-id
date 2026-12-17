@@ -128,6 +128,18 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
 }
 
 /**
+ * The most origins the vault page reads from SOLANA_RPC_ORIGINS or SUI_GRAPHQL_ORIGINS (apps/api src/vault/page.ts
+ * `solanaRpcOrigins`): two test-network and two mainnet providers, which the schema keeps on different hosts.
+ */
+export const MAX_VAULT_CHAIN_ORIGINS = 4;
+
+/** `origins`, or a throw when there are more than the vault page would read: it would drop the rest silently. */
+export function vaultChainOrigins(m: Manifest, name: string, origins: string[]): string[] {
+  if (origins.length > MAX_VAULT_CHAIN_ORIGINS) throw new Error(`envs/${m.name}.json gives ${name} ${origins.length} origins; the vault page reads at most ${MAX_VAULT_CHAIN_ORIGINS} (two test-network and two mainnet providers)`);
+  return origins;
+}
+
+/**
  * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins (and, with
  * `solana.mainnet`, the mainnet pair's: M2b, D1164) as a JSON array, which the vault page's CSP `connect-src` adds (the
  * vault asks them about a transaction's blockhash), and SOLANA_WALLETS
@@ -138,7 +150,7 @@ export function solanaVars(m: Manifest): Record<string, string> {
   if (!m.solana) return {};
   const problem = solanaDevEnvProblem(m);
   if (problem) throw new Error(problem);
-  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)), SOLANA_WALLETS: 'on' };
+  return { SOLANA_RPC_ORIGINS: JSON.stringify(vaultChainOrigins(m, 'SOLANA_RPC_ORIGINS', solanaOrigins(m.solana))), SOLANA_WALLETS: 'on' };
 }
 
 /**
@@ -153,7 +165,7 @@ export function suiVars(m: Manifest): Record<string, string> {
   if (!m.sui) return {};
   const problem = suiDevEnvProblem(m);
   if (problem) throw new Error(problem);
-  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(suiOrigins(m.sui)), SUI_WALLETS: 'on' };
+  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(vaultChainOrigins(m, 'SUI_GRAPHQL_ORIGINS', suiOrigins(m.sui))), SUI_WALLETS: 'on' };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */

@@ -81,7 +81,7 @@ export {
 } from './email-issuer.ts';
 export { IDENTITY_SECRET_FILES, identitySealKeyId, KMS_KEY_ARN_RE, KMS_KEY_ROLES, identityIssuerFor, identityPublicKeySchema, identityTokenSchema, kmsArnParts, p256Thumbprint, type AwsKmsSignerConfig, type IdentityPublicKey, type IdentityTokenConfig, type KmsKeyRole } from './identity.ts';
 export { accountIdEnv, accountIdFields, CLOUDFLARE_ACCOUNT_ID_RE, customDomainPlacement } from './cloudflare.ts';
-export { dnsNameProblem, ENV_ALERT_LABELS, type EnvAlertLabel, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, LOCALHOST_WILDCARD, partnerOriginProblem, siteOf } from './origins.ts';
+export { dnsNameProblem, ENV_ALERT_LABELS, type EnvAlertLabel, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, LOCALHOST_WILDCARD, partnerOriginProblem, privateSuffixOf, siteOf } from './origins.ts';
 export {
   type DelayValues,
   governanceDelayProblems,

@@ -41,7 +41,7 @@ import {
   isPublishableKey,
   isTestPublishableKey,
 } from '@hana-id/core';
-import { MAINNET_DEMO_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
+import { MAINNET_DEMO_PAGE_ASSETS, type MainnetDemoPageAsset, type MainnetDemoPagePriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
 import { VERSION } from '../version.ts';
 import { APPROVE_POPUP_FEATURES, type ApprovalTicket, ApprovalWindows, hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
@@ -223,10 +223,10 @@ export interface HanaEvents {
   destroyed: [];
 }
 
-/** The vault's price book as a page reads it. */
-function demoPricesForPage(book: MainnetDemoPriceBook): MainnetDemoPrices {
-  const assets = Object.fromEntries(MAINNET_DEMO_ASSETS.map((a) => [a, { usd: usdMicrosToString(BigInt(book.assets[a].usdMicros)), usdMicros: book.assets[a].usdMicros, source: book.assets[a].source }])) as MainnetDemoPrices['assets'];
-  return { source: MAINNET_DEMO_ASSETS.every((a) => book.assets[a].source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
+/** The vault's price book as a page reads it (the vault sends the book's four-asset view). */
+function demoPricesForPage(book: MainnetDemoPagePriceBook): MainnetDemoPrices {
+  const assets = Object.fromEntries(MAINNET_DEMO_PAGE_ASSETS.map((a) => [a, { usd: usdMicrosToString(BigInt(book.assets[a].usdMicros)), usdMicros: book.assets[a].usdMicros, source: book.assets[a].source }])) as MainnetDemoPrices['assets'];
+  return { source: MAINNET_DEMO_PAGE_ASSETS.every((a) => book.assets[a].source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
 }
 
 /** One asset's price as the vault values it. */
@@ -243,9 +243,12 @@ export interface MainnetDemoPrice {
 export interface MainnetDemoPrices {
   /** `live` only when every asset's price is live; check each asset's `source` for the detail. */
   source: MainnetDemoPriceSource;
-  /** The time (ms) of the oldest live price, or null when every asset is on the fixed table. */
+  /**
+   * The time (ms) of the oldest live price the vault holds, or null when every asset here is on the fixed table. It
+   * can be the time of an asset the vault prices but doesn't list here, so it is never newer than the prices shown.
+   */
   atMs: number | null;
-  assets: Record<MainnetDemoAsset, MainnetDemoPrice>;
+  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice>;
 }
 
 /**

@@ -115,7 +115,8 @@ describe('migration 0058_app_usage_pilot', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = (await db.prepare('SELECT * FROM app_usage_days ORDER BY rowid').all()).results;
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later one (0059) adds its own table.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect((await db.prepare('SELECT * FROM app_usage_days ORDER BY rowid').all()).results).toEqual(kept);
   });

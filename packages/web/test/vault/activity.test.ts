@@ -51,7 +51,9 @@ class Clock implements Timers {
   }
 }
 
-const flushed = () => new Promise((r) => setTimeout(r, 5));
+// Waits for the report in flight, if any, to settle (signed, sent, its counts taken, the next timer armed): the signing
+// is real, so a fixed wait isn't enough under load.
+const settled = (x: Rig) => x.r.settled();
 
 async function sessionKey(): Promise<ActivitySession & { publicKey: CryptoKey }> {
   const kp = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
@@ -98,10 +100,10 @@ describe('the reporter', () => {
     x.r.count(EVM_TX, 'shown');
     x.r.count(STELLAR_TX, 'auto');
     x.clock.advance(ACTIVITY_FLUSH_MS - 1);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(0);
     x.clock.advance(1);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     const { body, keepalive } = x.sent[0]!;
     expect(keepalive).toBe(false);
@@ -143,7 +145,7 @@ describe('the reporter', () => {
     for (let i = 0; i < ACTIVITY_MAX_COUNT + 50; i++) x.r.count(EVM_TX, 'shown');
     expect(x.r.pending()).toBe(ACTIVITY_MAX_COUNT);
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: ACTIVITY_LIMITS.maxN }]);
     expect(x.r.pending()).toBe(ACTIVITY_MAX_COUNT - ACTIVITY_LIMITS.maxN);
     // 45 keys: 40, then 5 one interval later.
@@ -165,10 +167,10 @@ describe('the reporter', () => {
     }
     expect(made).toBe(45);
     y.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(y);
     expect(y.sent[0]!.body.entries).toHaveLength(ACTIVITY_LIMITS.maxEntries);
     y.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(y);
     expect(y.sent[1]!.body.entries).toHaveLength(5);
     expect(y.r.pending()).toBe(0);
   });
@@ -181,19 +183,19 @@ describe('the reporter', () => {
       x.clock.advance(2 * 60_000);
       x.r.pageHidden();
       // Each report signed and sent (the signing is real, so its time varies), then settled.
-      await vi.waitFor(() => expect(x.sent).toHaveLength(i + 1));
-      await flushed();
+      await settled(x);
+      expect(x.sent).toHaveLength(i + 1);
     }
     expect(x.sent).toHaveLength(ACTIVITY_SENDS_PER_HOUR);
     const firstAt = x.sent[0]!.body.issuedAtMs;
     x.r.count(EVM_TX, 'approved');
     x.r.pageHidden();
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(ACTIVITY_SENDS_PER_HOUR);
     expect(x.r.pending()).toBe(1);
     x.clock.advance(firstAt + HOUR - x.clock.now);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(ACTIVITY_SENDS_PER_HOUR + 1);
     expect(x.sent.at(-1)!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'approved', n: 1 }]);
   });
@@ -211,16 +213,16 @@ describe('the reporter', () => {
     const x = await rig(fail as ActivityReporterDeps['send']);
     x.r.count(EVM_TX, 'shown');
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     expect(x.r.pending()).toBe(0);
     x.clock.advance(HOUR);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     // The next count is reported as usual.
     x.r.count(EVM_TX, 'approved');
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(2);
   });
 
@@ -231,14 +233,14 @@ describe('the reporter', () => {
     x.r.count(EVM_TX, 'shown');
     x.r.count(EVM_TX, 'shown');
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(0);
     expect(x.r.pending()).toBe(2);
     // The next report carries them (the timer is armed again), and one counted while it is signed stays for the one after.
     x.setSession(x.key);
     x.clock.advance(ACTIVITY_FLUSH_MS);
     x.r.count(EVM_TX, 'approved');
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 }]);
     expect(x.r.pending()).toBe(1);
@@ -248,20 +250,17 @@ describe('the reporter', () => {
     const x = await rig(() => new Promise<void>(() => undefined));
     x.r.count(EVM_TX, 'shown');
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
-    expect(x.sent).toHaveLength(1);
+    await vi.waitFor(() => expect(x.sent).toHaveLength(1));
     expect(x.sent[0]!.signal.aborted).toBe(false);
     x.r.count(EVM_TX, 'approved');
     // While it is in flight, nothing else goes (one at a time).
     x.r.pageHidden();
-    await flushed();
     expect(x.sent).toHaveLength(1);
     x.clock.advance(ACTIVITY_SEND_TIMEOUT_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent[0]!.signal.aborted).toBe(true);
     x.r.pageHidden();
-    await flushed();
-    expect(x.sent).toHaveLength(2);
+    await vi.waitFor(() => expect(x.sent).toHaveLength(2));
   });
 
   it('the page going away reports at once (keepalive), long before the 5 minutes', async () => {
@@ -269,7 +268,7 @@ describe('the reporter', () => {
     x.r.count(EVM_TX, 'shown');
     x.clock.advance(1000);
     x.r.pageHidden();
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     expect(x.sent[0]!.keepalive).toBe(true);
     expect(x.sent[0]!.body.entries).toEqual([{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }]);
@@ -281,17 +280,17 @@ describe('the reporter', () => {
     x.setSession(null);
     x.r.count(EVM_TX, 'shown');
     x.clock.advance(ACTIVITY_FLUSH_MS);
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(0);
     expect(x.r.pending()).toBe(1);
     x.setSession(x.key);
     x.r.pageHidden();
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
     expect(x.sent[0]!.keepalive).toBe(true);
     // Nothing waiting: the page going away sends nothing.
     x.r.pageHidden();
-    await flushed();
+    await settled(x);
     expect(x.sent).toHaveLength(1);
   });
 
@@ -412,11 +411,11 @@ describe('the counter in the vault', () => {
     const r = await reply;
     expect(r.result).toBeUndefined();
     expect(r.error?.code).toBeDefined();
-    const counted = (s.t.vault as unknown as { activity: { pending(): number } | null }).activity;
+    const counted = (s.t.vault as unknown as { activity: { pending(): number; settled(): Promise<void> } | null }).activity;
     // The ended session sends nothing; what was counted is the window shown.
     expect(counted?.pending()).toBe(1);
     s.t.browser.timers.advance(ACTIVITY_FLUSH_MS);
-    await sleepReal(10);
+    await counted?.settled();
     for (const c of reports(s.t)) expect(entriesOf(c).map((e) => e.outcome)).not.toContain('approved');
   });
 

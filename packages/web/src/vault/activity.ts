@@ -58,6 +58,8 @@ export class ActivityReporter {
   private timer: unknown = null;
   private inFlight = false;
   private readonly sent: number[] = [];
+  /** The report in flight, settled once its counts are taken and the next timer armed. */
+  private flight: Promise<void> | null = null;
 
   constructor(private readonly d: ActivityReporterDeps) {}
 
@@ -92,6 +94,11 @@ export class ActivityReporter {
     return n;
   }
 
+  /** Resolves once no report is in flight (tests): its counts taken, its send settled or timed out, the next timer armed. */
+  settled(): Promise<void> {
+    return this.flight ?? Promise.resolve();
+  }
+
   private arm(ms: number): void {
     if (this.timer !== null) return;
     this.timer = this.d.timers.setTimeout(() => {
@@ -124,10 +131,11 @@ export class ActivityReporter {
     }
     this.sent.push(now);
     this.inFlight = true;
-    void this.report(session, entries, now, keepalive)
+    this.flight = this.report(session, entries, now, keepalive)
       .catch(() => undefined)
       .finally(() => {
         this.inFlight = false;
+        this.flight = null;
         // What is left (counted since, past one report's most, or not issued) waits for the next.
         if (this.counts.size > 0) this.arm(ACTIVITY_FLUSH_MS);
       });

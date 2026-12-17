@@ -138,7 +138,7 @@ describe('stampedDeploy', () => {
   it('deploys exactly one resolved config, by its absolute path, stamped', () => {
     const { wrangler, lines, d } = deps({ '/w/wrangler.jsonc': config('sandbox-dev') });
     expect(stampedDeploy([], d)).toBe(0);
-    expect(wrangler).toHaveBeenCalledWith(['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3'], { PATH: '/bin' });
+    expect(wrangler).toHaveBeenCalledWith(['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3'], { PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
     expect(lines.join('\n')).toContain('0485faa1c2d3');
     // -c (relative or absolute, once) and --dry-run.
     const a = deps({ '/w/wrangler.vault.jsonc': config(null), '/abs/x.jsonc': config('sandbox-dev') });
@@ -270,8 +270,8 @@ describe('stampedDeploy', () => {
     // A .env with other variables is fine; wrangler gets the environment without the refused names.
     const ok = deps({ '/w/wrangler.jsonc': config('sandbox-dev'), '/w/.env': 'CLOUDFLARE_ACCOUNT_ID=abc\n# CLOUDFLARE_ENV=x is a comment\n' });
     expect(stampedDeploy([], ok.d)).toBe(0);
-    expect(ok.wrangler.mock.calls[0]![1]).toEqual({ PATH: '/bin' });
-    expect(wranglerEnv({ PATH: '/bin', CLOUDFLARE_ENV: 'x', WRANGLER_CI_OVERRIDE_NAME: 'y', CLOUDFLARE_API_TOKEN: 't' })).toEqual({ PATH: '/bin', CLOUDFLARE_API_TOKEN: 't' });
+    expect(ok.wrangler.mock.calls[0]![1]).toEqual({ PATH: '/bin', WRANGLER_LOG_SANITIZE: 'true' });
+    expect(wranglerEnv({ PATH: '/bin', CLOUDFLARE_ENV: 'x', WRANGLER_CI_OVERRIDE_NAME: 'y', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'false' })).toEqual({ PATH: '/bin', CLOUDFLARE_API_TOKEN: 't', WRANGLER_LOG_SANITIZE: 'true' });
   });
 
   it('after PR 159’s third review: a config with an env section, or a __proto__/constructor/prototype key at any depth, is refused', () => {

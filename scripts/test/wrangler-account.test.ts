@@ -84,7 +84,8 @@ describe("each wrangler runner names the manifest's account", () => {
     answer = { status: 0, stdout: '[{"results":[{"n":1}],"success":true}]', stderr: '' };
     expect(d1Execute(sandbox, 'SELECT 1 AS n', { remote: true }, { env: {}, requireConfig: () => undefined })).toEqual([{ n: 1 }]);
     expect(d1Execute(sandbox, 'SELECT 1 AS n', { remote: false }, { env: {}, requireConfig: () => undefined })).toEqual([{ n: 1 }]);
-    expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT, undefined]);
+    // The local run adds no account: wrangler inherits the shell's (stubbed empty here), its log settings pinned (PR 528).
+    expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT, '']);
     expect(spawned[0]!.env?.WRANGLER_SEND_METRICS).toBe('false');
   });
 

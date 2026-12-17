@@ -144,8 +144,8 @@ export const SOLANA_TOKEN_REFUSALS: Readonly<Record<SolanaTokenRefusalReason, st
 /**
  * The most a token send's setup fee (the SOL that opening the recipient's token account locks, which is not in the
  * bytes) is counted as by the mainnet demo, always, whether or not an account is opened: the classic Token program's
- * 165-byte account at the old, higher rent (2,039,280 lamports). The window's two-provider check refuses a send whose
- * real fee is above it. Strict, never short.
+ * 165-byte account at the old, higher rent (2,039,280 lamports). The window's two-provider check will refuse (M3g) a
+ * send whose real setup fee is above it; until then no Solana mainnet send can be approved. Strict, never short.
  */
 export const SOLANA_TOKEN_SETUP_MAX_LAMPORTS = 2_039_280n;
 

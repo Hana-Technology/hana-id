@@ -92,7 +92,7 @@ const describeCheck = (c: SolanaTokenCheck): string => (c.kind === 'exact' ? `ex
 export async function solanaTokenProbe(o: TokenProbeContext): Promise<void> {
   const mint = DEVNET_USDC_MINT;
   const fresh = o.fresh ?? solanaAddress(randomBytes(32));
-  const source = solanaTestRunSource({ endpoints: o.transports as [PreviewTransport, PreviewTransport], spacingMs: o.spacing, now: o.now, sleep: (ms) => o.sleep(ms) });
+  const source = solanaTestRunSource({ endpoints: o.transports as [PreviewTransport, PreviewTransport], spacingMs: o.spacing, now: o.now, sleep: (ms) => o.sleep(ms), network: 'devnet' });
   const sendOf = (bytes: Uint8Array): SolanaTokenSend => {
     const r = solanaTokenSend(decodeSolanaMessage(bytes), o.from, 'devnet');
     if (!r.ok) throw new Error(`the probe's own token send is refused: ${r.reason}`);

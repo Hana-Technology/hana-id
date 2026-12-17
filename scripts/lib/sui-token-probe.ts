@@ -200,7 +200,7 @@ export interface SuiTokenProbeContext {
 export async function suiTokenProbe(o: SuiTokenProbeContext): Promise<void> {
   const [first] = o.transports;
   const fresh = o.fresh ?? `0x${randomBytes(32).toString('hex')}`;
-  const source = suiTestRunSource({ endpoints: o.transports as [SuiGrpcTransport, SuiGrpcTransport], ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) });
+  const source = suiTestRunSource({ endpoints: o.transports as [SuiGrpcTransport, SuiGrpcTransport], ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}), network: 'testnet' });
   const bytesOf = (x: Partial<TokenSendBytesOptions> = {}) => tokenSendBytes({ from: o.from, to: fresh, coinType: TESTNET_USDC_TYPE, amount: PROBE_TOKEN_UNITS, coins: [], gas: [o.gasCoin], price: o.price, budget: PROBE_TOKEN_BUDGET, ...x });
   const check = async (label: string, bytes: Uint8Array, want: (c: SuiTokenCheck) => string | null): Promise<SuiTokenCheck | null> => {
     let send: SuiTokenSend;

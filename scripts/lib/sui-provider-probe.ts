@@ -355,7 +355,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   }
 
   // Both together, through the window's own engine.
-  const source = suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) });
+  const source = suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}), network: 'testnet' });
   const req = { send, txBytes };
   const started = Date.now();
   const run = await source.run(req, signal());
@@ -413,7 +413,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
         o.log(`${t.name}, ${what}: ${e instanceof GrpcStatusError ? `refused before running, gRPC status ${e.code}: ${e.detail} (${suiObjectRefusal(e) ? 'a stale or missing object: the window counts it as "fails"' : 'not a refusal the window knows: it counts it as unavailable'})` : (e as Error).message}`);
       }
     }
-    const r = await suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) }).run({ send: s, txBytes: bytes }, signal());
+    const r = await suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}), network: 'testnet' }).run({ send: s, txBytes: bytes }, signal());
     if (r.kind === 'would_fail' && (why === 'other' || r.why === 'funds')) o.log(`both together, ${what}: would fail${r.why === 'funds' ? ', for want of funds' : ''}, as it should`);
     else fail(`both together, ${what}: ${r.kind}${'why' in r ? ` (${r.why})` : ''}, expected would fail${why === 'funds' ? ' for want of funds' : ''}`);
   }

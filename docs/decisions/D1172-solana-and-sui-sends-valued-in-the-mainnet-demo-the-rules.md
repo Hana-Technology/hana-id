@@ -5,7 +5,8 @@
      `buildSolanaTokenSend`, `signSolanaTransfer`, `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and
      `signSuiTransfer` take it with no default, and throw a TypeError for a missing or unknown one. Every caller names
      today's test network (devnet, testnet), except where the network is already in hand: the decoder (the approval
-     context), the two preview sources (the network they prove), and the vault's signer, which takes it from the
+     context), the two preview sources (the network they prove, their `network` option required too, the window's
+     factories passing devnet and testnet), and the vault's signer, which takes it from the
      **approved subject's context** and refuses if the request names another at signing time (PR 542's review). The Sui
      token-send builder names testnet: its expiration is testnet's.
   2. **The offline network refusal**, both ways: a Solana token send whose mint only the other cluster lists is
@@ -19,7 +20,8 @@
      and the hub, not yet checked against Circle's page by a person (switch-on step 6).
   4. **The valuation.** `assessSolana` and `assessSui` value the four sends with the largest fee each can pay: SOL's
      5,000 lamports; for a Solana token send also the setup fee at `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280), always,
-     as a new `setup` movement; Sui's gas budget. A token not in `MAINNET_DEMO` is unpriced. `DemoNetwork` names Solana and
+     as a new `setup` movement; Sui's gas budget. A token not in `MAINNET_DEMO` is unpriced; a send whose `from` isn't the signer is `mainnet_demo_unknown_call`, in
+     each assessor and in `assessMainnetDemoDecoded`, so a direct caller can't value someone else's. `DemoNetwork` names Solana and
      Sui mainnet; `demoNetworkOf` returns them only for a transaction that claims mainnet. `assessMainnetDemoDecoded` is
      `assessMainnetDemo` after its decode, so the tests (and M3d's vault) value a mainnet request the port can't send yet.
   5. **Gate 6's pins change on purpose** (`solsui-mainnet-pins.test.ts`): the behaviour test now pins that the network

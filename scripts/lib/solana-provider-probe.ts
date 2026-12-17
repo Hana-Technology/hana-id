@@ -254,7 +254,7 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   }
 
   // Both together, through the window's own engine (a fresh source: its genesis check, its spacing, its retry).
-  const source = solanaTestRunSource({ endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
+  const source = solanaTestRunSource({ endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms), network: 'devnet' });
   const started = now();
   const run = await source.run({ transfer, messageBytes }, signal());
   if (run.kind === 'run' && !notAsShown(transfer, run)) o.log(`both together: the run, agreed at slot ${run.slot}, exactly the send and nothing else (${now() - started} ms)`);

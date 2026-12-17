@@ -530,13 +530,19 @@ export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.f
 
 const refuse = (reason: SuiRefusalReason): SuiRefusal => ({ ok: false, reason, message: SUI_REFUSALS[reason] });
 
+/** The other-network sentence, one per network (SUI_REFUSALS has testnet's). */
+const SUI_OTHER_NETWORK_WORDS: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({
+  testnet: SUI_REFUSALS.sui_other_network,
+  // M3c, the M3 plan's section 7: proposed, for the Tech Lead's sign-off.
+  mainnet: 'This Sui transaction is for another network than Sui mainnet',
+});
+
 /**
  * A refusal in the words for the request's network (M3c): SUI_REFUSALS are testnet's; on mainnet the one sentence that
  * names a network names mainnet (the M3 plan's section 7, proposed).
  */
 export function suiRefusal(reason: SuiRefusalReason, network: SuiCheckNetwork): SuiRefusal {
-  const r = refuse(reason);
-  return network === 'mainnet' && reason === 'sui_other_network' ? { ...r, message: r.message.replace('Sui testnet', 'Sui mainnet') } : r;
+  return reason === 'sui_other_network' ? { ok: false, reason, message: SUI_OTHER_NETWORK_WORDS[network] } : refuse(reason);
 }
 
 /** `network` is a network these rules know, or a TypeError (a caller bug: never a refusal, never a default). */

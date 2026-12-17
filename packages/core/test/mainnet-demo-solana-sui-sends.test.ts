@@ -20,7 +20,10 @@ import {
   type MainnetDemoPriceBook,
   assessMainnetDemo,
   assessMainnetDemoDecoded,
+  assessSolana,
+  assessSui,
   demoNetworkOf,
+  usdOf,
   fixedMainnetDemoPrices,
 } from '../src/mainnet-demo.ts';
 import { decodeSolanaMessage } from '../src/solana/codec.ts';
@@ -332,6 +335,27 @@ describe('hostile Sui requests', () => {
     expect(assessSuiTx(suiUsdc(1n, SUI_USDC.replace('::USDC', '::USDc')))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
     expect(reasonOf(sui(suiUsdc(1n, `0x${'0'.repeat(63)}2::sui::SUI`)))).toBe('sui_token_is_sui');
     expect(reasonOf(sui(libraryShape()))).toBe('sui_token_no_type');
+  });
+});
+
+describe('only the signer’s own send is valued (a direct caller can’t value someone else’s)', () => {
+  const value = (amount: bigint, asset: Parameters<typeof usdOf>[1]) => usdOf(amount, asset);
+  const OTHER_SOLANA = OTHER.publicKey.toBase58();
+  it('Solana and Sui: another signer is mainnet_demo_unknown_call, in assessMainnetDemoDecoded and in each assessor', () => {
+    const sol = decoded(solana(solSend(1n)));
+    const tok = decoded(solana(solUsdc(1n)));
+    const s = decoded(sui(suiSend(1n)));
+    const st = decoded(sui(suiUsdc(1n)));
+    for (const d of [sol, tok]) {
+      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', network: { chain: 'solana', network: 'mainnet' } });
+      expect(() => assessSolana(d, OTHER_SOLANA, value)).toThrow(/a send from another address/u);
+      expect(() => assessSolana(d, SOLANA_USER, value)).not.toThrow();
+    }
+    for (const d of [s, st]) {
+      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', network: { chain: 'sui', network: 'mainnet' } });
+      expect(() => assessSui(d, OTHER_ADDRESS, value)).toThrow(/a send from another address/u);
+      expect(() => assessSui(d, SUI_USER, value)).not.toThrow();
+    }
   });
 });
 

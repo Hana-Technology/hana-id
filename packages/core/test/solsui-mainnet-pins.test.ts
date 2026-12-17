@@ -30,12 +30,12 @@ import {
   signSuiTransfer,
 } from './entries.ts';
 import { PublicKey } from '@solana/web3.js';
-
-/** Solana mainnet USDC (M3c's list; MAINNET_DEMO.solana's). */
-const MAINNET_SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 import { TOKEN_SEND_LEGACY } from './solana-token-fixtures.ts';
 import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER, USER_SEED, messageOf } from './solana-fixtures.ts';
 import { PLAIN_BYTES as SUI_PLAIN, USER_ADDRESS as SUI_USER, USER_SEED as SUI_SEED, VALID_DURING, plainData, serialize } from './sui-fixtures.ts';
+
+/** Solana mainnet USDC (M3c's list; MAINNET_DEMO.solana's). */
+const MAINNET_SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 const MAINNET_NAMES = ['mainnet', 'mainnet-beta', 'Mainnet', 'MAINNET', ' mainnet', 'testnet', 'devnet ', ''];
 const port = (method: 'solana_signTransaction' | 'sui_signTransaction', network: unknown) =>
@@ -145,10 +145,13 @@ describe('nothing switches on (M2 plan, section 2)', () => {
 
   it('gate 6, tripwire: no default network in the rules or signers, and the vault signs with the approved subject’s', () => {
     const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-    // No `network … = 'devnet'` / `= 'testnet'` default left anywhere a rule or signer takes one.
-    for (const f of ['solana/token.ts', 'solana/sign.ts', 'solana/token-build.ts', 'solana-preview/token-seam.ts', 'sui/codec.ts', 'sui/token.ts', 'sui/sign.ts']) {
-      expect(src(f), f).not.toMatch(/network(: \w+)? = '(devnet|testnet|mainnet)'/u);
+    // No default network left anywhere a rule, signer or preview source takes one: neither a parameter default
+    // (`network: X = 'devnet'`) nor a fallback (`network === undefined ? 'devnet'`, `network ?? 'devnet'`).
+    for (const f of ['solana/token.ts', 'solana/sign.ts', 'solana/token-build.ts', 'solana-preview/token-seam.ts', 'solana-preview/source.ts', 'sui/codec.ts', 'sui/token.ts', 'sui/sign.ts', 'sui-preview/source.ts']) {
+      expect(src(f), f).not.toMatch(/network(: \w+)? = '(devnet|testnet|mainnet)'|network === undefined \? '|network \?\? '/u);
     }
+    expect(src('solana-preview/source.ts')).toContain('readonly network: SolanaCheckNetwork;');
+    expect(src('sui-preview/source.ts')).toContain('readonly network: SuiCheckNetwork;');
     expect(src('solana/sign.ts')).toContain('solanaTransaction(decodeSolanaMessage(messageBytes), me, network)');
     const sui = src('sui/codec.ts');
     expect(sui).toContain('suiCoinReservationId(me, SUI_CHAIN_IDENTIFIER_OF[network])');

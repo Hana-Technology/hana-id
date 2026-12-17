@@ -20,7 +20,7 @@ function setup(a: Record<string, Answer[]>, b: Record<string, Answer[]> = a) {
     sleep: async (ms, signal) => {
       if (signal.aborted) throw new Error('aborted');
       t += ms;
-    },
+    }, network: 'devnet',
   });
   return { ta, tb, source };
 }

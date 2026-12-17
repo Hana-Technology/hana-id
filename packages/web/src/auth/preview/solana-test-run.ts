@@ -31,7 +31,7 @@ export function solanaWindowSource(env: Pick<HanaEnv, 'solanaPreview'>, fetchImp
   if (!p) return null;
   try {
     const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
-    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(p.rpcFallback, f)] });
+    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(p.rpcFallback, f)], network: 'devnet' });
   } catch {
     return null;
   }

@@ -31,7 +31,7 @@ export function suiWindowSource(env: Pick<HanaEnv, 'suiPreview'>, fetchImpl: Pre
   if (!p) return null;
   try {
     const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
-    return suiTestRunSource({ endpoints: [grpcWebTransport(p.grpc, f), grpcWebTransport(p.grpcFallback, f)] });
+    return suiTestRunSource({ endpoints: [grpcWebTransport(p.grpc, f), grpcWebTransport(p.grpcFallback, f)], network: 'testnet' });
   } catch {
     return null;
   }

@@ -521,6 +521,9 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 
 // ---- Solana and Sui (M3c) ----
 
+/** Who a decoded Solana or Sui send is from (the rule's `from`: the fee payer, sender and only signer). */
+const demoSender = (d: DemoSolanaTx | DemoSuiTx): string => (d.send === 'token' ? d.tokenSend.from : d.transfer.from);
+
 /** The setup fee's movement: always counted, whether or not an account is opened (SOLANA_TOKEN_SETUP_MAX_LAMPORTS). */
 const solanaSetup = (value: Valuer): DemoMovement => {
   const sol = MAINNET_DEMO.solana.native;
@@ -531,10 +534,12 @@ const solanaSetup = (value: Valuer): DemoMovement => {
  * What a Solana mainnet send can move out: the fee (exactly the bytes' one signature: the rule refuses a compute-budget
  * instruction, another signer and a lookup table), then the SOL sent, or the USDC sent and the setup fee at its most.
  * A token whose mint is not MAINNET_DEMO.solana's is unpriced; one whose stated decimals are not the listing's is
- * refused. Everything is read from the bytes (the decoder ran the rule on mainnet's token list).
+ * refused. Everything is read from the bytes (the decoder ran the rule on mainnet's token list). `signer` is the
+ * subject's address: a send from any other address is refused, so a direct caller can't value someone else's.
  */
-export function assessSolana(decoded: DemoSolanaTx, value: DemoValuer): DemoMovement[] {
+export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoValuer): DemoMovement[] {
   if (decoded.network !== 'mainnet') return unknownCall('a Solana request for another network');
+  if (demoSender(decoded) !== signer) return unknownCall('a send from another address');
   const sol = MAINNET_DEMO.solana.native;
   if (decoded.send === 'sol') {
     const t = decoded.transfer;
@@ -557,10 +562,11 @@ export function assessSolana(decoded: DemoSolanaTx, value: DemoValuer): DemoMove
 /**
  * What a Sui mainnet send can move out: the fee at its most (the gas budget: Sui never charges more, and rebates are
  * ignored), then the SUI sent, or the USDC sent (its whole type in the signed bytes, `split_and_transfer<T>`). A coin
- * type that is not exactly MAINNET_DEMO.sui's is unpriced.
+ * type that is not exactly MAINNET_DEMO.sui's is unpriced. `signer` as assessSolana's.
  */
-export function assessSui(decoded: DemoSuiTx, value: DemoValuer): DemoMovement[] {
+export function assessSui(decoded: DemoSuiTx, signer: string, value: DemoValuer): DemoMovement[] {
   if (decoded.network !== 'mainnet') return unknownCall('a Sui request for another network');
+  if (demoSender(decoded) !== signer) return unknownCall('a send from another address');
   const sui = MAINNET_DEMO.sui.native;
   if (decoded.send === 'sui') {
     const t = decoded.transfer;
@@ -638,8 +644,11 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
     else if (decoded.kind === 'stellar_tx') {
       if (decoded.envelope.envelope === 'fee_bump') unknownCall('a fee-bump transaction');
       movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, signer, value, ctx);
-    } else if (decoded.kind === 'solana_tx') movements = assessSolana(decoded, value);
-    else if (decoded.kind === 'sui_tx') movements = assessSui(decoded, value);
+    } else if (decoded.kind === 'solana_tx' || decoded.kind === 'sui_tx') {
+      // The send must be the signer's own (the decoder checked it against the subject; a direct caller may not have).
+      if (demoSender(decoded) !== signer) unknownCall('a send from another address');
+      movements = decoded.kind === 'solana_tx' ? assessSolana(decoded, signer, value) : assessSui(decoded, signer, value);
+    }
     else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
     else movements = unknownCall('a Soroban authorization');
   } catch (e) {

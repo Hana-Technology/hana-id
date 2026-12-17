@@ -26,7 +26,7 @@ const setup = (a: Parameters<typeof scripted>[1] = {}, b: Parameters<typeof scri
     sleep: async (ms, signal) => {
       if (signal.aborted) throw new Error('aborted');
       sleeps.push(ms);
-    },
+    }, network: 'testnet',
   });
   return { ta, tb, source, sleeps };
 };

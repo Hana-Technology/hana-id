@@ -2110,7 +2110,7 @@ rewritten in M3c, below).
 Solana and Sui rule and signer takes the network with no default and throws a TypeError without one:
 `solanaTransaction`, `solanaTokenSend`, `buildSolanaTokenSend`, `signSolanaTransfer(seed, bytes, network)`,
 `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and `signSuiTransfer(seed, bytes, network)`. The decoder
-passes the approval context's, each preview source the network it proves, the Sui token-send builder testnet's (its
+passes the approval context's, each preview source the network it proves (its own `network` option, required), the Sui token-send builder testnet's (its
 expiration is testnet's), and the vault's signer (`signing.ts` `signRequest`) the **approved subject's context**,
 refusing (`invalid_request`, nothing signed) when the request names another network at signing time; every other
 caller names devnet or testnet. On Sui the network picks the reservation id and the expiry chain the rule takes
@@ -2122,17 +2122,18 @@ signer is still no Solana network gate: the same plain SOL bytes sign to the sam
 `KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does, sourced from @sodax/types 2.4.0
 and the hub, not yet checked against Circle's page by a person. The demo's valuation (`mainnet-demo.ts`
 `assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
-that claims mainnet: a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
+that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
 and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
 a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
 `assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
 
-The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` by default, or
-`mainnet`) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})` (`testnet` by
-default, or `mainnet`) its chain identifier; anything else (`mainnet-beta`, `null`, another case) throws when the source
-is built. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
+The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` or `mainnet`; required
+since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
+(`testnet` or `mainnet`; required too) its chain identifier; anything else (`mainnet-beta`, `null`, left out, another
+case) throws when the source is built. The window's factories (`auth/preview/solana-test-run.ts`, `sui-test-run.ts`)
+pass `devnet` and `testnet`. Each proves it on every run (the Solana plain run used to ask once per page; a provider re-pointed between
 runs is now caught, and one not proved on the latest run gets no Approve re-check). The agreement rules are unchanged,
 and no window passes a network yet (M2f).
 

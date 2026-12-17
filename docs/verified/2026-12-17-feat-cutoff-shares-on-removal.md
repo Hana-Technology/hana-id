@@ -1,0 +1,5 @@
+# Verified on 2026-12-17: `feat/cutoff-shares-on-removal`
+
+- `docs/security.md`: "A signed-in browser is not signed out when its contract session is cut off" now says what D1162 part A covers (a removal taking force ends the wallet's shares opened before it, via migration 0059 and the cron's removal cut-off) and what it leaves to part B, checked against `apps/api/src/removal-cutoff.ts`, `links.ts` `revokeAccountShares` and `retire.ts` (not merged, not deployed)
+- `docs/architecture.md`: the passkey removal's step 5 (the API's shares follow it), the `passkey_removals` row in the data stores and the cron's minutes, checked against `removal-cutoff.ts`, `cron-schedule.ts` and `cron-run.ts` (not merged, not deployed)
+- `docs/operations.md`: "The API cron's call budget" (the removal cut-off's 8, the :02 and :10 minutes now 39, the backlog order) and the new migration 0059 section (the job, its `passkey_removal_cutoff` line, the deploy order, the API's deploy requiring 0059), checked against `cron-schedule.ts`, `test/cron-budget.test.ts` and `apps/api/package.json` (not merged, not deployed)

@@ -51,6 +51,7 @@ import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
 import { identityKey, linkAccountNonce, linkChangeNonce, linkNewNonce } from './session-crypto.ts';
 import { MAX_BODY, isPasskeyProofShape, isToken } from './validate.ts';
+import { cutOffSql } from './vault/floor-sql.ts';
 import { BLANK_SHARE } from './vault/shares.ts';
 import { getConfig } from './views.ts';
 
@@ -254,17 +255,31 @@ export function actingRoot(account: AccountView, rootIk: string): string {
  * 0..SHARE_KEY_INDEXES-1). Logged with its count only; a failure is logged and never fails the answer (the link
  * change is already on chain, and the shares end at their own limits). True when the revocation was written (D902:
  * Home says devices will be asked to sign in again only then).
+ *
+ * With `openedBefore` (D1162, the cron's removal cut-off, removal-cutoff.ts) only the shares the contract cuts off at
+ * that moment end: a session opened before it (`vault_shares.session_opened_at`, the chain's clock), or with no
+ * recorded open time one made before it plus the longest session (the safe rule, vault/floor-sql.ts `cutOffSql`). A
+ * backup's sign-in after the removal took force keeps its share. Without it, every live share of the path, as before.
  */
-export async function revokeAccountShares(env: Env, scopeId: string, root: { provider: string; sub: string }, ctx: { requestId: string; endpoint: string; appId?: string }, now = Date.now()): Promise<boolean> {
+export async function revokeAccountShares(
+  env: Env,
+  scopeId: string,
+  root: { provider: string; sub: string },
+  ctx: { requestId: string; endpoint: string; appId?: string },
+  now = Date.now(),
+  openedBefore?: number,
+): Promise<boolean> {
   try {
     const hashes = await Promise.all(Array.from({ length: SHARE_KEY_INDEXES }, (_, k) => sha256(new TextEncoder().encode(`${scopeId}#${root.provider}#${root.sub}#${k}`))));
     const marks = hashes.map((_, i) => `?${i + 3}`).join(', ');
+    const bound = `?${hashes.length + 3}`;
+    const cut = openedBefore === undefined ? '' : ` AND ${cutOffSql('session_opened_at', 'created_at', bound)}`;
     const res = await env.DB.prepare(
       `UPDATE vault_shares SET revoked_at = ?1, ${BLANK_SHARE}
-        WHERE revoked_at IS NULL AND app_id IN (SELECT id FROM apps WHERE scope_id = ?2) AND path_hash IN (${marks})
+        WHERE revoked_at IS NULL AND app_id IN (SELECT id FROM apps WHERE scope_id = ?2) AND path_hash IN (${marks})${cut}
         RETURNING 1 AS ended`,
     )
-      .bind(now, scopeId, ...hashes)
+      .bind(now, scopeId, ...hashes, ...(openedBefore === undefined ? [] : [openedBefore]))
       .all();
     // The shares ended are the statement's own rows (RETURNING, never `meta.changes`: vault/shares.ts `markRevoked`).
     log({ event: 'link_shares_revoked', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, removed: res.results.length });

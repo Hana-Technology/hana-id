@@ -2862,7 +2862,34 @@ Known limits: the removal's notice is not shown when the follow-up channel has n
 follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
-contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off. What reaches
+the browser instead is its vault share ending:
+
+- **A change the API relays** (a removal request or cancel, an unlink, a link cancel) ends every share of the wallet
+  at once (`links.ts` `revokeAccountShares`), best effort.
+- **A removal taking force (D1162 part A; not merged, not deployed).** The request ends every share, but the passkey
+  keeps working through the 7-day wait, so a device signed in during the wait held a share whose session the contract
+  cuts off the moment the removal takes force, and nothing reached the API then. Now the API writes the removal's due
+  time when it relays a `retire_root` that succeeded (migration 0059, `passkey_removals`; the root's provider and
+  `sub` as the wallet directory holds them, never logged), and the minute's cron (`removal-cutoff.ts`) reads
+  `get_account` at `final` once it is due. In force (recorded or not, as the contract's `removal_at`): the wallet's
+  shares opened before the moment it took force end, wrapped keys blanked (`revokeAccountShares` with `openedBefore`:
+  `session_opened_at <` that moment, the contract's own boundary; with no open time, made before it plus 7 days 2
+  minutes, D1077's safe rule). A backup's sign-in after it keeps its share. Still waiting, no removal (cancelled,
+  voided, or an account of another root) or no answer: nothing ends, so a wallet whose removal was cancelled is never
+  signed out here; a failed read tries again a minute on (14 days past due the row gives up: every share it could end
+  has run out). The device's next unlock is `410 share_revoked` ("signed out"), within 3 minutes of the removal taking
+  force (the job skips the quarter hours, the minute after each, and :05), plus a run per 2 removals due at once. Tests:
+  `removal-cutoff.test.ts`, `retire.test.ts` "D1162", `migration-0059.test.ts`, `cron-budget.test.ts`.
+- **Not covered by part A**: an unlink or removal sent straight to the contract, and a revoke that failed after a
+  change the API relayed (or a removal request whose relay outcome was unknown, so no due time was written). Those
+  shares end at their own limit (23 h 50 min, or 7 days on a raised app), until part B (the background check after an
+  unlock, D1162) lands.
+
+A lying RPC provider can make the job sign one wallet's devices out once (they sign in again; D1082's class), or say
+"no removal" and leave those shares to their own end, which is how it was before. Whoever already unlocked on a
+device they control has the wallet key: this binds a profile that has not unlocked since (a stolen profile, a device
+picked up later).
 
 **A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
 as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active

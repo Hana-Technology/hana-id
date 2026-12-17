@@ -7748,7 +7748,7 @@ schedule would never run the jobs at :01, :05 or :10. `gen` writes it (`scripts/
 version, so a schedule changed by hand stays until the next deploy (a `wrangler rollback` doesn't restore it). Two
 checks:
 
-- `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output has exactly one `Deployed <worker>
+- `deploy:env` (and `deploy:all`, and the deploy console's Deploy and Resume) fails the API step unless wrangler's output has exactly one `Deployed <worker>
   triggers (<s> sec)` line, naming the manifest's API Worker (`cloudflare.workerName`), and the indented target lines
   right under it list exactly one schedule, `schedule: * * * * *` (`judgeApiDeploy`, wrangler 4.151.1's shape).
   Anything it doesn't know fails the step: no such line, two, or one for another Worker; the time in another format;
@@ -7758,7 +7758,7 @@ checks:
 - A wrangler upgrade that rewords those lines fails the scripts' tests before any deploy: `scripts/test/deploy-env.test.ts`
   reads the installed wrangler's `cli.js` for the calls that print them (`triggersDeploy`, `formatTime`, the
   schedules' PUT). If it fails after a bump, re-check one real API deploy's output and update `judgeApiDeploy` and
-  `scripts/test/wrangler-output.ts` together.
+  `scripts/test/wrangler-output.ts` together (the deploy console's tests use it too).
 - At run time, a run fired by any other schedule logs `cron_trigger_unexpected` (error).
 
 By hand, after a deploy whose output wasn't read or whenever in doubt: Cloudflare dashboard → Workers & Pages → the

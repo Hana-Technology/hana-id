@@ -169,6 +169,43 @@ describe('migration 0061_solana_sui_mainnet_signatures', () => {
     expect(names(after).some((n) => n.includes('copy_check') || n.endsWith('_new'))).toBe(false);
   });
 
+  it('a copy short by one row aborts before the DROP: the whole file rolls back and the old table is intact', async () => {
+    // Another database at the migration before 0061, holding the same rows.
+    const other = env.SNAPSHOT_DB;
+    const at = env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE);
+    await applyD1Migrations(other, env.TEST_MIGRATIONS.slice(0, at));
+    const insert = (eventsBefore as Record<string, unknown>[]).map((r) =>
+      other
+        .prepare('INSERT INTO user_events (id, kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)')
+        .bind(r.id, r.kind, r.app_id, r.scope_id, r.user_id, r.chain, r.network, r.address, r.usd_micros, r.request_id, r.at),
+    );
+    await other.batch(insert);
+    const objects = async () => (await other.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results;
+    const before = await objects();
+    const otherRows = async () => (await other.prepare('SELECT * FROM user_events ORDER BY id').all()).results;
+    expect(await otherRows()).toEqual(eventsBefore);
+    // 0061's own statements, its copy made to miss the last row, run as D1 runs a migration file: one transaction.
+    const queries = env.TEST_MIGRATIONS[at]!.queries;
+    const copy = queries.findIndex((q) => q.includes('INSERT INTO user_events_new'));
+    expect(copy).toBeGreaterThan(0);
+    const whole = /FROM user_events;?\s*$/u;
+    expect(queries[copy]).toMatch(whole);
+    const short = queries.map((q, i) => (i === copy ? q.replace(whole, 'FROM user_events WHERE id < 15') : q));
+    // The copy check refuses its 0 (the CHECK on `ok = 1`), before either DROP.
+    await expect(other.batch(short.map((q) => other.prepare(q)))).rejects.toThrow(/CHECK constraint failed: ok = 1/u);
+    // Nothing of the run is left: no new table, no check table, the old CHECKs, every row.
+    expect(await objects()).toEqual(before);
+    expect(await otherRows()).toEqual(eventsBefore);
+    const solanaSignature = other
+      .prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', 'app_1', 's1', ?1, 'solana', 'mainnet', ?2, 1, 'rm', 9)")
+      .bind(U, SOL44)
+      .run();
+    await expect(solanaSignature).rejects.toThrow(/CHECK/u);
+    // The unchanged file then applies on the same database.
+    await other.batch(queries.map((q) => other.prepare(q)));
+    expect(await otherRows()).toEqual(eventsBefore);
+  });
+
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const e = await rows();

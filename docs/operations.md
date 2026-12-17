@@ -2695,12 +2695,22 @@ Sui mainnet sends are later pieces (M3d, M3e), off until the Tech Lead's switch-
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
 ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
 differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
-is checked by chain (Solana 32 to 44 characters, Sui exactly 66, the others 42 to 56 as before). Expand-only: every
-existing row stays valid and unchanged, and an API from before it runs on top unchanged.
+is checked by chain (Solana 32 to 44 characters, Sui exactly 66, the others 42 to 56 as before). Expand-only for every
+row an API writes: the one shape the old table took and the new one refuses is a `key_exported` row naming `solana` or
+`sui` with an address, and the API always writes an export's address as NULL; were such a row there, the copy would
+fail and the whole file roll back with the old table untouched. An API from before it runs on top unchanged.
+
+**If it fails.** `deploy:migrate` applies the file as one transaction, so a failure (the copy check refusing a copy
+that differs, or a row the new CHECKs refuse) leaves the old `user_events` and nothing else; fix the cause and apply
+again. Only a run outside a transaction (statements pasted one by one into `wrangler d1 execute`) can stop part way:
+then, if `user_events` still exists, drop what the run made by hand, `DROP TABLE IF EXISTS events_copy_check;` and
+`DROP TABLE IF EXISTS user_events_new;` (a Time Travel bookmark first), and apply the file again. If `user_events` is
+already gone, don't drop `user_events_new`: it holds the rows; restore from the bookmark.
 
 **Deploy**: `pnpm deploy:prepare <env>` lists it, `pnpm deploy:migrate <env>` applies it (with `ledger-check`'s
 snapshot before and comparison after) before the API: the API of this build **requires 0061**
-(`--require-migrations DB:0061_solana_sui_mainnet_signatures.sql`). It applies after whichever of 0057 to 0060 the env
+(`--require-migrations DB:0061_solana_sui_mainnet_signatures.sql`; since M3b a test reads the newest file in
+`apps/api/migrations/` and fails if the deploy requires any other, so a merge can't keep an older name). It applies after whichever of 0057 to 0060 the env
 has (the open PRs 515, 529, 538 and 539); none of them changes `user_events`. An API ahead of the migration answers
 `503 event_unavailable` for a Solana or Sui report only (the report is best effort, so the signature is untouched);
 every other event is recorded as before.

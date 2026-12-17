@@ -1,6 +1,9 @@
 -- M3b (Solana and Sui mainnet demo sends; docs/architecture.md "Mainnet demo"): a `mainnet_signature` row of
--- `user_events` may name 'solana' or 'sui', and its address is checked by chain. Expand-only: every row valid before is
--- valid after, and an API from before M3 reads and writes the table unchanged. Apply it before the API that records
+-- `user_events` may name 'solana' or 'sui', and its address is checked by chain. Expand-only for every row an API has
+-- written: the one shape valid before and not after is a `key_exported` row naming 'solana' or 'sui' with an address
+-- (42 to 56 characters, not that chain's length), and no API writes an address on an export (always NULL). Were one
+-- there, its copy would fail the new CHECK and the whole file roll back, the old table untouched. An API from before M3
+-- reads and writes the table unchanged. Apply it before the API that records
 -- Solana and Sui demo signatures; an API ahead of it answers 503 `event_unavailable` for those reports only (the
 -- report is best effort: the signature is not touched), and every other event is recorded as before.
 --

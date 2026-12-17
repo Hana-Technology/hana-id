@@ -4,7 +4,10 @@
 import { serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { type ApprovalSubject, validateApprovalSubject } from '../src/approval.ts';
-import { MAINNET_DEMO, assessMainnetDemo } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, assessMainnetDemo, demoNetworkOf } from '../src/mainnet-demo.ts';
+import { decodeApprovalRequest } from '../src/decode/request.ts';
+import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER, messageOf } from './solana-fixtures.ts';
+import { PLAIN_BYTES, USER_ADDRESS as SUI_USER } from './sui-fixtures.ts';
 import {
   MAINNET_DEMO_ASSETS,
   MAINNET_DEMO_LIVE_MAX_AGE_MS,
@@ -294,6 +297,16 @@ describe('the valuation with a book', () => {
     expect(assessMainnetDemo(send(1n), AFTER_TABLE, mixed)).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
   });
 
+  it('after the expiry, a book live only in SOL still refuses an ETH send as stale (its fixed ETH price is what it needs)', () => {
+    const onlySol: MainnetDemoPriceBook = { atMs: NOW, assets: { ...fixedMainnetDemoPrices().assets, SOL: LIVE.assets.SOL } };
+    expect(parseMainnetDemoPrices(onlySol, NOW)).not.toBeNull();
+    // Not every asset is fixed, so the whole-table shortcut doesn't apply: the per-movement check is what refuses.
+    expect(assessMainnetDemo(send(1n), AFTER_TABLE, onlySol)).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
+    expect(assessMainnetDemo(send(10n ** 15n), AFTER_TABLE, { ...onlySol, assets: { ...onlySol.assets, SUI: LIVE.assets.SUI } })).toMatchObject({ ok: false, reason: 'mainnet_demo_prices_stale' });
+    // Before the expiry the same book values the send at the fixed ETH price.
+    expect(assessMainnetDemo(send(10n ** 15n), NOW, onlySol)).toMatchObject({ ok: true, usdMicros: 8_000_000n });
+  });
+
   it('a mixed book before the table’s expiry is still valued', () => {
     const mixed: MainnetDemoPriceBook = { atMs: NOW, assets: { ...LIVE.assets, ETH: { usdMicros: '8000000000', source: 'fixed' } } };
     expect(assessMainnetDemo(send(10n ** 15n), NOW, mixed)).toMatchObject({ ok: true, usdMicros: 8_000_000n });
@@ -303,23 +316,26 @@ describe('the valuation with a book', () => {
 describe('SOL and SUI prices enable nothing (M3a)', () => {
   // A Solana or Sui mainnet request is no approval subject at all yet (the port's names take only the test networks
   // until M3d and M3e; the type refuses it too, hence the casts), and the demo values no Solana or Sui request: a price
-  // in the book changes neither.
-  const subjects: [string, ApprovalSubject][] = (['mainnet', 'devnet'] as const).flatMap((n): [string, ApprovalSubject][] => [
-    [`solana_tx on ${n}`, { kind: 'solana_tx', chain: 'solana', address: '11111111111111111111111111111111', context: { solanaNetwork: n as never }, bytes: new Uint8Array(64) }],
-    [`sui_tx on ${n === 'devnet' ? 'testnet' : n}`, { kind: 'sui_tx', chain: 'sui', address: `0x${'ab'.repeat(32)}`, context: { suiNetwork: (n === 'devnet' ? 'testnet' : n) as never }, bytes: new Uint8Array(64) }],
-  ]);
-  it.each(subjects)('%s at a live book with SOL and SUI is never valued as a demo request', (_name, subject) => {
-    const r = assessMainnetDemo(subject, NOW, LIVE);
-    expect(r.ok).toBe(false);
-    expect(r).toMatchObject({ network: null });
+  // in the book changes neither. The bytes are real transactions (a plain SOL send, a plain SUI send), so what refuses
+  // is demoNetworkOf, not a decode failure (a Solana subject's bytes are the transaction's message).
+  const solanaSend = (network: 'devnet' | 'mainnet'): ApprovalSubject => ({ kind: 'solana_tx', chain: 'solana', address: SOLANA_USER, context: { solanaNetwork: network as never }, bytes: messageOf(PLAIN_LEGACY()) });
+  const suiSend = (network: 'testnet' | 'mainnet'): ApprovalSubject => ({ kind: 'sui_tx', chain: 'sui', address: SUI_USER, context: { suiNetwork: network as never }, bytes: PLAIN_BYTES() });
+  const onTestNetworks: [string, ApprovalSubject][] = [
+    ['a plain SOL send on devnet', solanaSend('devnet')],
+    ['a plain SUI send on testnet', suiSend('testnet')],
+  ];
+
+  it.each(onTestNetworks)('%s decodes, and at a live book with SOL and SUI is refused as no demo network', (_name, subject) => {
+    expect(() => validateApprovalSubject(subject)).not.toThrow();
+    const decoded = decodeApprovalRequest(subject);
+    expect(demoNetworkOf(decoded)).toBeNull();
+    expect(assessMainnetDemo(subject, NOW, LIVE)).toMatchObject({ ok: false, reason: 'mainnet_not_allowed', network: null });
+    expect(assessMainnetDemo(subject, NOW, fixedMainnetDemoPrices())).toMatchObject({ ok: false, reason: 'mainnet_not_allowed', network: null });
   });
 
-  it('a mainnet Solana or Sui subject is still refused by the subject check itself', () => {
-    for (const [name, subject] of subjects) {
-      // The same subject on its test network passes, so the network is what is refused.
-      if (name.endsWith('mainnet')) expect(() => validateApprovalSubject(subject), name).toThrow();
-      else expect(() => validateApprovalSubject(subject), name).not.toThrow();
-    }
+  it('the same sends naming mainnet are refused by the subject check itself', () => {
+    expect(() => validateApprovalSubject(solanaSend('mainnet'))).toThrow();
+    expect(() => validateApprovalSubject(suiSend('mainnet'))).toThrow();
   });
 });
 

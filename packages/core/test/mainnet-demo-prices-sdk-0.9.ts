@@ -1,4 +1,4 @@
-// The `mainnetDemoPrices` port event's check exactly as a 0.9.0 SDK has it (and 0.8.0: the file is unchanged between
+// The `mainnetDemoPrices` port event's check, equivalent to a 0.9.0 SDK's (and 0.8.0's: the source is unchanged between
 // sdk-v0.8.0 and `next` at daeaa6205): packages/core/src/mainnet-demo-prices.ts' parseMainnetDemoPrices with its four
 // assets and bands, which protocol.ts runs with `nowMs` null. Frozen, so a test can show that what the vault sends the
 // page is still a book that SDK takes (M3a, D1167): SOL and SUI join the vault's book, never the page's, until M4.

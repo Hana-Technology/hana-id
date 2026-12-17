@@ -10,7 +10,9 @@
   3. The SDK's page keeps the four it has (`MAINNET_DEMO_PAGE_ASSETS`): the vault sends `mainnetDemoPagePrices(book)`
      in the `mainnetDemoPrices` port event, and the event's check is `parseMainnetDemoPagePrices`. A 0.9.0 SDK takes
      exactly ETH, XLM, USDC and EURC and drops any other book. The view's `atMs` is the book's when one of the four is
-     live, else null. The vault compares and remembers the view, so a change to SOL or SUI alone sends nothing. A
+     live, else null; that time is the oldest live price's, so it may be SOL's or SUI's, never newer than the four's
+     own (the book keeps no time per asset). The vault compares and remembers the view, so a change to SOL or SUI
+     alone sends nothing unless it moves the book's time. A
      frozen copy of 0.9.0's check (`packages/core/test/mainnet-demo-prices-sdk-0.9.ts`) pins that the page still gets
      a book it takes. M4 widens the view behind its own SDK gate.
   4. `MAINNET_DEMO.solana` and `.sui` carry the fixed price on each asset (SOL $300, SUI $3.00, USDC $1.05). Nothing

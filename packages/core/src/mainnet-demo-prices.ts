@@ -141,7 +141,8 @@ export function parseMainnetDemoPagePrices(raw: unknown, nowMs: number | null): 
 
 /**
  * The page's view of a book: its four entries, and the book's time when any of the four is live, else null (a book
- * whose only live prices are SOL or SUI carries no time for the page). Passes parseMainnetDemoPagePrices whenever
+ * whose only live prices are SOL or SUI carries no time for the page). The book's time is its oldest live price's, so
+ * it may be SOL's or SUI's: never newer than the four's own. Passes parseMainnetDemoPagePrices whenever
  * `book` passed parseMainnetDemoPrices.
  */
 export function mainnetDemoPagePrices(book: MainnetDemoPriceBook): MainnetDemoPagePriceBook {

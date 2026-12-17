@@ -243,7 +243,10 @@ export interface MainnetDemoPrice {
 export interface MainnetDemoPrices {
   /** `live` only when every asset's price is live; check each asset's `source` for the detail. */
   source: MainnetDemoPriceSource;
-  /** The time (ms) of the oldest live price, or null when every asset is on the fixed table. */
+  /**
+   * The time (ms) of the oldest live price the vault holds, or null when every asset here is on the fixed table. It
+   * can be the time of an asset the vault prices but doesn't list here, so it is never newer than the prices shown.
+   */
   atMs: number | null;
   assets: Record<MainnetDemoPageAsset, MainnetDemoPrice>;
 }

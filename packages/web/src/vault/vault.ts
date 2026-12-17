@@ -1952,7 +1952,8 @@ export class Vault {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
     // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
-    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing.
+    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
+    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
     if (on) {
       const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
       const book = JSON.stringify(view);

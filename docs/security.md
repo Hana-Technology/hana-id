@@ -8476,7 +8476,7 @@ Fixed:
   wasm (no `wee_alloc` string; `dlmalloc` instead). The audit never listed it: cargo-audit reports unmaintained crates
   as warnings, which `dep-audit.mjs` ignores, so the allow list is unchanged. Alert #10 stays open until the next
   contract upgrade puts this build on sandbox-dev (`operations.md` "Upgrading the signer to the standard allocator").
-  hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts).
+  hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

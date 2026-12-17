@@ -2168,6 +2168,8 @@ old build in every call; Tgas burnt in all, wee_alloc → standard):
 | `set_passkey_origins` / `execute_issuer_key_change` (email) | 2.499 / 2.643 | 2.494 / 2.636 | −0.2% / −0.2% |
 | `execute_upgrade` (to its own code again, deploy + migrate) | 118.408 | 119.376 | +0.8% |
 
+Gas figures are from one run (repeat runs differ in the third digit, all within ±2%).
+
 Every call but the upgrade burns slightly less; the upgrade burns slightly more because it deploys 6,319 more bytes.
 The whole sandbox suite on each build agrees (its 57 gas figures: none rose by more than 1%; `register_scope` with 10
 proofs, the heaviest owner call, 174 → 173 Tgas). The sandbox test

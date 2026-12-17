@@ -395,7 +395,7 @@ async fn the_allocator_upgrade_keeps_every_byte_session_and_path_and_rolls_back(
 
     // ---- old → new through the timelock ----
     let outcome = w.upgrade(&d, &new).await?;
-    report_gas(&format!("execute_upgrade v7 on wee_alloc → v7 on the standard allocator ({} KB wasm, deploy + migrate)", new.len() / 1024), &outcome, Gas::from_tgas(300));
+    report_gas(&format!("execute_upgrade v7 on wee_alloc → v7 on the standard allocator ({} KiB wasm, deploy + migrate)", new.len() / 1024), &outcome, Gas::from_tgas(300));
     let events = hana_events(&outcome);
     outcome.into_result()?;
     assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 7, "to_version": 7})]);

@@ -3,7 +3,7 @@
 // every row that was there (no backfill: the column is the chain's time, never the API's), and nothing else of the
 // table or its rows changes; `sessions_floor` is created empty, its values refused below 0; `security_events` is the
 // old table with exactly `sessions_floor_raised` added, every row kept and both indexes back; nothing else in the
-// schema changes. It is the last migration (the API's deploy requires its name). Applying it again changes nothing.
+// schema changes. Applying it again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { SECURITY_EVENT_KINDS } from '@hana-id/console-core';
@@ -36,8 +36,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0051 (D1097), 0052 (D1099) and 0053 (Sui), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 4);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(
@@ -122,7 +122,7 @@ describe('migration 0050_sessions_floor', () => {
     const now = await schema();
     const kept = await rows('security_events');
     const shares = await rows('vault_shares');
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows('security_events')).toEqual(kept);
     expect(await rows('vault_shares')).toEqual(shares);

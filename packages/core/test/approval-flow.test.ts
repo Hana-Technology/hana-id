@@ -10,6 +10,8 @@ import { APPROVAL_KIND, type PortRequest, SIGN_METHODS, type SignMethod, approva
 import { sponsoredApprovalContent } from '../src/evm-sponsor/subject.ts';
 import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAIN, SPONSOR_CHAINS, SPONSOR_NOW_MS, sponsorSubject } from './evm-sponsored-fixture.ts';
 import { NEAR_PARAMS, NEAR_USER } from './near-fixtures.ts';
+import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER } from './solana-fixtures.ts';
+import { PLAIN_BYTES as SUI_PLAIN, USER_ADDRESS as SUI_USER } from './sui-fixtures.ts';
 import { PASSPHRASE, POOL, USER, addr, authPreimageBytes, invocation, paymentOp, txBytes } from './stellar-fixtures.ts';
 
 const EVM_USER = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
@@ -30,6 +32,10 @@ const PARAMS: Record<SignMethod, unknown> = {
   hana_signRaw: { chain: 'evm', digest: new Uint8Array(32).fill(0xab) },
   ...NEAR_PARAMS,
   evm_sendSponsored: { chainId: SPONSOR_CHAIN, calls: [{ to: CHECK_IN, value: '0x0', data: CHECK_IN_DATA }] },
+  solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
+  sui_signTransaction: { network: 'testnet', transaction: base64Encode(SUI_PLAIN()) },
+  solana_signMessage: { message: base64Encode(new TextEncoder().encode('Sign in to Partner')) },
+  sui_signPersonalMessage: { message: base64Encode(new TextEncoder().encode('Sign in to Partner')) },
 };
 
 /** What the vault builds for a sign request: the approval subject of hana:approve-request. */
@@ -37,7 +43,7 @@ function subjectOf(method: SignMethod, params: unknown = PARAMS[method]): Approv
   const request = parsePortRequest({ v: 1, id: 'r1', method, params }) as Extract<PortRequest, { method: SignMethod }>;
   expect(request).not.toBeNull();
   const chain = approvalChain(request);
-  const address = chain === 'stellar' ? USER : chain === 'near' ? NEAR_USER : EVM_USER;
+  const address = chain === 'stellar' ? USER : chain === 'near' ? NEAR_USER : chain === 'solana' ? SOLANA_USER : chain === 'sui' ? SUI_USER : EVM_USER;
   // A sponsored action's subject is the vault's (its prepare answer and manifest): here, the request's calls on the fixture's chain.
   if (request.method === 'evm_sendSponsored') {
     expect(() => approvalContent(request)).toThrow(/built by the vault/u);

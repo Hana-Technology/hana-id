@@ -123,6 +123,9 @@ export type PreviewUnavailableWhy =
 /** Why the transaction would fail. */
 export type PreviewFailWhy = 'revert' | 'out_of_gas' | 'insufficient_funds';
 
+/** Who stopped a run that gave no result, when it was the transaction itself (see `PreviewRun`'s `unavailable`). */
+export type PreviewUnavailableCause = 'transaction';
+
 /** What a source answers. */
 export type PreviewRun =
   /**
@@ -163,7 +166,16 @@ export type PreviewRun =
   | { readonly kind: 'too_many'; readonly baseBlock: bigint }
   /** The transaction would fail if sent now. `reason`: the contract's own words, when they decode as plain text. */
   | { readonly kind: 'reverted'; readonly baseBlock: bigint; readonly why: PreviewFailWhy; readonly reason?: string }
-  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy }
+  /**
+   * No result. `cause: 'transaction'` only when the transaction itself stopped the run (an app or a contract can
+   * force "no result" this way; a provider's own fault never sets it): its gas limit above the
+   * chain's per-transaction limit (MAX_TX_GAS), or too close to the block's to leave room for the reads; a token its
+   * logs say moved the user's tokens whose balance can't be read; an ERC-1155 log naming the user out of its standard
+   * shape (those two only when both providers saw it); an answer to a test run too large from either provider (one is
+   * enough: a call padding its logs could otherwise put one answer just over the cap and one just under); both
+   * providers failing the test run itself.
+   */
+  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy; readonly cause?: PreviewUnavailableCause }
   /** The two providers' answers for the same base block differed. */
   | { readonly kind: 'disagree' };
 

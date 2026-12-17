@@ -1,6 +1,6 @@
 // `hana.linkAccount()` on a wallet made with a passkey (D1065, after D1059): the partner page's button adds a backup,
 // confirmed by the wallet's passkey. On the whole stack: the partner page on SDK 0.8.0, the real vault, the sign-in
-// window (its "Add a backup" screen, Google's chooser or the email code, "Now confirm with your passkey.", "Backup
+// window (its "Add a backup?" screen, Google's chooser or the email code, "Now confirm with your passkey.", "Backup
 // added." or why not), the API's gate and the mocked chain, which holds the passkey's record and judges the proof in
 // `link_identity` as the contract does (src/server/api.ts `passkeyAccount`). Google added as a second backup waits its
 // 24 hours in `hana.account()`; after the stack's stand-in for the wait it opens the same wallet. Another passkey's
@@ -21,7 +21,7 @@ import { removalDateText } from '@hana-id/core/removal-text';
 import { toHex } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, passkeyCred, passkeyKeyFromSpki, passkeyKeyId } from '@hana-id/core/passkey';
 import { API_URL, AUTH_ORIGIN, E2E_ENV, ISSUER_URL } from '../src/stack.ts';
-import { type App, addresses, chainView, clickAction, clickUntilTaken, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, addresses, chainView, clickAction, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
 import { nameSdk, newSub } from './instant-signin-steps.ts';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: the rule is the vault’s, one browser is enough');
@@ -181,9 +181,9 @@ async function toConfirm(page: Page, method: 'google' | 'email', o: { shots?: bo
   const popupP = page.waitForEvent('popup');
   await clickAction(page, 'link', 'linkAccount', method);
   const popup = await popupP;
-  await expect(popup.locator('h1')).toHaveText('Add a backup');
+  await expect(popup.locator('h1')).toHaveText('Add a backup?');
   await expect(popup.locator('#backup-why')).toHaveText('If you lose this passkey, you lose this wallet. Nobody can get it back.');
-  await expect(popup.locator('section button')).toHaveText([method === 'google' ? 'Continue with Google' : 'Continue with email', 'Cancel']);
+  await expect(popup.locator('section button')).toHaveText([method === 'google' ? 'Add Google as backup' : 'Add email as backup', 'Cancel']);
   if (o.shots) await shot(popup, `01-add-a-backup-${method}`);
   await popup.click(`#backup-${method}`);
   if (method === 'google') {
@@ -202,7 +202,7 @@ async function toConfirm(page: Page, method: 'google' | 'email', o: { shots?: bo
 
 const linksOf = async (sub: string): Promise<number> => (await chainView(sub)).relayed.filter((t) => t.method === 'link_identity').length;
 
-test('the demo’s button adds Google as a second backup: Add a backup, Google, the passkey, Backup added; it waits in hana.account(), then opens the wallet', async ({ page, context, google }, info) => {
+test('the demo’s button adds Google as a second backup: Add a backup?, Google, the passkey, Backup added; it waits in hana.account(), then opens the wallet', async ({ page, context, google }, info) => {
   test.setTimeout(240_000);
   expect(E2E_ENV.passkey?.rpId).toBe(new URL(AUTH_ORIGIN).hostname);
   const w = await passkeyScope(context);
@@ -235,7 +235,8 @@ test('the demo’s button adds Google as a second backup: Add a backup, Google, 
   await expect(popup.locator('#backup-works')).toHaveText(new RegExp(`^It works from ${removalDateText(added.effectiveAtMs, DAY)}(, \\d{2}:\\d{2} UTC)?\\.$`, 'u'));
   await expect(popup.locator('section button')).toHaveText(['Close']);
   await shot(popup, '03-backup-added');
-  await popup.click('#backup-close');
+  // Close shuts the window in its own click, sometimes before Playwright's click returns (under load).
+  await clickMayClose(popup, '#backup-close');
   await closed;
 
   // One link_identity, the passkey's proof beside the new Google token, and it waits its 24 hours.
@@ -284,7 +285,8 @@ test('email as the backup, and another passkey answers: “Wrong passkey.”, th
   await page.waitForTimeout(1_000);
   expect(await peek(page, 'link')).toEqual({ state: 'pending' });
   const closed = closeOf(popup);
-  await popup.click('#backup-close');
+  // Close shuts the window in its own click, sometimes before Playwright's click returns (under load).
+  await clickMayClose(popup, '#backup-close');
   await closed;
   expect(await errorOf(page, 'link', 30_000)).toEqual({ code: 'link_refused', reason: 'wrong_account' });
   expect((await chainView(w.passkey.sub)).relayed.filter((t) => t.method === 'link_identity')).toEqual([]);

@@ -9,7 +9,8 @@
 //   hana.logout(); hana.exportKey(chain); hana.revokeOtherDevices();
 //   await hana.getIdentityToken();  // a short-lived JWT for the partner's backend, or null (no popup; any handler)
 //   await hana.getProfile();        // the name the user shared with this app, from that token, or null
-//   hana.stellar; hana.ethereum; hana.near; hana.evm (gas sponsorship for EVM actions, not live); hana.signRaw(params);
+//   hana.stellar; hana.ethereum; hana.near; hana.solana and hana.sui (only where switched on); hana.evm (gas sponsorship
+//   for EVM actions, not live); hana.signRaw(params);
 //
 // The client holds no key material and no token: it mounts the vault iframe (vault-connection.ts), opens the login
 // popup (login.ts) and, inside the user's click, the approval popup for signing requests (approval-window.ts, D99),
@@ -52,6 +53,8 @@ import { type HanaProfile, profileFromIdentityToken, sameProfile } from './profi
 import { type FetchLike } from './rpc.ts';
 import { partnerPageIssues } from './requirements.ts';
 import { HanaNear } from './near.ts';
+import { HanaSolana } from './solana.ts';
+import { HanaSui } from './sui.ts';
 import { HanaEvm } from './evm-sponsor.ts';
 import { HanaStellarSigner, type StellarConfig, validateStellarConfig } from './stellar.ts';
 import { SignOutMark } from './sign-out-mark.ts';
@@ -123,6 +126,16 @@ export interface HanaAddresses {
    * in progress); `hana.near.accountId` is the same value or null.
    */
   near?: string;
+  /**
+   * The Solana address (base58). Present only where Journear has switched Solana on for this environment (off
+   * everywhere for now); `hana.solana.address` is the same value or null.
+   */
+  solana?: string;
+  /**
+   * The Sui address ("0x" and 64 lowercase hex characters). Present only where Journear has switched Sui on for this
+   * environment (off everywhere for now); `hana.sui.address` is the same value or null.
+   */
+  sui?: string;
 }
 
 export interface HanaEvents {
@@ -319,6 +332,10 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly ethereum: HanaEthereumProvider;
   /** NEAR: the implicit account, transactions, delegate actions, NEP-413 messages and the relay. */
   readonly near: HanaNear;
+  /** Solana: the address, a plain SOL send, a token send and messages on devnet (only where Journear has switched Solana on). */
+  readonly solana: HanaSolana;
+  /** Sui: the address, a plain SUI send, a token send and personal messages on Sui testnet (only where Journear has switched Sui on). */
+  readonly sui: HanaSui;
   /** Gas sponsorship for EVM actions (not live yet): `sendSponsored`, `sponsorship`, `sponsoredChains`. */
   readonly evm: HanaEvm;
   readonly vaultOrigin: string;
@@ -461,6 +478,18 @@ export class HanaClient extends Emitter<HanaEvents> {
       apiUrl: deps.origins.apiUrl ?? null,
       publishableKey: config.publishableKey,
       fetch: deps.fetch,
+    });
+
+    this.solana = new HanaSolana({
+      solanaAddress: () => this.#addresses?.solana ?? null,
+      request: (m, p) => this.#request(m, p),
+      walletWait: () => this.#walletWait(),
+    });
+
+    this.sui = new HanaSui({
+      suiAddress: () => this.#addresses?.sui ?? null,
+      request: (m, p) => this.#request(m, p),
+      walletWait: () => this.#walletWait(),
     });
 
     this.#conn = new VaultConnection({
@@ -633,7 +662,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     return this.#unconfirmed?.addresses ?? null;
   }
 
-  /** `{stellar, evm, near}` while logged in, else null. */
+  /** `{stellar, evm, near, solana?, sui?}` while logged in, else null. */
   get addresses(): HanaAddresses | null {
     return this.#addresses === null ? null : { ...this.#addresses };
   }
@@ -1052,10 +1081,13 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   /**
    * Starts a key export: the vault shows its launcher, and the key is shown only in a Hana window. `near` needs a vault
-   * that reported a NEAR account (4100 otherwise: an older vault would drop the request).
+   * that reported a NEAR account, `solana` one that reported a Solana address, `sui` one that reported a Sui address
+   * (4100 otherwise: an older vault would drop the request).
    */
-  exportKey(chain: 'stellar' | 'evm' | 'near'): Promise<null> {
+  exportKey(chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'): Promise<null> {
     if (chain === 'near' && !this.#addresses?.near) return Promise.reject(hanaError(ErrorCode.unauthorized, 'Not logged in, or this Journear Passport vault has no NEAR account yet'));
+    if (chain === 'solana' && !this.#addresses?.solana) return Promise.reject(hanaError(ErrorCode.unauthorized, 'Not logged in, or Solana isn’t on in this Journear Passport environment'));
+    if (chain === 'sui' && !this.#addresses?.sui) return Promise.reject(hanaError(ErrorCode.unauthorized, 'Not logged in, or Sui isn’t on in this Journear Passport environment'));
     return this.#request('hana_export', { chain });
   }
 
@@ -1275,7 +1307,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       case 'accountsChanged': {
         const prev = this.#addresses;
         const next = e.data.addresses;
-        const changed = prev?.stellar !== next?.stellar || prev?.evm !== next?.evm || prev?.near !== next?.near;
+        const changed = prev?.stellar !== next?.stellar || prev?.evm !== next?.evm || prev?.near !== next?.near || prev?.solana !== next?.solana || prev?.sui !== next?.sui;
         // D1020: a sign-in the vault reports on its own (one it started) is newer than a mark an earlier page left,
         // but only when its addresses are new to this client (none before, or others): the session this client
         // already shows, reported again, is the one another tab's unfinished sign-out is about. While this client's
@@ -1447,9 +1479,9 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   #setAddresses(next: HanaAddresses | null): void {
     const prev = this.#addresses;
-    if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near) return;
+    if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near && prev?.solana === next?.solana && prev?.sui === next?.sui) return;
     if (next !== null) this.#signIns += 1;
-    this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}) };
+    this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}), ...(next.solana !== undefined ? { solana: next.solana } : {}), ...(next.sui !== undefined ? { sui: next.sui } : {}) };
     this.emit('accountsChanged', next === null ? null : { ...next });
     this.ethereum.accountsChanged(next?.evm ?? null);
     this.#releaseConfirmed();

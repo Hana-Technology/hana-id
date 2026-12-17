@@ -57,6 +57,7 @@ import {
   ckdAppId,
   decryptCkd,
   decryptRelayPayload,
+  chainAddress,
   deriveWalletAddresses,
   extractPrk,
   isJsonFormToken,
@@ -104,7 +105,7 @@ const LOGIN_CHILD = '/login?mode=home';
 const RELAY_WAIT_S = 25;
 const CHILD_WATCH_MS = 500;
 /** Each chain's name in the section's words (D853: "Ethereum-style", never "EVM"). */
-const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
+const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 /** The chains whose key the section shows, in the order of its buttons (D779). */
 export type HomeExportChain = keyof typeof CHAIN_NAMES;
 /** The env's NEAR network, in plain words and as the other wallet app names it (its setting says "testnet"). */
@@ -155,6 +156,17 @@ export const HOME_EXPORT_COPY_HINT = 'To copy an address, go back to “Addresse
 export function sameAddress(chain: HomeAddress['chain'], recorded: string, derived: string): boolean {
   return chain === 'evm' ? recorded.toLowerCase() === derived.toLowerCase() : recorded === derived;
 }
+
+/** The opened wallet's addresses: Solana's (Sui's) only in a build with its switch on (D1099). */
+type OpenedAddresses = { stellar: string; evm: string; near: string; solana?: string; sui?: string };
+/** The opened addresses as the page lists them, in the fixed order. */
+const openedList = (o: OpenedAddresses): HomeAddress[] => [
+  { chain: 'stellar', address: o.stellar },
+  { chain: 'evm', address: o.evm },
+  { chain: 'near', address: o.near },
+  ...(o.solana !== undefined ? [{ chain: 'solana' as const, address: o.solana }] : []),
+  ...(o.sui !== undefined ? [{ chain: 'sui' as const, address: o.sui }] : []),
+];
 
 /** What the move flow is opened for (D967): the move itself, or the wallet's addresses alone. */
 export type HomeExportPurpose = 'move' | 'addresses';
@@ -364,7 +376,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
 
   /** The opened wallet's secret (memory only), its addresses, and when it is erased (server-corrected ms). */
   let prk: Uint8Array | null = null;
-  let addresses: Record<HomeExportChain, string> | null = null;
+  let addresses: OpenedAddresses | null = null;
   /** A recorded address that differs from the wallet's own. */
   let mismatch = false;
   let deadline = Number.POSITIVE_INFINITY;
@@ -396,13 +408,15 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
   };
   /** The chosen key's address as the system's key/value row (mono value). */
   const account = (address: string): HTMLElement => d.h('dl', { class: 'jp-kv account' }, d.h('dt', {}, 'For'), d.h('dd', {}, d.h('code', { class: 'mono' }, address)));
-  const addressRows = (a: Record<HomeExportChain, string>): HTMLElement =>
+  const addressRows = (a: OpenedAddresses): HTMLElement =>
     d.h(
       'div',
       { class: 'home-addresses', attrs: { id: 'home-export-addresses' } },
       d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Stellar'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-stellar' } }, a.stellar)),
       d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Ethereum-style (Ethereum and similar networks)'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-evm' } }, a.evm)),
       d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'NEAR'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-near' } }, a.near)),
+      a.solana !== undefined ? d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Solana'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-solana' } }, a.solana)) : null,
+      a.sui !== undefined ? d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Sui'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-sui' } }, a.sui)) : null,
     );
   /** NEAR's own notes (D780), an info alert on its confirmation and reveal screens only; null for the other chains. */
   const nearNotes = (c: HomeExportChain): HTMLElement | null =>
@@ -910,9 +924,10 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       // was handed to `prk` for the move's 5 minutes (PR 201's second review).
       let kept = false;
       try {
-        let opened: { stellar: string; evm: string; near: string };
+        let opened: OpenedAddresses;
         try {
-          opened = deriveWalletAddresses(made, 0);
+          // Solana's (Sui's) only in a build with its switch on (D1099): a build without it neither shows nor compares it.
+          opened = { ...deriveWalletAddresses(made, 0), ...(env.solana ? { solana: chainAddress(made, 'solana', 0) } : {}), ...(env.sui ? { sui: chainAddress(made, 'sui', 0) } : {}) };
         } catch {
           return refuse(plainProblem('derive_failed'));
         }
@@ -923,8 +938,10 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         if (!s || s.scopeId !== p.scopeId) {
           return;
         }
-        // Each chain against its own derived address (D755: a NEAR account on record is compared with NEAR's, never EVM's).
-        const differs = s.addresses.some((a) => !sameAddress(a.chain, a.address, opened[a.chain]));
+        // Each chain against its own derived address (D755: a NEAR account on record is compared with NEAR's, never EVM's),
+        // and only the chains this build shows (a Solana address on record in a build without the switch is not compared).
+        const compared = s.addresses.filter((a) => opened[a.chain] !== undefined);
+        const differs = compared.some((a) => !sameAddress(a.chain, a.address, opened[a.chain]!));
         // Where the pairing check alone doesn't prove the key is the user's, a difference from the record stops the move,
         // as the export window stops on a difference from the vault's address: a root's path (two lying providers could
         // name a root whose owner can forge an answer for it), and an answer the page looked up on NEAR itself rather than
@@ -934,7 +951,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         // D967: Journear's staff hear of every difference, once, whichever way it went: which chains, whether the page went
         // on or stopped, on which path and from whose answer. No address and nothing of the key; the page doesn't wait.
         if (differs) {
-          const chains = [...new Set(s.addresses.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain])).map((a) => a.chain))];
+          const chains = [...new Set(compared.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain]!)).map((a) => a.chain))];
           // Not tracked as the page's own work: a report that never answers holds nothing up.
           void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
           // D982 (instant sign-in spec, "Passport Home" item 3, its narrow reading): where the page went on (the own
@@ -942,7 +959,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           // chain's fingerprint row, naming the address worked out here; the API changes the row only if its own address
           // differs from this one. Not where it stopped: there the derived address may be the wrong one, and withdrawing
           // a true record is final (the report above still tells staff). One call per chain, fire and forget.
-          if (!stopped) for (const chain of chains) void deps.api.withdrawFingerprint(live.identity, { scopeId: p.scopeId, chain, address: opened[chain] }).catch(() => {});
+          // Never Solana or Sui: instant sign-in keeps no fingerprint of either.
+          if (!stopped) for (const chain of chains) if (chain !== 'solana' && chain !== 'sui') void deps.api.withdrawFingerprint(live.identity, { scopeId: p.scopeId, chain, address: opened[chain] }).catch(() => {});
         }
         if (stopped) {
           return refuse(plainProblem('address_mismatch', p.forAddresses ? (s.sharedScope ? HOME_SHOW_TEXT.mismatchStoppedShared : HOME_SHOW_TEXT.mismatchStopped) : undefined));
@@ -958,11 +976,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           render();
           deps.onAddresses(
             p.scopeId,
-            [
-              { chain: 'stellar', address: opened.stellar },
-              { chain: 'evm', address: opened.evm },
-              { chain: 'near', address: opened.near },
-            ],
+            openedList(opened),
             'addresses',
           );
           return;
@@ -979,11 +993,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         state = 'unlocked';
         deps.onAddresses(
           p.scopeId,
-          [
-            { chain: 'stellar', address: opened.stellar },
-            { chain: 'evm', address: opened.evm },
-            { chain: 'near', address: opened.near },
-          ],
+          openedList(opened),
           'move',
         );
         render();
@@ -1068,8 +1078,16 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
             : null,
           addressRows(addresses),
           d.h('p', { class: 'muted', attrs: { id: 'home-export-copy-hint' } }, HOME_EXPORT_COPY_HINT),
-          d.h('p', {}, 'Choose the key to show: the Stellar key for a Stellar wallet app, the Ethereum-style key for an Ethereum wallet app, the NEAR key for a NEAR wallet app.'),
-          d.h('div', { class: 'actions start' }, button('Stellar key', 'home-export-stellar', () => choose('stellar')), button('Ethereum-style key', 'home-export-evm', () => choose('evm')), button('NEAR key', 'home-export-near', () => choose('near'))),
+          d.h('p', {}, `Choose the key to show: the Stellar key for a Stellar wallet app, the Ethereum-style key for an Ethereum wallet app, the NEAR key for a NEAR wallet app${addresses.solana !== undefined ? ', the Solana key for a Solana wallet app' : ''}${addresses.sui !== undefined ? ', the Sui key for a Sui wallet app' : ''}.`),
+          d.h(
+            'div',
+            { class: 'actions start' },
+            button('Stellar key', 'home-export-stellar', () => choose('stellar')),
+            button('Ethereum-style key', 'home-export-evm', () => choose('evm')),
+            button('NEAR key', 'home-export-near', () => choose('near')),
+            addresses.solana !== undefined ? button('Solana key', 'home-export-solana', () => choose('solana')) : null,
+            addresses.sui !== undefined ? button('Sui key', 'home-export-sui', () => choose('sui')) : null,
+          ),
           d.h('p', { class: 'muted' }, `The wallet locks again 5 minutes after you signed in, when you leave “Move wallet”, and when you close or reload ${BRAND.home}.`),
           d.h('div', { class: 'actions start' }, button('Lock now', 'home-export-lock', () => lock('locked'))),
         );
@@ -1090,7 +1108,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         show(
           title(`Your ${CHAIN_NAMES[picked]} key`),
           exportSteps(d, 2),
-          account(addresses[picked]),
+          account(addresses[picked] ?? ''),
           d.h('p', {}, 'Your key is ready. Make sure nobody can see your screen.'),
           alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
           nearNotes(picked),
@@ -1109,7 +1127,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         show(
           title(`Your ${CHAIN_NAMES[picked]} key`),
           exportSteps(d, 3),
-          account(addresses[picked]),
+          account(addresses[picked] ?? ''),
           nearNotes(picked),
           r.out,
           r.ack,
@@ -1257,7 +1275,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     focusTitle();
   }
   function choose(c: HomeExportChain): void {
-    if (state !== 'unlocked' || expired()) return;
+    if (state !== 'unlocked' || expired() || addresses?.[c] === undefined) return;
     chain = c;
     state = 'confirm';
     render();

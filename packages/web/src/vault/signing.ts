@@ -34,6 +34,20 @@ import {
   signNearTransaction,
   signNep413Message,
   type NearPublicKey,
+  classifySolanaMessage,
+  decodeSolanaMessage,
+  isSolanaAddress,
+  SOLANA_TOKEN_REFUSALS,
+  signSolanaMessage,
+  signSolanaTransfer,
+  solanaTransaction,
+  decodeSuiTransactionData,
+  classifySuiMessage,
+  isSuiAddress,
+  signSuiPersonalMessage,
+  signSuiTransfer,
+  SUI_TOKEN_REFUSALS,
+  suiTransaction,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
@@ -48,11 +62,17 @@ import {
 } from '@hana-id/core/signers/stellar';
 import { VaultError } from './errors.ts';
 
-/** The session's addresses: Stellar and EVM, and NEAR's implicit account id (D720; absent only in old test doubles). */
+/**
+ * The session's addresses: Stellar and EVM, NEAR's implicit account id (D720; absent only in old test doubles), and
+ * the Solana address (only in a build with the manifest's `solana` switch on), and the Sui address (only with the
+ * `sui` switch on).
+ */
 export interface SigningAddresses {
   stellar: string;
   evm: string;
   near?: string;
+  solana?: string;
+  sui?: string;
 }
 
 export type SignRequest = Extract<PortRequest, { method: SignMethod }>;
@@ -79,6 +99,22 @@ export interface SubjectRules {
    * signature can't stand in for a wallet proof.
    */
   reservedEvmDigests?: readonly Uint8Array[];
+  /**
+   * Solana phase 3 (D1113 points 5 and 7): set only when this build can run the token-send check that holds Approve
+   * (phase 3b: a build with the manifest's `solana.preview` providers, and a window that keeps Approve off until both
+   * agree the send is exact). Absent, every token send is refused before any popup (`solana_token_check_off`), so the
+   * rule can't be switched off by leaving the providers out. Set by vault.ts `solanaTokenRules` (phase 3b) in a build
+   * with `solana.preview`.
+   */
+  solanaTokenSends?: true;
+  /**
+   * Sui phase 3, as Solana's: set only when this build can run the token-send check that holds Approve (phase 3b: a
+   * build with the manifest's `sui.preview` providers, and a window that keeps Approve off until both agree the send
+   * is exact). Absent, every Sui token send is refused before any popup (`sui_token_check_off`), after the rule's own
+   * refusals, so the rule can't be switched off by leaving the providers out. Set by vault.ts `suiTokenRules` (phase
+   * 3b) in a build with `sui.preview`.
+   */
+  suiTokenSends?: true;
 }
 
 /** Hana's own signing domains start with this; raw Stellar bytes that do are refused (D179). */
@@ -127,7 +163,10 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   refuseReservedRaw(request, rules);
   const chain = approvalChain(request);
   if (chain === 'near' && !isNearImplicitAccountId(addresses.near)) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no NEAR account');
-  const address = chain === 'stellar' ? addresses.stellar : chain === 'near' ? (addresses.near as string) : addresses.evm;
+  if (chain === 'solana' && (addresses.solana === undefined || !isSolanaAddress(addresses.solana))) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no Solana address');
+  if (chain === 'sui' && (addresses.sui === undefined || !isSuiAddress(addresses.sui))) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no Sui address');
+  const address =
+    chain === 'stellar' ? addresses.stellar : chain === 'near' ? (addresses.near as string) : chain === 'solana' ? (addresses.solana as string) : chain === 'sui' ? (addresses.sui as string) : addresses.evm;
   switch (request.method) {
     case 'stellar_signTransaction':
     case 'stellar_signAuthEntry':
@@ -161,6 +200,41 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
   }
   if (sponsorDomain) throw sponsorDomainRefusal();
+  // Solana: only a plain SOL send (phase 1) or a token send (phase 3) from this address, refused here before any popup
+  // in the rule's words (solana/token.ts solanaTransaction; the window and the signer check the same rule again). A
+  // token send also needs the build's check (rules.solanaTokenSends): without it, no token send.
+  if (request.method === 'solana_signTransaction') {
+    const checked = solanaTransaction(decodeSolanaMessage(content.bytes), address, request.params.network);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    if (checked.send === 'token' && rules.solanaTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
+  }
+  // Solana, phase 2a: only readable text or an off-chain message for this address alone, refused here before any popup
+  // in the rule's words (solana/message.ts classifySolanaMessage; the window and the signer check the same rule again).
+  if (request.method === 'solana_signMessage') {
+    const checked = classifySolanaMessage(content.bytes, address);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+  }
+  // Sui: only a plain SUI send (phase 1) or a token send (phase 3) from this address, its fee from its own coins or
+  // testnet SUI balance, refused before any popup in the rule's words (sui/token.ts suiTransaction; the window and the
+  // signer check the same rule again). A token send also needs the build's check (rules.suiTokenSends): without it, no
+  // token send.
+  if (request.method === 'sui_signTransaction') {
+    let tx: ReturnType<typeof decodeSuiTransactionData>;
+    try {
+      tx = decodeSuiTransactionData(content.bytes);
+    } catch {
+      throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
+    }
+    const checked = suiTransaction(tx, address);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
+  }
+  // Sui, phase 2a: only readable text, and a sign-in only for this address (D1120), refused here before any popup in
+  // the rule's words (sui/message.ts classifySuiMessage; the window and the signer check the same rule again).
+  if (request.method === 'sui_signPersonalMessage') {
+    const checked = classifySuiMessage(content.bytes, address);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+  }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {
     let signer: { account: string; key: NearPublicKey };
@@ -294,6 +368,35 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         const bytes = again.bytes;
         const signed = withChainKey(prk, 'near', ACCOUNT, (seed) => signNep413Message(seed, bytes));
         if (signed.accountId !== subject.address) throw new Error('The NEAR key is not the session’s account');
+        return signed;
+      }
+      case 'solana_signTransaction': {
+        // The approved bytes: the message, re-decoded and re-checked by the signer against the plain-send and token-send
+        // rules from this key's own address, so it signs only a message whose fee payer is the key's (the subject's)
+        // address. (The token-send check, rules.solanaTokenSends, was required by approvalSubject before the popup.)
+        const bytes = again.bytes;
+        return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes));
+      }
+      case 'solana_signMessage': {
+        // The approved bytes, re-checked by the signer against the message rule from this key's own address.
+        const bytes = again.bytes;
+        const signed = withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaMessage(seed, bytes));
+        if (signed.address !== subject.address) throw new Error('The Solana key is not the session’s address');
+        return signed;
+      }
+      case 'sui_signTransaction': {
+        // The approved bytes: the transaction, re-decoded and re-checked by the signer against the plain-send and
+        // token-send rules from this key's own address, so it signs only a transaction whose sender and gas owner is the
+        // key's address. (The token-send check, rules.suiTokenSends, was required by approvalSubject before the popup.)
+        const bytes = again.bytes;
+        return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes));
+      }
+      case 'sui_signPersonalMessage': {
+        // The approved bytes, re-checked by the signer against the message rule, signed under the personal-message
+        // intent only (sui/sign.ts).
+        const bytes = again.bytes;
+        const signed = withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiPersonalMessage(seed, bytes));
+        if (signed.address !== subject.address) throw new Error('The Sui key is not the session’s address');
         return signed;
       }
       case 'evm_sendSponsored':

@@ -1526,6 +1526,7 @@ describe('POST /v1/wallets/lookup: `get_scope` is started beside the warm views 
     const shared = phasesOf(out);
     expect(Object.keys(shared ?? {})).toEqual(expect.arrayContaining(['audience', 'audClient', 'audConfig', 'audScope', 'audIssuer']));
     for (const [k, v] of Object.entries(shared!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
+    // Whole ms from one clock, the whole's started first (timedCall): no part is longer than the whole.
     for (const part of ['audClient', 'audConfig', 'audScope', 'audIssuer']) expect(shared![part]).toBeLessThanOrEqual(shared!.audience!);
 
     // A client registered to the app's scope: 5b never asks for the scope's view, so there is no `audScope`.
@@ -1537,6 +1538,34 @@ describe('POST /v1/wallets/lookup: `get_scope` is started beside the warm views 
     const registered = phasesOf(out);
     expect(Object.keys(registered ?? {})).toEqual(expect.arrayContaining(['audience', 'audClient', 'audConfig', 'audIssuer']));
     expect(registered).not.toHaveProperty('audScope');
+  });
+
+  // The busy machine of 2026-12-16 (a part 1 ms longer than the whole), forced: the thread is held for 25 ms right
+  // after the scope check started its reads, as it hands them to `waitUntil`. The whole's clock started after its
+  // reads, so it missed the hold that `audClient` holds: a part longer than the whole, and a whole that is too short.
+  it('a thread held between the reads and the end of the scope check’s start (a busy machine) is inside `audience`: no part is longer than the whole', async () => {
+    const s = await sharedSetup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const real = createExecutionContext();
+    let held = 0;
+    const exec = {
+      props: real.props,
+      passThroughOnException: () => real.passThroughOnException(),
+      waitUntil: (p: Promise<unknown>) => {
+        if (new Error().stack?.includes('checkClientScope')) {
+          held += 1;
+          for (const end = Date.now() + 25; Date.now() < end; );
+        }
+        real.waitUntil(p);
+      },
+    } as ExecutionContext;
+    const out = vi.spyOn(console, 'log');
+    expect((await json(await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: await lookupBody(s), exec }))).known).toBe(true);
+    await waitOnExecutionContext(real);
+    expect(held).toBe(1);
+    const shared = phasesOf(out)!;
+    expect(shared.audClient).toBeGreaterThanOrEqual(25);
+    for (const part of ['audClient', 'audConfig', 'audScope', 'audIssuer']) expect(shared[part], `${part} of ${JSON.stringify(shared)}`).toBeLessThanOrEqual(shared.audience!);
   });
 });
 

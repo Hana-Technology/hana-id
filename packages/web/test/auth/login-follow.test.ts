@@ -116,16 +116,18 @@ describe('/login with the follow-up channel (batch 8b)', () => {
     const buttons = () => [...document.querySelectorAll('section button')].map((b) => [b.id, b.textContent]);
     const googleTask = { kind: 'link', provider: 'google', prove: { method: 'google', nonce: 'L'.repeat(43), loginHint: null }, backup: true };
 
-    it('opens on Add a backup: W12, W13, the one method asked for and Cancel; nothing else drawn, nowhere gone yet', async () => {
+    it('opens on Add a backup?: W12 as a question, W13, the one method asked for as “Add Google as backup”, and Cancel; nothing else drawn, nowhere gone yet (D1084)', async () => {
       const s = setup();
       const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: googleTask });
       s.win.message(p, ENV.vaultOrigin, s.vault);
       expect((await s.page.done).stage).toBe('choosing');
-      expect(document.querySelector('h1')?.textContent).toBe(BACKUP_TEXT.heading);
-      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      expect(document.querySelector('h1')?.textContent).toBe(BACKUP_TEXT.offerHeading);
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+      // The box stays the window's own for a link: "Adding a sign-in method in" (D1084 changes the title and buttons only).
+      expect(document.querySelector('#backup-offer .asker')?.textContent).toMatch(/^Adding a sign-in method in /);
       expect(document.getElementById('backup-why')?.textContent).toBe('If you lose this passkey, you lose this wallet. Nobody can get it back.');
       expect(buttons()).toEqual([
-        ['backup-google', 'Continue with Google'],
+        ['backup-google', 'Add Google as backup'],
         ['backup-cancel', 'Cancel'],
       ]);
       // No device-bound line (W14) and no other method: this window has no passkey answer to read it from.
@@ -136,7 +138,7 @@ describe('/login with the follow-up channel (batch 8b)', () => {
       expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)).toBeNull();
     });
 
-    it('Continue with Google: on to Google with the vault’s nonce, under Add a backup, the backup remembered for the follow-up mode', async () => {
+    it('Add Google as backup: on to Google with the vault’s nonce, under Add a backup, the backup remembered for the follow-up mode', async () => {
       const s = setup();
       const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: googleTask });
       s.win.message(p, ENV.vaultOrigin, s.vault);
@@ -150,14 +152,15 @@ describe('/login with the follow-up channel (batch 8b)', () => {
       expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context.backup).toEqual({ provider: 'google', at: 0 });
     });
 
-    it('Continue with email: the email step over link_new, the backup remembered', async () => {
+    it('Add email as backup (“Add a backup?” above it): the email step over link_new, the backup remembered', async () => {
       const s = setup();
       const commitment = { scopeId: 's1', rootIk: 'a'.repeat(64), epoch: 0, salt: [1, 2] };
       const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: { kind: 'link', provider: 'email', prove: { method: 'email', purpose: 'link_new', commitment }, backup: true } });
       s.win.message(p, ENV.vaultOrigin, s.vault);
       await s.page.done;
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
       expect(buttons()).toEqual([
-        ['backup-email', 'Continue with email'],
+        ['backup-email', 'Add email as backup'],
         ['backup-cancel', 'Cancel'],
       ]);
       (document.getElementById('backup-email') as HTMLButtonElement).click();

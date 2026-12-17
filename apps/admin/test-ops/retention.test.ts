@@ -79,7 +79,7 @@ function fakeRpcs(o: { deleted?: string[][]; full?: boolean; fail?: Partial<Reco
     },
   };
 }
-const job = (rpcs: ReturnType<typeof fakeRpcs>, now: number, budget = new Budget()) => runRetention({ store: r, api: rpcs.api, console: rpcs.console, budget, now });
+const job = (rpcs: ReturnType<typeof fakeRpcs>, now: number, budget = new Budget()) => runRetention({ store: r, api: rpcs.api, console: rpcs.console, budget, now, clock: () => now });
 const runsOf = async (month: string) => (await r.runs(100)).filter((x) => x.month === month);
 
 describe('when the monthly job runs', () => {

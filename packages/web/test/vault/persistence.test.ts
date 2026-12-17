@@ -1842,8 +1842,10 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     await until(async () => (await stored(browser)) === undefined, 'the record deleted');
   });
 
-  it('a wake the API doesn’t answer (offline, 503, 429, or a page that isn’t the API’s JSON, whatever its status: a captive portal, a proxy, a challenge) never signs the user out: the request is refused (api_unavailable, share_unconfirmed), the session stays dormant with its record, requests in a row make one call, and the next try after the outage unlocks', async () => {
-    for (const outage of ['offline', 503, 429, 'html 200', 'html 401', 'html 404', 'html 410'] as const) {
+  // One outage per test: seven sign-ins in one test ran past vitest's 5 s on a loaded machine, and the tab's close at
+  // its end then failed the request still waiting ("The tab closed (its test ended) still waiting for reply to …").
+  for (const outage of ['offline', 503, 429, 'html 200', 'html 401', 'html 404', 'html 410'] as const) {
+    it(`a wake the API doesn’t answer (${String(outage)}) never signs the user out: the request is refused (api_unavailable, share_unconfirmed), the session stays dormant with its record, requests in a row make one call, and the next try after the outage unlocks`, async () => {
       const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
       browser.timers.advance(3 * HOUR);
       const seen = ends(first).length;
@@ -1871,8 +1873,8 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
       expect(await signMessage(first, 'after the outage')).toBe(addresses.stellar);
       expect(unlocks(browser)).toBe(2);
       expect(ends(first)).toHaveLength(seen);
-    }
-  });
+    });
+  }
 
   it('D1077: a 503 sessions_floor_unavailable (the API could not check the owner’s "end every session" time) is no answer: a wake stays dormant and is refused api_unavailable, a page load starts signed out keeping the record, and each works once the API answers; a 410 share_revoked for that cause ends the session as any revoked share’s does (no vault change)', async () => {
     // A wake.
@@ -2134,8 +2136,9 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(unlocks(browser)).toBe(5);
   });
 
-  it('a page load answered with a page that isn’t the API’s JSON (a captive portal or a proxy), also with status 401, 404 or 410, starts signed out and deletes nothing: the next load with the API back opens the wallet', async () => {
-    for (const status of [200, 401, 404, 410, 502]) {
+  // One status per test (six sign-ins in one test ran past vitest's 5 s on a loaded machine).
+  for (const status of [200, 401, 404, 410, 502]) {
+    it(`a page load answered with a page that isn’t the API’s JSON (a captive portal or a proxy), status ${status}, starts signed out and deletes nothing: the next load with the API back opens the wallet`, async () => {
       const { browser, first, addresses } = await loggedIn();
       await persisted(first);
       first.close();
@@ -2151,8 +2154,10 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
       browser.backend.overrides.delete('/v1/vault/unlock');
       const third = await tab(browser, { config: day(browser.timers.now) });
       expect(await third.ready(), String(status)).toMatchObject({ status: 'logged_in', addresses });
-    }
-    // The API's own JSON 410 still deletes the record, as before.
+    });
+  }
+
+  it('a page load answered with the API’s own JSON 410 still deletes the record, as before', async () => {
     const { browser, first } = await loggedIn();
     await persisted(first);
     first.close();

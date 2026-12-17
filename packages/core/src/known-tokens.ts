@@ -12,14 +12,27 @@
 //
 // Keys: EVM by chain ID and address, compared without letter case (stored EIP-55); Stellar by network passphrase and
 // either a classic asset `CODE:ISSUER` or its asset contract `C…`, compared exactly; NEAR by network and account id,
-// compared exactly (account ids are lowercase by the protocol).
+// compared exactly (account ids are lowercase by the protocol); Solana (phase 3, D1113) by cluster and mint address
+// (base58), compared exactly, classic Token program mints only (Token-2022 is refused before any window); Sui (phase
+// 3) by network and the coin's type as Sui prints it (`0x` and 64 hex characters, `::module::NAME`), compared exactly.
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 
-/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network. */
+/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network, a Solana cluster. */
 export type TokenNetwork =
   | { readonly kind: 'evm'; readonly chainId: number }
   | { readonly kind: 'stellar'; readonly networkPassphrase: string }
-  | { readonly kind: 'near'; readonly network: 'testnet' | 'mainnet' };
+  | { readonly kind: 'near'; readonly network: 'testnet' | 'mainnet' }
+  | { readonly kind: 'solana'; readonly network: SolanaTokenNetwork }
+  | { readonly kind: 'sui'; readonly network: SuiTokenNetwork };
+
+/**
+ * The Solana clusters the list is keyed by. Kept apart on purpose: EURC's mint has the same address on mainnet and
+ * devnet (Circle's page), so a devnet entry must never answer for mainnet.
+ */
+export type SolanaTokenNetwork = 'devnet' | 'mainnet';
+
+/** The Sui networks the list is keyed by: a testnet entry never answers for mainnet (Sui is testnet only for now). */
+export type SuiTokenNetwork = 'testnet' | 'mainnet';
 
 export interface KnownTokenEntry {
   /** What the window writes after an amount: "USDC". */
@@ -40,6 +53,8 @@ export interface KnownTokenList {
   readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenEntry>>>>;
   readonly stellar: Readonly<Record<string, Readonly<Record<string, KnownTokenEntry>>>>;
   readonly near: Readonly<Record<'testnet' | 'mainnet', Readonly<Record<string, KnownTokenEntry>>>>;
+  readonly solana: Readonly<Record<SolanaTokenNetwork, Readonly<Record<string, KnownTokenEntry>>>>;
+  readonly sui: Readonly<Record<SuiTokenNetwork, Readonly<Record<string, KnownTokenEntry>>>>;
 }
 
 const READ = '2026-11-18';
@@ -57,6 +72,11 @@ const SAC_DERIVED = 'derived: @stellar/stellar-base Asset.contractId(network pas
 const WNEAR_README = 'https://github.com/near/core-contracts/blob/master/w-near/README.md';
 /** NEAR's own JavaScript SDK lists wrap.testnet (wNEAR, 24 decimals) and Circle's NEAR USDC with 6 decimals. */
 const NEAR_API_JS_TOKENS = 'https://github.com/near/near-api-js (src/tokens, mainnet and testnet lists)';
+
+/** The day Circle's two pages were read again for their Solana Devnet rows (Solana phase 3, D1113 point 4). */
+const READ_SOLANA = '2026-12-16';
+/** The day Circle's two pages were read for their Sui Testnet row (Sui phase 3). */
+const READ_SUI = '2026-12-16';
 
 const usdc = (sources: readonly string[] = [CIRCLE_USDC, CIRCLE_DECIMALS]): KnownTokenEntry => Object.freeze({ symbol: 'USDC', name: 'USD Coin', decimals: 6, kind: 'token', sources, read: READ });
 const eurc = (): KnownTokenEntry => Object.freeze({ symbol: 'EURC', name: 'Euro Coin', decimals: 6, kind: 'token', sources: [CIRCLE_EURC, CIRCLE_DECIMALS], read: READ });
@@ -123,17 +143,37 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
       'wrap.testnet': Object.freeze({ symbol: 'wNEAR', name: 'Wrapped NEAR', decimals: 24, kind: 'token', sources: [NEAR_API_JS_TOKENS, WNEAR_README], read: READ }),
     }),
   }),
+  solana: Object.freeze({
+    // Circle's pages, rows "Solana Devnet" (read 2026-12-16): classic Token program mints, 6 decimals. Mainnet comes
+    // with the mainnet work, read again then (Solana is devnet only).
+    devnet: Object.freeze({
+      '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': Object.freeze({ ...usdc(), read: READ_SOLANA }),
+      HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr: Object.freeze({ ...eurc(), read: READ_SOLANA }),
+    }),
+    mainnet: Object.freeze({}),
+  }),
+  sui: Object.freeze({
+    // Circle's USDC page, row "Sui Testnet" (read 2026-12-16), the coin's whole type; 6 decimals from Circle's decimals
+    // page (the address page states none; the chain's own CoinMetadata says 6 too, a cross-check only, never read
+    // here). Mainnet comes with the mainnet work, read again then (Sui is testnet only).
+    testnet: Object.freeze({
+      '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
+    }),
+    mainnet: Object.freeze({}),
+  }),
 }) as KnownTokenList;
 
 /**
  * The entry for exactly this id on exactly this network, or null. EVM addresses match in any letter case (one
- * address); Stellar and NEAR ids match exactly. `list` is for tests.
+ * address); Stellar, NEAR, Solana and Sui ids match exactly. `list` is for tests.
  */
 export function knownToken(net: TokenNetwork, id: string, list: KnownTokenList = KNOWN_TOKENS): KnownTokenEntry | null {
   let table: Readonly<Record<string, KnownTokenEntry>> | undefined;
   if (net.kind === 'evm') table = Object.hasOwn(list.evm, net.chainId) ? list.evm[net.chainId] : undefined;
   else if (net.kind === 'stellar') table = Object.hasOwn(list.stellar, net.networkPassphrase) ? list.stellar[net.networkPassphrase] : undefined;
-  else table = Object.hasOwn(list.near, net.network) ? list.near[net.network] : undefined;
+  else if (net.kind === 'near') table = Object.hasOwn(list.near, net.network) ? list.near[net.network] : undefined;
+  else if (net.kind === 'solana') table = Object.hasOwn(list.solana, net.network) ? list.solana[net.network] : undefined;
+  else table = Object.hasOwn(list.sui, net.network) ? list.sui[net.network] : undefined;
   if (!table) return null;
   if (net.kind === 'evm') {
     const a = id.toLowerCase();
@@ -155,11 +195,17 @@ export const codeShape = (code: string): string =>
 
 /**
  * The listed token symbol a code on this network imitates, or null: an exact listed symbol, or one with the same
- * shape (codeShape). Only for Stellar, whose asset code is part of the asset's identity in the request; the caller
- * asks only for an asset that isn't itself listed, so a listed asset never gets here.
+ * shape (codeShape). Only for Stellar, whose asset code is part of the asset's identity in the request, and Sui, whose
+ * coin type's last name is (anyone can publish `0x<their package>::usdc::USDC`); the caller asks only for a token that
+ * isn't itself listed, so a listed one never gets here.
  */
 export function imitatedSymbolOn(net: TokenNetwork, code: string, list: KnownTokenList = KNOWN_TOKENS): string | null {
-  const table = net.kind === 'stellar' && Object.hasOwn(list.stellar, net.networkPassphrase) ? list.stellar[net.networkPassphrase] : undefined;
+  const table =
+    net.kind === 'stellar' && Object.hasOwn(list.stellar, net.networkPassphrase)
+      ? list.stellar[net.networkPassphrase]
+      : net.kind === 'sui' && Object.hasOwn(list.sui, net.network)
+        ? list.sui[net.network]
+        : undefined;
   if (!table) return null;
   const shape = codeShape(code);
   if (shape === '') return null;

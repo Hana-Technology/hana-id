@@ -83,7 +83,7 @@ export function browserClipboard(): ExportClipboard | null {
 }
 
 /** The export string of a chain private key (StrKey S…, 0x + 64 hex, or NEAR's ed25519: + base58(seed ‖ public key)). */
-export const exportString = (chain: 'stellar' | 'evm' | 'near', key: Uint8Array): string => exportStringOf(chain, key);
+export const exportString = (chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui', key: Uint8Array): string => exportStringOf(chain, key);
 
 /** The guard over one screen's buttons. */
 export interface ScreenGuard {

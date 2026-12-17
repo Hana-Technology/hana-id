@@ -758,6 +758,11 @@ export interface LoginSuccess {
    * no second provider, a link attached or another identity at `chain`, a moved path, a mismatch.
    */
   earlyWrite: EarlyWritePlan | null;
+  /**
+   * D1088: the `early` timing (core timings.ts, pk_test_ apps only): ms from the sign-in's answer reaching the vault to
+   * the early part letting a returning wallet's result through; absent when nothing was let through before the key.
+   */
+  earlyMs?: number;
 }
 
 /**
@@ -2196,6 +2201,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.follow = null;
       }
       mark('google');
+      /** D1088: the answer reached the vault (the start of `verify`): the `early` timing counts from here. */
+      const answerAt = lap;
       signinMark(SIGNIN_MARKS.token);
       this.popupStages(relayed, timings, 'google');
       if (switched) {
@@ -2439,21 +2446,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         }
         this.display?.settled(earlyEnd);
         const stop = earlyStop(earlyEnd);
-        if (stop) {
-          this.stopping = true;
-          // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
-          prk.fill(0);
-          await stop.reported;
-          // Revoked: one try awaited for at most EARLY_REVOKE_WAIT_MS (then its request is aborted); a try that failed or
-          // ran out of time is made once more in the background, EARLY_REVOKE_RETRY_MS later, with the same bound. If
-          // that fails too, the session is left to expire (never derived on again: the key is gone). The background try
-          // holds only the revoker's own (`LoginChain.revoker`). A cancel meanwhile changes nothing: none of these waits
-          // takes the abort.
-          const revoke = chain.revoker(this.ctx.timers);
-          if (!(await revoke(EARLY_REVOKE_WAIT_MS))) this.ctx.timers.setTimeout(() => void revoke(EARLY_REVOKE_WAIT_MS), EARLY_REVOKE_RETRY_MS);
-          // D990: the card in the page can show only its heading and button with a released SDK: the full words are here.
-          throw fail('wallet_check_failed', `${CARD_TEXT.stopped} ${CARD_TEXT.stoppedLine}`);
-        }
+        if (stop) await this.earlyStopped(stop, chain, prk);
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
         this.check();
@@ -2492,8 +2485,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           await this.holdForAddress(late);
           this.check();
         }
+        const earlyMs = this.earlyMs(instant, answerAt);
         return {
           earlyWrite,
+          ...(earlyMs !== null ? { earlyMs } : {}),
           prk,
           addresses,
           path,
@@ -2538,12 +2533,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    *    signature over the passkey CKD payload (it covers the proof's exact text); recovery as for a token.
    * 10. The key: decrypted under the pairing check for that path; no moved path is taken (a passkey has no link to move it).
    *
-   * No early part (instant sign-in) and no email: a passkey sign-in has neither in this piece.
+   * Instant sign-in (D1088, option A of the passkey study): the same early part as a token's (early-signin.ts), started
+   * once the answer passed step 7 and every notice it led to was answered (decision 4: nothing early while a removal
+   * of the passkey waits, even after "keep", and then no record write; a removed passkey never gets this far), from the passkey's own
+   * identity and the exact proof text /v1/login gets. The one rule at `chain` as for a token: the passkey's own path, no
+   * link (a sign-up carrying its backup counts as a link: nothing early, no record write); the key compared and, on a
+   * mismatch the page was sent, the sign-in stopped (decision 15); the record written after the key (early-write.ts).
+   * No email: a passkey sign-in has none.
    */
   private async passkeyLogin(first: RelayPasskeyAnswer, x: PasskeyRun): Promise<LoginSuccess> {
     const { ctx } = this;
     const { env, config } = ctx;
     const { timings, sessionKey } = x;
+    /** D1088: the answer reached the vault (the start of `verify`): the `early` timing counts from here. */
+    const answerAt = x.lap();
     // Nothing of the email sharing sheet: a passkey sign-in has no address to share, so the window may leave at the chain.
     this.emailShareOffered = false;
     const nonce = passkeySessionNonce(x.session);
@@ -2647,6 +2650,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } finally {
       nonce.fill(0);
     }
+    const who: Who = { ref: { provider: PASSKEY_PROVIDER, sub: signIn.sub }, token: signIn.proof, expMs: signIn.expiresAtMs };
+    // D1088: the early part starts now, beside the rest of the sign-in: the check passed and no notice waits for an
+    // answer (every one was answered in the loop above). Off unless this sign-in's GET /v1/app said `instantSignin`.
+    // Never while a removal of this passkey waits, even after "keep" (the Tech Lead, 2026-12-16): nothing early and,
+    // with no early part, no record write either; the full addresses come with the key as today.
+    this.instant = removalWaits ? null : this.startEarly(x.app, who, sessionKey, x.session);
+    const instant = this.instant;
     x.mark('verify');
 
     // Step 8: the app's scope as the registry has it, then the passkey identity's own path.
@@ -2656,7 +2666,6 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     x.mark('scopeWait');
     if (scope.problem === 'unchecked') throw fail('api_unavailable', 'Could not check the app’s scope on NEAR', { reason: 'scope_unchecked' });
     if (scope.problem === 'mismatch') throw fail('config_mismatch', 'The app’s scope does not match the on-chain registry', { reason: 'scope_mismatch' });
-    const who: Who = { ref: { provider: PASSKEY_PROVIDER, sub: signIn.sub }, token: signIn.proof, expMs: signIn.expiresAtMs };
     const path = loginPath(config.scopeId, PASSKEY_PROVIDER, signIn.sub, KEY_INDEX);
     // D263: the root this device last opened for this passkey (only ever itself).
     await this.checkPin(who.ref, who.ref);
@@ -2685,8 +2694,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // Step 9: the chain, combined only.
     ctx.progress('chain');
     this.leaveAtChain(false, leaveBanners, x.app);
-    // No early lines in the window: the display closes as for a link (the early part runs for tokens only).
-    this.display?.atChain(this.follow, { linked: true });
+    // D1088, the one rule: let through only for the passkey's own path with no link. A sign-up carrying the backup
+    // chosen at sign-up (D1030) is a link: nothing early, and no record write (the next sign-in makes it). A throwing
+    // early part never fails the sign-in.
+    const linked = signupBackup !== null;
+    this.display?.atChain(this.follow, { linked });
+    try {
+      instant?.atChain({ path, linked, sameIdentity: true });
+    } catch {
+      // Nothing is let through.
+    }
     const prepStarted = ctx.perfNow();
     const appKey = newAppKey();
     const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
@@ -2724,7 +2741,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       x.mark('decrypt');
       this.keyIn = true;
       this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
-      this.display?.settled(null);
+      // D1088: the key's addresses against the early check's, as for a token (a passkey's path never moves).
+      let earlyEnd: EarlyOutcome | null = null;
+      try {
+        earlyEnd = instant?.settle({ path, pathMoved: false, addresses }) ?? null;
+      } catch {
+        earlyEnd = null;
+      }
+      this.display?.settled(earlyEnd);
+      const stop = earlyStop(earlyEnd);
+      if (stop) await this.earlyStopped(stop, chain, prk);
       this.check();
       void this.writePin(who.ref, who.ref);
       this.leaveClosed = true;
@@ -2733,8 +2759,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.check();
       // D1059: the banners' Cancel and Remove are proved by this passkey, checked under the record it signed in with.
       this.afterword(who, path, null, { signIn, credentialId: used.id });
+      // D1088: the record write this sign-in may make once it is done (early-write.ts), or null.
+      let earlyWrite: EarlyWritePlan | null = null;
+      try {
+        earlyWrite = instant?.writePlan() ?? null;
+      } catch {
+        earlyWrite = null;
+      }
+      const earlyMs = this.earlyMs(instant, answerAt);
       return {
-        earlyWrite: null,
+        earlyWrite,
+        ...(earlyMs !== null ? { earlyMs } : {}),
         prk,
         addresses,
         path,
@@ -2905,11 +2940,38 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D982 piece 4a (decision 15): a key that contradicts an address the partner's page was sent stops the sign-in. The
+   * reports first (bounded), then the session revoked, then `wallet_check_failed`. Shared by the token and the passkey
+   * sign-in (D1088). Never returns.
+   */
+  private async earlyStopped(stop: { readonly reported: Promise<void> }, chain: LoginChain, prk: Bytes): Promise<never> {
+    this.stopping = true;
+    // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
+    prk.fill(0);
+    await stop.reported;
+    // Revoked: one try awaited for at most EARLY_REVOKE_WAIT_MS (then its request is aborted); a try that failed or
+    // ran out of time is made once more in the background, EARLY_REVOKE_RETRY_MS later, with the same bound. If
+    // that fails too, the session is left to expire (never derived on again: the key is gone). The background try
+    // holds only the revoker's own (`LoginChain.revoker`). A cancel meanwhile changes nothing: none of these waits
+    // takes the abort.
+    const revoke = chain.revoker(this.ctx.timers);
+    if (!(await revoke(EARLY_REVOKE_WAIT_MS))) this.ctx.timers.setTimeout(() => void revoke(EARLY_REVOKE_WAIT_MS), EARLY_REVOKE_RETRY_MS);
+    // D990: the card in the page can show only its heading and button with a released SDK: the full words are here.
+    throw fail('wallet_check_failed', `${CARD_TEXT.stopped} ${CARD_TEXT.stoppedLine}`);
+  }
+
+  /** D1088: the `early` timing, from `answerAt` (the answer reaching the vault) to the release, or null when none. */
+  private earlyMs(instant: EarlySignin | null, answerAt: number): number | null {
+    const at = instant?.releasedAt ?? null;
+    return at === null ? null : Math.max(0, at - answerAt);
+  }
+
+  /**
    * D982 piece 4a: starts instant sign-in's early check for this sign-in, or null: no `early` host, the app's GET
    * /v1/app answer without `earlyAddresses: true`, this page stopped after a mismatch, or any failure here (swallowed:
    * the sign-in never depends on it). Its two-provider reads are shared with D980's early path reads (startEarlyPath).
    */
-  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Bytes }): EarlySignin | null {
+  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Uint8Array }): EarlySignin | null {
     const { ctx } = this;
     const host = ctx.early;
     const switches = earlySwitches(app);
@@ -2936,7 +2998,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           signal: this.abortCtl.signal,
           page: switches.page,
         },
-        { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
+        { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0), perfNow: () => ctx.perfNow() },
       );
     } catch {
       return null;
@@ -4976,22 +5038,25 @@ class BackupAfterword {
     };
     const salt = randomBytes(32);
     try {
-      // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word.
+      // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word,
+      // marked `noBackup` (D1090: the window that chose one says "Backup not added." and offers it next time).
       if (ctx.signingWaits?.()) {
-        await follow.notice({ t: 'done', banners: [] });
+        await follow.notice({ t: 'done', banners: [], noBackup: true });
         return;
       }
       // The account as it is now: still no backup (the offer was read before the chain step).
       let epoch: number;
       try {
         const account = await ctx.near.account(scopeId, PASSKEY_PROVIDER, who.ref.sub);
+        // A backup came some other way meanwhile: a plain last word (the window says nothing more, D1090).
         if (account && (account.members.length > 0 || account.retirement !== undefined)) {
           await follow.notice({ t: 'done', banners: [] });
           return;
         }
         epoch = account?.epoch ?? 0;
       } catch {
-        await follow.notice({ t: 'done', banners: [] });
+        // The account couldn't be read: it may still have no backup (D1090: "Backup not added.", offered next time).
+        await follow.notice({ t: 'done', banners: [], noBackup: true });
         return;
       }
       const rootIk = identityKey(scopeId, PASSKEY_PROVIDER, who.ref.sub);

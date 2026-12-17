@@ -110,7 +110,7 @@ import {
   verifyEd25519,
 } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, isFingerprintChain, verifyWalletFingerprintWrite, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
-import { PASSKEY_ALG_ES256, PASSKEY_PROOF_PREFIX, decodePasskeyProof, passkeyAud, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { PASSKEY_ALG_ES256, PASSKEY_PROOF_PREFIX, decodePasskeyProof, passkeyAud, passkeyCkdPayload, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { ed25519 } from '@noble/curves/ed25519';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
@@ -659,20 +659,24 @@ export class MockApi {
     if (b.linkImmediate !== undefined && (typeof b.linkImmediate !== 'boolean' || b.linkJwt === undefined)) throw new HttpError(400, 'bad_request');
     // The export window's chain label (D430), as apps/api's toLogin checks it.
     if (b.exportChain !== undefined && b.exportChain !== 'stellar' && b.exportChain !== 'evm' && b.exportChain !== 'near') throw new HttpError(400, 'bad_request');
-    // An email token (JWS JSON, `{"payload":…}`) or a Google one; the path is the contract's (the identity's own, or its
-    // account root's, batch 7). The token's signature is the vault's to check here (and apps/api's own tests'), as for
-    // Google.
-    const who = tokenIdentity(b.jwt);
+    const sessionPublicKey = bytes(b.sessionPublicKey);
+    const commitment = { signer: E2E_ENV.signer, scopeId: app.scope_id, sessionPublicKey, expiresAtMs: b.expiresAtMs, keyIndex: b.keyIndex, maxUses: b.maxUses, salt: bytes(b.salt) };
+    // D1088: a passkey proof (`passkey:…`), judged as the contract judges it (`passkeySignIn`); the sign-up's backup
+    // (`signup_link`) is not stood in here. Else an email token (JWS JSON, `{"payload":…}`) or a Google one; the path
+    // is the contract's (the identity's own, or its account root's, batch 7). The token's signature is the vault's to
+    // check here (and apps/api's own tests'), as for Google.
+    const isPasskey = b.jwt.startsWith(PASSKEY_PROOF_PREFIX);
+    if (isPasskey && b.linkJwt !== undefined) throw new HttpError(400, 'bad_request');
+    const who = isPasskey ? await this.passkeySignIn(app, b.jwt, passkeySessionNonce(commitment)) : tokenIdentity(b.jwt);
     // apps/api's claim allow-list (claims.ts, the real function): a Google token with any other claim (an email, a
     // Workspace domain) is refused before it can be relayed, as the Worker's /v1/login does.
     const claim = who?.provider === 'google' ? this.api.disallowedClaim(b.jwt) : null;
     if (claim) throw new HttpError(400, 'token_has_pii', { data: { claim } });
-    const sessionPublicKey = bytes(b.sessionPublicKey);
-    const nonce = sessionNonce({ signer: E2E_ENV.signer, scopeId: app.scope_id, sessionPublicKey, expiresAtMs: b.expiresAtMs, keyIndex: b.keyIndex, maxUses: b.maxUses, salt: bytes(b.salt) });
-    if (!who || who.nonce !== nonce) throw new HttpError(401, 'token_invalid');
+    const nonce = sessionNonce(commitment);
+    if (!who || (!isPasskey && who.nonce !== nonce)) throw new HttpError(401, 'token_invalid');
     if (this.chain.session(sessionPublicKey)) throw new HttpError(409, 'session_exists');
     const link = typeof b.linkJwt === 'string' ? { jwt: b.linkJwt, immediate: b.linkImmediate === true } : null;
-    const signed = link ? linkedCkdPayload(b.pk1, b.pk2, link.jwt, link.immediate) : ckdPayload(b.pk1, b.pk2);
+    const signed = isPasskey ? passkeyCkdPayload(b.jwt, b.pk1, b.pk2) : link ? linkedCkdPayload(b.pk1, b.pk2, link.jwt, link.immediate) : ckdPayload(b.pk1, b.pk2);
     if (!(await verifyEd25519(sessionPublicKey, bytes(b.signature), sessionMessage(1, signed)))) throw new HttpError(401, 'invalid_signature');
     const self = { provider: who.provider, sub: who.sub };
     if (this.chain.pathIdentity(app.scope_id, self) === 'pending') throw new HttpError(409, 'link_pending');
@@ -855,6 +859,25 @@ export class MockApi {
     if (endpoint === '/v1/link/unlink' && member && !this.chain.isActive(member)) throw new HttpError(422, 'link_refused', { reason: 'no_such_member' });
     if (!this.chain.unlink(b.memberKey, endpoint === '/v1/link/unlink')) throw new HttpError(422, 'contract_rejected', { reason: 'no_such_member' });
     return this.api.done(ctx, 200, { result: null, nearTx: this.chain.newTxHash() });
+  }
+
+  /**
+   * D1088: a passkey sign-in's proof in `create_session_and_derive`, judged as the contract judges it: the core verifier
+   * against the mocked chain's record (an ordinary proof) or the key the proof carries (a registering one, whose record
+   * is then written, as `register_passkey` does), this env's passkey domain pair, the scope's passkey audience and this
+   * session's nonce. Its identity (`sub` = the key id), or 401 `token_invalid`.
+   */
+  private async passkeySignIn(app: ApiApp, text: string, nonce: Uint8Array): Promise<{ provider: 'passkey'; sub: string; nonce: unknown; claims: string[] }> {
+    const record = (cred: Uint8Array, keyId: Uint8Array) => {
+      const r = this.chain.passkeyRecords.get(`${toHex(cred)}|${toHex(keyId)}`);
+      return r ? { alg: r.alg as typeof PASSKEY_ALG_ES256, key: fromHex(r.key) } : null;
+    };
+    const origins = E2E_ENV.passkey ? [{ rpId: E2E_ENV.passkey.rpId, origin: new URL(E2E_ENV.authOrigin).origin }] : [];
+    const verified = await verifyPasskeyProofFor(text, { nowMs: Date.now(), origins, record }, { aud: passkeyAud(app.scope_id), nonce });
+    if (!verified.ok) throw new HttpError(401, 'token_invalid');
+    const p = verified.proof;
+    if (p.form === 'registering') this.chain.passkeyRecords.set(`${toHex(p.cred)}|${p.sub}`, { alg: p.alg, key: toHex(p.key) });
+    return { provider: 'passkey', sub: p.sub, nonce: null, claims: [] };
   }
 
   /**

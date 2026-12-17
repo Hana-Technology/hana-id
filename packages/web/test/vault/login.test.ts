@@ -29,6 +29,8 @@ let g: Google;
 const tabs: Tab[] = [];
 beforeAll(async () => {
   g = await google();
+  // SUB's addresses, derived once here (`expectedAddresses`), not inside the first test's 5 s.
+  expectedAddresses();
 });
 afterEach(() => {
   for (const t of tabs.splice(0)) {
@@ -43,12 +45,21 @@ async function tab(browser = new Browser(), o: Parameters<typeof readyTab>[1] = 
   return t;
 }
 
-/** The addresses the fake MPC's key gives for SUB in SCOPE (an independent derivation through core). */
+/**
+ * The addresses the fake MPC's key gives for SUB in SCOPE (an independent derivation through core), derived once per
+ * sub: a pure function of the path, and each derivation is a CKD answer and its pairing check (the first test derived
+ * it five times beside its own sign-in, which a loaded machine ran past vitest's 5 s).
+ */
+const expected = new Map<string, ReturnType<typeof addressesFromCkdSecret>>();
 function expectedAddresses(sub = SUB) {
-  const key = newAppKey();
   const path = `${SCOPE}#google#${sub}#0`;
-  const s = decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey);
-  return addressesFromCkdSecret(s);
+  let a = expected.get(path);
+  if (!a) {
+    const key = newAppKey();
+    a = addressesFromCkdSecret(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey));
+    expected.set(path, a);
+  }
+  return structuredClone(a);
 }
 
 describe('login (vault side)', () => {
@@ -115,7 +126,8 @@ describe('login (vault side)', () => {
       expect(noOpener.posted).toHaveLength(0);
       expect(good.posted).toHaveLength(0);
       const run = await popupHello(t, good);
-      // Once only: a second hello (or another popup) gets nothing.
+      // Once only: a second hello (or another popup) gets nothing. D1118: which is why the load watcher reloads only a
+      // /login whose module never ran (no hello sent): a page that said hello and then reloaded would get no params.
       const other = new FakeWindow('y', 'y', '', t.parent);
       t.dispatch({ data: { v: 1, t: 'hana:auth-hello' }, origin: ENV.authOrigin, source: other });
       t.dispatch({ data: { v: 1, t: 'hana:auth-hello' }, origin: ENV.authOrigin, source: good });

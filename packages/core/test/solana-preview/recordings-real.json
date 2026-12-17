@@ -1,0 +1,291 @@
+{
+  "_about": "REAL answers recorded by scripts/solana-provider-probe.ts --record on 2026-12-16 (Solana devnet: the Solana Foundation and OnFinality; only public addresses and chain data). The getVoteAccounts answer and the probe’s pick of quiet accounts are left out",
+  "real": true,
+  "origin": "https://hana-id-auth-sandbox-dev.tingtc.workers.dev",
+  "records": [
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getGenesisHash",
+        "params": []
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":\"EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG\",\"id\":1}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "getGenesisHash",
+        "params": []
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":\"EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG\",\"id\":2}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "getLatestBlockhash",
+        "params": [
+          {
+            "commitment": "confirmed"
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650609},\"value\":{\"blockhash\":\"AniXLo5L2eTziJRycqHTmaRr1uiVtBNDKBuLbptbs2gB\",\"lastValidBlockHeight\":520650403}},\"id\":5}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "getMultipleAccounts",
+        "params": [
+          [
+            "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+            "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+          ],
+          {
+            "commitment": "confirmed",
+            "encoding": "base64"
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650615},\"value\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393827007,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710068,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}]},\"id\":6}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "minContextSlot": 533650615,
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650619},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":7}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "getMultipleAccounts",
+        "params": [
+          [
+            "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+            "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+          ],
+          {
+            "commitment": "confirmed",
+            "encoding": "base64"
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650621},\"value\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393827007,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710068,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}]},\"id\":8}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "minContextSlot": 533650621,
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650625},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":9}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getGenesisHash",
+        "params": []
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":\"EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG\",\"id\":1}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "getGenesisHash",
+        "params": []
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":\"EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG\",\"id\":2}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "getMultipleAccounts",
+        "params": [
+          [
+            "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+            "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+          ],
+          {
+            "commitment": "confirmed",
+            "encoding": "base64"
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650631},\"value\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393827007,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710068,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}]},\"id\":3}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "getMultipleAccounts",
+        "params": [
+          [
+            "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+            "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+          ],
+          {
+            "commitment": "confirmed",
+            "encoding": "base64"
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650635},\"value\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393827007,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710068,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}]},\"id\":4}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "minContextSlot": 533650631,
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650636},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":5}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "minContextSlot": 533650635,
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650640},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":6}\n"
+    },
+    {
+      "url": "https://api.devnet.solana.com",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650641},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":7}\n"
+    },
+    {
+      "url": "https://solana-devnet.api.onfinality.io",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "simulateTransaction",
+        "params": [
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDOAHGf6ImDGjnQItj2TQgdQUU8QA9ZJZgTbXnc+4a1KR4KaU3kh6o4/PK8rdiQwGodGH+294l3xT8lawFlVz+LgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkW9E40xwDQv5ujLIyHGgDHhGfH7ehq6z/Ak/v9h2GpQBAgIAAQwCAAAAAQAAAAAAAAA=",
+          {
+            "encoding": "base64",
+            "sigVerify": false,
+            "replaceRecentBlockhash": false,
+            "commitment": "confirmed",
+            "accounts": {
+              "encoding": "base64",
+              "addresses": [
+                "4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH",
+                "964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH"
+              ]
+            }
+          }
+        ]
+      },
+      "answer": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"apiVersion\":\"4.5.0\",\"slot\":533650645},\"value\":{\"accounts\":[{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":839393822006,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0},{\"data\":[\"\",\"base64\"],\"executable\":false,\"lamports\":88148710069,\"owner\":\"11111111111111111111111111111111\",\"rentEpoch\":18446744073709551615,\"space\":0}],\"err\":null,\"fee\":5000,\"innerInstructions\":null,\"loadedAccountsDataSize\":206,\"loadedAddresses\":{\"readonly\":[],\"writable\":[]},\"logs\":[\"Program 11111111111111111111111111111111 invoke [1]\",\"Program 11111111111111111111111111111111 success\"],\"postBalances\":[839393822006,88148710069,1],\"postTokenBalances\":[],\"preBalances\":[839393827007,88148710068,1],\"preTokenBalances\":[],\"replacementBlockhash\":null,\"returnData\":null,\"unitsConsumed\":150}},\"id\":8}\n"
+    }
+  ]
+}

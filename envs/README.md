@@ -432,6 +432,79 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
   Workers. Without the block: no preview, no var, the CSP as before. A `__proto__`, `constructor` or `prototype` key
   anywhere in the block is refused.
 
+`solana` (optional, Solana phase 1, D1095, D1098; testnet `local*`/`sandbox*` envs only; **off in every env**: no
+checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Solana: the address in
+`hana.addresses`, the key export and a plain SOL send on devnet (`docs/architecture.md` "Solana requests").
+`packages/env/src/solana.ts` holds the schema and its rules.
+
+```json
+"solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.gateway.tatum.io" }
+```
+
+- `network` is `devnet`, the only cluster phase 1 signs for (its genesis hash is pinned in core, not here).
+- `rpc` (required) and `rpcFallback` (optional): public, key-free devnet endpoints, with `evm.sponsor`'s URL rules
+  (https; plain http to loopback only in `local*` envs; no path, query, fragment, credentials or IP address). The
+  vault asks every one before it signs and all must agree; a second must be another origin, and outside `local*`
+  envs another registrable domain.
+- `gen` and the page build put `{ network, rpc, rpcFallback? }` into the vault's envs (`HanaEnv.solana`), and
+  `gen-wrangler` gives the API Worker `SOLANA_RPC_ORIGINS` (the origins, sorted, as JSON) for the vault page's CSP.
+  A change needs `gen`, a page build and a redeploy. Without the block: no Solana anywhere, no var, the CSP as before.
+- Outside `local*`/`sandbox*` envs (row 7.24 of `docs/mainnet-readiness.md`, written now though no such env may have
+  the block yet) `rpcFallback` is required: two providers from two companies.
+- `preview` (optional, Solana phase 2, D1104, D1109; off in every env): `{ "rpc": …, "rpcFallback": … }`, the two
+  providers the approval window test-runs a plain SOL send with (`docs/architecture.md` "Solana test run"). Both are
+  required, other origins, and outside `local*` envs other registrable domains. The URL rules are the ones above,
+  except that a path of at most two plain lowercase words is allowed (letters and single hyphens, no digits, at most
+  12 characters each; OnFinality's keyless endpoint is
+  `https://solana-devnet.api.onfinality.io/public`); never a query or credentials. The page build puts it into the
+  pages' envs (`HanaEnv.solanaPreview`; the vault only reads that it is there, below, and never fetches them) and
+  `gen-wrangler` adds its origins to the auth Worker's `EVM_PREVIEW_ORIGINS` (beside the EVM preview's), so only
+  `/approve`'s CSP names them. Check a pair first with the probe (`docs/operations.md` "Solana test run").
+  **Token sends need it (Solana phase 3b, D1113):** the vault signs a Solana token send only in a build with this
+  block, whose approval window runs the two-provider check that holds Approve; without it every token send is
+  refused before any popup (`solana_token_check_off`). Run the probe's token run first (`docs/operations.md` "The
+  probe's token run").
+
+```json
+"solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }
+```
+
+`sui` (optional, Sui phase 1, D1095, D1103; testnet `local*`/`sandbox*` envs only; **off in every env**: no
+checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Sui: the address in
+`hana.addresses`, the wallet record and Passport Home, the key export and a plain SUI send on Sui testnet
+(`docs/architecture.md` "Sui requests"). `packages/env/src/sui.ts` holds the schema and its rules.
+
+```json
+"sui": { "network": "testnet", "graphql": "https://graphql.testnet.sui.io/graphql" }
+```
+
+- `network` is `testnet`, the only network phase 1 signs for (its chain identifier is pinned in core, not here).
+- `graphql` (required) and `graphqlFallback` (optional): public, key-free Sui testnet GraphQL endpoints whose path is
+  exactly `/graphql`, otherwise with `evm.sponsor`'s URL rules (https; plain http to loopback only in `local*` envs;
+  no query, fragment, credentials or IP address). The vault asks every one before it signs and all must agree; a
+  second must be another origin, and outside `local*` envs another registrable domain. One (Mysten's) is enough on
+  testnet; mainnet needs two (`docs/mainnet-readiness.md` 7.25).
+- `gen` and the page build put `{ network, graphql, graphqlFallback? }` into the vault's envs (`HanaEnv.sui`), and
+  `gen-wrangler` gives the API Worker `SUI_GRAPHQL_ORIGINS` (the origins, sorted, as JSON) for the vault page's CSP
+  and `SUI_WALLETS` `"on"` (the API then takes Sui records and export labels and lists `sui` in `walletChains`). A
+  change needs `gen`, a page build and a redeploy. Without the block: no Sui anywhere, no var, the CSP as before.
+
+`sui.preview` (optional, Sui phase 2, D1112, D1114; **off in every env**): the approval window's test run of a
+plain SUI send (`docs/architecture.md` "Sui test run"). Two Sui testnet gRPC-web endpoints, `grpc` and `grpcFallback`,
+each a bare `https` origin (no path, query or credentials; plain http to loopback only in `local*` envs), different
+origins, and outside `local*` envs (so in `sandbox*` envs too) two registrable domains. They back only the test run, never signing (the
+vault keeps `graphql`). `gen` puts them into the auth pages' envs (`HanaEnv.suiPreview`, not the vault's) and
+`gen-wrangler` adds their origins to the auth Worker's `EVM_PREVIEW_ORIGINS`, so only `/approve`'s CSP names them.
+Check a pair first with the probe (`docs/operations.md` "Sui test run"). **Token sends need it (Sui phase 3, D1122):**
+the vault signs a Sui token send only in a build with this block, whose approval window runs the token-send check on
+these two providers and holds Approve until both agree the send is exact; without it every token send is refused
+before any popup (`sui_token_check_off`). So adding the block switches Sui token sends on (after the probe's token
+run, `docs/operations.md` "Sui token sends"), and removing it switches them off.
+
+```json
+"sui": { "network": "testnet", "graphql": "https://graphql.testnet.sui.io/graphql", "preview": { "grpc": "https://fullnode.testnet.sui.io", "grpcFallback": "https://testnet.sui.rpcpool.com" } }
+```
+
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin
 (`https://host[:port]`, no path or trailing slash); `https` is required, and loopback (`localhost`, `*.localhost`,

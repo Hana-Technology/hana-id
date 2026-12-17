@@ -60,12 +60,18 @@ import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
+import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
+import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
+import { solanaTokenCheck } from './preview/solana-token-check.ts';
+import { suiTokenCheck } from './preview/sui-token-check.ts';
+import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
+import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
 import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
 /** The account line's chain names. */
-const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
+const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 
 /**
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which
@@ -447,11 +453,16 @@ export interface ApprovePageDeps {
   isGesture?: GestureCheck;
   /**
    * The mainnet demo's balance reads and the EVM transaction preview's calls (default: the browser's fetch); only
-   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`).
+   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`, `env.solanaPreview`,
+   * `env.suiPreview`).
    */
   fetch?: BalanceFetch;
   /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
   previewSource?: (chainId: number) => PreviewSource | null;
+  /** The Solana test run's source (tests inject a scripted one; default: the build's `solanaPreview` providers). */
+  solanaTestRun?: SolanaTestRunSource | null;
+  /** The Sui test run's source (tests inject a scripted one; default: the build's `suiPreview` providers). */
+  suiTestRun?: SuiTestRunSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -577,14 +588,36 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let preview: WindowPreview | null = null;
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
   const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
+  /**
+   * The Solana test run's source (Solana phase 2): one per window, so each provider's calls stay spaced across the
+   * requests it shows; only with the build's switch on (`env.solanaPreview`; and the Solana switch, without which no
+   * Solana request is read at all). Null otherwise: nothing of it runs.
+   */
+  const solanaSource: SolanaTestRunSource | null = env.solana && env.solanaPreview ? (deps.solanaTestRun !== undefined ? deps.solanaTestRun : solanaWindowSource(env, balanceFetch as PreviewFetch)) : null;
+  /**
+   * The Sui test run's source (Sui phase 2, D1112): one per window; only with the build's switch on (`env.suiPreview`;
+   * and the Sui switch, without which no Sui request is read at all). Null otherwise: nothing of it runs.
+   */
+  const suiSource: SuiTestRunSource | null = env.sui && env.suiPreview ? (deps.suiTestRun !== undefined ? deps.suiTestRun : suiWindowSource(env, balanceFetch as PreviewFetch)) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
   // D878: the line under Approve (or Allow) while the guard holds it. Display only: told what the guard is told.
   const hint = new GuardHint({ d, now, focusedAtStart, coarse: coarsePointer(win as unknown as Parameters<typeof coarsePointer>[0]), id: 'guard-hint' });
+  /**
+   * Solana phase 3b (D1113) and Sui phase 3b: whether the request's preview holds Approve (a token send's check). A
+   * preview that can't say holds it.
+   */
+  const held = (): boolean => {
+    try {
+      return preview?.holds?.() ?? false;
+    } catch {
+      return true;
+    }
+  };
   const guard = new ApproveGuard(now, focusedAtStart, (armed) => {
-    if (primary) primary.disabled = !armed;
-    quietly(() => hint.armed(armed));
+    if (primary) primary.disabled = !armed || held();
+    quietly(() => hint.armed(armed && !held()));
   });
 
   /** The vault window: the opener, or the partner page's vault frame (looked up each time, as the login popup does). */
@@ -1070,7 +1103,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   function approvePressed(forId: string): void {
     const p = preview;
-    if (p?.busy) return;
+    // Solana and Sui phase 3b: a token send's check holds Approve (checked here too, not only through `disabled`).
+    if (p?.busy || held()) return;
     const recheck = p?.beforeApprove() ?? null;
     if (!recheck) {
       answer(true);
@@ -1112,6 +1146,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let decoded: DecodedApproval | null = null;
     let problem = '';
     try {
+      // A Solana request only in a build with the Solana switch on (the vault has no Solana address otherwise): this
+      // window's own check, not the vault's word. Shown as unreadable, with no Approve.
+      if (msg.chain === 'solana' && !env.solana) throw new DecodeError('unsupported', 'Solana is off in this Journear Passport build');
+      // A Sui request likewise only in a build with the Sui switch on.
+      if (msg.chain === 'sui' && !env.sui) throw new DecodeError('unsupported', 'Sui is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
       decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });
@@ -1121,9 +1160,40 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const auto = msg.autoApprove;
     const supportId = msg.supportId ? supportIdLine(msg.supportId) : null;
     // D976 phase 2: the EVM transaction preview, only with the build's switch on and only for an EVM transaction (the
-    // renderer then asks it for a slot, which it gives only where the preview applies).
+    // renderer then asks it for a slot, which it gives only where the preview applies). Solana and Sui phase 2: a
+    // plain SOL or SUI send's test run, only with its switch on; silent unless something is wrong.
+    const onAddedFor = (self: () => WindowPreview | null) => () => {
+      // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
+      // approves.
+      if (stopped || current?.msg.id !== msg.id || preview !== self()) return;
+      // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
+      // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
+      if (raiseToRed) {
+        let red = true;
+        try {
+          red = self()?.danger() ?? true;
+        } catch {
+          red = true;
+        }
+        if (red) quietly(() => raiseToRed?.());
+      }
+      guard.rendered();
+      quietly(() => hint.rendered(primary !== null));
+    };
     const forThis: WindowPreview | null =
-      previewOn && decoded?.kind === 'evm_tx'
+      // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
+      // (without providers it holds Approve with "couldn't check": the vault refuses those first).
+      env.solana && decoded?.kind === 'solana_tx' && decoded.send === 'token'
+        ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
+        ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : // Sui phase 3b, as Solana's: a Sui token send's check, on every window that shows one (without providers it
+        // holds Approve with "couldn't check": the vault refuses those first, sui_token_check_off).
+        env.sui && decoded?.kind === 'sui_tx' && decoded.send === 'token'
+        ? suiTokenCheck({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
+        : suiSource && decoded?.kind === 'sui_tx' && decoded.send === 'sui'
+        ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
+        : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({
             d,
             decoded,
@@ -1132,24 +1202,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
             chains: previewChains(env),
             source: sourceFor,
             now,
-            onAdded: () => {
-              // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
-              // approves.
-              if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
-              // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
-              // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
-              if (raiseToRed) {
-                let red = true;
-                try {
-                  red = forThis?.danger() ?? true;
-                } catch {
-                  red = true;
-                }
-                if (red) quietly(() => raiseToRed?.());
-              }
-              guard.rendered();
-              quietly(() => hint.rendered(primary !== null));
-            },
+            onAdded: onAddedFor(() => forThis),
           })
         : null;
     // The new screen is built off the page first. If anything in it fails, the window shows that this request can't be

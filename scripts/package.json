@@ -42,7 +42,9 @@
     "check-reviewed-programs": "tsx check-reviewed-programs.ts",
     "check-instant-signin": "tsx check-instant-signin.ts",
     "reviewed-near-rebuild": "tsx reviewed-near-rebuild.ts",
-    "evm-preview-probe": "tsx evm-preview-probe.ts"
+    "evm-preview-probe": "tsx evm-preview-probe.ts",
+    "solana-provider-probe": "tsx solana-provider-probe.ts",
+    "sui-provider-probe": "tsx sui-provider-probe.ts"
   },
   "dependencies": {
     "@hana-id/console-core": "workspace:*",
@@ -57,6 +59,7 @@
     "@noble/hashes": "1.8.0",
     "@stellar/stellar-base": "15.0.0",
     "pg": "8.23.1",
+    "smol-toml": "1.9.1",
     "tsx": "4.23.15"
   },
   "devDependencies": {

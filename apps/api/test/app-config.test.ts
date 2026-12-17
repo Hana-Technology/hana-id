@@ -35,7 +35,7 @@ describe('GET /v1/app (batch B)', () => {
       mainnetDemo: false,
       logoUrl: null,
       identityEmail: 'off',
-      // D755: the chains exportChain and the wallet record take.
+      // D755, D1099: the chains exportChain and the wallet record take (no Solana: the switch is off).
       walletChains: ['stellar', 'evm', 'near'],
       // A pk_test_ app's response carries the API's own time and phases (docs/api.md "Timings").
       timings: { totalMs: expect.any(Number), phases: { app: expect.any(Number), limits: expect.any(Number), settings: expect.any(Number), chain: expect.any(Number) } },
@@ -43,6 +43,26 @@ describe('GET /v1/app (batch B)', () => {
     });
     expect(b.serverTimeMs as number).toBeGreaterThanOrEqual(before);
     expect(b.serverTimeMs as number).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('lists solana in walletChains only with the env’s Solana switch on (D1099)', async () => {
+    const app = await seedApp();
+    const aud = newAud();
+    chain({ [aud]: app.scope });
+    const chains = async (o?: Partial<typeof env>) => ((await (await call('/v1/app', { method: 'GET', headers: appHeaders(app), env: o })).json()) as { walletChains: string[] }).walletChains;
+    expect(await chains()).toEqual(['stellar', 'evm', 'near']);
+    expect(await chains({ SOLANA_WALLETS: 'on' })).toEqual(['stellar', 'evm', 'near', 'solana']);
+    expect(await chains({ SOLANA_WALLETS: 'yes' })).toEqual(['stellar', 'evm', 'near']);
+  });
+
+  it('lists sui in walletChains only with the env’s Sui switch on, after solana', async () => {
+    const app = await seedApp();
+    const aud = newAud();
+    chain({ [aud]: app.scope });
+    const chains = async (o?: Partial<typeof env>) => ((await (await call('/v1/app', { method: 'GET', headers: appHeaders(app), env: o })).json()) as { walletChains: string[] }).walletChains;
+    expect(await chains({ SUI_WALLETS: 'on' })).toEqual(['stellar', 'evm', 'near', 'sui']);
+    expect(await chains({ SUI_WALLETS: 'on', SOLANA_WALLETS: 'on' })).toEqual(['stellar', 'evm', 'near', 'solana', 'sui']);
+    for (const v of ['ON', 'true', '']) expect(await chains({ SUI_WALLETS: v }), v).toEqual(['stellar', 'evm', 'near']);
   });
 
   it('answers logoUrl: <FILES_ORIGIN>/<logo_key> with a logo and a files origin, else null (batch C11)', async () => {

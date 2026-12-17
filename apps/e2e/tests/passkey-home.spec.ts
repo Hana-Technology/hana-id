@@ -216,7 +216,9 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
   test('signed out: the button and W33; the prompt (W2); signed in: the wallet from the chain, no name; open it with one prompt', async ({ context, page }) => {
     test.setTimeout(120_000);
     const s = await stage(context, page);
-    await expect(page.locator('#home-sign-in-passkey')).toHaveText('Continue with a passkey');
+    // D1083: W1's new words, and no create on Home.
+    await expect(page.locator('#home-sign-in-passkey')).toHaveText('Sign in with a passkey');
+    await expect(page.getByRole('button', { name: 'Create a passkey' })).toHaveCount(0);
     await expect(page.locator('#home-passkey-lost')).toHaveText('Lost this passkey? Sign in with your backup.');
     await expect(page.locator('#home-signed-out-how')).toHaveText('Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.');
     await shot(page, 'signed-out');

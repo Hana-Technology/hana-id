@@ -54,7 +54,7 @@ describe('the reader', () => {
     // The second read failed and left its revert bytes behind: ignored.
     const words = [...head, 1n, 9n, 0n, 0n, 0n, 77n, 78n, 0n, 1n, 10n, 11n, 12n];
     const hex = `0x${words.map(w).join('')}`;
-    expect(parseReading(hex, qs)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, native: 8n, answers: [[9n], null, [10n, 11n, 12n]] });
+    expect(parseReading(hex, qs)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, arbBlockNumber: null, native: 8n, answers: [[9n], null, [10n, 11n, 12n]] });
     expect(parseReading(hex, qs.slice(0, 2))).toBeNull(); // another length
     expect(parseReading(`${hex}00`, qs)).toBeNull();
     expect(parseReading(`0x${[...head, 2n, 9n, 0n, 0n, ...words.slice(14)].map(w).join('')}`, qs)).toBeNull(); // flag 2
@@ -82,6 +82,7 @@ describe('the reader', () => {
 
 const plan = (over: Partial<RoundPlan> = {}): RoundPlan => ({
   chainId: 84532,
+  family: 'ethereum',
   user: USER,
   tx: { ...txOf(), to: TO },
   base: header(1000n),
@@ -251,7 +252,10 @@ describe('one provider\'s round', () => {
 
   it('a token that couldn\'t be read: unavailable; a failed user call: would fail, whatever the tokens', () => {
     expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [5n]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
-    expect(readRound(sim([read(reading(1n, [5n])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    // Phase 5: the user's call's doing when it left the token unreadable, or when this provider's own logs nominated it.
+    expect(readRound(sim([read(reading(1n, [5n])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
+    expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC], new Set(), [], [], new Set())).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
+    expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC], new Set(), [], [], new Set([LISTED_USDC]))).toEqual({ kind: 'unavailable', why: 'unsupported' });
     expect(readRound(sim([read(reading(1n, [null])), user({ ok: false, errorMessage: 'execution reverted' }), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'failed', why: 'revert' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, errorMessage: 'out of gas' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, gasUsed: p.tx.gasLimit, errorMessage: 'execution failed' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });

@@ -5,6 +5,7 @@
 // first failure saying which databases changed. See lib/deploy-prepare.ts and docs/operations.md "Simpler deploy".
 import { run } from './lib/cli.ts';
 import { DEPLOY_MIGRATE_USAGE, deployMigrate } from './lib/deploy-prepare.ts';
+import { createRecorder } from './lib/run-record.ts';
 
 let interrupted = false;
 // Ctrl-C reaches the running command too (same process group); this process then reports where it stopped.
@@ -18,5 +19,7 @@ run(async () => {
     console.log(DEPLOY_MIGRATE_USAGE);
     return;
   }
-  process.exitCode = await deployMigrate(argv, { interrupted: () => interrupted });
+  // The run record (D1093): the run's events only, in .secrets/<env>/runs/, for the deploy console.
+  const rec = createRecorder('deploy:migrate', { folder: false });
+  process.exitCode = await deployMigrate(argv, { interrupted: () => interrupted, onEvent: rec.onEvent });
 }, DEPLOY_MIGRATE_USAGE);

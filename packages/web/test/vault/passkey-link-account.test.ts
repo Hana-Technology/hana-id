@@ -283,15 +283,15 @@ describe('hana.linkAccount() on a passkey wallet: the wallet’s passkey proves 
 
 describe('every precondition is refused before the window is given anything', () => {
   /** A passkey session, then hana.linkAccount() refused at once: no auth-params, no /v1/link. */
-  async function refusedAtOnce(prepare: (b: Browser, d: Device) => void, o: { email?: boolean; method?: 'google' | 'email'; after?: (b: Browser, d: Device, t: Tab) => void } = {}) {
+  async function refusedAtOnce(prepare: (b: Browser, d: Device) => void, o: { email?: boolean; method?: 'google' | 'email'; after?: (b: Browser, d: Device, t: Tab) => unknown } = {}) {
     const b = passkeyBrowser({ email: !!o.email });
     const d = esDevice();
     record(b, d);
     prepare(b, d);
     const t = await tab(b, o.email ? PK_EMAIL_ENV : PK_ENV);
     await signedIn(t, d);
-    o.after?.(b, d, t);
-    await new Promise((r) => setTimeout(r, 20));
+    // What `after` sets up is in place when it returns (it waits for the exact state it makes): no real-time wait here.
+    await o.after?.(b, d, t);
     const posted = b.backend.relayWrites.length;
     const r = await t.request('hana_linkAccount', { method: o.method ?? 'google' });
     expect(links(b)).toEqual([]);
@@ -362,7 +362,15 @@ describe('every precondition is refused before the window is given anything', ()
   });
 
   it('a signing call of the page waiting: nothing is asked', async () => {
-    const err = await refusedAtOnce(() => undefined, { after: (_b, _d, t) => void t.request('stellar_signMessage', { message: 'waiting' }, { popupOpened: true }).catch(() => undefined) });
+    const err = await refusedAtOnce(() => undefined, {
+      after: async (_b, _d, t) => {
+        void t.request('stellar_signMessage', { message: 'waiting' }, { popupOpened: true }).catch(() => undefined);
+        // The call is waiting once the vault holds it for approval: the link is asked only then (a fixed real-time
+        // wait let the link go first on a loaded machine; it then waited for a window and ran past the test's 5 s).
+        const waiting = () => (t.vault as unknown as { approvals: { pending: number } | null }).approvals?.pending ?? 0;
+        await t.waitUntil(() => waiting() === 1, 'the signing call waiting');
+      },
+    });
     expect(err?.code).toBe('busy');
   });
 });
@@ -391,16 +399,21 @@ describe('the passkey’s proof: this wallet’s, ordinary, over exactly this li
     expect(links(x.b)).toEqual([]);
   });
 
-  it('a proof over another identity’s nonce, another signer’s, or a registering one: refused, nothing sent', async () => {
-    for (const o of [{ newIk: identityKeyHex(SCOPE, 'google', 'g-someone-else') }, { signer: 'other.testnet' }, { form: 'registering' as const }]) {
+  // One proof per test: three sign-ins and links in one test ran past vitest's 5 s on a loaded machine.
+  for (const [name, o] of [
+    ['another identity’s nonce', { newIk: identityKeyHex(SCOPE, 'google', 'g-someone-else') }],
+    ['another signer’s', { signer: 'other.testnet' }],
+    ['a registering one', { form: 'registering' as const }],
+  ] as const) {
+    it(`a proof over ${name}: refused, nothing sent`, async () => {
       const x = await upToProve();
       await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p, o) });
       const err = (await gone(x.run, x.pending)).error;
       expect(['api_unavailable', 'token_invalid'], JSON.stringify(o)).toContain(err?.code);
       expect(((await notice(x.t, x.run, 4)) as { code: string }).code).toBe('token_invalid');
       expect(links(x.b)).toEqual([]);
-    }
-  });
+    });
+  }
 
   it('a token where the passkey’s answer belongs, or the window’s own stop', async () => {
     const a = await upToProve();

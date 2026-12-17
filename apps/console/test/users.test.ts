@@ -92,9 +92,33 @@ describe('partnerUserView: the allowlist', () => {
     for (const bad of [near.toUpperCase(), near.slice(2), 'alice.testnet', 'person@gmail.com', G]) {
       expect(partnerUserView({ ...leaky(), wallets: [w('near', bad)] }), bad).toBeNull();
     }
-    const later = partnerUserView({ ...leaky(), wallets: [w('stellar', G), w('solana', 'So1ana'), w('__proto__', 'x')] })!;
+    const later = partnerUserView({ ...leaky(), wallets: [w('stellar', G), w('aptos', 'Ap1x'), w('__proto__', 'x')] })!;
     expect(later.wallets).toEqual([{ chain: 'stellar', address: G, firstSeenAt: 1, lastUsedAt: 2 }]);
-    expect(JSON.stringify(later)).not.toContain('So1ana');
+    expect(JSON.stringify(later)).not.toContain('Ap1x');
+  });
+
+  it('a Solana address (D1099) passes as the others do; a malformed one drops the row', () => {
+    const sol = '8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap';
+    const w = (chain: string, address: string) => ({ chain, address, firstSeenAt: 1, lastUsedAt: 2, keyIndex: 0 });
+    expect(partnerUserView({ ...leaky(), wallets: [w('stellar', G), w('solana', sol)] })!.wallets).toEqual([
+      { chain: 'stellar', address: G, firstSeenAt: 1, lastUsedAt: 2 },
+      { chain: 'solana', address: sol, firstSeenAt: 1, lastUsedAt: 2 },
+    ]);
+    for (const bad of ['So1ana', `${sol}0`, 'x'.repeat(45), G, 'ab'.repeat(32)]) {
+      expect(partnerUserView({ ...leaky(), wallets: [w('solana', bad)] }), bad).toBeNull();
+    }
+  });
+
+  it('a Sui address passes as the others do; a malformed one (another case, length or chain’s) drops the row', () => {
+    const sui = `0x${'5e'.repeat(32)}`;
+    const w = (chain: string, address: string) => ({ chain, address, firstSeenAt: 1, lastUsedAt: 2, keyIndex: 0 });
+    expect(partnerUserView({ ...leaky(), wallets: [w('stellar', G), w('sui', sui)] })!.wallets).toEqual([
+      { chain: 'stellar', address: G, firstSeenAt: 1, lastUsedAt: 2 },
+      { chain: 'sui', address: sui, firstSeenAt: 1, lastUsedAt: 2 },
+    ]);
+    for (const bad of [sui.toUpperCase().replace('0X', '0x'), sui.slice(0, -1), `${sui}0`, '5e'.repeat(32), G, '0x52908400098527886E0F7030069857D2E4169EE7']) {
+      expect(partnerUserView({ ...leaky(), wallets: [w('sui', bad)] }), bad).toBeNull();
+    }
   });
 
   it('a shared address (D411) passes in `email`; the accounts’ own addresses and subs still never do', () => {

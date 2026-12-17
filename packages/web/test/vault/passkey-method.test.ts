@@ -38,35 +38,33 @@ function browserWith(loginMethods: string[] | null, email = false): Browser {
 
 const noPasskey = (t: Tab, what: string) => expect(JSON.stringify(t.portMessages), what).not.toContain('passkey');
 
+// One SDK per test: each test is one or two whole sign-ins (real BLS work on both sides). Looping every SDK in one test
+// put eight sign-ins inside vitest's 5 s budget, which a loaded machine (load average 120 and more) ran past.
 describe('an app whose GET /v1/app lists a passkey', () => {
-  it('a Google sign-in runs as without it, for every SDK: the same window parameters, the same wallet, nothing about a passkey', async () => {
-    for (const sdk of SDKS) {
+  for (const sdk of SDKS) {
+    it(`SDK ${sdk}: a Google sign-in runs as without it: the same window parameters, the same wallet, nothing about a passkey`, async () => {
       const plain = await tab(browserWith(['google']), { sdk });
       const before = await login(plain, g);
       const t = await tab(browserWith(['google', 'passkey']), { sdk });
       const after = await login(t, g);
-      expect(after.reply.error, sdk).toBeUndefined();
-      expect(Object.keys(after.run.params).sort(), sdk).toEqual(Object.keys(before.run.params).sort());
-      expect(after.run.params, sdk).not.toHaveProperty('methods');
-      expect((after.reply.result as { addresses: unknown }).addresses, sdk).toEqual((before.reply.result as { addresses: unknown }).addresses);
-      expect([...t.browser.backend.sessions.values()][0]!.path, sdk).toBe(`${SCOPE}#google#${SUB}#0`);
+      expect(after.reply.error).toBeUndefined();
+      expect(Object.keys(after.run.params).sort()).toEqual(Object.keys(before.run.params).sort());
+      expect(after.run.params).not.toHaveProperty('methods');
+      expect((after.reply.result as { addresses: unknown }).addresses).toEqual((before.reply.result as { addresses: unknown }).addresses);
+      expect([...t.browser.backend.sessions.values()][0]!.path).toBe(`${SCOPE}#google#${SUB}#0`);
       noPasskey(t, sdk);
-      expect(JSON.stringify(after.run.params), sdk).not.toContain('passkey');
-    }
-  });
+      expect(JSON.stringify(after.run.params)).not.toContain('passkey');
+    });
 
-  it('with email on too, the window is offered Google and email only', async () => {
-    for (const sdk of SDKS) {
+    it(`SDK ${sdk}: with email on too, the window is offered Google and email only`, async () => {
       const t = await tab(browserWith(['google', 'email', 'passkey'], true), { env: EMAIL_ENV, sdk });
       const { reply, run } = await login(t, g);
-      expect(reply.error, sdk).toBeUndefined();
-      expect(run.params.methods, sdk).toEqual(['google', 'email']);
+      expect(reply.error).toBeUndefined();
+      expect(run.params.methods).toEqual(['google', 'email']);
       noPasskey(t, sdk);
-    }
-  });
+    });
 
-  it('hana.account() and linkChanged never name a passkey, even if the chain listed one in the wallet', async () => {
-    for (const sdk of SDKS) {
+    it(`SDK ${sdk}: hana.account() and linkChanged never name a passkey, even if the chain listed one in the wallet`, async () => {
       const b = browserWith(['google', 'passkey']);
       const t = await tab(b, { sdk });
       await login(t, g);
@@ -77,9 +75,9 @@ describe('an app whose GET /v1/app lists a passkey', () => {
       // An SDK that takes passkeys also gets the account's `passkeyRemoval` (piece 6-3): null for a wallet not made with
       // one. Older SDKs get exactly the answer they take.
       const methods = [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }];
-      expect((await t.request('hana_account')).result, sdk).toEqual(sdk === '0.8.0' ? { methods, passkeyRemoval: null } : { methods });
-      expect(JSON.stringify(t.portMessages).replaceAll('"passkeyRemoval":null', ''), sdk).not.toContain('passkey');
-      expect(t.events.filter((e) => e.event === 'linkChanged'), sdk).toEqual([]);
-    }
-  });
+      expect((await t.request('hana_account')).result).toEqual(sdk === '0.8.0' ? { methods, passkeyRemoval: null } : { methods });
+      expect(JSON.stringify(t.portMessages).replaceAll('"passkeyRemoval":null', '')).not.toContain('passkey');
+      expect(t.events.filter((e) => e.event === 'linkChanged')).toEqual([]);
+    });
+  }
 });

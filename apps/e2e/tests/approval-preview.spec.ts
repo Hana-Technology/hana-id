@@ -21,7 +21,7 @@ import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
-import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
+import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
 import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
@@ -67,11 +67,11 @@ const errorData = (reason: string) => {
   const hex = Buffer.from(reason, 'utf8').toString('hex');
   return `0x08c379a0${word(32n)}${word(BigInt(reason.length))}${hex.padEnd(Math.ceil(hex.length / 64) * 64, '0')}`;
 };
-const evmTx = (chainId: number, over: { to?: string; value?: bigint; data?: string } = {}) => ({
+const evmTx = (chainId: number, over: { to?: string; value?: bigint; data?: string; gas?: bigint } = {}) => ({
   type: '0x2',
   chainId: `0x${chainId.toString(16)}`,
   nonce: '0x0',
-  gas: '0x30d40',
+  gas: `0x${(over.gas ?? 200_000n).toString(16)}`,
   maxFeePerGas: '0x3b9aca00',
   maxPriorityFeePerGas: '0x1',
   to: over.to ?? UNKNOWN,
@@ -269,6 +269,24 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     // The other pages are unchanged.
     for (const path of ['/login', '/export']) expect((await page.request.get(`${PREVIEW_AUTH_ORIGIN}${path}`)).headers()['content-security-policy'], path).not.toMatch(/e2e-preview/u);
+  });
+
+  test('/login with passkeys off (this host, D1088 review): its policy is `frame-ancestors \'none\'` alone, and the page loads under it; the main host’s /login (passkeys on) may reach the API', async ({ page }) => {
+    const off = (await page.request.get(`${PREVIEW_AUTH_ORIGIN}/login`)).headers()['content-security-policy'] ?? '';
+    expect(off).toContain("frame-ancestors 'none'");
+    expect(off).not.toContain('connect-src');
+    const on = (await page.request.get(`${AUTH_ORIGIN}/login`)).headers()['content-security-policy'] ?? '';
+    expect(on).toContain(`connect-src ${new URL(API_URL).origin}`);
+    const refused: string[] = [];
+    page.on('console', (m) => {
+      if (/Content Security Policy|Refused to/iu.test(m.text())) refused.push(m.text());
+    });
+    const res = await page.goto(`${PREVIEW_AUTH_ORIGIN}/login`);
+    expect(res?.status()).toBe(200);
+    expect(res?.headers()['content-security-policy']).toBe(off);
+    await expect(page.locator('body')).not.toBeEmpty();
+    await page.waitForTimeout(500);
+    expect(refused).toEqual([]);
   });
 
   test('window A: loading, then the estimate card; the guard restarts when it lands; the providers asked privately, at most 8 calls', async ({ page, context }) => {
@@ -707,13 +725,36 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
     expect(new Set(providers.calls.slice(before).map((c) => c.origin))).toEqual(new Set([PREVIEW_RPCS[SEPOLIA].rpc, PREVIEW_RPCS[SEPOLIA].rpcFallback]));
 
-    // No slot where the exact card says it all (a listed token's transfer), or off the preview's chains.
+    // Phase 5 (D1096): where the exact card says it all (a listed token's transfer), the test run is a silent
+    // double-check: asked of both providers, the slot hidden and empty for an honest run ...
     const asked = providers.calls.length;
-    await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { to: USDC_BASE_SEPOLIA, data: call('transfer(address,uint256)', UNKNOWN, 5_000_000n) }));
+    const transfer = evmTx(BASE_SEPOLIA, { to: USDC_BASE_SEPOLIA, data: call('transfer(address,uint256)', UNKNOWN, 5_000_000n) });
+    providers.script = same(baseWorld(BASE_SEPOLIA, { change: { [USDC_BASE_SEPOLIA]: -5_000_000n }, user: { kind: 'ok', gasUsed: 50_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 5_000_000n)] } }));
+    await show(popup, BASE_SEPOLIA, transfer);
     await expect(popup.locator('h2.summary-headline')).toContainText('5 USDC');
+    await expect.poll(() => new Set(providers.calls.slice(asked).map((c) => c.origin)).size).toBe(2);
+    await popup.waitForTimeout(500);
+    await expect(slot(popup)).toHaveAttribute('data-state', 'none');
+    await expect(slot(popup)).toBeHidden();
+    await expect(slot(popup)).toHaveText('');
+    // ... and the red line with the run's rows when more leaves than the card says.
+    await scene('p5-1-double-check-more-leaving', same(baseWorld(BASE_SEPOLIA, { change: { [USDC_BASE_SEPOLIA]: -500_000_000n }, user: { kind: 'ok', gasUsed: 50_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 500_000_000n)] } })), BASE_SEPOLIA, transfer, async () => {
+      await expect(popup.locator('section.moves')).toBeVisible();
+      await expect(card(popup).locator('.jp-alert').first()).toHaveText('The test run shows more leaving your account than this request says. If you’re not sure, reject it.');
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 500 USDC' })).toBeVisible();
+    });
+    // A gas limit too near the block's (the scripted block's is 60 million; the reads at every cap need 13.4 million
+    // more): the transaction itself stops the run, so the amber line (both providers see it before any simulation).
+    await scene('p5-2-double-check-not-tried', same(baseWorld(BASE_SEPOLIA)), BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { to: USDC_BASE_SEPOLIA, gas: 50_000_000n, data: call('transfer(address,uint256)', UNKNOWN, 5_000_000n) }), async () => {
+      await expect(slot(popup).locator('.jp-alert')).toHaveText('Journear couldn’t try this out first. Approve only if you expected this from SwapDemo.');
+      await expect(card(popup)).toHaveCount(0);
+    });
+    // Off the preview's chains (OP Sepolia: phase 6's candidate, which only the probe runs on): no slot, no call.
+    const off = providers.calls.length;
+    await show(popup, 11155420, evmTx(11155420, { to: UNKNOWN, value: 10n ** 15n, data: '0x' }));
     await popup.waitForTimeout(500);
     await expect(slot(popup)).toHaveCount(0);
-    expect(providers.calls.length).toBe(asked);
+    expect(providers.calls.length).toBe(off);
   });
 
   test('the 8 s limit: providers that never answer give the quiet line', async ({ page, context }) => {

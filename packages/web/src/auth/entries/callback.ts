@@ -2,5 +2,9 @@
 import { BUILD_ENV } from '../../build-env.ts';
 import { authApi } from '../api.ts';
 import { runCallbackPage } from '../callback-page.ts';
+import { startPage } from '../load-watch.ts';
 
-void runCallbackPage({ win: window, api: authApi(BUILD_ENV.apiUrl), authOrigin: BUILD_ENV.authOrigin, vaultOrigin: BUILD_ENV.vaultOrigin });
+// D1118: nothing runs unless the load watcher saw every file of this page load (load-watch.ts).
+startPage(window, () => {
+  void runCallbackPage({ win: window, api: authApi(BUILD_ENV.apiUrl), authOrigin: BUILD_ENV.authOrigin, vaultOrigin: BUILD_ENV.vaultOrigin });
+});

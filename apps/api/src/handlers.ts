@@ -46,6 +46,7 @@ import { LINK_ADDS_PER_IP_MINUTE, LINK_CHANGES_PER_IP_MINUTE } from './links.ts'
 import { NEAR_RELAY_LIMITS } from './near/relay-config.ts';
 import { EVM_SPONSOR_LIMITS } from './evm/sponsor-checks.ts';
 import { type ScopeView, TtlCache, effectiveSharedClients, forgetScope, forgetSession, getConfig, getScope, isIssuerKeyActive, isSessionView, isSharedClient, recordSessionUse, rememberSession, scopeForClient, sessionKeyInUse } from './views.ts';
+import { walletChains } from './solana/switch.ts';
 
 const APP_ALLOW_HEADERS = `content-type, x-hana-key, ${PARENT_ORIGIN_HEADER}, ${RELAY_KEY_HEADER}, ${CONSENT_HEADER}, ${SHARE_HEADER}`;
 const APP_METHODS = 'GET, POST, OPTIONS';
@@ -165,7 +166,27 @@ export function lap(ctx: Ctx, name: string): void {
  * the timing never rejects and never holds the request.
  */
 export function timed<T>(ctx: Ctx, name: string, p: Promise<T>): Promise<T> {
+  return timedFrom(ctx, name, Date.now(), p);
+}
+
+/**
+ * As `timed`, with the clock started before `start` runs, so the phase holds the reads `start` begins and times as its
+ * parts (D1040: `audClient` … inside `audience`, `scope` and `chainGate`). With `timed(ctx, name, read(…, part))` the
+ * read, and its parts' clocks, start before the whole's clock, so on a busy machine a part could come out longer than
+ * the whole it is part of (2026-12-16). A `start` that throws is a rejected phase, timed as one.
+ */
+export function timedCall<T>(ctx: Ctx, name: string, start: () => Promise<T>): Promise<T> {
   const from = Date.now();
+  let p: Promise<T>;
+  try {
+    p = start();
+  } catch (e) {
+    p = Promise.reject(e);
+  }
+  return timedFrom(ctx, name, from, p);
+}
+
+function timedFrom<T>(ctx: Ctx, name: string, from: number, p: Promise<T>): Promise<T> {
   const stop = (): void => {
     if (ctx.phases) ctx.phases[name] = (ctx.phases[name] ?? 0) + (Date.now() - from);
   };
@@ -522,8 +543,9 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       logoUrl: logoUrl(env.FILES_ORIGIN, app.logo_key) ?? null,
       // D411: when the vault asks the user to share their address with the app (identity/email.ts).
       identityEmail,
-      // D755: the chains `exportChain` and POST /v1/wallets/record take; older APIs omit it (Stellar and EVM).
-      walletChains: ['stellar', 'evm', 'near'],
+      // D755, D1099: the chains `exportChain` and POST /v1/wallets/record take; older APIs omit it (Stellar and EVM).
+      // `solana` and `sui` each only with the env's own switch (solana/switch.ts, sui/switch.ts).
+      walletChains: walletChains(env),
       // D465: only on the vault's read with `x-hana-consent`; older vaults never send the header.
       ...(consent ? { consent } : {}),
       // H9: only on the vault's read with `x-hana-share`; older vaults never send the header.

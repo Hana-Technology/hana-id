@@ -43,6 +43,8 @@ export {
   type EvmPreview,
   type EvmPreviewProblem,
 } from './evm-preview.ts';
+export { SUI_GRAPHQL_PATH, suiDevEnvProblem, suiEndpoints, suiGraphqlUrlProblem, suiOrigins, suiPreviewOrigins, suiPreviewSchema, suiPreviewUrlProblem, suiProblems, suiRules, suiSchema, type SuiBlock, type SuiPreview, type SuiProblem } from './sui.ts';
+export { solanaDevEnvProblem, solanaEndpoints, solanaOrigins, solanaPreviewOrigins, solanaPreviewSchema, solanaPreviewUrlProblem, solanaProblems, solanaRules, solanaSchema, type SolanaBlock, type SolanaPreview, type SolanaProblem } from './solana.ts';
 export {
   accessSessionDurationOf,
   accessSessionDurationProblem,

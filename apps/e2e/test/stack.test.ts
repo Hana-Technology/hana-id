@@ -364,6 +364,14 @@ describe('the e2e env', () => {
       expect(isLiveReviewedCall(e), e.id).toBe(false);
       expect(existsSync(new URL(`../../../${e.review!.note}`, import.meta.url)), e.review!.note).toBe(false);
     }
+    // Piece D: the swap entries' records cover the fee (the pinned reading); the bridges' don't.
+    const { reviewCoversFees } = await import('@hana-id/core/decode');
+    expect(WINDOW_REVIEWED_PROGRAMS.map((e) => [e.id, reviewCoversFees(e)])).toEqual([
+      ['sodax-base-swap', true],
+      ['sodax-base-bridge', false],
+      ['sodax-stellar-swap', true],
+      ['sodax-stellar-bridge', false],
+    ]);
   });
 
   it("the stack's fingerprint covers the port base the bundles are built for", () => {

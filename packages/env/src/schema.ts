@@ -5,6 +5,8 @@ import { CLOUDFLARE_ACCOUNT_ID_RE } from './cloudflare.ts';
 import { emailIssuerRules, emailIssuerSchema } from './email-issuer.ts';
 import { evmSponsorRules } from './evm-sponsor.ts';
 import { evmPreviewRules, evmSchema } from './evm-preview.ts';
+import { solanaRules, solanaSchema } from './solana.ts';
+import { suiRules, suiSchema } from './sui.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
 import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 import { REMOVAL_ALARM_MAX_LEVEL, removalAlarmProblems } from './removal-alarm.ts';
@@ -900,12 +902,26 @@ export const manifestSchema = z
      * each chain with a pinned Permit2 code hash (checked at build and deploy, `evmPreviewPinProblems`).
      */
     evm: evmSchema.optional(),
+    /**
+     * Solana phase 1 (D1095, `solana.ts`: `solanaSchema`, `solanaProblems`): the switch for the Solana row (address,
+     * key export, a plain SOL send on devnet) and its devnet providers. Optional; absent, Solana is off. Testnet
+     * `local*`/`sandbox*` envs only; off in every checked-in manifest until the Tech Lead approves its wording.
+     */
+    solana: solanaSchema.optional(),
+    /**
+     * Sui phase 1 (D1095, `sui.ts`: `suiSchema`, `suiProblems`): the switch for the Sui row (address, key export, a
+     * plain SUI send on testnet) and its testnet GraphQL providers. Optional; absent, Sui is off. Testnet
+     * `local*`/`sandbox*` envs only; off in every checked-in manifest.
+     */
+    sui: suiSchema.optional(),
   })
   .superRefine((m, ctx) => {
     localEnvRules(m, ctx);
     nearRelayRules(m, ctx);
     evmSponsorRules(m, ctx);
     evmPreviewRules(m, ctx);
+    solanaRules(m, ctx);
+    suiRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
       const problem = value === undefined ? null : endpointUrlProblem(value, m.name);

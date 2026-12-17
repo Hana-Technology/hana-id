@@ -97,6 +97,12 @@ import {
   API_REQUEST_ID_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
+  SOLANA_SDK_MIN,
+  decodeSolanaMessage,
+  SUI_SDK_MIN,
+  decodeSuiTransactionData,
+  isSuiCoinReservation,
+  suiTransaction,
   APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
@@ -112,6 +118,8 @@ import {
   nearDelegateNonceFloor,
   base64UrlEncode,
   apiTakesNear,
+  apiTakesSolana,
+  apiTakesSui,
   fromHex,
   sdkAtLeast,
   timingIfRoom,
@@ -145,7 +153,10 @@ import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginReques
 import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
+import { base58 } from '@scure/base';
 import { NearView } from './near.ts';
+import { SolanaRpcUnavailable, SolanaView } from './solana.ts';
+import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, SuiView } from './sui.ts';
 import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
 import {
@@ -366,6 +377,16 @@ interface SessionAddresses {
   stellar: string;
   evm: string;
   near: string;
+  /**
+   * The Solana address (Solana phase 1): derived from PRK at login and unlock, never stored, and only in a build with
+   * the manifest's `solana` switch on (absent otherwise).
+   */
+  solana?: string;
+  /**
+   * The Sui address (Sui phase 1): derived from PRK at login and unlock, never stored, and only in a build with the
+   * manifest's `sui` switch on (absent otherwise).
+   */
+  sui?: string;
 }
 
 interface Session {
@@ -628,7 +649,7 @@ function openedByMember(path: string, identity: { provider: string; sub: string 
 }
 
 interface ExportJob {
-  chain: 'stellar' | 'evm' | 'near';
+  chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
   address: string;
   /** A wallet a passkey opened (D1041): the passkey identity's `sub`, which the export window's proof must be of. */
   passkeySub: string | null;
@@ -844,6 +865,10 @@ export class Vault {
    * address object's exact keys and would drop a hana_status, hana_login, `ready` or `accountsChanged` that had it.
    */
   private sdkTakesNear = false;
+  /** Solana phase 1: whether the SDK on the port takes `solana` in its addresses (SOLANA_SDK_MIN or later). */
+  private sdkTakesSolana = false;
+  /** Sui phase 1: whether the SDK on the port takes `sui` in its addresses (SUI_SDK_MIN or later). */
+  private sdkTakesSui = false;
   /** D855: whether the SDK on the port takes `sponsoredChains` in a status (EVM_SPONSOR_SDK_MIN or later). */
   private sdkTakesSponsor = false;
   /**
@@ -915,6 +940,10 @@ export class Vault {
   private port: MessagePort | null = null;
   private api: VaultApi | null = null;
   private near: NearView | null = null;
+  /** Solana phase 1: the devnet providers' reader, only in a build with the `solana` switch on (else null). */
+  private solana: SolanaView | null = null;
+  /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
+  private sui: SuiView | null = null;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
   private store: RecordStore | null = null;
@@ -1159,6 +1188,8 @@ export class Vault {
     this.sdkTakesRequestId = sdkAtLeast(hello.sdk, API_REQUEST_ID_SDK_MIN);
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
+    this.sdkTakesSolana = sdkAtLeast(hello.sdk, SOLANA_SDK_MIN);
+    this.sdkTakesSui = sdkAtLeast(hello.sdk, SUI_SDK_MIN);
     this.sdkTakesSponsor = sdkAtLeast(hello.sdk, EVM_SPONSOR_SDK_MIN);
     this.sdkTakesUnconfirmed = sdkAtLeast(hello.sdk, UNCONFIRMED_SDK_MIN);
     this.sdkQuietSignin = sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN);
@@ -1174,6 +1205,10 @@ export class Vault {
       onServerTime: (t) => this.clock.refresh(t),
     });
     this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback }, this.env.signer, this.env.relayer, fetchFn);
+    const sol = this.env.solana;
+    this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
+    const sui = this.env.sui;
+    this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
     this.approvals = new Approvals({
       authOrigin: this.env.authOrigin,
@@ -1342,9 +1377,35 @@ export class Vault {
     return supportId && this.sdkTakesSupportId ? { supportId } : {};
   }
 
-  /** The addresses the SDK on the port gets: with `near` only for NEAR_SDK_MIN or later (D725). */
+  /**
+   * The addresses the SDK on the port gets: with `near` only for NEAR_SDK_MIN or later (D725), and `solana` (`sui`)
+   * only when the session has one (the build's switch) and the SDK is SOLANA_SDK_MIN (SUI_SDK_MIN) or later.
+   */
   private portAddresses(a: SessionAddresses): PortAddresses {
-    return this.sdkTakesNear ? { stellar: a.stellar, evm: a.evm, near: a.near } : { stellar: a.stellar, evm: a.evm };
+    const base: PortAddresses = this.sdkTakesNear ? { stellar: a.stellar, evm: a.evm, near: a.near } : { stellar: a.stellar, evm: a.evm };
+    return {
+      ...base,
+      ...(this.sdkTakesSolana && this.sdkTakesNear && a.solana !== undefined ? { solana: a.solana } : {}),
+      ...(this.sdkTakesSui && this.sdkTakesNear && a.sui !== undefined ? { sui: a.sui } : {}),
+    };
+  }
+
+  /**
+   * The addresses a sign request may name: the session's, with `solana` (`sui`) only for an SDK that takes it
+   * (SOLANA_SDK_MIN, SUI_SDK_MIN or later), as the addresses it is told and the export (an older SDK's page never saw
+   * the address).
+   */
+  private signingAddresses(a: SessionAddresses): SessionAddresses {
+    const { solana, sui, ...rest } = a;
+    return { ...rest, ...(solana !== undefined && this.sdkTakesSolana ? { solana } : {}), ...(sui !== undefined && this.sdkTakesSui ? { sui } : {}) };
+  }
+
+  /**
+   * `{solana, sui}` for a session's addresses: each derived from PRK only in a build with that chain's switch on; else
+   * nothing.
+   */
+  private solanaOf(prk: Uint8Array): { solana?: string; sui?: string } {
+    return { ...(this.env.solana ? { solana: chainAddress(prk, 'solana') } : {}), ...(this.env.sui ? { sui: chainAddress(prk, 'sui') } : {}) };
   }
 
   /** The addresses of the session, live or dormant, or null. */
@@ -2862,7 +2923,7 @@ export class Vault {
     }
     const s: Session = {
       prk: success.prk,
-      addresses: { stellar: success.addresses.stellar, evm: success.addresses.evm, near: success.addresses.near },
+      addresses: { stellar: success.addresses.stellar, evm: success.addresses.evm, near: success.addresses.near, ...this.solanaOf(success.prk) },
       expiresAtMs: success.expiresAtMs,
       path: success.path,
       sessionPk: success.sessionKey.publicKey,
@@ -2937,7 +2998,9 @@ export class Vault {
       const leftAt = this.windowLeftAt.get(pending);
       const measured = { ...timings, finish: end - success.markedAt, vault: end - pending.startedAt };
       // D1009: `loading` only while the record has room (the port's limit; a released SDK refuses a longer one).
-      result.timings = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
+      const withLoading = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
+      // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
+      result.timings = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
     }
     return result;
   }
@@ -3236,7 +3299,7 @@ export class Vault {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
       const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, addresses, { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm) });
+      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -3246,6 +3309,25 @@ export class Vault {
       const stale = s === null || (share !== null && !s.persist && (share.createdAt === null || this.clock.now() - share.createdAt >= FRESH_LOGIN_MS));
       if (stale) throw new VaultError(ErrorCode.unauthorized, 'Only within 5 minutes of a fresh sign-in', { reason: 'share_not_fresh' });
     }
+  }
+
+  /**
+   * Solana phase 3b (D1113 points 5 and 7): token sends only in a build whose approval window runs the token-send check
+   * that holds Approve: the `solana` switch with its `solana.preview` providers (the window's, never fetched here).
+   * Without them every token send is refused before any popup (`solana_token_check_off`).
+   */
+  private solanaTokenRules(): { solanaTokenSends?: true } {
+    return this.env.solana && this.env.solanaPreview ? { solanaTokenSends: true } : {};
+  }
+
+  /**
+   * Sui phase 3b (as Solana's, above): token sends only in a build whose approval window runs the token-send check that
+   * holds Approve: the `sui` switch with its `sui.preview` providers (the window's, never fetched here). Without them
+   * every Sui token send is refused before any popup (`sui_token_check_off`). Set in the same change as the window's
+   * hold (approve-page.ts, preview/sui-token-check.ts): never one without the other.
+   */
+  private suiTokenRules(): { suiTokenSends?: true } {
+    return this.env.sui && this.env.suiPreview ? { suiTokenSends: true } : {};
   }
 
   /** approvalSubject, with a mainnet demo refusal also said in Hana's own UI (the launcher), not only to the page. */
@@ -3630,11 +3712,13 @@ export class Vault {
     let consentOk = true;
     // NEAR's account is derived here, never read from the record (D725): a record from before NEAR has the same PRK.
     let near = '';
+    let solana: { solana?: string; sui?: string } = {};
     try {
       const addresses = deriveAddresses(prk);
       if (addresses.stellar !== record.addresses.stellar || addresses.evm !== record.addresses.evm) consentOk = false;
       else {
         near = chainAddress(prk, 'near');
+        solana = this.solanaOf(prk);
         await openConsent(prk, record);
       }
     } catch {
@@ -3656,7 +3740,7 @@ export class Vault {
     if (!record.walletProofs && walletProofs) void this.upgradeRecord(record, walletProofs).catch(() => undefined);
     this.adopt({
       prk,
-      addresses: { stellar: record.addresses.stellar, evm: record.addresses.evm, near },
+      addresses: { stellar: record.addresses.stellar, evm: record.addresses.evm, near, ...solana },
       expiresAtMs: record.expiresAtMs,
       path: record.path,
       sessionPk: record.sessionPk,
@@ -4191,6 +4275,13 @@ export class Vault {
     // only to an API that takes it (an older API refuses a three-chain body, which would lose the other two).
     const app = this.sdkTakesNear ? await this.appConfig().catch(() => null) : null;
     const withNear = this.sdkTakesNear && apiTakesNear(app);
+    // Solana (D1099) only beside NEAR, for an SDK of 0.9.0 or later, in a build with the switch on (only then has the
+    // session a Solana address), and only to an API that takes it (an older API refuses a four-chain body). An unlock
+    // resends it only with NEAR's resend; otherwise the next sign-in records it (the rows are upserts).
+    const withSolana = withNear && this.sdkTakesSolana && this.solana !== null && s.addresses.solana !== undefined && apiTakesSolana(app);
+    // Sui (Sui phase 1) the same way: only beside NEAR, for an SDK of 0.9.0 or later, in a build with the switch on, and
+    // only to an API that takes it.
+    const withSui = withNear && this.sdkTakesSui && this.sui !== null && s.addresses.sui !== undefined && apiTakesSui(app);
     if (unlock && (!withNear || (await this.nearRecorded(s)))) return;
     if (!live()) return;
     const ctx = { env: this.env.name, signer: this.env.signer, appId: this.config.appId, scopeId: this.config.scopeId, path: s.path, sessionPublicKey: s.sessionPk, issuedAtMs: this.clock.now() };
@@ -4199,7 +4290,13 @@ export class Vault {
       // The digest is refused as a raw EVM request from now on, before the next await (D179, D317).
       s.recordDigest = walletRecordEvmDigest(ctx, s.addresses.evm);
       // The chain keys sign synchronously inside (PRK checked live just above); then the session key, asynchronously.
-      signed = await signWalletRecords(s.prk, s.keyPair.privateKey, ctx, { stellar: s.addresses.stellar, evm: s.addresses.evm, ...(withNear ? { near: s.addresses.near } : {}) });
+      signed = await signWalletRecords(s.prk, s.keyPair.privateKey, ctx, {
+        stellar: s.addresses.stellar,
+        evm: s.addresses.evm,
+        ...(withNear ? { near: s.addresses.near } : {}),
+        ...(withSolana && s.addresses.solana !== undefined ? { solana: s.addresses.solana } : {}),
+        ...(withSui && s.addresses.sui !== undefined ? { sui: s.addresses.sui } : {}),
+      });
     } catch {
       return;
     }
@@ -4659,7 +4756,7 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, s.addresses, { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm) });
+    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test
@@ -4670,6 +4767,18 @@ export class Vault {
     }
     if (this.testApp && request.method === 'near_signDelegateAction') {
       await this.checkNearDelegate(subject.bytes, s);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
+    // Solana phase 1: the message names no network either; its recent blockhash must be a current devnet one on every
+    // provider the build names, each first proved devnet by its genesis hash, before any popup.
+    if (request.method === 'solana_signTransaction') {
+      await this.checkSolanaBlockhash(subject.bytes);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
+    // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
+    // Sui testnet coins of this address on every provider the build names, each first proved testnet, before any popup.
+    if (request.method === 'sui_signTransaction') {
+      await this.checkSuiGasCoins(subject.bytes, subject.address);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4753,6 +4862,64 @@ export class Vault {
    * - claimed `mainnet` (a live app; a test app's was refused before): the block must not be a testnet block, else
    *   4100 `near_network_mismatch`; Hana has no mainnet RPC, so the popup shows mainnet as the app's claim.
    */
+  /**
+   * Solana phase 1: a Solana transaction is signed only for devnet. Its message names no network, so its recent
+   * blockhash must be current on every devnet provider the build names (SolanaView: each first proved devnet by its
+   * genesis hash). Any provider failing is a failure (`api_unavailable`, reason `solana_rpc_unavailable`); a blockhash
+   * any of them doesn't vouch for is refused (4100 `solana_blockhash_unknown`): a mainnet transaction's is, or a stale one.
+   */
+  /**
+   * Sui phase 1: a Sui transaction is signed only for testnet. Its bytes name the network only through the objects it
+   * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
+   * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
+   * failure (`api_unavailable`, reason `sui_rpc_unavailable`); a coin any of them doesn't vouch for is refused (4100
+   * `sui_gas_unknown`): a mainnet transaction's is. Phase 3: a token send's coins the same way, in the same query (4100
+   * `sui_coin_unknown` for one not there as the sender's). The vault doesn't check a coin's type: a wrong one fails on
+   * chain. The check is by version, so it proves the coins exist on testnet, not that they are unspent (a spent
+   * version still answers; that transaction then fails on chain).
+   */
+  private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
+    if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
+    // The coins only: a coin reservation (the address balance) is no object to look up, and the rule already checked
+    // offline that it is this sender's testnet balance (core suiCoinReservationId). A token send's own coins (phase 3)
+    // are asked in the same query: with no gas coin at all (the fee from the address balance), they are what proves
+    // the transaction is testnet's.
+    const tx = decodeSuiTransactionData(txBytes);
+    const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
+    const checked = suiTransaction(tx, owner);
+    const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
+    let answer: SuiGasAnswer;
+    try {
+      answer = await this.sui.testnetGasCoins(coins, owner, tokenCoins);
+    } catch (e) {
+      if (!(e instanceof SuiRpcUnavailable)) throw e;
+      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' });
+    }
+    if (answer === 'not_valid') {
+      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
+    }
+    if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' });
+  }
+
+  private async checkSolanaBlockhash(messageBytes: Uint8Array): Promise<void> {
+    if (!this.solana) throw new VaultError(ErrorCode.unsupportedMethod, 'Solana is off in this Journear Passport environment');
+    const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
+    let answer: 'valid' | 'not_valid';
+    try {
+      answer = await this.solana.devnetBlockhash(blockhash);
+    } catch (e) {
+      if (!(e instanceof SolanaRpcUnavailable)) throw e;
+      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Solana devnet, try again', { reason: 'solana_rpc_unavailable' });
+    }
+    if (answer !== 'valid') {
+      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s recent blockhash is not a current Solana devnet one: use a fresh one from a devnet RPC', {
+        reason: 'solana_blockhash_unknown',
+        chain: 'solana',
+        blockhash,
+      });
+    }
+  }
+
   private async checkNearBlock(txBytes: Uint8Array, claimed: 'testnet' | 'mainnet'): Promise<void> {
     if (this.testApp) this.requireIndependentNear();
     const blockHash = nearHashString(decodeNearTransaction(txBytes).blockHash);
@@ -5543,9 +5710,13 @@ export class Vault {
 
   // ---- export (vault side; docs/batch-b-spec.md "Key export" steps 1–2) ----
 
-  private startExport(chain: 'stellar' | 'evm' | 'near'): Promise<null> {
+  private startExport(chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'): Promise<null> {
     const s = this.live();
     if (!s) return Promise.reject(notLoggedIn());
+    // Solana phase 1: only in a build with the switch on (the session then has the address) and for an SDK that takes it.
+    if (chain === 'solana' && (s.addresses.solana === undefined || !this.sdkTakesSolana)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Solana key export is not available here'));
+    if (chain === 'sui' && (s.addresses.sui === undefined || !this.sdkTakesSui)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Sui key export is not available here'));
+    const address = chain === 'solana' ? (s.addresses.solana as string) : chain === 'sui' ? (s.addresses.sui as string) : s.addresses[chain];
     // The export window signs in again on its own, with Google or (an app with email, batch 8b: D246 lifted) an email
     // code, and resolves the path through `get_identity` itself; it shows the key only if it is this session's address.
     // A wallet a passkey opened (docs/passkey-spec.md piece 6, D1041): the export window confirms with that passkey
@@ -5560,7 +5731,7 @@ export class Vault {
     return new Promise<null>((resolve, reject) => {
       const job: ExportJob = {
         chain,
-        address: s.addresses[chain],
+        address,
         passkeySub,
         window: null,
         contextSent: false,

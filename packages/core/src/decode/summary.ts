@@ -21,12 +21,16 @@
 // as checked by Journear, as the EVM demo check-in does (D854). Anything else reads as before.
 import { isDisplaySafeLine } from '../display-safe.ts';
 import { toHex } from '../bytes.ts';
-import { KNOWN_TOKENS, type KnownTokenList, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork, type SuiTokenNetwork, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import type { SolanaTokenSend } from '../solana/token.ts';
 import { EVM_NATIVE_DECIMALS, STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../networks.ts';
 import type { NearAction } from '../near/codec.ts';
 import { isNearAccountId } from '../addresses.ts';
 import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../verified-contracts.ts';
 import { isDemoCheckInCall } from '../demo-check-in.ts';
+import { solanaSignInLines } from '../solana/message.ts';
+import { suiSignInDomain } from '../sui/message.ts';
+import type { SuiTokenSend } from '../sui/token.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -96,7 +100,9 @@ export type SummaryWarningCode =
   /** A reviewed Sodax call whose money goes to someone else (red). */
   | 'pays_someone_else'
   /** A reviewed Sodax call that pays out on a chain Journear has no reading for (red). */
-  | 'receiver_unchecked';
+  | 'receiver_unchecked'
+  /** A reviewed Sodax swap whose partner fee is above 1% of what the user sends (amber, W9). */
+  | 'high_fee';
 
 export interface SummaryWarning {
   /** `danger`: red, the popup's strongest style; `warning`: amber. Both always visible, never folded. */
@@ -129,13 +135,14 @@ export interface SummaryWarning {
 export interface SummaryMovement {
   /**
    * `out`: leaves the user's account; `in`: reaches it; `allow`: a permission for someone else to take it; `arrive`:
-   * what reaches someone else in another asset than the user sends (a Stellar path payment to another account).
+   * what reaches someone else in another asset than the user sends (a Stellar path payment to another account); `fee`:
+   * a reviewed swap's partner fee, part of an `out` row's amount (not on top of it), to `counterparty`.
    */
-  readonly direction: 'out' | 'in' | 'allow' | 'arrive';
+  readonly direction: 'out' | 'in' | 'allow' | 'arrive' | 'fee';
   /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
   readonly bound?: 'at_most' | 'at_least';
   /** The network family of the request. */
-  readonly chain: 'evm' | 'stellar' | 'near';
+  readonly chain: 'evm' | 'stellar' | 'near' | 'solana' | 'sui';
   /**
    * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
    * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
@@ -177,6 +184,11 @@ export interface SummaryMovement {
   readonly network?: string;
   /** A reviewed call: Journear's own name for the program `counterparty` is, from its verified list (never the request's). */
   readonly counterpartyName?: string;
+  /**
+   * A `fee` row: the `out` amount it is part of, as that row shows it with its unit ("10 USDC"), or null when that
+   * amount is shown in words ("about …"), so the row says "Part of what you send".
+   */
+  readonly partOf?: string | null;
 }
 
 export interface ApprovalSummary {
@@ -415,6 +427,18 @@ const sentence = (t: SummaryText): SummaryText => {
   return typeof last === 'string' && /[.!?]$/u.test(last) ? t : [...t, '.'];
 };
 
+/** A SOL amount (lamports, 9 decimals) as the summary shows it. */
+export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(lamports, 9, dir)} SOL`;
+
+/** The Solana network as the window names it (phase 1: devnet, the only one signed for). */
+export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
+
+/** A SUI amount (MIST, 9 decimals) as the summary shows it. */
+export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
+
+/** The Sui network as the window names it (phase 1: testnet, the only one signed for). */
+export const SUI_TESTNET_LABEL = 'Sui (test network)';
+
 /** A NEAR amount as the summary shows it. */
 export const nearDisplay = (yocto: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(yocto, 24, dir)} NEAR`;
 
@@ -450,6 +474,12 @@ export const knownStellarToken = (networkPassphrase: string, id: string): KnownT
 /** A NEAR token contract on the reviewed list for this network, exactly, or null. */
 export const knownNearToken = (network: 'testnet' | 'mainnet', account: string): KnownToken | null => listedToken({ kind: 'near', network }, account);
 
+/** A Solana mint on the reviewed list for this cluster, exactly, or null (Solana phase 3: devnet's USDC and EURC). `list` is for tests. */
+export const knownSolanaToken = (network: SolanaTokenNetwork, mint: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'solana', network }, mint, list);
+
+/** A Sui coin type (as Sui prints it) on the reviewed list for this network, exactly, or null (Sui phase 3: testnet's USDC). `list` is for tests. */
+export const knownSuiToken = (network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'sui', network }, coinType, list);
+
 /**
  * D978: whether Journear knows the code at this contract on this network: an entry of its reviewed token list (D860)
  * or of its verified contracts (verified-contracts.ts), for exactly this id there. Any other contract's code is
@@ -457,7 +487,7 @@ export const knownNearToken = (network: 'testnet' | 'mainnet', account: string):
  * is only what the contract claims: it can do anything an unknown call can, and its window is never quieter than an
  * unknown call's.
  */
-const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || (net.kind !== 'near' && verifiedContract(net, id) !== null);
+const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || ((net.kind === 'evm' || net.kind === 'stellar') && verifiedContract(net, id) !== null);
 
 /**
  * The line beside an amount of a listed token, with the token's id (whole in its row): the symbol is
@@ -1122,6 +1152,20 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
+/**
+ * The domain a Solana sign-in message signs in to (solana/message.ts solanaSignInLines: any first line ending
+ * " wants you to sign in with your Solana account:", so no spelling of the domain can skip the warning), or null.
+ */
+function solanaSignIn(text: string): string | null {
+  const domain = solanaSignInLines(text)?.domain ?? '';
+  return domain === '' ? null : domain;
+}
+
+/** The domain a Sui sign-in message signs in to (sui/message.ts suiSignInDomain, the exact header), or null. */
+function suiSignIn(text: string): string | null {
+  const domain = suiSignInDomain(text) ?? '';
+  return domain === '' ? null : domain;
+}
 
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
@@ -1132,16 +1176,35 @@ function hostOf(origin: string | undefined): string | null {
   }
 }
 
-function message(kind: 'personal_sign' | 'stellar_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
+/** The sign-in's amber line: the message signs in to `domain`, the page is at `host`. */
+const signInMismatch = (domain: string, host: string): SummaryWarning => ({
+  level: 'warning',
+  code: 'sign_in_mismatch',
+  short: ['Signs you in to ', code(domain), ', not ', code(host)],
+  text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'],
+});
+
+function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message' | 'sui_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
-  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(text.split('\n', 1)[0] ?? '') : null;
+  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana, the cross-chain template's Sui line on Sui,
+  // D1112): the same headline and domain warning.
+  if (kind === 'solana_message' || kind === 'sui_message') {
+    const domain = kind === 'solana_message' ? solanaSignIn(text) : suiSignIn(text);
+    if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
+    const host = hostOf(ctx.parentOrigin);
+    // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.
+    const warnings: SummaryWarning[] = host !== null && host !== domain ? [signInMismatch(domain, host)] : [];
+    return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
+  }
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : null;
   if (siwe) {
     const domain = siwe[2] as string;
     const host = hostOf(ctx.parentOrigin);
     const warnings: SummaryWarning[] = [];
     if (host !== null && host.toLowerCase() !== domain.toLowerCase()) {
-      warnings.push({ level: 'warning', code: 'sign_in_mismatch', short: ['Signs you in to ', code(domain), ', not ', code(host)], text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'] });
+      warnings.push(signInMismatch(domain, host));
     }
     return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
   }
@@ -2229,6 +2292,27 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       return typedDataMovements(decoded, me, nowMs);
     case 'near_tx':
       return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
+    case 'solana_tx': {
+      // Phase 1's plain SOL send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      // A token send's row goes to the recipient's wallet (in the signed bytes), never its token account. The setup
+      // fee an opened account locks is not in the bytes: phase 3b's check adds its row.
+      if (decoded.send === 'token') {
+        const t = decoded.tokenSend;
+        return [{ direction: 'out', chain: 'solana', ...tokenAmount(knownSolanaToken(decoded.network, t.mint), t.mint, t.amount), counterparty: t.to, basis: 'exact' }];
+      }
+      const t = decoded.transfer;
+      return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
+    }
+    case 'sui_tx': {
+      // Phase 1's plain SUI send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      // A token send's token is its type in the signed bytes; its decimals come only from the list.
+      if (decoded.send === 'token') {
+        const t = decoded.tokenSend;
+        return [{ direction: 'out', chain: 'sui', ...tokenAmount(knownSuiToken(decoded.network, t.coinType), t.coinType, t.amount), counterparty: t.to, basis: 'exact' }];
+      }
+      const t = decoded.transfer;
+      return [{ direction: 'out', chain: 'sui', token: { kind: 'native', symbol: 'SUI' }, amount: displayUnits(t.mist, 9), unit: 'SUI', counterparty: t.to, basis: 'exact' }];
+    }
     case 'stellar_tx': {
       const env = decoded.envelope;
       const tx = env.tx;
@@ -2508,6 +2592,12 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'personal_sign':
     case 'stellar_message':
       return message(decoded.kind, decoded.message.text, ctx);
+    case 'solana_message':
+      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
+      return message(decoded.kind, decoded.message.text, ctx);
+    case 'sui_message':
+      // Always readable (the message rule refused anything else).
+      return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);
     case 'stellar_auth_entry':
@@ -2541,7 +2631,89 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       const { headline, lines } = reviewedNearReading(r, false);
       return { ...generic, headline, lines, reviewed: true };
     }
+    case 'solana_tx': {
+      if (decoded.send === 'token') return solanaTokenSendSummary(decoded.tokenSend, decoded.network);
+      // The EVM plain send's words (evmTx): the amount, the recipient whole in its row; the fee exact (one signature).
+      const t = decoded.transfer;
+      return {
+        headline: [APP, ' wants to send ', strong(solDisplay(t.lamports)), ' to ', code(t.to, 'to')],
+        lines: [],
+        fee: [strong(solDisplay(t.feeLamports))],
+        network: [SOLANA_DEVNET_LABEL],
+        warnings: [],
+        explainable: true,
+      };
+    }
+    case 'sui_tx': {
+      if (decoded.send === 'token') return suiTokenSendSummary(decoded.tokenSend, decoded.network);
+      // Solana's words; the fee in the EVM send's words, "Up to" the gas budget (what Sui charges is known only after
+      // the transaction runs, and never more than the budget).
+      const t = decoded.transfer;
+      return {
+        headline: [APP, ' wants to send ', strong(suiDisplay(t.mist)), ' to ', code(t.to, 'to')],
+        lines: [],
+        fee: rowValue(upTo(suiDisplay(t.gasBudget))),
+        network: [SUI_TESTNET_LABEL],
+        warnings: [],
+        explainable: true,
+      };
+    }
   }
+}
+
+/**
+ * Solana phase 3: a token send, in the EVM token transfer's words (evmTx `transfer`): "{App} wants to send 25 USDC to
+ * {recipient}" and "This is the real USDC token ({mint})." for a listed mint; "… 25,000,000 units of an unlisted token
+ * to {recipient}" and the unlisted line otherwise (D1113 point 3). The decimals come only from the list, never from the
+ * bytes (a made-up token can state any). The recipient is the wallet in the signed bytes; the token accounts are in the
+ * fold. The fee is the network fee, exact; the setup fee of an opened account is phase 3b's check's row.
+ */
+function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork): ApprovalSummary {
+  const token = knownSolanaToken(network, t.mint);
+  return {
+    headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
+    lines: [token ? realTokenLine(t.mint, token) : unlistedLine(t.amount, t.mint)],
+    fee: [strong(solDisplay(t.feeLamports))],
+    network: [SOLANA_DEVNET_LABEL],
+    warnings: [],
+    explainable: true,
+  };
+}
+
+/**
+ * The listed symbol an unlisted Sui type imitates, or null: its module or its struct name, each read with every `_`
+ * taken out (case is already folded by the shape), compared by shape with the network's listed symbols. So
+ * `::usdc::USDC`, `::USDC::Coin`, `::x::USD_C` and `::x::_USDC_` all read as USDC.
+ */
+export function suiImitatedSymbol(network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): string | null {
+  const parts = coinType.split('::');
+  if (parts.length !== 3) return null;
+  for (const part of [parts[1] as string, parts[2] as string]) {
+    const symbol = imitatedSymbolOn({ kind: 'sui', network }, part.replaceAll('_', ''), list);
+    if (symbol !== null) return symbol;
+  }
+  return null;
+}
+
+/**
+ * Sui phase 3: a token send, in Solana's token send's words: "{App} wants to send 25 USDC to {recipient}" and "This is
+ * the real USDC token ({type})." for a listed type; "… 25,000,000 units of an unlisted token to {recipient}" and the
+ * unlisted line otherwise. The token is its type in the signed bytes, compared exactly with the list; decimals come
+ * only from the list. On Sui a token's name is part of its type and anyone can publish `0x<their package>::usdc::USDC`:
+ * an unlisted type whose module or name has a listed symbol's shape gets Stellar's copy warning (suiImitatedSymbol).
+ * The fee is "Up to" the gas budget, as a plain SUI send's (the recipient's new coin's storage is inside it).
+ */
+function suiTokenSendSummary(t: SuiTokenSend, network: SuiTokenNetwork): ApprovalSummary {
+  const token = knownSuiToken(network, t.coinType);
+  const copied = token === null ? suiImitatedSymbol(network, t.coinType) : null;
+  return {
+    headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
+    lines: [token ? realTokenLine(t.coinType, token) : unlistedLine(t.amount, t.coinType)],
+    fee: rowValue(upTo(suiDisplay(t.gasBudget))),
+    network: [SUI_TESTNET_LABEL],
+    warnings: copied ? [lookalikeToken(copied, t.coinType)] : [],
+    explainable: true,
+  };
 }
 
 // ---- piece 6: reviewed program calls (D1078) ----
@@ -2550,12 +2722,26 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
 export const RECEIVER_UNCHECKED_TEXT = 'Journear can’t check who gets paid.';
 /** W8: a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
 export const PAYS_SOMEONE_ELSE_TEXT = 'This pays someone else, not you.';
+/** W9 (piece D): a reviewed swap's partner fee above 1% of what the user sends. */
+export const highFeeText = (percent: string): string => `The fee is ${percent}% of what you send.`;
+
+/**
+ * `fee` as a percentage of `sent`, for W9: rounded up to two decimals, so never less than it is, without trailing zeros
+ * ("12", "1.5", "1.01"). Only for a fee that is part of `sent` (0 < fee < sent).
+ */
+export function feePercent(fee: bigint, sent: bigint): string {
+  const hundredths = (fee * 10_000n + sent - 1n) / sent;
+  const whole = hundredths / 100n;
+  const cents = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/u, '');
+  return cents ? `${whole}.${cents}` : `${whole}`;
+}
 
 /**
  * A request read by a live reviewed call (reviewed-programs.ts sodaxReviewedReading). A card: Journear's own title
  * (the entry's, approved by the Tech Lead), no lines, the "What changes" card from the reading (the whole deposit to
  * the program, by Journear's name for it; what comes out, at least or exactly, on its chain, to the user's own account
- * whole), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
+ * whole; piece D: a swap's partner fee in its own "Fee" row, part of what is sent, to its receiver whole, with the amber
+ * W9 above 1%), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
  * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
  * network, the fee and the account are the generic reading's.
  */
@@ -2596,16 +2782,30 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     basis: 'exact',
     network: r.get.chain,
   };
+  // Piece D: the partner fee, part of "You send", in the same token, to its receiver on Sodax's hub, whole.
+  const fee: SummaryMovement | null = r.fee
+    ? {
+        direction: 'fee',
+        chain: family,
+        token: send.token,
+        amount: displayUnits(r.fee.amount, r.send.decimals, 'out'),
+        unit: r.send.symbol,
+        counterparty: r.fee.receiver,
+        basis: 'exact',
+        partOf: /^(about |less than )/u.test(send.amount ?? '') ? null : `${send.amount} ${send.unit}`,
+      }
+    : null;
+  const highFee: SummaryWarning[] = r.fee?.high ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(r.fee.amount, r.send.amount))] }] : [];
   const title = r.entry.title;
   const { programRow: _p, movements: _mv, ...base } = generic;
   return {
     ...base,
     headline: [APP, ` wants to ${title.charAt(0).toLowerCase()}${title.slice(1)}`],
     lines: [],
-    warnings: others,
+    warnings: [...highFee, ...others],
     explainable: true,
     reviewed: true,
-    movements: [send, get],
+    movements: fee ? [send, get, fee] : [send, get],
     reviewedCall: { id: r.entry.id, hubWallet: r.hubWallet, ...(r.intentId !== undefined ? { intentId: r.intentId } : {}), ...(r.deadline !== undefined ? { deadline: r.deadline } : {}) },
   };
 }

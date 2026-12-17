@@ -6,18 +6,21 @@
 // code or the env name; a database step that fails or reads "kept" never reaches the Workers; a missing secret, a
 // changed and unverified contract (unless --contract-after) and a mainnet manifest are refused; an env with two
 // confirmations asks again before the Workers; and the existing commands stay as they were.
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
 import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { describe, expect, it } from 'vitest';
-import type { Stamp } from '../verify-stamp.mjs';
+import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
-import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, showCmd } from '../lib/deploy-env.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
+import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
+import { type RunEvent, createRecorder, listRuns, runsDir } from '../lib/run-record.ts';
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -27,6 +30,9 @@ const OTHER = '0db0232781b3000000000000000000000000abcd';
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const T0 = Date.parse('2026-12-14T10:00:00Z');
+/** The deploy tag's day: T0's day where the test runs (tags are named by the local day, deploy-env.ts `localDay`), so
+ * 13 December in UTC−11 and 15 December in UTC+14. */
+const TODAY = localDay(T0);
 const SECRETS = join(repoRoot, '.secrets', ENV);
 const RECORD = join(SECRETS, RECORD_FILE);
 const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
@@ -122,6 +128,30 @@ interface GitState {
   status?: string;
   /** Files changed since the last deploy tag (git diff --name-only). */
   diff?: string;
+  /** Files changed since another commit (a noted contract:verify pass's), by that commit. */
+  diffFrom?: Record<string, string>;
+  /** The git tree of contracts/hana-signer at other commits (a noted pass's), by commit. */
+  sources?: Record<string, string>;
+  /** contracts/hana-signer at HEAD: the real crate as committed, with these files (relative to it) added or replaced. */
+  crate?: Record<string, { mode?: string; text: string }>;
+}
+const realGit = gitIn(repoRoot);
+/** `git ls-tree -r` and `git show` of contracts/hana-signer at the fake HEAD: the real crate's, with `g.crate`'s edits. */
+function crateGit(g: GitState, head: string, args: string[]): { status: number; stdout: string } | undefined {
+  const at = (rev: string) => (rev === head ? 'HEAD' : rev);
+  if (args[0] === 'ls-tree' && args.join(' ') === `ls-tree -r --full-name ${head} -- contracts/hana-signer`) {
+    const r = realGit(['ls-tree', '-r', '--full-name', 'HEAD', '--', 'contracts/hana-signer']);
+    const edits = g.crate ?? {};
+    const kept = r.stdout.split('\n').filter((l) => l && !(l.split('\t')[1]!.slice('contracts/hana-signer/'.length) in edits));
+    const added = Object.entries(edits).map(([rel, e]) => `${e.mode ?? '100644'} blob ${'0'.repeat(40)}\tcontracts/hana-signer/${rel}`);
+    return { status: r.status, stdout: `${[...kept, ...added].join('\n')}\n` };
+  }
+  if (args[0] === 'show' && args.length === 2 && args[1]!.startsWith(`${head}:contracts/hana-signer/`)) {
+    const rel = args[1]!.slice(`${head}:contracts/hana-signer/`.length);
+    const e = g.crate?.[rel];
+    return e ? { status: 0, stdout: e.text } : realGit(['show', `${at(head)}:contracts/hana-signer/${rel}`]);
+  }
+  return undefined;
 }
 function fakeGit(g: GitState): GitRun {
   const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
@@ -133,10 +163,14 @@ function fakeGit(g: GitState): GitRun {
     if (k.startsWith('status ')) return { status: 0, stdout: g.status ?? '' };
     if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return ok(g.develop ?? head);
     if (k.startsWith('tag --points-at')) return ok('');
-    if (k.startsWith('tag --list')) return ok(k.includes('2026-12-14') ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
-    if (k.startsWith('diff ')) return ok(g.diff ?? '');
+    if (k.startsWith('tag --list')) return ok(k.includes(TODAY) ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
+    if (k.startsWith('diff ')) return ok(g.diffFrom?.[args[3]!] ?? g.diff ?? '');
+    const c = crateGit(g, head, args);
+    if (c) return c;
     if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
+    const src = /^rev-parse --verify ([0-9a-f]{40}):contracts\/hana-signer$/u.exec(k);
+    if (src) return g.sources?.[src[1]!] ? ok(g.sources[src[1]!]!) : { status: 128, stdout: '' };
     throw new Error(`unexpected git ${k}`);
   };
 }
@@ -153,10 +187,20 @@ interface RunOpts {
   override?: (s: string) => RunResult | undefined;
   /** The signer's live code hash (default: the verified record's, LIVE). */
   live?: () => Promise<string | null>;
+  /** What the non-test wasm build reads (default: the crate's non-test modules; contract-test-only.ts sourcesRead stood in). */
+  reads?: SourcesRead;
+  /** No manifest for the env (a mistyped name). */
+  noManifest?: boolean;
+  /** The CLI's hooks instead of the harness's: a recorder's (D1086). */
+  onEvent?: (e: RunEvent) => void;
+  logDir?: () => string;
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
 const SIGNER = loadEnv(ENV).signer;
+/** The repository paths the contract's non-test wasm build reads today (rustc's dep-info: its modules). */
+const NON_TEST_READS = ['lib', 'events', 'exit', 'fingerprints', 'governance', 'init', 'issuers', 'link_counter', 'links', 'migrate', 'oidc', 'passkeys', 'registry', 'retire', 'self_issued', 'sessions', 'webauthn'].map((m) => `contracts/hana-signer/src/${m}.rs`);
+const nonTest: SourcesRead = () => NON_TEST_READS;
 interface Result {
   code: number;
   out: string;
@@ -166,6 +210,8 @@ interface Result {
   envRan: string[];
   writes: string[][];
   asked: string[];
+  /** The run's events (D1086). */
+  events: RunEvent[];
 }
 
 /** One machine across runs: the world, the record on disk, the clock and git. */
@@ -182,8 +228,10 @@ function session(o: { w?: World; git?: GitState } = {}) {
     const writes: string[][] = [];
     const asked: string[] = [];
     const lines: string[] = [];
+    const events: RunEvent[] = [];
     const deps: DeployAllDeps = {
-      readManifestText: () => r.manifest ?? MANIFEST,
+      onEvent: r.onEvent ?? ((e) => events.push(e)),
+      readManifestText: () => (r.noManifest ? null : (r.manifest ?? MANIFEST)),
       git: fakeGit(g),
       readStamp: () => stampOf(),
       env: r.env ?? {},
@@ -203,6 +251,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       removeNonce: (file) => disk.delete(file),
       randomNonce: () => `${'ab'.repeat(15)}${(++nonces).toString(16).padStart(2, '0')}`,
       liveCodeHash: r.live ?? (async () => LIVE),
+      contractSourcesRead: r.reads ?? (() => NON_TEST_READS),
       interactive: () => r.tty ?? false,
       ask: async (q) => {
         asked.push(q);
@@ -215,7 +264,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
           envRan.push(s);
           return r.override?.(s) ?? envOutput(c);
         },
-        logDir: () => logDir,
+        logDir: r.logDir ?? (() => logDir),
         fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
         sleep: async () => undefined,
         gitWrite: (a) => {
@@ -225,7 +274,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       },
     };
     const code = await deployAll(argv, deps);
-    return { code, out: lines.join('\n'), ran, envRan, writes, asked };
+    return { code, out: lines.join('\n'), ran, envRan, writes, asked, events };
   };
   return { run, w, g, disk, clock };
 }
@@ -291,7 +340,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(r.out).not.toContain('Next: add any secret');
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
     expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
-    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', 'sandbox-dev-2026-12-14'], ['push', 'origin', 'refs/tags/sandbox-dev-2026-12-14:refs/tags/sandbox-dev-2026-12-14']]);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', 'origin', `refs/tags/sandbox-dev-${TODAY}:refs/tags/sandbox-dev-${TODAY}`]]);
     expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
   });
 
@@ -587,15 +636,15 @@ describe('deploy:all: refused before any code', () => {
     expect((await session(git).run([ENV, '--contract-after'], { verified, live: async () => 'x' })).code).toBe(CONFIRM_EXIT);
     let reads = 0;
     const live = async () => (reads++, LIVE);
-    await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's' });
-    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's' });
+    await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
+    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
     expect(reads).toBe(0);
   });
 
   it('contractState, as a function; no earlier deploy tag (L5): a change is not ruled out, so a verified pass or --contract-after is needed', async () => {
     const git = fakeGit({});
     const live = async () => LIVE;
-    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER };
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER, sourcesRead: nonTest };
     expect(await contractState({ ...base, git })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : git(a));
     const open = await contractState({ ...base, git: none });
@@ -622,6 +671,124 @@ describe('deploy:all: refused before any code', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain('REFUSED: the install failed (exit 1');
     expect(r.ran).toEqual([INSTALL]);
+  });
+});
+
+describe('deploy:all: a change only to test-only contract files (contract-test-only.ts) is no contract change', () => {
+  const PASSKEYS = 'contracts/hana-signer/src/tests/email/passkeys.rs';
+  const refusedAsToday = (n: number) =>
+    `REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (${n} file${n === 1 ? '' : 's'}) and no contract:verify pass is noted for this env. Upgrade the contract first (corepack pnpm contract:prepare sandbox-dev`;
+  const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: TREE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+
+  it('the 2026-12-16 release: only src/tests/email/passkeys.rs changed: a code is given, then it deploys; the live hash is never read', async () => {
+    const s = session({ git: { diff: PASSKEYS } });
+    let reads = 0;
+    const live = async () => (reads++, LIVE);
+    const r = await s.run([ENV], { live });
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.out).toContain("Contract:        contracts/hana-signer changed since sandbox-dev-2026-12-11 only in test-only files (1: src/tests/email/passkeys.rs), which can't change the deployed contract: no contract upgrade in this release");
+    expect(r.out).not.toContain('REFUSED');
+    const done = await s.run([ENV, '--confirm', codeIn(r.out)], { live });
+    expect(done.code).toBe(0);
+    expect(deploys(done.envRan).length).toBeGreaterThan(0);
+    expect(reads).toBe(0);
+  });
+
+  it('a src change still refuses, with the same message as before; so does one mixed with a test-only file', async () => {
+    const one = await session({ git: { diff: 'contracts/hana-signer/src/passkeys.rs' } }).run([ENV]);
+    expect(one.code).toBe(1);
+    expect(one.out).toContain(refusedAsToday(1));
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } }).run([ENV]);
+    expect(mixed.code).toBe(1);
+    expect(mixed.out).toContain(refusedAsToday(2));
+    expect(mixed.out).not.toContain('test-only');
+  });
+
+  it.each(['Cargo.toml', 'Cargo.lock', 'build.rs', 'rust-toolchain.toml', '.cargo/config.toml', 'src/registry.rs'])('a %s change still refuses, alone or with a test-only file', async (f) => {
+    const alone = await session({ git: { diff: `contracts/hana-signer/${f}` } }).run([ENV]);
+    expect(alone.code).toBe(1);
+    expect(alone.out).toContain(refusedAsToday(1));
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/${f}` } }).run([ENV]);
+    expect(mixed.code).toBe(1);
+    expect(mixed.out).toContain(refusedAsToday(2));
+  });
+
+  it("test-only files changed but the rule can't apply (a build.rs, a legacy .cargo/config, rustc reads the file, cargo missing): refused, saying why", async () => {
+    const STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
+    const cases: [GitState['crate'], SourcesRead | undefined, string][] = [
+      [{ 'build.rs': { text: 'fn main() {}\n' } }, undefined, 'contracts/hana-signer/build.rs exists (a build script can read any file)'],
+      [{ '.cargo/config': { text: '[build]\nrustflags = ["--cfg", "test"]\n' } }, undefined, 'contracts/hana-signer/.cargo/config exists'],
+      [undefined, () => [...NON_TEST_READS, PASSKEYS], `the non-test wasm build reads ${PASSKEYS} (rustc's dep-info), so it is not test-only`],
+      [undefined, () => `the non-test cargo check that shows which files the wasm build reads could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`, `could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`],
+    ];
+    for (const [crate, reads, why] of cases) {
+      const r = await session({ git: { diff: PASSKEYS, ...(crate ? { crate } : {}) } }).run([ENV], reads ? { reads } : {});
+      expect(r.code, why).toBe(1);
+      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file), all of them test-only by path, but the test-only rule can't apply: `);
+      expect(r.out).toContain(why);
+      expect(r.out).toMatch(/can't apply: [^\n]+ and no contract:verify pass is noted for this env\. Upgrade the contract first/u);
+    }
+  });
+
+  it('rustc is asked once per plan, and only for a test-only change', async () => {
+    let asked = 0;
+    const reads: SourcesRead = () => (asked++, NON_TEST_READS);
+    await session({ git: { diff: PASSKEYS } }).run([ENV], { reads });
+    expect(asked).toBe(1);
+    await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { reads });
+    await session({ git: { diff: '' } }).run([ENV], { reads });
+    expect(asked).toBe(1);
+  });
+
+  it('a pass noted for a build this checkout differs from only in test-only files counts (the live hash still checked); a src difference does not', async () => {
+    const git = { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE } };
+    const ok = await session({ git }).run([ENV], { verified });
+    expect(ok.code).toBe(CONFIRM_EXIT);
+    expect(ok.out).toContain(`contract:verify passed on sandbox-dev for this source (a build made at ${OTHER.slice(0, 12)}; this checkout differs from it only in test-only files) (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
+    const wrongLive = await session({ git }).run([ENV], { verified, live: async () => '11111111111111111111111111111111' });
+    expect(wrongLive.code).toBe(1);
+    expect(wrongLive.out).toContain(`runs code 11111111111111111111111111111111, not the ${LIVE}`);
+    const src = await session({ git: { ...git, diffFrom: { [OTHER]: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } } }).run([ENV], { verified });
+    expect(src.code).toBe(1);
+    expect(src.out).toContain('was for other contract source than this checkout');
+    const otherEnv = await session({ git }).run([ENV], { verified: { ...verified, env: 'sandbox-other' } });
+    expect(otherEnv.code).toBe(1);
+    expect(otherEnv.out).toContain('the noted contract:verify pass is for sandbox-other');
+    for (const bad of [null, 'x', { ...verified, commit: '--output=x' }]) expect((await session({ git }).run([ENV], { verified: bad })).code).toBe(1);
+  });
+
+  it("the pass's commit doesn't have the source it records (or git can't read it): refused, saying so", async () => {
+    for (const sources of [{ [OTHER]: SOURCE }, {}] as Record<string, string>[]) {
+      const r = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources } }).run([ENV], { verified });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and the noted contract:verify pass's commit ${OTHER.slice(0, 12)} doesn't have the contracts/hana-signer source the pass records. Upgrade the contract first`);
+    }
+  });
+
+  it("the difference from the pass's build is test-only but the proof fails: refused, saying why (not \"other contract source\")", async () => {
+    const r = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE }, crate: { 'build.rs': { text: 'fn main() {}\n' } } } }).run([ENV], { verified });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and this checkout differs from the build the noted contract:verify pass checked (made at ${OTHER.slice(0, 12)}) only in test-only files, but the test-only rule can't apply: contracts/hana-signer/build.rs exists (a build script can read any file). Upgrade the contract first`);
+    expect(r.out).not.toContain('other contract source');
+    const read = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE } } }).run([ENV], { verified, reads: () => [...NON_TEST_READS, PASSKEYS] });
+    expect(read.code).toBe(1);
+    expect(read.out).toContain(`only in test-only files, but the test-only rule can't apply: the non-test wasm build reads ${PASSKEYS} (rustc's dep-info), so it is not test-only. Upgrade the contract first`);
+  });
+
+  it("git can't compare with the pass's commit: refused, saying so", async () => {
+    const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs', sources: { [OTHER]: TREE } } });
+    const base = fakeGit(s.g);
+    const git: GitRun = (a) => (a[0] === 'diff' && a[3] === OTHER ? { status: 128, stdout: '' } : base(a));
+    const st = await contractState({ git, env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER, sourcesRead: nonTest });
+    expect(st.blocked).toContain(`and git could not compare contracts/hana-signer with ${OTHER.slice(0, 12)}, the commit of the build the noted contract:verify pass checked. Upgrade the contract first`);
+  });
+
+  it('contractState, as a function: test-only is unchanged; no earlier tag still needs a pass or --contract-after', async () => {
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER, sourcesRead: nonTest };
+    expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }) })).blocked).toBeNull();
+    const g = fakeGit({ diff: PASSKEYS });
+    const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : g(a));
+    expect((await contractState({ ...base, git: none })).blocked).toContain("no earlier sandbox-dev deploy tag to compare contracts/hana-signer with, so a contract change can't be ruled out");
   });
 });
 
@@ -718,5 +885,133 @@ describe('deploy:all: the wiring', () => {
     for (const c of ['deploy:prepare', 'deploy:migrate', 'deploy:env']) expect(root.scripts[c]).toBeDefined();
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['deploy-all']).toBe('tsx deploy-all.ts');
+  });
+});
+
+describe('deploy:all: the run as events, for the run record (D1086)', () => {
+  const legs = (es: RunEvent[]) => es.filter((e) => e.type === 'leg-started' || e.type === 'leg-ended').map((e) => `${e.type === 'leg-started' ? '+' : '-'}${e.leg}${e.type === 'leg-ended' ? ` ${e.verdict}` : ''}`);
+
+  it('without a terminal: install, prepare, confirm skipped, run-ended code-printed; the code is in no event', async () => {
+    const s = session();
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.events[0]).toEqual({ type: 'run-started', command: 'deploy:all', env: ENV, head: HEAD, flags: [] });
+    expect(legs(r.events)).toEqual(['+install', '-install pass', '+prepare', '-prepare pass', '+confirm', '-confirm skip']);
+    expect(r.events.at(-1)).toEqual({ type: 'run-ended', verdict: 'code-printed', exit: CONFIRM_EXIT });
+    expect(JSON.stringify(r.events)).not.toContain(codeIn(r.out));
+  });
+
+  it('--confirm: confirm, migrate, workers with deploy:env\'s steps and tag inside, one run-ended pass', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(0);
+    expect(r.events[0]).toMatchObject({ type: 'run-started', command: 'deploy:all', flags: ['--confirm'] });
+    expect(legs(r.events)).toEqual(['+install', '-install pass', '+confirm', '-confirm pass', '+migrate', '-migrate pass', '+workers', '-workers pass']);
+    // deploy:env's own start and end are not repeated: one run-started, one run-ended.
+    expect(r.events.filter((e) => e.type === 'run-started')).toHaveLength(1);
+    expect(r.events.filter((e) => e.type === 'run-ended')).toHaveLength(1);
+    const workers = r.events.findIndex((e) => e.type === 'leg-started' && e.leg === 'workers');
+    expect(r.events.findIndex((e) => e.type === 'step-started' && e.step === 'api')).toBeGreaterThan(workers);
+    expect(r.events.find((e) => e.type === 'tag')).toMatchObject({ tag: `sandbox-dev-${TODAY}`, pushed: true });
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'pass', exit: 0, partly: null });
+    expect(JSON.stringify(r.events)).not.toContain(code);
+    // deploy:migrate's and deploy:prepare's own records (D1093) are not opened inside deploy:all: their steps are its legs.
+    const steps = r.events.flatMap((e) => (e.type === 'step-started' ? [e.step] : []));
+    expect(steps.filter((x) => /^(?:waiting|apply|restore)-|^(?:ledger-snapshot|ledger-compare|app-names|secrets)$/u.test(x))).toEqual([]);
+    expect(r.events.some((e) => e.type === 'step-started' && (e.kind === 'read' || e.kind === 'apply'))).toBe(false);
+  });
+
+  it('a refused code: run-ended refused with why, no leg changes anything', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const wrong = code.replace(/.$/u, (c) => (c === '0' ? '1' : '0'));
+    const r = await s.run([ENV, '--confirm', wrong]);
+    expect(r.code).toBe(1);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'refused', exit: 1, failedAt: 'confirm', why: expect.stringContaining('is not this plan') });
+    expect(r.events.some((e) => e.type === 'leg-started' && (e.leg === 'migrate' || e.leg === 'workers'))).toBe(false);
+  });
+
+  it('in a terminal: waiting for the code; another answer is stopped', async () => {
+    const s = session();
+    const r = await s.run([ENV], { tty: true, answer: 'no' });
+    expect(r.code).toBe(1);
+    expect(r.events.some((e) => e.type === 'waiting' && e.for === 'confirm')).toBe(true);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'stopped' });
+  });
+
+  it('a Worker that fails: run-ended fail from deploy:env, with its resume command', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { override: (x) => (x.endsWith('@hana-id/api run deploy') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(r.code).toBe(1);
+    expect(legs(r.events).slice(-2)).toEqual(['+workers', '-workers fail']);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', resume: `corepack pnpm deploy:env ${ENV} --from api`, deployed: ['files'] });
+  });
+
+  // PR 441's review, L5: the record starts once the env is a testnet env's manifest.
+  it('a mistyped env: no event at all (so no record and no .secrets/<typo>/runs)', async () => {
+    const s = session();
+    const r = await s.run([ENV], { noManifest: true });
+    expect(r.code).toBe(1);
+    expect(r.events).toEqual([]);
+  });
+
+  // PR 441's review, L6.
+  it('an event hook that throws never stops the deploy: the same run, the same output', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], {
+      onEvent: () => {
+        throw new Error('the hook broke');
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(r.envRan.some((x) => x.endsWith('@hana-id/api run deploy'))).toBe(true);
+    expect(r.out).toContain(`OK: every piece of ${ENV} runs`);
+  });
+
+  // PR 441's review, M1: .secrets/<env>/runs unusable (here a file in its place): the deploy goes to its end, the run's
+  // logs in a temp folder, said once.
+  it('a runs folder that cannot be made: the deploy runs to the end with its logs in a temp folder', async () => {
+    const root = testTempDir('deploy-all-rec-');
+    mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
+    writeFileSync(runsDir(ENV, root), 'not a folder');
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:all', { root, warn: (l) => warned.push(l) });
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    let used: string | null = null;
+    try {
+      const r = await s.run([ENV, '--confirm', code], {
+        onEvent: rec.onEvent,
+        logDir: () => (used = rec.logDir()),
+      });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(`OK: every piece of ${ENV} runs`);
+      expect(used).not.toBeNull();
+      expect(used!.startsWith(tmpdir())).toBe(true);
+      expect(existsSync(join(used!, 'summary.txt'))).toBe(true);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain(`this run's logs are in ${used}`);
+      expect(rec.id()).toBeNull();
+      // The run passed: the CLI's finish removes the temp folder (PR 441's follow-up, 4).
+      rec.finish(r.code);
+      expect(existsSync(used!)).toBe(false);
+    } finally {
+      if (used) rmSync(used, { recursive: true, force: true });
+    }
+  });
+
+  it('with a real recorder: the record opens before any leg that changes the env, and holds the whole run', async () => {
+    const root = testTempDir('deploy-all-rec-');
+    const rec = createRecorder('deploy:all', { root, warn: () => undefined });
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { onEvent: rec.onEvent, logDir: rec.logDir });
+    expect(r.code).toBe(0);
+    const [run] = listRuns(ENV, { root });
+    expect(run?.id).toBe(rec.id());
+    expect(existsSync(join(runsDir(ENV, root), rec.id()!, 'summary.txt'))).toBe(true);
   });
 });

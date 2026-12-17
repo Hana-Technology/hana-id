@@ -331,8 +331,9 @@ see today, and `login({ method: 'passkey' })` rejects with `login_method_unavail
 never offer a passkey, even once they are on.
 
 - New: `hana.login({ method: 'passkey' })`, in a click like any `login()`, opens the Journear Passport window
-  straight on its passkey step. Without a method, the window offers a passkey beside Google and email. An app
-  without passkeys rejects it with `login_method_unavailable` (as for email).
+  straight on its passkey step: "Sign in with a passkey" and "Create a passkey" (with "This makes a new, empty
+  wallet." under them), and "Use another way". Without a method, the window offers the same two buttons beside Google
+  and email. An app without passkeys rejects it with `login_method_unavailable` (as for email).
 - New: `'passkey'` can be a sign-in method's `provider` in `hana.account()` and `linkChanged`. A passkey can only be
   a wallet's own sign-in, never one linked to another wallet; `linkAccount()` still takes Google and email only.
   So a passkey makes a wallet of its own, with its own addresses: a user who already has a wallet from Google or
@@ -375,9 +376,10 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
 2. If your code lists every sign-in method or every `loginProgress` step (a `switch`, a `Record`), add `'passkey'`.
    For a step you don't know, show "Signing in…".
 3. If your backend checks the identity token's `login_methods`, accept `"passkey"`.
-4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Sign in with a
-   passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
-   passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
+4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Use a passkey"
+   button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window then offers "Sign
+   in with a passkey" and "Create a passkey"; it offers a passkey anyway), and show `passkeyRemoval` where you show
+   the wallet's sign-in methods.
 
 **2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
 nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
@@ -1199,7 +1201,7 @@ button.addEventListener('click', async () => {
     method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
     another account) before any transaction.
     On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
-    "Add a backup", signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
+    "Add a backup?" (with "Add Google as backup" or "Add email as backup"), signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
     and shows the result itself. More reasons: `unsupported` (the passkey is being removed, your app no longer offers
     passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
     signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the
@@ -1235,11 +1237,11 @@ button.addEventListener('click', async () => {
   Google's account chooser, so the user can pick another account.
 - `await hana.revokeOtherDevices()` signs the user out of your app everywhere else. It works only within 5 min of a
   fresh login, so offer it right after one.
-- `await hana.exportKey('stellar' | 'evm' | 'near')` lets the user take their key elsewhere. Journear Passport shows a button; the key
+- `await hana.exportKey('stellar' | 'evm' | 'near' | 'solana' | 'sui')` lets the user take their key elsewhere. Journear Passport shows a button; the key
   appears only in a top-level Journear Passport window, after a fresh sign-in (Google, or, in an app with email, a new code to the
   user's email) and a typed confirmation, in three steps (Verify, Understand, Export), and never reaches your page. A wallet with linked methods exports its one
   shared key, whichever method the user signs in with; a pending method exports nothing. That window keeps the key for 5 minutes at most, and erases it as soon as the user's session in your
-  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0). There is no recovery phrase. Each export is a NEAR
+  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0), Solana keys as the 64-byte base58 secret key Phantom and `solana-keygen` import, Sui keys as `suiprivkey1…` (each where it is on, below). There is no recovery phrase. Each export is a NEAR
   transaction Journear pays for, so one account can export at most 3 times an hour per app (`rate_limited` after that).
   A shown key hides again after 60 seconds. Continue, Show key and Copy key need the user's own deliberate click (the
   approval window's guard), and Show key and Copy key work only once the user has ticked a box saying no one can see
@@ -1578,6 +1580,11 @@ are yours.
   in a box of their own after everything Journear says.
 - **When something fails** inside a Journear Passport window, it says what happened and what to do, with "Error code
   (for support): …" at the end. Your page gets the same `code` in the error.
+- **A window that didn't load** (the connection dropped while it opened, for example a Wi-Fi change) reloads itself
+  once. If that fails too, it shows "Couldn’t load." and a **Try again** button. Your page needs nothing new: the call
+  waits as it always has, and ends the usual ways (the user presses Try again and goes on, closes the window, or the
+  time runs out). The same holds when the connection drops just as a sign-in window finishes: it tries once more by
+  itself, then shows the same line and button.
 
 ### Request labels: your words in the approval window
 
@@ -2400,6 +2407,342 @@ function stillConfirming(e: unknown): string | null {
 
 **Key export.** `hana.exportKey('near')` exports the key as `ed25519:<base58>` (near-cli and NEAR wallets import that
 form), with the same safeguards as the other chains ([section 4](#4-log-in-log-out)).
+
+### Solana (off for now)
+
+**Solana is off in every environment for now.** Journear will tell you when it is on for yours. Until then
+`hana.addresses` has no `solana`, `hana.solana.address` is `null` and every Solana call rejects with `4100`. It needs
+an SDK of 0.9.0 or later (not yet published).
+
+**What the user gets:** one Solana address per user in your app's scope, from the same login, with its own key (not
+the Stellar or NEAR one). Like the other addresses it is the same on every device, different in another partner's
+app, and different between your test and live apps. It starts with no SOL. Journear keeps it on the user's record
+with their other addresses: your console's Users page and the user's Passport Home show it.
+
+```ts
+hana.solana.address;     // '8gc3JG9t…DtXap' (base58), or null
+hana.solana.publicKey;   // its 32 bytes, or null
+hana.addresses;          // { stellar, evm, near, solana } where Solana is on
+```
+
+| Call | What | Popup | Resolves |
+|---|---|---|---|
+| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet | yes | `{ signature, signedTransaction }` |
+| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash })` | builds a token send for `signTransaction` (sends nothing) | no | the unsigned transaction (`Uint8Array`), synchronously |
+| `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
+| `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |
+
+For now Journear signs **two kinds of Solana transaction on devnet: a plain SOL send, and a token send** (below). A
+plain SOL send is one System Program
+transfer from `hana.solana.address` (its fee payer and only signer) to another account, in a legacy or v0
+transaction without lookup tables, as `SystemProgram.transfer` of `@solana/web3.js` or `getTransferSolInstruction` of
+`@solana/kit` makes it. Anything else is refused before the window opens (`4100`, `data.reason` says why:
+`solana_other_program`, `solana_not_one_instruction`, `solana_not_a_transfer`, `solana_lookup_tables`,
+`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Token sends (open
+the recipient's token account if needed, then `TransferChecked`, classic Token program; below) are signed only in an
+environment where Journear checks them first: the window keeps Approve off for a few seconds while two providers
+confirm the send does exactly what it shows, and keeps it off if they can't ("Check again"). Elsewhere
+one is refused with `solana_token_check_off` (or a `solana_token_*` reason when the send itself is wrong).
+
+`transaction` is the serialized transaction (`tx.serialize({ requireAllSignatures: false })`), as a `Uint8Array` or
+its base64. Its recent blockhash must be a current devnet one: get it from a devnet RPC just before. Journear checks it
+on devnet before the window opens (`4100`, `solana_blockhash_unknown`, for a mainnet or stale one). It resolves the
+signature (base58, the transaction's id) and the signed transaction (base64), which you send yourself with
+`sendTransaction` on a devnet RPC. Every signature needs the user's Approve: **no Solana request is ever signed
+automatically.** Call it in your click handler before any `await`, like the other signing methods
+([above](#8-signing)). The window shows the amount, the recipient and the network fee.
+
+Before the click, build the transaction with `@solana/web3.js`: `connection = new Connection('https://api.devnet.solana.com')`,
+`from = new PublicKey(hana.solana.address)`, `{ blockhash } = await connection.getLatestBlockhash()`, then
+`tx = new Transaction({ feePayer: from, recentBlockhash: blockhash }).add(SystemProgram.transfer({ fromPubkey: from,
+toPubkey: new PublicKey(to), lamports: 1_000_000 }))`. In the click:
+
+```ts
+button.onclick = async () => {
+  const { signedTransaction } = await hana.solana.signTransaction({
+    network: 'devnet',
+    transaction: tx.serialize({ requireAllSignatures: false }),
+  });
+  await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
+};
+```
+
+**Token sends aren't on yet.** They need Journear's check (above), which isn't on in any environment yet: until
+Journear tells you it is on for yours, `signTransaction` refuses every token send before the window opens (`4100`,
+`solana_token_check_off`). You can build and test your code now.
+
+A token send moves a token such as USDC from the user to another wallet. Journear signs one shape only: one
+transaction that first opens the recipient's token account if they don't have one yet (they need one to receive the
+token), then sends the token. So who receives it is always in what the user signs. Opening an account costs the
+user a small one-time setup fee in SOL; if the account already exists it costs nothing more.
+
+`hana.solana.tokenSend` builds that transaction for you, so you need no Solana library:
+
+| Argument | What |
+|---|---|
+| `mint` | the token's mint address (base58). USDC on devnet is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` |
+| `to` | the recipient's **wallet** address (base58), not their token account |
+| `amount` | in the token's smallest units, 1 up to 2^64−1: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a safe integer `number` (up to 2^53−1) or a string of digits |
+| `decimals` | the token's decimals, as its mint states them (6 for USDC and EURC) |
+| `recentBlockhash` | a current devnet blockhash, from `getLatestBlockhash()` just before |
+
+It returns the unsigned transaction as a `Uint8Array` (pass it straight to `signTransaction`). It is synchronous and
+sends nothing: it reads no network and signs nothing. It throws `-32602` for arguments of the wrong form, with one of
+these messages: `tokenSend takes { mint, to, amount, decimals, recentBlockhash }`, `amount must be a whole number of
+units above 0`, `decimals must be 0 to 255`. It throws `4100` (`data.reason` as below) for a send Journear would
+refuse anyway, so you find out before the click; and `4100` while logged out or where Solana is off.
+
+If you build the transaction yourself instead, it must be exactly that shape: the Associated Token Account program's
+`CreateIdempotent` (or `Create`) for the recipient, then the Token program's `TransferChecked` from the user's own
+token account, as `createAssociatedTokenAccountIdempotentInstruction` and `createTransferCheckedInstruction` of
+`@solana/spl-token` make them, with the user the fee payer and only signer, and nothing else in it (no compute
+budget or memo step). Anything else is refused before the window opens (`4100`, `data.reason`):
+
+| `data.reason` | Why |
+|---|---|
+| `solana_token_no_recipient` | a bare `TransferChecked` or `Transfer`, without the open step |
+| `solana_not_a_token_send` | any other token instruction or layout (an approval, a close, a burn, several sends) |
+| `solana_token_2022` | a transaction that calls the Token-2022 program (not signed for now, PYUSD among them). `tokenSend` doesn't refuse a Token-2022 mint: it builds the send under the classic Token program, which would fail if sent, and Journear's check of the send keeps Approve off |
+| `solana_token_wrapped_sol` | wrapped SOL (send SOL as a plain SOL send) |
+| `solana_token_other_source` | the tokens don't come from the user's own token account |
+| `solana_token_wrong_account` | the receiving account isn't the recipient's own |
+| `solana_token_bad_recipient` | the recipient is the mint, a program or a token account: tokens sent there are lost |
+| `solana_token_wrong_decimals` | the wrong decimals for a token Journear lists (USDC, EURC) |
+| `solana_token_send_to_self`, `solana_token_zero_amount` | to the user's own address, or 0 units |
+| `solana_token_check_off` | token sends aren't on in this environment yet |
+
+A token Journear doesn't list still works: the window shows its amount as "units of an unlisted token". Before the
+click, with the same devnet `connection` as above:
+
+```ts
+const { blockhash } = await connection.getLatestBlockhash();
+const tokenTx = hana.solana.tokenSend({
+  mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', // USDC on devnet
+  to: recipient,                                       // their wallet address
+  amount: 2_500_000n,                                  // 2.5 USDC
+  decimals: 6,
+  recentBlockhash: blockhash,
+});
+```
+
+In the click, as for a plain SOL send:
+
+```ts
+tokenButton.onclick = async () => {
+  const { signature, signedTransaction } = await hana.solana.signTransaction({ network: 'devnet', transaction: tokenTx });
+  await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
+  console.log('sent', signature);
+};
+```
+
+A blockhash is good for about a minute: build the transaction again if the user waits longer before the click.
+
+**Messages.** `hana.solana.signMessage({ message })` signs `message` (a `Uint8Array`, or a string signed as its UTF-8)
+exactly as given: Journear adds no prefix, as every Solana wallet signs a message, and `signedMessage` is always
+exactly the bytes you sent. On Solana a message is signed the same way as a transaction, so Journear signs only two
+kinds, 1 to 65,535 bytes:
+
+- **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
+  tab or a line break, holds invisible or direction-changing characters, a line break that is a lone `\r`, a mark
+  that encloses or strikes through a letter, four or more accent marks on one letter, or holds the user's raw public key bytes
+  (the address in base58 is fine).
+- **An off-chain message** (the `\xffsolana offchain` form, version 0 or 1) whose only signer is
+  `hana.solana.address` and whose body is readable text. `hana.solana.offchainMessage(text)` builds a version 1 one for
+  you.
+
+Anything else is refused before the window opens (`4100`, `data.reason` says why): `solana_message_empty`,
+`solana_message_too_long`, `solana_message_not_text` (bytes that aren't readable text: hex or binary messages aren't
+signed), `solana_message_could_be_transaction`, `solana_message_reserved`, `solana_offchain_unsupported`,
+`solana_offchain_other_signers` (a message others must also sign), `solana_sign_in_other_address` (a "Sign In With
+Solana" message whose first line isn't exactly the header below, or whose second line isn't exactly
+`hana.solana.address`). A "Sign In With Solana" message (first line
+`example.com wants you to sign in with your Solana account:`, then the user's address) shows "{App} wants you to sign in to example.com", with
+a warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
+call it in your click handler before any `await`:
+
+```ts
+button.onclick = async () => {
+  const { signature, signedMessage, publicKey } = await hana.solana.signMessage({ message: 'Sign in to Example' });
+  // Your server checks it with any Ed25519 library: signature over signedMessage by publicKey.
+  await verifyOnServer(signature, signedMessage, publicKey);
+};
+```
+
+**Key export.** `hana.exportKey('solana')` exports the key as base58 of its 64 bytes (seed, then public key), the form
+Phantom and `solana-keygen` import.
+
+### Sui (off for now)
+
+**Sui is off in every environment for now.** Journear will tell you when it is on for yours. Until then
+`hana.addresses` has no `sui`, `hana.sui.address` is `null` and every Sui call rejects with `4100`. It needs an SDK of
+0.9.0 or later (not yet published).
+
+**What the user gets:** one Sui address per user in your app's scope, from the same login, with its own key (not the
+Stellar, NEAR or Solana one). Like the other addresses it is the same on every device, different in another partner's
+app, and different between your test and live apps. It starts with no SUI. Journear keeps it on the user's record with
+their other addresses: your console's Users page and the user's Passport Home show it.
+
+```ts
+hana.sui.address;        // '0x666b9116…f5962ef1' ("0x" and 64 lowercase hex), or null
+hana.addresses;          // { stellar, evm, near, sui } where Sui is on
+```
+
+| Call | What | Popup | Resolves |
+|---|---|---|---|
+| `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet | yes | `{ bytes, signature, digest }` |
+| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch })` | builds a token send for `signTransaction` (sends nothing) | no | the transaction's bytes (`Uint8Array`), synchronously |
+| `hana.sui.signPersonalMessage({ message })` | signs readable text as a Sui personal message | yes | `{ bytes, signature }` (base64) |
+
+For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
+coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then
+`tx.transferObjects([coin], to)` in `@mysten/sui`), sent from `hana.sui.address`, which also pays the fee from its own
+SUI coins and is the only signer. Anything else is refused before the window opens (`4100`, `data.reason` says why:
+`sui_other_sender`, `sui_sponsored`, `sui_no_gas_payment`, `sui_too_many_gas_coins`, `sui_other_network`,
+`sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Messages are below.
+Token sends come later: no env has them yet, so one is refused with `sui_token_check_off` (or a `sui_token_*` reason
+when the send itself is wrong; `coinWithBalance` builds a shape that will stay refused, `sui_token_no_type`). Where an
+env turns them on, the approval window keeps Approve off until its two-provider check agrees the send does exactly
+what it shows, about a second.
+
+`transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
+must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
+testnet before the window opens (`4100`, `sui_gas_unknown`, for coins that don't exist there, such as mainnet ones; a coin spent since you built
+the transaction is not caught, and the transaction then fails on chain). The fee (and the send) may also come from the
+user's SUI address balance, as `tx.build` arranges when the address has one: nothing changes for you. It resolves the bytes (base64,
+exactly what you sent), the signature (base64, Sui's serialized form) and the digest (the transaction's id), which you
+send yourself with `executeTransaction` on a testnet RPC. Every signature needs the user's Approve: **no Sui request is
+ever signed automatically.** Call it in your click handler before any `await`, like the other signing methods
+([above](#8-signing)). The window shows the amount, the recipient and the most the fee can be (the gas budget).
+
+Before the click, build the transaction with `@mysten/sui`: `client = new SuiGrpcClient({ network: 'testnet', baseUrl:
+'https://fullnode.testnet.sui.io:443' })`, `tx = new Transaction()`, `tx.setSender(hana.sui.address)`,
+`const [coin] = tx.splitCoins(tx.gas, [1_000_000])`, `tx.transferObjects([coin], to)`, then
+`bytes = await tx.build({ client })`. In the click:
+
+```ts
+button.onclick = async () => {
+  const { bytes: signed, signature } = await hana.sui.signTransaction({ network: 'testnet', transaction: bytes });
+  await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
+};
+```
+
+**Sui token sends aren't on yet.** They need Journear's check of the send, which isn't on in any environment yet:
+until Journear tells you it is on for yours, `signTransaction` refuses every token send before the window opens
+(`4100`, `sui_token_check_off`). You can build and test your code now.
+
+A token send moves a token other than SUI, such as USDC, from the user to another address. Journear signs one shape
+only: the user's coins of the token merged into one if there are several, then one call to Sui's own
+`0x2::pay::split_and_transfer<T>`. So the token, the amount and the recipient are all in what the user signs. The fee
+is in SUI, from the user's SUI coins or their SUI address balance. The shape `@mysten/sui` builds by default
+(`coinWithBalance`, or `splitCoins` of a token coin then `transferObjects`) names no token, so it is refused.
+
+`hana.sui.tokenSend` builds that transaction for you, so you need no Sui library to build it (you still read the
+coins and the gas price from a testnet RPC):
+
+| Argument | What |
+|---|---|
+| `coinType` | the token's type, `0x…::module::NAME`. USDC on Sui testnet is `0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC` |
+| `to` | the recipient's address, `0x` and 64 hex characters (a shorter one is refused, never padded) |
+| `amount` | in the token's smallest units, 1 up to 2^64−1: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a safe integer `number` (up to 2^53−1) or a string of digits, as are the numbers below |
+| `coins` | the user's coins of the token, 1 to 32, that together hold at least `amount`: `{ objectId, version, digest }` each, as `listCoins` lists them |
+| `gasPrice` | in MIST: the reference gas price (`getReferenceGasPrice`) |
+| `gasBudget` | the most the fee may be, in MIST (the window shows it as the max fee): `10_000_000n` is 0.01 SUI |
+| `gasPayment` | the user's SUI coins that pay the fee (at most 32), or `[]` when the user's SUI is in their address balance instead (`getBalance` shows it as `addressBalance`) |
+| `epoch` | the current epoch (`getCurrentSystemState`), needed only when `gasPayment` is `[]`: the transaction is then valid in this epoch and the next |
+
+It returns the transaction's bytes as a `Uint8Array` (pass them straight to `signTransaction`). It is synchronous and
+sends nothing: it reads no network and signs nothing. It throws `-32602` for arguments of the wrong form, with one
+of these messages: `tokenSend takes { coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }`, `amount
+must be a whole number of units above 0`, `coins must be 1 to 32 object references`, `epoch is needed when gasPayment
+is empty`. It throws `4100` (`data.reason` as below) for a send Journear would refuse anyway, so you find out before
+the click; and `4100` while logged out or where Sui is off. Sending the whole balance works: the user keeps an empty
+coin.
+
+Before the click, with the same testnet `client` as above:
+
+```ts
+const USDC = '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC';
+const owner = hana.sui.address as string;
+const { objects: usdcCoins } = await client.listCoins({ owner, coinType: USDC });
+const { objects: suiCoins } = await client.listCoins({ owner });
+const { referenceGasPrice } = await client.getReferenceGasPrice();
+const tokenTx = hana.sui.tokenSend({
+  coinType: USDC,
+  to: recipient,                   // their address
+  amount: 2_500_000n,              // 2.5 USDC
+  coins: usdcCoins.slice(0, 32),   // together at least the amount
+  gasPrice: referenceGasPrice,
+  gasBudget: 10_000_000n,          // at most 0.01 SUI
+  gasPayment: suiCoins.slice(0, 1),
+});
+```
+
+In the click, as for a plain SUI send:
+
+```ts
+tokenButton.onclick = async () => {
+  const { bytes: signed, signature } = await hana.sui.signTransaction({ network: 'testnet', transaction: tokenTx });
+  await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
+};
+```
+
+If you already use `@mysten/sui`, you can build the same transaction with it instead; `tx.build` then fills in the
+gas. Journear signs a fee paid from at most 32 SUI coins (`sui_too_many_gas_coins`), and `tx.build` may pick up to
+256 for a user with many small ones: then pass yours with `tx.setGasPayment(suiCoins.slice(0, 32))`.
+
+```ts
+const tx = new Transaction();
+tx.setSender(owner);
+const ids = usdcCoins.slice(0, 32).map((c) => c.objectId);
+if (ids.length > 1) tx.mergeCoins(ids[0], ids.slice(1));
+tx.moveCall({ target: '0x2::pay::split_and_transfer', typeArguments: [USDC], arguments: [tx.object(ids[0]), tx.pure.u64(2_500_000n), tx.pure.address(recipient)] });
+const recipeBytes = await tx.build({ client });
+```
+
+Anything else is refused before the window opens (`4100`, `data.reason`):
+
+| `data.reason` | Why |
+|---|---|
+| `sui_token_no_type` | a token coin split and sent with no step that names the token (`coinWithBalance`, `splitCoins` then `transferObjects`) |
+| `sui_token_no_amount` | a whole coin sent with no amount (`transferObjects` of a coin, `pay::join_vec_and_transfer`) |
+| `sui_token_address_balance` | the token comes from the user's address balance, not their coins (not signed yet) |
+| `sui_token_is_sui` | the token is SUI (send SUI as a plain SUI send) |
+| `sui_not_a_token_send` | a `split_and_transfer` with anything else in the transaction: extra steps or inputs, a coin listed twice or also paying the fee |
+| `sui_token_too_many_coins` | more than 32 coins |
+| `sui_token_bad_recipient` | the recipient is one of the transaction's coins, the token's own package, or a Sui system address (below `0x10000`): tokens sent there are lost |
+| `sui_token_send_to_self`, `sui_token_zero_amount` | to the user's own address, or 0 units |
+| `sui_coin_unknown` | the coins aren't the user's on Sui testnet at that version (build it again from a testnet RPC) |
+| `sui_token_check_off` | token sends aren't on in this environment yet |
+
+A token Journear doesn't list still works: the window shows its amount as "units of an unlisted token".
+
+**Messages.** `hana.sui.signPersonalMessage({ message })` signs `message` as every Sui wallet signs a personal
+message (Sui's personal-message intent, so the signature can never be a transaction's). `message` is a `Uint8Array`,
+or a string signed **as its UTF-8 text** (unlike `signTransaction`, where a string is base64), 1 to 65,535 bytes. It
+resolves `{ bytes, signature }`, both base64, the Wallet Standard's `sui:signPersonalMessage` shape: `bytes` is always
+exactly what you sent; check it with `verifyPersonalMessageSignature(message, signature)` from `@mysten/sui/verify`.
+Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
+Hindi, Thai and Arabic included). Not text that holds invisible or direction-changing characters, blank-looking
+spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or four or more accent
+marks on one letter. Anything else is refused before the window opens (`4100`, `data.reason` says why):
+`sui_message_empty`, `sui_message_too_long`, `sui_message_reserved` (text starting with `hana-id`),
+`sui_message_not_text` (bytes that aren't readable text: hex or binary messages aren't signed; also a sign-in message
+whose first line isn't exactly the header below, or names no site), `sui_sign_in_other_address` (a sign-in message
+whose second line isn't exactly `hana.sui.address`). A sign-in message (first line
+`example.com wants you to sign in with your Sui account:`, then the user's address) shows "{App} wants you to sign in to example.com", with a
+warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
+call it in your click handler before any `await`:
+
+```ts
+button.onclick = async () => {
+  const { bytes: message, signature } = await hana.sui.signPersonalMessage({ message: 'Sign in to Example' });
+  // Your server checks it with @mysten/sui: verifyPersonalMessageSignature(message bytes, signature, { address }).
+  await verifyOnServer(message, signature, hana.sui.address as string);
+};
+```
+
+**Key export.** `hana.exportKey('sui')` exports the key as `suiprivkey1…`, the form Sui wallets and the `sui` CLI
+import.
 
 ### Raw signing
 

@@ -1,5 +1,6 @@
 // The auth pages' CSP and headers (docs/batch-b-spec.md "Origins and pages"), and the per-env build: static HTML with
-// a <meta> CSP and no inline script or style, nothing from another origin, and the env's constants inlined.
+// a <meta> CSP, one inline script (the load watcher, D1118, allowed by its hash alone) and no inline style, nothing
+// from another origin, and the env's constants inlined.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +30,9 @@ import {
   buildAuthPages,
   integrityOf,
   LATE_IMPORT_INPUTS,
+  LOAD_FAILED_HTML,
+  loadWatchTag,
+  scriptHashSource,
   keptProblem,
   lateImportProblem,
   pageHtml,
@@ -37,7 +41,8 @@ import {
 } from '../../scripts/build-auth-pages.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
 import { GOOGLE_TOKENINFO_ORIGIN, GOOGLE_TOKENINFO_URL } from '../../src/auth/google.ts';
-import { AUTH_PAGES, LOGO_PAGES, authPageCsp, authPageMetaCsp, authPagePreconnect, connectSources, imgSources } from '../../src/auth/pages.ts';
+import { LOAD_FAILED_TEXT, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../../src/auth/load-watch.ts';
+import { AUTH_PAGES, AUTH_SCRIPT_SRC, BASE_CSP, LOGO_PAGES, authPageCsp, authPageMetaCsp, authPagePreconnect, connectSources, imgSources } from '../../src/auth/pages.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 
 const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
@@ -46,7 +51,8 @@ const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
 // sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's). Without the EVM
 // preview's providers too (on in sandbox-dev's manifest since D1076, checked against its build at the end).
 const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, ...sandbox } = sandboxEnv;
-const BASE = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
+// D1118: every auth page's script-src also allows the load watcher, by its hash (load-watch.test.ts pins the value).
+const BASE = `default-src 'none'; script-src 'self' ${LOAD_WATCH_HASH}; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`;
 
 /** The pages that show no app, so load no image from the files origin: the callbacks, and D866's support pages. */
 const NO_LOGO: readonly string[] = ['callback', 'home-callback', 'unlock', 'confirm'];
@@ -252,9 +258,12 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="${authPageMetaCsp(sandboxEnv, page.name)}">`);
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)];
-      expect(scripts).toHaveLength(1);
-      expect(scripts[0]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js" integrity="sha384-[A-Za-z0-9+\/]{64}"$/u);
-      expect(scripts[0]?.[2]).toBe('');
+      // D1118: the load watcher (no attributes, its text exactly LOAD_WATCH_JS), then the module (no text).
+      expect(scripts).toHaveLength(2);
+      expect(scripts[0]?.[1]).toBe('');
+      expect(scripts[0]?.[2]).toBe(LOAD_WATCH_JS);
+      expect(scripts[1]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js" integrity="sha384-[A-Za-z0-9+\/]{64}" data-hana$/u);
+      expect(scripts[1]?.[2]).toBe('');
       expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/u);
       // No URL to another origin, except inside the CSP itself and the callback's preconnect hints (D994), which name
       // only origins of that page's own connect-src and load nothing.
@@ -267,7 +276,7 @@ describe('per-env build', () => {
       expect(links).toEqual([...hints.map((m) => m[1]), built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
       for (const chunk of built.pages[page.name].preload) {
         expect(chunk).toMatch(/^\/assets\/chunks\/chunk-[A-Z0-9]+\.js$/u);
-        expect(html).toContain(`<link rel="modulepreload" href="${chunk}" integrity="${integrityOf(readFileSync(join(built.dir, chunk.slice(1))))}">`);
+        expect(html).toContain(`<link rel="modulepreload" href="${chunk}" integrity="${integrityOf(readFileSync(join(built.dir, chunk.slice(1))))}" data-hana>`);
         expect(existsSync(join(built.dir, chunk.slice(1)))).toBe(true);
       }
       expect(built.pages[page.name].stylesheet).toMatch(/^\/assets\/auth-[A-Z0-9]+\.css$/u);
@@ -361,7 +370,7 @@ describe('per-env build', () => {
     for (const page of AUTH_PAGES.filter((p) => p.name !== 'home')) {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       expect(html.split(PASSPORT_BADGE), page.name).toHaveLength(2);
-      expect(html, page.name).toContain(`<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${BRAND.product} needs JavaScript to continue.</noscript></main>${PASSPORT_BADGE}</div></body>`);
+      expect(html, page.name).toContain(`<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${BRAND.product} needs JavaScript to continue.</noscript></main>${LOAD_FAILED_HTML}${PASSPORT_BADGE}</div></body>`);
       expect(html, page.name).not.toContain('home-top');
     }
     expect(PASSPORT_BADGE).not.toMatch(/https?:|href|<image|<use|<img|style=|\son[a-z]+=|<script/iu);
@@ -372,6 +381,83 @@ describe('per-env build', () => {
     expect(PASSPORT_BADGE).toContain('aria-hidden="true"');
     expect(PASSPORT_BADGE).toContain(`viewBox="${MARK_VIEWBOX}"`);
     expect(PASSPORT_BADGE).toContain(`<path class="card" d="${MARK_CARD}"></path><path class="bracket" d="${MARK_BRACKET}"></path>`);
+  });
+
+  describe('D1118: the load watcher, the one inline script of every page', () => {
+    const sha256Source = (text: string): string => `'sha256-${createHash('sha256').update(Buffer.from(text, 'utf8')).digest('base64')}'`;
+
+    it('every built page: the policy allows exactly the inline script it carries, by its SHA-256, and no other inline script', () => {
+      for (const b of [built, builtProd]) {
+        const env = b === built ? sandboxEnv : prod;
+        for (const page of AUTH_PAGES) {
+          const html = readFileSync(join(b.dir, page.file), 'utf8');
+          const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)].map((m) => m[1] as string);
+          expect(inline, page.name).toHaveLength(1);
+          const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/u.exec(html)?.[1] ?? '';
+          // The policy's script-src, as written in the page: 'self' and the hash of exactly the bytes between the tags.
+          const scriptSrc = meta.split('; ').filter((d) => d.startsWith('script-src '));
+          expect(scriptSrc, page.name).toEqual([`script-src 'self' ${sha256Source(inline[0] as string)}`]);
+          expect(scriptSrc[0]).toBe(AUTH_SCRIPT_SRC);
+          expect(meta).toBe(authPageMetaCsp(env, page.name));
+          expect(html, page.name).not.toMatch(/unsafe-inline|unsafe-eval|unsafe-hashes|strict-dynamic/u);
+        }
+      }
+    });
+
+    it('it comes right after the meta policy, before the title, every link and the module; the line is there, hidden, outside #app', () => {
+      for (const page of AUTH_PAGES) {
+        const html = readFileSync(join(built.dir, page.file), 'utf8');
+        const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
+        const lines = head.split('\n');
+        const at = lines.findIndex((l) => l.startsWith('<script>'));
+        expect(lines[at - 1], page.name).toMatch(/^<meta http-equiv="Content-Security-Policy" /u);
+        expect(lines[at], page.name).toBe(loadWatchTag());
+        expect(lines.slice(0, at).some((l) => /<link|<script|<title/u.test(l)), page.name).toBe(false);
+        const body = html.slice(html.indexOf('<body'));
+        expect(body.split(LOAD_FAILED_HTML), page.name).toHaveLength(2);
+        expect(body.indexOf(LOAD_FAILED_HTML)).toBeGreaterThan(body.indexOf('</main>'));
+      }
+      // Empty: the watcher writes the words and the button only when it shows the line, so a healthy page has no
+      // extra text or button (approve-in-click and support-pages e2e read every button of a page).
+      expect(LOAD_FAILED_HTML).toBe('<div id="load-failed" class="load-failed" role="alert" hidden></div>');
+      expect(LOAD_FAILED_HTML).not.toMatch(/https?:|href|style=|\son[a-z]+=|<script/iu);
+    });
+
+    it('the build marks its own module, modulepreload and stylesheet tags with data-hana, and nothing else', () => {
+      for (const page of AUTH_PAGES) {
+        const html = readFileSync(join(built.dir, page.file), 'utf8');
+        const tags = [...html.matchAll(/<(?:script|link)\b[^>]*>/gu)].map((m) => m[0]);
+        const marked = tags.filter((t) => / data-hana>$/u.test(t));
+        expect(marked.length, page.name).toBe(2 + built.pages[page.name].preload.length);
+        for (const t of marked) expect(t, page.name).toMatch(/^<(?:script type="module" src|link rel="(?:stylesheet|modulepreload)" href)="\/assets\//u);
+        expect(tags.filter((t) => !marked.includes(t)).every((t) => t === '<script>' || t.startsWith('<link rel="preconnect"')), page.name).toBe(true);
+      }
+    });
+
+    it('the hash is the watcher’s; the build refuses a watcher whose text the policy would block, or that could end its own tag', () => {
+      expect(LOAD_WATCH_HASH).toBe(sha256Source(LOAD_WATCH_JS));
+      expect(scriptHashSource(LOAD_WATCH_JS)).toBe(LOAD_WATCH_HASH);
+      expect(AUTH_SCRIPT_SRC).toBe(`script-src 'self' ${LOAD_WATCH_HASH}`);
+      expect(loadWatchTag()).toBe(`<script>${LOAD_WATCH_JS}</script>`);
+      // One character more and the hash no longer matches: the build stops instead of writing a page with no watcher.
+      expect(() => loadWatchTag(`${LOAD_WATCH_JS} `)).toThrow(/hashes to/u);
+      expect(() => loadWatchTag(LOAD_WATCH_JS, "'sha256-AAAA'")).toThrow(/hashes to/u);
+      const close = 'var a="</script>";';
+      expect(() => loadWatchTag(close, scriptHashSource(close))).toThrow(/must not contain/u);
+      const comment = 'var a="<!--";';
+      expect(() => loadWatchTag(comment, scriptHashSource(comment))).toThrow(/must not contain/u);
+    });
+
+    it('the vault page’s base policy keeps script-src \'self\' alone; only the auth pages add the hash', () => {
+      expect(BASE_CSP).toContain("script-src 'self'");
+      expect(BASE_CSP.some((d) => d.includes('sha256-'))).toBe(false);
+    });
+
+    it('the module never carries the watcher’s text: only startPage is bundled', () => {
+      for (const b of [built, builtProd]) expect(assetText(b)).not.toContain(LOAD_WATCH_JS.slice(0, 60));
+      // The line's words are the watcher's own, in its inline text only (written into the page when it shows the line).
+      expect(LOAD_FAILED_TEXT).toEqual({ line: 'Couldn’t load.', button: 'Try again' });
+    });
   });
 
   it('D765: Passport Home has the Journear lockup above its content, and no popup badge', () => {
@@ -515,12 +601,12 @@ describe('per-env build', () => {
         const html = readFileSync(join(built.dir, page.file), 'utf8');
         const { script, stylesheet, preload } = built.pages[page.name];
         const sri = (url: string) => integrityOf(readFileSync(join(built.dir, url.slice(1))));
-        expect(html).toContain(`<link rel="stylesheet" href="${stylesheet}" integrity="${sri(stylesheet)}">`);
-        expect(html).toContain(`<script type="module" src="${script}" integrity="${sri(script)}"></script>`);
+        expect(html).toContain(`<link rel="stylesheet" href="${stylesheet}" integrity="${sri(stylesheet)}" data-hana>`);
+        expect(html).toContain(`<script type="module" src="${script}" integrity="${sri(script)}" data-hana></script>`);
         // One integrity value per tag that loads a file, and no tag that loads one without it.
         const loading = [...html.matchAll(/<(?:link rel="(?:stylesheet|modulepreload)"|script type="module")[^>]*>/gu)].map((m) => m[0]);
         expect(loading).toHaveLength(2 + preload.length);
-        for (const tag of loading) expect(tag, tag).toMatch(/ integrity="sha384-[A-Za-z0-9+\/]{64}">$/u);
+        for (const tag of loading) expect(tag, tag).toMatch(/ integrity="sha384-[A-Za-z0-9+\/]{64}" data-hana>$/u);
         // A chunk's load starts from its link, with its value, before the module that imports it is asked for.
         for (const chunk of preload) expect(html.indexOf(`href="${chunk}"`), chunk).toBeLessThan(html.indexOf('<script type="module"'));
         // Every chunk the module imports statically, at any depth, is one of those links (none is loaded unnamed).
@@ -680,10 +766,10 @@ describe('per-env build', () => {
       expect(integrityOf(bytes)).toBe(`sha384-${createHash('sha384').update(bytes).digest('base64')}`);
       const page = AUTH_PAGES.find((p) => p.name === 'login')!;
       const ok = pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', ['/assets/chunks/c.js'], { '/assets/a.js': integrityOf(bytes), '/assets/chunks/c.js': integrityOf(bytes) });
-      expect(ok).toContain(`<script type="module" src="/assets/a.js" integrity="${integrityOf(bytes)}"></script>`);
-      expect(ok).toContain(`<link rel="modulepreload" href="/assets/chunks/c.js" integrity="${integrityOf(bytes)}">`);
+      expect(ok).toContain(`<script type="module" src="/assets/a.js" integrity="${integrityOf(bytes)}" data-hana></script>`);
+      expect(ok).toContain(`<link rel="modulepreload" href="/assets/chunks/c.js" integrity="${integrityOf(bytes)}" data-hana>`);
       // No value given for the stylesheet: the tag is written without one (the build always gives one).
-      expect(ok).toContain('<link rel="stylesheet" href="/assets/a.css">');
+      expect(ok).toContain('<link rel="stylesheet" href="/assets/a.css" data-hana>');
       for (const bad of ['sha256-abc', 'sha384-short', `${integrityOf(bytes)}" onload="x`, '']) expect(() => pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', [], { '/assets/a.js': bad }), bad).toThrow(/Not an integrity value/u);
     });
 

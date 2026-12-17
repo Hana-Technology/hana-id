@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -43,7 +43,7 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
@@ -1032,6 +1032,60 @@ function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_mes
 }
 
 
+/** The fold's words for a Solana message (approved with the phase's other wording). */
+export const SOLANA_MESSAGE_DETAILS = Object.freeze({ title: 'Solana message', kind: 'Kind', text: 'Text', offchain: 'Off-chain message', appId: 'App ID' });
+
+/**
+ * A Solana message (phase 2a): always readable text (the rule refused anything else before the window), shown as a
+ * personal_sign message is: the message right after the headline, then the blue note that a signature counts
+ * everywhere. For an off-chain message the body only. The fold: its kind, a v0 message's app ID (any value: the app's
+ * claim), the size and the bytes signed, exactly.
+ */
+function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
+  const m = decoded.signable;
+  const words = SOLANA_MESSAGE_DETAILS;
+  return {
+    alerts: NO_ALERTS,
+    network: null,
+    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    details: [
+      d.h('h3', {}, words.title),
+      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      facts(d, [
+        row(d, words.kind, m.form === 'text' ? words.text : words.offchain),
+        m.form === 'offchain' && m.applicationDomain !== null && row(d, words.appId, mono(d, m.applicationDomain)),
+        row(d, 'Size', `${decoded.message.length} bytes`),
+      ]),
+      d.h('p', {}, 'The message’s bytes:'),
+      mono(d, decoded.message.hex),
+    ],
+  };
+}
+
+/** The fold's title for a Sui personal message (approved with the phase's other wording). */
+export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });
+
+/**
+ * A Sui personal message (phase 2a): always readable text (the rule refused anything else before the window), shown
+ * as a personal_sign message is: the message right after the headline, then the blue note that a signature counts
+ * everywhere. No network row (a message names none). The fold: its title, the size and the bytes signed, exactly (Sui
+ * hashes them under its personal-message intent; there is one form, so no "Kind" row).
+ */
+function suiMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'sui_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
+  return {
+    alerts: NO_ALERTS,
+    network: null,
+    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    details: [
+      d.h('h3', {}, SUI_MESSAGE_DETAILS.title),
+      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]),
+      d.h('p', {}, 'The message’s bytes:'),
+      mono(d, decoded.message.hex),
+    ],
+  };
+}
+
 /**
  * Shown on message and raw requests: their approval binds no network (an empty context in the approval digest; user
  * decision 2026-10-28, docs/decisions.md). Typed data shows its domain's chain instead.
@@ -1106,6 +1160,8 @@ export function testAppNoteKind(decoded: DecodedApproval): 'here' | 'not_only_te
     case 'personal_sign':
     case 'stellar_message':
     case 'near_message':
+    case 'solana_message':
+    case 'sui_message':
     case 'raw':
       return 'here';
     case 'eip712':
@@ -1150,6 +1206,12 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
       if (actions.length === 0 || !actions.every((a) => a.type === 'transfer')) return null;
       return { value: displayUnits(nearDeposits(actions).total, 24), unit: 'NEAR' };
     }
+    case 'solana_tx':
+      // A plain SOL send. A token send has none (as an EVM or Stellar token send): its rows name the token in full.
+      return decoded.send === 'sol' ? { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' } : null;
+    case 'sui_tx':
+      // A plain SUI send. A token send has none (as a Solana token send): its rows name the token in full.
+      return decoded.send === 'sui' ? { value: displayUnits(decoded.transfer.mist, 9), unit: 'SUI' } : null;
     default:
       return null;
   }
@@ -1486,6 +1548,8 @@ export const MOVE_TEXT = Object.freeze({
   in: 'You get',
   allow: 'You allow',
   arrive: 'They get',
+  /** Piece D (D1089): a reviewed swap's partner fee, part of what the user sends. */
+  fee: 'Fee',
   noLimit: 'No limit',
   noLimitSub: 'all of it, now or later',
   noLimitItemsSub: 'all of them, now or later',
@@ -1507,6 +1571,8 @@ export const MOVE_TEXT = Object.freeze({
   yourAccount: 'Your account',
   /** Piece 6 (D1078): the network what the user gets arrives on, when it isn't the request's own. */
   on: (network: string) => `On ${network}`,
+  /** Piece D (D1089): the fee row's sub-line: it is inside "You send", not on top of it (W5). */
+  partOf: (sent: string | null) => (sent === null ? 'Part of what you send' : `Part of the ${sent}`),
 } as const);
 
 /** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
@@ -1532,10 +1598,21 @@ const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' 
 function movementRow(d: Dom, m: SummaryMovement, named: string): HTMLElement {
   const t = m.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.symbol;
-  const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : t.kind === 'collectible' && t.item !== null ? [`${MOVE_TEXT.item} `, mono(d, t.item)] : [];
+  // Piece D: the fee row says what it is part of (the token is checked in the "You send" row above it).
+  const sub: Child[] =
+    m.direction === 'fee' && m.partOf !== undefined
+      ? [MOVE_TEXT.partOf(m.partOf)]
+      : t.kind === 'listed'
+        ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)]
+        : t.kind === 'unlisted'
+          ? [MOVE_TEXT.unlistedSub]
+          : t.kind === 'collectible' && t.item !== null
+            ? [`${MOVE_TEXT.item} `, mono(d, t.item)]
+            : [];
   const words = /^(about |less than |a tiny amount )/u.exec(m.amount ?? '');
   const number = words ? (m.amount as string).slice((words[1] as string).length) : m.amount;
   // What reaches someone else (`arrive`) isn't the user's: no sign.
+  // A fee (`fee`) is part of what is sent, already in its "−": no sign either.
   const sign = m.direction === 'out' ? '−' : m.direction === 'in' ? '+' : '';
   const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.further ? MOVE_TEXT.further : m.direction === 'allow' && m.amount !== null && t.kind !== 'collectible' ? 'up to' : null;
   const amount =
@@ -1576,7 +1653,7 @@ function whoLabel(m: SummaryMovement, sameWho: readonly SummaryMovement[]): stri
  * number when two share one; the user's own account as "your account".
  */
 export function movementWho(m: SummaryMovement, label: string, me: string, number: string | null): string {
-  const who = m.direction === 'in' || idKey(m.counterparty) === idKey(me) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
+  const who = m.direction === 'in' || (m.direction !== 'fee' && idKey(m.counterparty) === idKey(me)) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
   return `${movementName(m)}, ${label.toLowerCase()} ${who}`;
 }
 
@@ -1602,16 +1679,20 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
     // Piece 6 (D1078): what arrives on another network, at the user's own account there (a reviewed call's reading
     // proved it from the bytes): "To: Your account", that account whole under it, since it isn't the one above.
     if (dir === 'in' && m?.network !== undefined) return rows(d, [row(d, label, d.h('span', { class: 'own-elsewhere' }, MOVE_TEXT.yourAccount, fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
-    if (dir === 'in' || idKey(who) === idKey(me)) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
+    // A fee's receiver is an account on Sodax's hub: always whole, never "Your account".
+    if (dir === 'in' || (dir !== 'fee' && idKey(who) === idKey(me))) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
     if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
     const named = n ? `${label} (${n})` : label;
-    if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
+    // A fee's receiver never by a short form pointing above: the same address above is a program on the request's own
+    // chain (Base's Sodax Asset Manager), which on Sodax's hub is not that program.
+    if (dir !== 'fee' && whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
     whole.add(idKey(who));
     // Piece 6: a program by Journear's own name for it (its verified list), then its address whole.
     if (m?.counterpartyName !== undefined) return rows(d, [row(d, named, d.h('span', { class: 'program-named' }, d.h('strong', {}, m.counterpartyName), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
     return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
   };
-  const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
+  // Piece D: the fee after what the user gets, as the plan's card has it.
+  const groups = (['out', 'arrive', 'in', 'fee', 'allow'] as const).flatMap((dir) => {
     const ms = moves.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
     // Runs by counterparty and label, in the order they first appear in the bytes.
@@ -1795,8 +1876,82 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       return nearDelegate(d, decoded, near, summary, appName);
     case 'near_message':
       return nearMessage(d, decoded, near, summary, appName);
+    case 'solana_message':
+      return solanaMessage(d, decoded, near, appName);
+    case 'sui_message':
+      return suiMessage(d, decoded, near, appName);
+    case 'solana_tx':
+      return {
+        alerts: NO_ALERTS,
+        network: null,
+        visible: [],
+        details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
+      };
+    case 'sui_tx':
+      return {
+        alerts: NO_ALERTS,
+        network: null,
+        visible: [],
+        details: [d.h('h3', {}, 'Sui transaction'), facts(d, decoded.send === 'sui' ? suiSendRows(d, decoded.transfer, decoded.digest) : suiTokenSendRows(d, decoded.tokenSend, decoded.network, decoded.digest))],
+      };
   }
 }
+
+/** The "Max fee" row's value: the gas budget, in SUI and MIST. */
+const suiMaxFee = (d: Dom, budget: bigint) => mono(d, `${formatUnits(budget, 9)} SUI (${budget} MIST)`);
+
+/** A plain SUI send's rows in the fold. */
+const suiSendRows = (d: Dom, t: SuiPlainSend, digest: string): ReturnType<typeof row>[] => [
+  row(d, 'To', mono(d, t.to)),
+  row(d, 'Amount', mono(d, `${formatUnits(t.mist, 9)} SUI (${t.mist} MIST)`)),
+  row(d, 'Max fee', suiMaxFee(d, t.gasBudget)),
+  row(d, 'Transaction ID', mono(d, digest)),
+];
+
+/**
+ * A token send's rows in the fold (Sui phase 3): the recipient, the token's whole type (in the signed bytes), the
+ * amount (in the listed token's own decimals, or in units only: decimals come from the list, never the bytes), the
+ * coins spent from (each coin's id, "Coins used", the one new string), the max fee and the transaction id.
+ */
+const suiTokenSendRows = (d: Dom, t: SuiTokenSend, network: SuiNetwork, digest: string): ReturnType<typeof row>[] => {
+  const token = knownSuiToken(network, t.coinType);
+  return [
+    row(d, ID_LABELS.to, mono(d, t.to)),
+    row(d, ID_LABELS.token, mono(d, t.coinType)),
+    row(d, 'Amount', mono(d, token ? `${formatUnits(t.amount, token.decimals)} ${token.symbol} (${t.amount} units)` : `${t.amount} units`)),
+    row(d, SUI_COINS_USED, ...t.coins.map((c) => d.h('div', {}, mono(d, c.objectId)))),
+    row(d, 'Max fee', suiMaxFee(d, t.gasBudget)),
+    row(d, 'Transaction ID', mono(d, digest)),
+  ];
+};
+
+/** The fold's row naming a Sui token send's coins (approved, Sui phase 3). */
+export const SUI_COINS_USED = 'Coins used';
+
+/** A plain SOL send's rows in the fold. */
+const solanaSendRows = (d: Dom, t: SolanaPlainTransfer): ReturnType<typeof row>[] => [
+  row(d, 'To', mono(d, t.to)),
+  row(d, 'Amount', mono(d, `${formatUnits(t.lamports, 9)} SOL (${t.lamports} lamports)`)),
+  row(d, 'Block hash', mono(d, t.recentBlockhash)),
+];
+
+/**
+ * A token send's rows in the fold (Solana phase 3): the recipient's wallet (from the signed bytes), the mint, the
+ * amount (in the listed token's own decimals, or in units only: decimals come from the list, never the bytes), and the
+ * two token accounts the rule computed, which are the request's own (D1113 point 10: "Token account", "Recipient’s
+ * token account").
+ */
+const solanaTokenSendRows = (d: Dom, t: SolanaTokenSend, network: SolanaNetwork): ReturnType<typeof row>[] => {
+  const token = knownSolanaToken(network, t.mint);
+  return [
+    row(d, ID_LABELS.to, mono(d, t.to)),
+    row(d, ID_LABELS.token, mono(d, t.mint)),
+    row(d, 'Amount', mono(d, token ? `${formatUnits(t.amount, token.decimals)} ${token.symbol} (${t.amount} units)` : `${t.amount} units`)),
+    row(d, 'Token account', mono(d, t.source)),
+    row(d, 'Recipient’s token account', mono(d, t.destination)),
+    row(d, 'Block hash', mono(d, t.recentBlockhash)),
+  ];
+};
 
 /** The request's own facts and the page's notes: what follows the amber box, before the partner's box (D896). */
 const journearAfterWarnings = (k: Parts, ctx: ApprovalRenderContext): (HTMLElement | null)[] => [...k.visible, ...(ctx.notes ?? [])];

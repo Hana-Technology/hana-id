@@ -98,6 +98,29 @@ body.popup {
   }
 }
 
+/* ---- D1118: the load watcher's line (pageHtml LOAD_FAILED_HTML, beside #app): shown only when the page's files failed
+   to load twice, so it is styled only when the stylesheet did load. `hidden` keeps it out until then, styled or not. ---- */
+.load-failed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-3);
+  margin: 0;
+}
+
+.load-failed[hidden] {
+  display: none;
+}
+
+.load-failed > p {
+  margin: 0;
+}
+
+.home-page > .load-failed {
+  max-width: 28rem;
+  margin: var(--jp-space-6) auto;
+  padding: 0 var(--jp-space-4);
+}
+
 /* ---- what every page shares ---- */
 .panel {
   display: flex;
@@ -441,6 +464,27 @@ button.link:focus-visible {
 button.link:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/*
+ * The system's provider buttons (`.jp-provider`, also `.primary`) have no disabled look of their own: as `.jp-btn`'s
+ * (components.css), faded with no hover, so a tapped "Add Google as backup" reads as off beside a faded "Not now".
+ */
+.jp-provider:disabled,
+.jp-provider:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.jp-provider:disabled:hover {
+  background: var(--jp-surface);
+  border-color: var(--jp-border-strong);
+}
+
+.jp-provider.primary:disabled:hover {
+  background: var(--jp-primary);
+  border-color: transparent;
 }
 
 /* A short line under a form: "Resend code · Use a different email". */

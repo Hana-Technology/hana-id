@@ -2,11 +2,11 @@
 // signature over the whole request), the identities kept current after /v1/login and the link relays, and the
 // AdminRpc / ConsoleRpc reads with their three ids. Migration 0011's tables.
 import { internalIdOf, uid as uidOf, supportIdOf } from '@hana-id/console-core';
-import { deriveAddresses, deriveWalletAddresses, withChainKey } from '@hana-id/core/derivation';
+import { chainAddress, deriveAddresses, deriveWalletAddresses as walletAddresses, withChainKey } from '@hana-id/core/derivation';
 import { identitySub } from '@hana-id/core/identity';
 import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, walletRecordStatement } from '@hana-id/core/wallet-record';
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.ts';
 import { nearAccountUser } from '../src/directory/near.ts';
 import { syncAccount, syncAfterLogin } from '../src/directory/sync.ts';
@@ -20,6 +20,9 @@ import { mint, verifyToken } from './identity-helpers.ts';
 import { HOUR, VAULT, createShare, pathFor, spentSession, vaultHeaders, vaultSetup } from './vault-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
+
+/** The wallet's record addresses, Solana's and Sui's included. */
+const deriveWalletAddresses = (prk: Uint8Array) => ({ ...walletAddresses(prk), solana: chainAddress(prk, 'solana'), sui: chainAddress(prk, 'sui') });
 
 const G_SUB = '1234567890';
 const body = async (res: Response): Promise<Record<string, unknown>> => (await res.json()) as Record<string, unknown>;
@@ -47,6 +50,14 @@ interface RecordOpts {
   near?: boolean;
   /** With `near`: the session signature over Stellar and EVM only (the v1 hash), as an older body's. */
   nearUnsigned?: boolean;
+  /** Add the Solana record too (with `near`): signed by the Solana key, the session signature over the v3 proofs hash. */
+  solana?: boolean;
+  /** With `solana`: the session signature over the three chains before it (the v2 hash). */
+  solanaUnsigned?: boolean;
+  /** Add the Sui record too (with `near`): signed by the Sui key, the session signature over the v4 proofs hash. */
+  sui?: boolean;
+  /** With `sui`: the session signature over the chains before it. */
+  suiUnsigned?: boolean;
 }
 
 /** A POST /v1/wallets/record body as the vault makes it: each address signed by its own key, the whole by the session key. */
@@ -57,7 +68,8 @@ function recordBody(app: { id: string; scope: string }, spk: number[], o: Record
   const issuedAtMs = o.issuedAtMs ?? Date.now();
   const ctx = { env: o.signEnv ?? env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: o.signApp ?? app.id, scopeId: app.scope, path: o.signPath ?? path, sessionPublicKey: Uint8Array.from(o.signSpk ?? spk), issuedAtMs };
   const wallets: Record<WalletRecordChain, { address: string; signature: number[] }> = {} as never;
-  for (const c of o.near ? (['stellar', 'evm', 'near'] as const) : (['stellar', 'evm'] as const)) {
+  const chains: WalletRecordChain[] = ['stellar', 'evm', ...(o.near || o.solana || o.sui ? (['near'] as const) : []), ...(o.solana ? (['solana'] as const) : []), ...(o.sui ? (['sui'] as const) : [])];
+  for (const c of chains) {
     wallets[c] = { address: addresses[c], signature: [...withChainKey(prk, c, 0, (k) => signWalletRecord(c, k, walletRecordStatement(ctx, c, addresses[c])))] };
   }
   if (o.otherAddress) wallets[o.otherAddress].address = deriveWalletAddresses(randomPrk())[o.otherAddress];
@@ -65,7 +77,9 @@ function recordBody(app: { id: string; scope: string }, spk: number[], o: Record
   const signer = o.sessionSigner === undefined ? spk : o.sessionSigner;
   if (signer !== null) {
     const nearProof = o.near && !o.nearUnsigned ? { near: { address: wallets.near.address, signature: Uint8Array.from(wallets.near.signature) } } : {};
-    const proofs = { stellar: { address: wallets.stellar.address, signature: Uint8Array.from(wallets.stellar.signature) }, evm: { address: wallets.evm.address, signature: Uint8Array.from(wallets.evm.signature) }, ...nearProof };
+    const solanaProof = o.solana && !o.solanaUnsigned && !o.nearUnsigned ? { solana: { address: wallets.solana.address, signature: Uint8Array.from(wallets.solana.signature) } } : {};
+    const suiProof = o.sui && !o.suiUnsigned && !o.nearUnsigned ? { sui: { address: wallets.sui.address, signature: Uint8Array.from(wallets.sui.signature) } } : {};
+    const proofs = { stellar: { address: wallets.stellar.address, signature: Uint8Array.from(wallets.stellar.signature) }, evm: { address: wallets.evm.address, signature: Uint8Array.from(wallets.evm.signature) }, ...nearProof, ...solanaProof, ...suiProof };
     b.sessionSignature = [...sessionKeyPair(signer).sign(walletRecordSessionMessage(ctx, proofs)).signature];
   }
   o.mutate?.(b);
@@ -467,13 +481,13 @@ describe('identities after /v1/login and the link relays', () => {
 
 // ---- reads ----
 
-async function populated(org: string, o: { near?: boolean } = {}) {
+async function populated(org: string, o: { near?: boolean; solana?: boolean; sui?: boolean } = {}) {
   const near = chain();
   const app = await orgApp({ org });
   const sub = `sub-${uid()}`;
   const spk = spentSession(near, app.scope, { sub });
   const prk = randomPrk();
-  expect((await record(app, spk, { prk, path: pathFor(app.scope, sub), near: o.near })).status).toBe(200);
+  expect((await record(app, spk, { prk, path: pathFor(app.scope, sub), near: o.near || o.solana || o.sui, solana: o.solana, sui: o.sui })).status).toBe(200);
   const internalId = await expectedInternalId(app.scope, 'google', sub);
   const userId = expectedUserId(app.scope, 'google', sub);
   return { app, sub, prk, userId, internalId, addresses: deriveWalletAddresses(prk), near };
@@ -655,6 +669,15 @@ describe('ConsoleRpc: users for partners', () => {
 
 /** env.DB, except that the NEAR wallet upsert fails as migration 0011's CHECK would (no migration 0019 yet). */
 function dbWithoutNear(): D1Database {
+  return dbRefusing('near', "D1_ERROR: CHECK constraint failed: chain IN ('stellar', 'evm')");
+}
+
+/** The database as before migration 0052: its CHECK refuses a Solana wallet row (the API ahead of the migration). */
+function dbWithoutSolana(): D1Database {
+  return dbRefusing('solana', "D1_ERROR: CHECK constraint failed: chain IN ('stellar', 'evm', 'near')");
+}
+
+function dbRefusing(chainName: string, error: string): D1Database {
   const real = env.DB;
   return new Proxy(real, {
     get(target, prop) {
@@ -666,8 +689,8 @@ function dbWithoutNear(): D1Database {
             if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
             return (...args: unknown[]) => {
               const bound = t.bind(...args);
-              if (!sql.includes('INSERT INTO end_user_wallets') || args[1] !== 'near') return bound;
-              return { run: () => Promise.reject(new Error("D1_ERROR: CHECK constraint failed: chain IN ('stellar', 'evm')")) };
+              if (!sql.includes('INSERT INTO end_user_wallets') || args[1] !== chainName) return bound;
+              return { run: () => Promise.reject(new Error(error)) };
             };
           },
         });
@@ -715,7 +738,7 @@ describe('NEAR in the wallet directory', () => {
       ['added after the session signed', { near: true, nearUnsigned: true }, 401, 'invalid_signature'],
       ['another account, this key’s signature', { near: true, otherAddress: 'near' }, 400, 'bad_wallet_record'],
       ['uppercase id', { near: true, mutate: (b) => ((b.wallets as W).near!.address = (b.wallets as W).near!.address.toUpperCase()) }, 400, 'bad_wallet_record'],
-      ['a fourth chain', { near: true, mutate: (b) => ((b.wallets as W).solana = { address: 'x', signature: [] }) }, 400, 'bad_request'],
+      ['an unknown chain', { near: true, mutate: (b) => ((b.wallets as W).aptos = { address: 'x', signature: [] }) }, 400, 'bad_request'],
       ['NEAR without EVM', { near: true, mutate: (b) => delete (b.wallets as W).evm }, 400, 'bad_request'],
       ['a 65-byte NEAR signature', { near: true, mutate: (b) => (b.wallets as W).near!.signature.push(0) }, 400, 'bad_request'],
     ];
@@ -838,3 +861,324 @@ describe('NEAR accounts: what a client can list (D762)', () => {
     await expect(nearAccountUser(broken, app.scope, near)).rejects.toThrow(/D1_ERROR/u);
   });
 });
+
+// ---- Solana in the wallet directory (D1099): the fourth chain, NEAR's rules ----
+
+// D1099 (PR 454 review): the API takes Solana only where the env's manifest has the `solana` block.
+describe('Solana in the wallet directory: the switch off (every checked-in env)', () => {
+  it('a body with a Solana record is refused whole (400), nothing written; the same login without it is recorded', async () => {
+    expect(env.SOLANA_WALLETS).toBeUndefined();
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true });
+    expect([res.status, (await body(res)).code]).toEqual([400, 'bad_request']);
+    expect(await users(app.scope)).toEqual([]);
+    expect(await body(await record(app, spk, { prk, near: true }))).toMatchObject({ recorded: true, near: true });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain).sort()).toEqual(['evm', 'near', 'stellar']);
+  });
+
+  it('any value but "on" is off', async () => {
+    const { app, spk } = await recorded();
+    for (const v of ['ON', 'true', '1', '']) {
+      const res = await record(app, spk, { near: true, solana: true, env: { SOLANA_WALLETS: v } });
+      expect(res.status, v).toBe(400);
+    }
+  });
+});
+
+describe('Solana in the wallet directory', () => {
+  beforeEach(() => {
+    env.SOLANA_WALLETS = 'on';
+  });
+  afterEach(() => {
+    delete env.SOLANA_WALLETS;
+  });
+
+  it('records the Solana address beside the other three when the body carries it (v3), and says so', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, solana: true });
+    const a = deriveWalletAddresses(prk);
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => [w.chain, w.address, w.key_index])).toEqual([
+      ['stellar', a.stellar, 0],
+      ['solana', a.solana, 0],
+      ['near', a.near, 0],
+      ['evm', a.evm, 0],
+    ]);
+  });
+
+  it('two- and three-chain bodies (v1, v2: older vaults, the switch off) answer exactly as before, with no Solana field', async () => {
+    const { app, spk } = await recorded();
+    expect(Object.keys(await body(await record(app, spk))).sort()).toEqual(['recorded', 'requestId']);
+    expect(Object.keys(await body(await record(app, spk, { near: true }))).sort()).toEqual(['near', 'recorded', 'requestId']);
+  });
+
+  it('refuses a Solana record the session didn’t sign, another key’s, another spelling, Solana without NEAR, or a wrong length, writing nothing', async () => {
+    const { app, spk } = await recorded();
+    type W = Record<string, { address: string; signature: number[] }>;
+    const cases: [string, RecordOpts, number, string][] = [
+      // A Solana record added to a body whose session signature covers the three chains only (v2 hash).
+      ['added after the session signed', { near: true, solana: true, solanaUnsigned: true }, 401, 'invalid_signature'],
+      ['another address, this key’s signature', { near: true, solana: true, otherAddress: 'solana' }, 400, 'bad_wallet_record'],
+      ['a leading 1 (another spelling)', { near: true, solana: true, mutate: (b) => ((b.wallets as W).solana!.address = `1${(b.wallets as W).solana!.address}`) }, 400, 'bad_wallet_record'],
+      ['Solana without NEAR', { near: true, solana: true, mutate: (b) => delete (b.wallets as W).near }, 400, 'bad_request'],
+      ['a 65-byte Solana signature', { near: true, solana: true, mutate: (b) => (b.wallets as W).solana!.signature.push(0) }, 400, 'bad_request'],
+      ['an address over 64 characters', { near: true, solana: true, mutate: (b) => ((b.wallets as W).solana!.address = '1'.repeat(65)) }, 400, 'bad_request'],
+    ];
+    for (const [what, o, status, code] of cases) {
+      const res = await record(app, spk, o);
+      expect([res.status, (await body(res)).code], what).toEqual([status, code]);
+    }
+    expect(await users(app.scope)).toEqual([]);
+  });
+
+  it('before migration 0052 (the CHECK refuses solana) still records the other three, answers solana: false, and the next login adds it', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true, env: { DB: dbWithoutSolana() } });
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, solana: false, solanaCode: 'no_migration_0052' });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['stellar', 'near', 'evm']);
+    expect((await body(await record(app, spk, { prk, near: true, solana: true }))).solana).toBe(true);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['stellar', 'solana', 'near', 'evm']);
+  });
+
+  it('a NEAR refusal doesn’t stop the Solana row, and the other way round', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true, env: { DB: dbWithoutNear() } });
+    expect(await body(res)).toMatchObject({ recorded: true, near: false, nearCode: 'no_migration_0019', solana: true });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['stellar', 'solana', 'evm']);
+  });
+
+  it('a second, different Solana address for the same user and key index is refused whole (409 solana_address_mismatch), nothing written', async () => {
+    const { app, spk } = await recorded();
+    const first = randomPrk();
+    expect((await body(await record(app, spk, { prk: first, near: true, solana: true }))).solana).toBe(true);
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    const before = await wallets(userId);
+    // Another key's Solana address beside this user's own NEAR account (so the NEAR rule passes, only Solana's trips).
+    const mixed = await call('/v1/wallets/record', { headers: vaultHeaders(app), body: mixedBody(app, spk, first, randomPrk()) });
+    expect([mixed.status, (await body(mixed)).code]).toEqual([409, 'solana_address_mismatch']);
+    expect(await wallets(userId)).toEqual(before);
+    // The same address again is fine (an honest vault's every login).
+    expect((await body(await record(app, spk, { prk: first, near: true, solana: true }))).solana).toBe(true);
+  });
+
+  it('an address another user of the scope lists is not listed again: the user’s other rows are written, solana: false, solana_address_taken', async () => {
+    const chainMock = chain();
+    const app = await seedApp();
+    const spkA = spentSession(chainMock, app.scope, { sub: 'sol-owner-a' });
+    const spkB = spentSession(chainMock, app.scope, { sub: 'sol-other-b' });
+    const prkA = randomPrk();
+    expect((await body(await record(app, spkA, { prk: prkA, path: pathFor(app.scope, 'sol-owner-a'), near: true, solana: true }))).solana).toBe(true);
+    // B's own Stellar, EVM and NEAR, with A's Solana key (an exported key).
+    const res = await call('/v1/wallets/record', { headers: vaultHeaders(app), body: mixedBody(app, spkB, randomPrk(), prkA, pathFor(app.scope, 'sol-other-b')) });
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, solana: false, solanaCode: 'solana_address_taken' });
+    const b = await expectedInternalId(app.scope, 'google', 'sol-other-b');
+    expect((await wallets(b)).map((w) => w.chain)).toEqual(['stellar', 'near', 'evm']);
+  });
+
+  it('staff and partners see the Solana address among the wallets, in the fixed order, and find the user by it', async () => {
+    const org = newOrg();
+    const a = await populated(org, { solana: true });
+    const staff = { actor: { kind: 'hana' as const, id: 'staff-1', email: 'staff@hana.example' }, requestId: rid(), clientIp: '203.0.113.1' };
+    const found = (await adminRpc().findUsers({ ...staff, query: a.addresses.solana })) as unknown as { ok: true; users: { userId: string; wallets: { chain: string; address: string }[] }[] };
+    expect(found.users.map((u) => u.userId)).toEqual([a.userId]);
+    expect(found.users[0]!.wallets.map((w) => [w.chain, w.address])).toEqual([
+      ['stellar', a.addresses.stellar],
+      ['evm', a.addresses.evm],
+      ['near', a.addresses.near],
+      ['solana', a.addresses.solana],
+    ]);
+    const asOrg = { ...member(), requestId: rid(), clientIp: '203.0.113.2', orgId: org };
+    const got = (await consoleRpc().getUser({ ...asOrg, userId: a.userId })) as unknown as { ok: true; user: { wallets: { chain: string; address: string }[] } };
+    expect(got.user.wallets.find((w) => w.chain === 'solana')?.address).toBe(a.addresses.solana);
+  });
+
+  it('a Solana address search: partners find only their own org’s user, staff any; one nobody lists, or a malformed one, finds none', async () => {
+    const orgA = newOrg();
+    const orgB = newOrg();
+    const a = await populated(orgA, { solana: true });
+    const b = await populated(orgB, { solana: true });
+    const nobody = chainAddress(randomPrk(), 'solana');
+    const asA = { ...member(), requestId: rid(), clientIp: '203.0.113.2', orgId: orgA };
+    const search = async (q: string) => ((await consoleRpc().listUsers({ ...asA, search: q })) as unknown as { users: { userId: string }[] }).users.map((u) => u.userId);
+    expect(await search(a.addresses.solana)).toEqual([a.userId]);
+    expect(await search(b.addresses.solana)).toEqual([]);
+    expect(await search(nobody)).toEqual([]);
+    const staff = { actor: { kind: 'hana' as const, id: 'staff-1', email: 'staff@hana.example' }, requestId: rid(), clientIp: '203.0.113.1' };
+    const find = async (query: string) => ((await adminRpc().findUsers({ ...staff, query })) as unknown as { ok: boolean; users?: { userId: string }[] });
+    expect((await find(b.addresses.solana)).users?.map((u) => u.userId)).toEqual([b.userId]);
+    expect((await find(nobody)).users).toEqual([]);
+    // A 33-byte spelling is no Solana address: never matched to the user it starts like.
+    expect(JSON.stringify(await find(`1${a.addresses.solana}`))).not.toContain(a.userId);
+    expect(JSON.stringify(await consoleRpc().listUsers({ ...asA, search: `1${a.addresses.solana}` }).catch((e: unknown) => String(e)))).not.toContain(a.userId);
+  });
+});
+
+/**
+ * A v3 body whose Stellar, EVM and NEAR records are `prk`'s and whose Solana record is `solanaPrk`'s, all signed for
+ * this session, and the session signature over it: a client holding two keys (the rule's case).
+ */
+function mixedBody(app: { id: string; scope: string }, spk: number[], prk: Uint8Array, solanaPrk: Uint8Array, path = pathFor(app.scope)): Record<string, unknown> {
+  const issuedAtMs = Date.now();
+  const ctx = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: app.id, scopeId: app.scope, path, sessionPublicKey: Uint8Array.from(spk), issuedAtMs };
+  const own = deriveWalletAddresses(prk);
+  const sol = chainAddress(solanaPrk, 'solana');
+  const proof = (c: WalletRecordChain, key: Uint8Array, address: string) => ({ address, signature: withChainKey(key, c, 0, (k) => signWalletRecord(c, k, walletRecordStatement(ctx, c, address))) });
+  const proofs = { stellar: proof('stellar', prk, own.stellar), evm: proof('evm', prk, own.evm), near: proof('near', prk, own.near), solana: proof('solana', solanaPrk, sol) };
+  const wire = Object.fromEntries(Object.entries(proofs).map(([c, p]) => [c, { address: p.address, signature: [...p.signature] }]));
+  return { sessionPublicKey: spk, issuedAtMs, path, wallets: wire, sessionSignature: [...sessionKeyPair(spk).sign(walletRecordSessionMessage(ctx, proofs)).signature] };
+}
+
+// ---- Sui in the wallet directory: the fifth chain, NEAR's rules, behind its own switch ----
+
+describe('Sui in the wallet directory: the switch off (every checked-in env)', () => {
+  it('a body with a Sui record is refused whole (400), nothing written; the Solana switch doesn’t open it', async () => {
+    expect(env.SUI_WALLETS).toBeUndefined();
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    for (const e of [undefined, { SOLANA_WALLETS: 'on' }, { SUI_WALLETS: 'ON' }, { SUI_WALLETS: 'true' }, { SUI_WALLETS: '' }]) {
+      const res = await record(app, spk, { prk, near: true, sui: true, env: e });
+      expect([res.status, (await body(res)).code], JSON.stringify(e)).toEqual([400, 'bad_request']);
+    }
+    expect(await users(app.scope)).toEqual([]);
+  });
+});
+
+describe('Sui in the wallet directory', () => {
+  beforeEach(() => {
+    env.SUI_WALLETS = 'on';
+  });
+  afterEach(() => {
+    delete env.SUI_WALLETS;
+  });
+
+  it('records the Sui address beside the other three when the body carries it (v4), and says so', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, sui: true });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, sui: true });
+    const a = deriveWalletAddresses(prk);
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => [w.chain, w.address, w.key_index])).toEqual([
+      ['sui', a.sui, 0],
+      ['stellar', a.stellar, 0],
+      ['near', a.near, 0],
+      ['evm', a.evm, 0],
+    ]);
+  });
+
+  it('beside Solana (both switches on): five chains in one body, each answered', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true, sui: true, env: { SOLANA_WALLETS: 'on' } });
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, solana: true, sui: true });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['sui', 'stellar', 'solana', 'near', 'evm']);
+    // The Sui switch alone doesn't take Solana.
+    expect((await record(app, spk, { prk, near: true, solana: true, sui: true })).status).toBe(400);
+  });
+
+  it('bodies without Sui answer exactly as before, with no Sui field', async () => {
+    const { app, spk } = await recorded();
+    expect(Object.keys(await body(await record(app, spk))).sort()).toEqual(['recorded', 'requestId']);
+    expect(Object.keys(await body(await record(app, spk, { near: true }))).sort()).toEqual(['near', 'recorded', 'requestId']);
+  });
+
+  it('refuses a Sui record the session didn’t sign, another key’s, another spelling, Sui without NEAR, or a wrong length, writing nothing', async () => {
+    const { app, spk } = await recorded();
+    type W = Record<string, { address: string; signature: number[] }>;
+    const cases: [string, RecordOpts, number, string][] = [
+      ['added after the session signed', { near: true, sui: true, suiUnsigned: true }, 401, 'invalid_signature'],
+      ['another address, this key’s signature', { near: true, sui: true, otherAddress: 'sui' }, 400, 'bad_wallet_record'],
+      ['uppercase hex (another spelling)', { near: true, sui: true, mutate: (b) => ((b.wallets as W).sui!.address = `0x${(b.wallets as W).sui!.address.slice(2).toUpperCase()}`) }, 400, 'bad_wallet_record'],
+      ['Sui without NEAR', { near: true, sui: true, mutate: (b) => delete (b.wallets as W).near }, 400, 'bad_request'],
+      ['a 96-byte Sui signature', { near: true, sui: true, mutate: (b) => (b.wallets as W).sui!.signature.pop() }, 400, 'bad_request'],
+      ['a bare 64-byte signature', { near: true, sui: true, mutate: (b) => ((b.wallets as W).sui!.signature = (b.wallets as W).sui!.signature.slice(1, 65)) }, 400, 'bad_request'],
+      ['an address over 66 characters', { near: true, sui: true, mutate: (b) => ((b.wallets as W).sui!.address = `0x${'a'.repeat(65)}`) }, 400, 'bad_request'],
+      ['a NEAR-length address on Stellar', { near: true, sui: true, mutate: (b) => ((b.wallets as W).stellar!.address = 'G'.repeat(65)) }, 400, 'bad_request'],
+    ];
+    for (const [what, o, status, code] of cases) {
+      const res = await record(app, spk, o);
+      expect([res.status, (await body(res)).code], what).toEqual([status, code]);
+    }
+    expect(await users(app.scope)).toEqual([]);
+  });
+
+  it('before migration 0053 (the CHECK refuses sui) still records the other three, answers sui: false, and the next login adds it', async () => {
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, sui: true, env: { DB: dbRefusing('sui', "D1_ERROR: CHECK constraint failed: chain IN ('stellar', 'evm', 'near', 'solana')") } });
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, sui: false, suiCode: 'no_migration_0053' });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['stellar', 'near', 'evm']);
+    expect((await body(await record(app, spk, { prk, near: true, sui: true }))).sui).toBe(true);
+    expect((await wallets(userId)).map((w) => w.chain)).toEqual(['sui', 'stellar', 'near', 'evm']);
+  });
+
+  it('a second, different Sui address for the same user and key index is refused whole (409 sui_address_mismatch), nothing written', async () => {
+    const { app, spk } = await recorded();
+    const first = randomPrk();
+    expect((await body(await record(app, spk, { prk: first, near: true, sui: true }))).sui).toBe(true);
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    const before = await wallets(userId);
+    const mixed = await call('/v1/wallets/record', { headers: vaultHeaders(app), body: mixedSuiBody(app, spk, first, randomPrk()) });
+    expect([mixed.status, (await body(mixed)).code]).toEqual([409, 'sui_address_mismatch']);
+    expect(await wallets(userId)).toEqual(before);
+    expect((await body(await record(app, spk, { prk: first, near: true, sui: true }))).sui).toBe(true);
+  });
+
+  it('an address another user of the scope lists is not listed again: sui: false, sui_address_taken', async () => {
+    const chainMock = chain();
+    const app = await seedApp();
+    const spkA = spentSession(chainMock, app.scope, { sub: 'sui-owner-a' });
+    const spkB = spentSession(chainMock, app.scope, { sub: 'sui-other-b' });
+    const prkA = randomPrk();
+    expect((await body(await record(app, spkA, { prk: prkA, path: pathFor(app.scope, 'sui-owner-a'), near: true, sui: true }))).sui).toBe(true);
+    const res = await call('/v1/wallets/record', { headers: vaultHeaders(app), body: mixedSuiBody(app, spkB, randomPrk(), prkA, pathFor(app.scope, 'sui-other-b')) });
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ recorded: true, near: true, sui: false, suiCode: 'sui_address_taken' });
+    const b = await expectedInternalId(app.scope, 'google', 'sui-other-b');
+    expect((await wallets(b)).map((w) => w.chain)).toEqual(['stellar', 'near', 'evm']);
+  });
+
+  it('staff and partners see the Sui address among the wallets, last in the fixed order, and find the user by it', async () => {
+    const org = newOrg();
+    const a = await populated(org, { sui: true });
+    const staff = { actor: { kind: 'hana' as const, id: 'staff-1', email: 'staff@hana.example' }, requestId: rid(), clientIp: '203.0.113.1' };
+    const found = (await adminRpc().findUsers({ ...staff, query: a.addresses.sui })) as unknown as { ok: true; users: { userId: string; wallets: { chain: string; address: string }[] }[] };
+    expect(found.users.map((u) => u.userId)).toEqual([a.userId]);
+    expect(found.users[0]!.wallets.map((w) => [w.chain, w.address])).toEqual([
+      ['stellar', a.addresses.stellar],
+      ['evm', a.addresses.evm],
+      ['near', a.addresses.near],
+      ['sui', a.addresses.sui],
+    ]);
+    const asOrg = { ...member(), requestId: rid(), clientIp: '203.0.113.2', orgId: org };
+    const got = (await consoleRpc().getUser({ ...asOrg, userId: a.userId })) as unknown as { ok: true; user: { wallets: { chain: string; address: string }[] } };
+    expect(got.user.wallets.find((w) => w.chain === 'sui')?.address).toBe(a.addresses.sui);
+  });
+});
+
+/** A v4 body whose Stellar, EVM and NEAR records are `prk`'s and whose Sui record is `suiPrk`'s, all signed for this session. */
+function mixedSuiBody(app: { id: string; scope: string }, spk: number[], prk: Uint8Array, suiPrk: Uint8Array, path = pathFor(app.scope)): Record<string, unknown> {
+  const issuedAtMs = Date.now();
+  const ctx = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: app.id, scopeId: app.scope, path, sessionPublicKey: Uint8Array.from(spk), issuedAtMs };
+  const own = deriveWalletAddresses(prk);
+  const sui = chainAddress(suiPrk, 'sui');
+  const proof = (c: WalletRecordChain, key: Uint8Array, address: string) => ({ address, signature: withChainKey(key, c, 0, (k) => signWalletRecord(c, k, walletRecordStatement(ctx, c, address))) });
+  const proofs = { stellar: proof('stellar', prk, own.stellar), evm: proof('evm', prk, own.evm), near: proof('near', prk, own.near), sui: proof('sui', suiPrk, sui) };
+  const wire = Object.fromEntries(Object.entries(proofs).map(([c, p]) => [c, { address: p.address, signature: [...p.signature] }]));
+  return { sessionPublicKey: spk, issuedAtMs, path, wallets: wire, sessionSignature: [...sessionKeyPair(spk).sign(walletRecordSessionMessage(ctx, proofs)).signature] };
+}

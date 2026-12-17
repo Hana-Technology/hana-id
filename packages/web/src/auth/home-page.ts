@@ -30,14 +30,14 @@
 // the chain's email keys. Then every API call is signed with that key (home-api.ts). A new sign-in always makes a new
 // key. Two methods are two accounts, even with the same id (D559).
 //
-// A passkey (piece 6-6, D1028, D1032, D1039): "Continue with a passkey" where this build has a passkey domain on the
-// auth origin's own host and the API says Home's passkey exit client is in force (`passkeySignIn`). No child window:
-// the page asks the device for an ordinary proof for `hana-home` over the Home key's nonce, ending when the Home sign-in
-// ends, and checks it as the contract will (home-passkey.ts) before it signs anything with it. The passkey's wallets
-// come from the chain, not the API's list (the directory keeps no passkey row): `get_identity` on both NEAR providers
-// for each wallet Home lists. Opening a wallet and its move are one passkey prompt each (home-export.ts); a waiting
-// removal has "Keep this passkey" on the passkey's row (home-passkey-keep.ts). A passkey has no name on Home (the Tech
-// Lead, 2026-12-11, D1032): the name parts are hidden.
+// A passkey (piece 6-6, D1028, D1032, D1039, D1083): "Sign in with a passkey" (no create: Home makes no wallet) where
+// this build has a passkey domain on the auth origin's own host and the API says Home's passkey exit client is in force
+// (`passkeySignIn`). No child window: the page asks the device for an ordinary proof for `hana-home` over the Home
+// key's nonce, ending when the Home sign-in ends, and checks it as the contract will (home-passkey.ts) before it signs
+// anything with it. The passkey's wallets come from the chain, not the API's list (the directory keeps no passkey row):
+// `get_identity` on both NEAR providers for each wallet Home lists. Opening a wallet and its move are one passkey
+// prompt each (home-export.ts); a waiting removal has "Keep this passkey" on the passkey's row (home-passkey-keep.ts).
+// A passkey has no name on Home (the Tech Lead, 2026-12-11, D1032): the name parts are hidden.
 //
 // The sign-in lasts 15 minutes. The page tells its end from the identity's own end and from a 401; it warns two
 // minutes before; when it ends, everything on screen stays and nothing is fetched until the user signs in again; no
@@ -66,7 +66,7 @@ import { ServerClock } from './clock.ts';
 import { type Child, type Dom, addressText, dom, headingText, maskedAddress, originText, supportCode, supportRequest } from './dom.ts';
 import { sessionKeyText } from './errors.ts';
 import { googleKeys } from './google-keys.ts';
-import { HOME_APP_ID, HOME_MAX_APPS, HOME_MAX_SCOPE_APPS, HOME_SEARCH_MAX, HOME_SEARCH_MIN, type HomeAddress, type HomeApi, type HomeApp, type HomeAppsPage, type HomeAppsQuery, type HomeConfig, type HomeCoverage, type HomeIdentity, type HomeScope, newHomeIdentity } from './home-api.ts';
+import { HOME_APP_ID, HOME_MAX_APPS, HOME_MAX_SCOPE_APPS, HOME_SEARCH_MAX, HOME_SEARCH_MIN, type HomeAddress, type HomeApi, type HomeApp, type HomeAppsPage, type HomeAppsQuery, type HomeConfig, type HomeCoverage, type HomeIdentity, type HomeScope, homeChains, newHomeIdentity } from './home-api.ts';
 import { HOME_DEVICES_TITLE, type HomeDevices, devicesLinked, startHomeDevices } from './home-devices.ts';
 import { HOME_NAME_TITLE, type HomeProfileSection, startHomeProfile } from './home-profile.ts';
 import { type HomeSignIns, startHomeSignIns } from './home-sign-ins.ts';
@@ -304,7 +304,7 @@ export interface HomePage {
   /** How many Home API requests the page has sent. */
   readonly requests: number;
   /** The "Move this wallet" section of the app page that is open (home-export.ts). */
-  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean; readonly purpose: HomeExportPurpose };
+  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean; readonly purpose: HomeExportPurpose };
   /** "Devices and auto-approve" (home-devices.ts), its own view and on each wallet's page. */
   readonly devices: Pick<HomeDevices, 'front' | 'app' | 'confirming' | 'errorCode' | 'requests'>;
   /** "Your name" (home-profile.ts), its own view and on each wallet's page. */
@@ -409,12 +409,15 @@ const STELLAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; u
 const NEAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; url: string }>> = Object.freeze({
   testnet: { name: 'NearBlocks (test network)', url: 'https://testnet.nearblocks.io/address/' },
 });
+/** Where a Solana address can be looked up (D1099): devnet, the only Solana network a build may name. */
+const SOLANA_ACCOUNT_URL = Object.freeze({ name: 'Solscan (test network)', url: 'https://solscan.io/account/', query: '?cluster=devnet' });
+/** Where a Sui address can be looked up: testnet, the only Sui network a build may name. */
+const SUI_ACCOUNT_URL = Object.freeze({ name: 'Suiscan (test network)', url: 'https://suiscan.xyz/testnet/account/' });
 /** Each chain's label on an app's page, and its copy button's name. */
-const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR' });
-const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account' });
-const ADDRESS_CHAINS = ['stellar', 'evm', 'near'] as const;
+const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR', solana: 'Solana', sui: 'Sui' });
+const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account', solana: 'Solana address', sui: 'Sui address' });
 /** D967: a network's plain name in the mismatch warning ("… for this wallet on Stellar and NEAR."). */
-const NETWORK_NAME = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style networks', near: 'NEAR' });
+const NETWORK_NAME = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style networks', near: 'NEAR', solana: 'Solana', sui: 'Sui' });
 /** "Stellar", "Stellar and NEAR", "Stellar, Ethereum-style networks and NEAR". */
 export function networkList(chains: readonly (keyof typeof NETWORK_NAME)[]): string {
   const names = chains.map((c) => NETWORK_NAME[c]);
@@ -1973,10 +1976,10 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /**
-   * "Continue with a passkey" (piece 6-6): no child window and no code. This sign-in's key is made, then at once (inside
-   * the click's activation) the device is asked for an ordinary proof for `hana-home` over that key's nonce, ending when
-   * the sign-in ends (D1032); the proof is checked as the contract will (home-passkey.ts) before it is attached.
-   * Signing in again with a passkey offers any passkey: another one is another account (D559).
+   * "Sign in with a passkey" (piece 6-6, D1083): no child window and no code. This sign-in's key is made, then at once
+   * (inside the click's activation) the device is asked for an ordinary proof for `hana-home` over that key's nonce,
+   * ending when the sign-in ends (D1032); the proof is checked as the contract will (home-passkey.ts) before it is
+   * attached. Signing in again with a passkey offers any passkey: another one is another account (D559).
    */
   function beginPasskeySignIn(): void {
     if (signingIn || !passkeyOpen() || stage === 'loading' || stage === 'stopped' || stage === 'unavailable') return;
@@ -2263,7 +2266,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       });
       return b;
     };
-    // Piece 6-6: "Continue with a passkey" (W1) last, with W33 under it; W23 instead where the browser has no WebAuthn.
+    // Piece 6-6: "Sign in with a passkey" (W1, D1083; no create) last, with W33 under it; W23 instead where the browser
+    // has no WebAuthn.
     const passkey = passkeyOpen();
     const webAuthn = passkey && homeHasWebAuthn(win);
     const buttons = [
@@ -2764,12 +2768,15 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // addresses are shown, whatever the record holds; where the record differs, the page says so and staff were told
     // (home-export.ts).
     const own = opened.get(scope.scopeId) ?? null;
+    // The chains this build shows (Solana and Sui only with their switches on, D1099); a record's other chains are left out.
+    const addressChains = homeChains(env);
+    const onRecord = scope.addresses.filter((a) => addressChains.includes(a.chain));
     // The chains whose address on record differs from the wallet's own, in the fixed order (the warning names them).
-    const differing = own === null ? [] : ADDRESS_CHAINS.filter((c) => scope.addresses.some((a) => a.chain === c && own.some((o) => o.chain === c && !sameAddress(c, a.address, o.address))));
+    const differing = own === null ? [] : addressChains.filter((c) => onRecord.some((a) => a.chain === c && own.some((o) => o.chain === c && !sameAddress(c, a.address, o.address))));
     const differs = differing.length > 0;
     // A passkey's wallet has no address on record (no directory row): its three chains are hidden until it is opened
     // here, like any wallet's on record (piece 6-6).
-    const hiddenChains = own !== null ? [] : account?.provider === 'passkey' && scope.mine && scope.addresses.length === 0 ? [...ADDRESS_CHAINS] : [...new Set(scope.addresses.map((a) => a.chain))];
+    const hiddenChains = own !== null ? [] : account?.provider === 'passkey' && scope.mine && onRecord.length === 0 ? [...addressChains] : [...new Set(onRecord.map((a) => a.chain))];
     const addressRows: HTMLElement[] = (own ?? []).map((a) => {
       const name = ADDRESS_NAME[a.chain];
       return d.h(
@@ -2782,6 +2789,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         // The link is built from a fixed address of Hana's choosing and an address of the chain's own form.
         a.chain === 'stellar' && stellar ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${stellar.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${stellar.name}`, icon(d, 'ext'))) : null,
         a.chain === 'near' && nearExplorer ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext'))) : null,
+        a.chain === 'solana' ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${SOLANA_ACCOUNT_URL.url}${encodeURIComponent(a.address)}${SOLANA_ACCOUNT_URL.query}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${SOLANA_ACCOUNT_URL.name}`, icon(d, 'ext'))) : null,
+        a.chain === 'sui' ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${SUI_ACCOUNT_URL.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${SUI_ACCOUNT_URL.name}`, icon(d, 'ext'))) : null,
       );
     });
     for (const chain of hiddenChains) {
@@ -2875,7 +2884,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
               ? d.h(
                   'div',
                   { class: 'home-addresses' },
-                  own !== null && scope.addresses.length === 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
+                  own !== null && onRecord.length === 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
                   hiddenNote,
                   differs ? alert(d, 'warning', { tag: 'div', class: 'warn home-address-mismatch', attrs: { id: 'home-address-mismatch', role: 'alert' } }, d.h('b', { attrs: { id: 'home-address-mismatch-title' } }, HOME_TEXT.addressesMismatchTitle), d.h('p', { attrs: { id: 'home-address-mismatch-text' } }, HOME_TEXT.addressesMismatch(networkList(differing), scope.sharedScope))) : null,
                   ...addressRows,

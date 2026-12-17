@@ -106,7 +106,7 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 |---|---|---|
 | Node | ≥ 22 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
-| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.94.1 |
+| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
 | wrangler | 4.151.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
@@ -139,7 +139,19 @@ layout, byte layouts, paths and derivation. After pulling it:
    stops without cargo-near and refuses a wasm that does not import `env.panic_utf8` and `env.sha256`.
 3. Nothing else changes locally. The new wasm imports seven more host functions than the old one (the gas-key and
    global-contract actions near-sdk links into every `Promise`); NEAR's live configuration has them on mainnet
-   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.13.4.
+   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.14.1 (2.13.4 until the
+   sandbox tests' move to near-workspaces 0.24, below).
+
+**The sandbox tests' move to near-workspaces 0.24 (2026-12-16).** `contracts/integration-tests` moved from
+near-workspaces 0.23.0 to 0.24.1 (near-crypto, near-primitives and near-jsonrpc-primitives 0.38.1,
+near-jsonrpc-client 0.23.0, near-sandbox crate 0.4.2, which runs nearcore release 2.14.1) and its own Rust 1.94.1 to
+1.95.0, with no change to the tests' code. It clears the five rustls and rustls-webpki advisories its lockfile held
+(security.md OPER-9). The crate is standalone (its own `rust-toolchain.toml` and Cargo.lock, an empty `[workspace]`),
+and the tests build each contract in that contract's own directory with its own toolchain, so no contract's
+lockfile, toolchain or wasm moved: hana-signer's `cargo near build non-reproducible-wasm` gives SHA-256
+`b8132468def1908444f7e8a70247b310987492d3860c33d0214f96bf7e158def` before and after. After pulling it, fetch the new
+pinned near-sandbox binary once into `~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox` ("CI and git", the sandbox
+e2e): verify refuses the 2.13.4 copies.
 
 **Deployed to sandbox-dev on 2026-12-08** (the Tech Lead, "What sandbox-dev runs"): a governed upgrade through the
 council ("Upgrading the governance contract", and step 3 of "The upgrade (sandbox-dev; never mainnet)" for the three
@@ -988,6 +1000,58 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
   upgrade comes after this deploy).
 
+  **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
+  wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
+  recorded by source, so it asks rustc which files the wasm build reads. A change counts as test-only only when all of
+  these hold:
+  1. Every changed file is on an explicit list, relative to `contracts/hana-signer`: `src/tests.rs` and everything
+     under `src/tests/`, `src/test_rsa.rs`, the JSON fixtures only the test modules read (`src/test_fixture.json`,
+     `src/email_fixture.json`, `src/issuer_tokens_fixture.json`, `src/v3_state_fixture.json`,
+     `src/v4_state_fixture.json`), and everything under the crate's `tests/`. So a change to `Cargo.toml`,
+     `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, `build.rs`, `scripts` or any other `src` file always counts.
+  2. The crate at the commit being deployed has no `build.rs`, symlink or submodule; its `Cargo.toml`, parsed as TOML,
+     has only today's tables, keys and dependencies (`[package]` name, description, version, edition, license,
+     rust-version; `[lib]` crate-type; `[dependencies]` near-sdk, serde, borsh, schemars, base64, num-bigint and
+     `[dev-dependencies]` near-sdk, ed25519-dalek, p256, each a version or only version, features and
+     default-features; `[profile.release]`'s six settings; `[profile.dev.package.<crate>]` opt-level), so no dependency
+     can read files that rustc doesn't record; and `.cargo/` holds at most today's exact `config.toml`
+     (`[resolver] incompatible-rust-versions = "fallback"`; a legacy `.cargo/config` fails).
+  3. The checkout is at that commit with `contracts/hana-signer` clean (before the check and after it), and `cargo
+     check --lib --release --target wasm32-unknown-unknown --locked --message-format=json` in the crate (the contract
+     build's target, not a test build) passes twice: with cargo-near 0.22.0's RUSTFLAGS, `-C link-arg=-s --cfg near`
+     (what `cargo near build` uses; pinned as `NEAR_BUILD`, and a test fails when `CARGO_NEAR_VERSION` changes), and
+     with none. Each run has its own folder, `target/test-only-check/near` and `…/plain`, and starts with `cargo
+     clean -p hana-signer --target wasm32-unknown-unknown --release` there (the crate's own artifacts, fingerprint and
+     dep-info, not its dependencies'), so rustc reads the crate every time: cargo judges freshness by mtimes, and a
+     file changed with its old mtime would otherwise leave the last run's dep-info standing. A hana-signer artifact
+     cargo still reports `fresh` is refused. The shell's `RUSTFLAGS`,
+     `CARGO_ENCODED_RUSTFLAGS`, `RUSTC`, `RUSTC_WRAPPER`, `RUSTC_BOOTSTRAP`, `RUSTUP_TOOLCHAIN` and every
+     `CARGO_BUILD_*`, `CARGO_TARGET_*` and `CARGO_PROFILE_*` variable are unset for it, so `rust-toolchain.toml` picks
+     the toolchain. None of the changed files may be in either run's dep-info: the exact list of source files rustc
+     read, every module, `#[path]` file and include, whatever macro or `cfg` made them. The match is case-folded (NFC,
+     lower case) and by file identity (device and inode), because a case-insensitive file system such as APFS reads
+     `tests/ZZ.rs` as `tests/zz.rs`. The rule assumes the contract was built as `contract:prepare` builds it,
+     `cargo near build non-reproducible-wasm --no-abi` with no RUSTFLAGS of the person's own.
+
+  **What it needs, and how long it takes:** cargo with the toolchain of `rust-toolchain.toml` and its
+  `wasm32-unknown-unknown` target (the contract build's own needs). It runs only for a change that passes point 1,
+  once per `deploy:all` run: about 10 s the first time in a checkout (two cold checks, into the crate's
+  `target/test-only-check/`), about 2.5 s after that (the crate itself is checked again each time; measured
+  2026-12-16), plus any crate downloads on a machine that
+  never built the contract. If cargo or the target is missing, a check fails, or the checkout isn't at the commit (or
+  changes during the check), `deploy:all` refuses and says why; the step-by-step deploy (`deploy:prepare`,
+  `deploy:migrate`, `deploy:env`) still works.
+
+  Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
+  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. Otherwise the
+  refusal names why. Any file off the list, alone or with test-only files, is refused exactly as before. A noted pass
+  for a build this checkout differs from only in test-only files (the same three points, and the pass's commit has the
+  source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
+  can't be shown the refusal says why. **Known gap, as before the rule:** cargo also reads a `.cargo/config.toml` or a
+  workspace `Cargo.toml` above the crate, which the gate never compared. `deploy:env`'s and `deploy:prepare`'s
+  contract warning still names every changed file (`scripts/test/contract-test-only.test.ts` holds the list and the
+  allowlists to the crate and runs the real cargo check on copies of it; `scripts/test/deploy-all.test.ts` the gate).
+
 **How many confirmations** is the manifest's `deployConfirmations` (`envs/README.md`): absent, `one` on testnet (the
 database changes and the Workers together, the Tech Lead's decision of 2026-12-14) and `two` on any other network. With
 `two` (production, or a testnet env that asks for it), `deploy:all` confirms the database changes, applies them, then
@@ -1141,6 +1205,109 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
+**Watching it: the deploy console** (D1086, phase 1; it shows status and starts nothing). In a second terminal, from the same checkout:
+
+```sh
+corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
+```
+
+It shows, per testnet env, with a verdict first and details one click away:
+
+- **Live now**: each piece's deployed build (deploy-check's public reads, `checkTargets`, `observe`, `judge`) against
+  your HEAD, `origin/develop` and the env's last deploy tag (your refs as of your last `git fetch`). The admin and the
+  watchdog, and each database's waiting migrations, only on its button: they need your wrangler login. It runs the
+  same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
+  <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
+  a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
+  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
+  closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
+  second Ctrl-C (or any second stop signal) ends the console at once, after a SIGKILL to the group. Under `pnpm
+  deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it always takes that path:
+  the read gets SIGKILL with no grace (safe: it only reads) and the console exits 130. Any exit node sees (its stop, a
+  crash) also sends the SIGKILL first. One it doesn't see (SIGKILL, SIGQUIT, an abort, an out-of-memory kill) leaves a
+  running read to end by itself: the 180 s limit is the console's own timer and goes with it.
+- **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
+  databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
+  what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that
+  step's log on request (redacted). A run whose process is gone without an end shows as "Ended without a word".
+- **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
+  the council's open proposals with who voted and how many are needed, and the next `contract:*` command
+  (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+- **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
+  waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
+  restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
+  partly changed, also when it threw or was killed during an apply (the restore commands stay in the terminal). A
+  finished `deploy:prepare` never replaces a deploy that stopped: its "What stopped" and resume command stay up.
+- **The contract upgrade's steps run on this machine** (D1093), under the deploy: the newest upgrade's legs (prepare,
+  propose with its proposal number, each approval with who, execute, verify), linked by the council's proposal and the
+  build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
+  Another person's steps are on their machine:
+  a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
+- **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
+  (the shared record, D1051), newest first.
+
+It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
+above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
+`.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
+flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
+hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
+through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `scripts/lib/run-record.ts`) cuts keys,
+tokens (by shape and by prefix: `npg_`, `ghp_`, `sk-…`, `xoxb-`, `glpat-`, `AKIA…`), database URLs, URL
+credentials, `Authorization` values, any value whose name has PASS, PWD, SECRET, TOKEN, KEY, CRED or AUTH in it, long
+random-looking runs, and seed phrases (12 or more words in a row from the BIP-39 English list,
+`scripts/lib/bip39-english.txt`, checked by its published SHA-256); it cuts a quoted value to its closing quote or, with none, to the end of the line, and the
+value in `password hunter2` or `the password is …` too. It keeps git hashes, code hashes, 32-hex Cloudflare account
+ids, env names, paths and ordinary sentences: a step id or a status word before a colon (`console-auth:`, `passed:`)
+is not a secret name. Only after a KEY or AUTH name (`relayer key`, `auth worker`) is a value kept when it is one
+ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words), a grammar word, an env
+name or a `<placeholder>`, and never in quotes or after `=`. After any other secret name (PASS, PWD, SECRET, TOKEN,
+CRED, …) every value is cut, as a password is often words: `PASSWORD: correct horse battery staple` is cut to the
+comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. A line is looked at up to 4,000 characters (cut at
+a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
+slow the console down. Beside each, `.secrets/<env>/runs/<run
+id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
+**The step logs and `summary.txt` are not redacted**: they are each command's own output, as deploy:env always kept
+it (before D1086 in the system temp folder, where it stayed until the OS cleared it), so treat the folder like the
+rest of `.secrets/`. The console shows only the last 80 lines of a step log, redacted, from the start of a line. They
+stay on the machine that deployed (never committed: `.secrets/` is gitignored). **The newest 30 runs per env are
+kept**: each new run deletes the older run folders and records when it starts (never its own; only names that are
+run ids; a link is never followed or removed). Nothing under `runs/` is followed through a link: a linked `runs/`, run
+folder or file is refused. **A record that can't be written never stops a deploy**: the record is opened when the
+run starts (after the env's manifest is read, before anything changes), and when `.secrets/<env>/runs` can't be used
+(a file in its place, a link, no permission) the run says so once and goes on without its record, with its logs in a
+private temp folder it names (`hana-deploy-<env>-…`). At the end the CLI removes that temp folder when the run passed
+(its unredacted logs aren't needed) and keeps it, naming it again, when the run failed: those logs are what to read
+next; delete the folder when done. A mistyped env name writes nothing.
+
+**The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
+answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
+another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405). The link it prints carries a random
+token made at each start, good once: the first visit swaps it for an HttpOnly, SameSite=Strict cookie with a new
+random value and drops it from the address bar; the link is then refused ("used already": restart the console for a
+new one). Without the cookie every path is 401. The cookie's name carries the port (`hana_deploy_console_<port>`)
+because browsers don't keep cookies apart by port: every page on 127.0.0.1, whatever its port, is sent it, so run no
+other local server you don't trust while the console runs; a console started again makes a new value, so an old
+cookie opens nothing. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
+D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
+`.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
+either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
+decision (D1086).
+
+**The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
+`--dry-run`) writes `.secrets/<env>/runs/<run id>.jsonl` too, through the same recorder (the same redaction, 0600 in a
+0700 folder, no link followed, a record that can't be written never stops the command), but **events only**: no run
+folder, no `run.log` and no step log beside it. Each event is a step id with its verdict, time and a short reason, the
+question, the end; a contract step adds its build (code hash, layout version after it) and, when it knows them, the
+council's proposal number and the member who signs. Never a key, a key file's contents, a signature, a transaction or
+its hash (a failed send's reason is a fixed sentence: its error names the transaction), a Time Travel bookmark, a
+snapshot's path or a command's output. The record only observes: without it every
+command prints, asks and sends exactly the same (tested byte for byte, `scripts/test/deploy-prepare.test.ts` and
+`contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
+migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
+runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
+contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
+
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
 
@@ -1164,6 +1331,77 @@ corepack pnpm --filter @hana-id/scripts run ledger-check <env> compare --remote 
 corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
+
+**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
+wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
+the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
+`Aborting the upload operation because of conflicts`), and the run stops there:
+`wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for <worker>.`,
+then `What wrangler found: <the reason>.` and the command to go on, `deploy:env <env> --from <step>` **without**
+`--strict` (wrangler then shows the change on the terminal and asks, as in every deploy). A failure of any other kind
+resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (pnpm hands it to the script's last
+command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
+stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
+`--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
+`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
+replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
+--strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
+security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
+and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
+`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
+Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
+terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
+commands.
+
+#### Strict rehearsal (D1094)
+
+Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
+own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
+after `env-secrets`). `deploy:env` deploys only `origin/develop` or a deploy tag, so the flag has to reach `develop` (the
+release after this branch merges into `next`) before the rehearsal. In your own terminal, from the checkout you deploy
+from:
+
+1. As for any deploy: `git fetch origin --tags`, `git checkout develop && git pull --ff-only`, then
+   `corepack pnpm verify --full`.
+2. `corepack pnpm deploy:prepare sandbox-dev`; then `corepack pnpm deploy:migrate sandbox-dev` if it lists database
+   changes, and the release's secrets with `env-secrets` if its section names any (as usual: a secret uploaded now is
+   part of what the rehearsal tests).
+3. Check the two things `--strict` doesn't cover. **Custom domains**: nothing to check by hand. `deploy:env` refuses
+   `--strict` while `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` is set (unset them) or while any Worker address in
+   `envs/sandbox-dev.json` is off `workers.dev` (all are today). **Gradual rollouts** (wrangler would replace one
+   without asking): from the repository root, after `deploy:prepare` (the configs are generated), each Worker must
+   show one version at `"percentage": 100`; two versions means a rollout is in progress: finish it or roll it back
+   in the dashboard first. A file that doesn't exist yet is a site never deployed from this checkout: skip it.
+
+   ```sh
+   for c in apps/files/wrangler.jsonc apps/api/wrangler.jsonc apps/api/wrangler.vault.jsonc apps/api/wrangler.auth.jsonc apps/email-issuer/wrangler.jsonc apps/console/wrangler.jsonc apps/console-auth/wrangler.jsonc apps/admin/wrangler.jsonc apps/demo/wrangler.jsonc apps/stamps/wrangler.jsonc apps/watchdog/wrangler.jsonc; do
+     [ -f "$c" ] || { echo "$c: none (skip)"; continue; }
+     echo "== $c"; CLOUDFLARE_ACCOUNT_ID="$(node -p "require('./envs/sandbox-dev.json').cloudflare.accountId")" corepack pnpm --dir apps/api exec wrangler deployments status --json -c "$PWD/$c"
+   done
+   ```
+4. `corepack pnpm deploy:env sandbox-dev --strict`. Read the plan's `!!! --strict` lines, then type `sandbox-dev`.
+5. Read the result:
+   - **`OK: every piece of sandbox-dev runs <commit>`**: no Worker stopped. The deploy is done and tagged as usual.
+   - **`FAILED at <step>: wrangler stopped this step because of a change made outside our deploy (strict mode).
+     Nothing was uploaded for <worker>.`**: that Worker would stop every strict deploy. The next line, `What wrangler
+     found: …`, says why; the step's log (`.secrets/sandbox-dev/runs/<run id>/<nn>-<step>.log`, named by the `Logs:`
+     line) has wrangler's warning (for a dashboard change, the difference). Workers before it in the table passed
+     under strict. To check the rest under strict too: `corepack pnpm deploy:env sandbox-dev --only <step>` (no
+     `--strict`: wrangler shows the same warning and asks; answer `y` only if the change is ours, such as the script
+     API after `env-secrets`, otherwise `n` and stop), then `corepack pnpm deploy:env sandbox-dev --from <the next
+     step> --strict`. Repeat at each stop. To just finish instead, run the printed command (`--from <step>`, no
+     `--strict`). **After `n` to a dashboard-change question** wrangler asks next "Would you like to update the local
+     config file with the remote values?", which **defaults to yes**: answer `n` there too (a yes writes the
+     dashboard's values into the generated `wrangler.jsonc`, which git ignores; run the app's `gen sandbox-dev` again
+     to undo it).
+   - **Any other `FAILED`**: as "If it stops" under "One-command deploy"; the printed command keeps `--strict`.
+6. Send back (to the session building phase 2): for each stop, the step, the Worker, the `What wrangler found` line
+   and wrangler's `▲ [WARNING]` text from its log (it holds no secret values: wrangler never prints them); what you
+   did to the env since the last deploy (`env-secrets`, dashboard edits); whether each Worker ended deployed; and the
+   final `OK` or `FAILED` line with the summary table (`summary.txt` in the same folder).
 
 ### One-command deploy (`pnpm deploy:env`, D958)
 
@@ -1205,8 +1443,11 @@ the same way.
 | tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
-command's output is shown as it runs and kept, one log per step, in a folder in the system temp directory
-(`hana-deploy-<env>-…`, with `summary.txt`); the run ends with a table (step, result, duration) and `OK: every piece of
+command's output is shown as it runs and kept, one log per step, in the run's folder
+`.secrets/<env>/runs/<run id>/` (with `summary.txt` and the run's terminal text, `run.log`; beside it the run's events
+for the deploy console, "Simpler deploy" above, D1086; before D1086 it was the system temp directory). The step logs
+and `summary.txt` are each command's output, **not redacted** (only `run.log` and the events are); the newest 30 runs
+per env are kept; when the folder can't be made the run goes on with its logs in a temp folder it names. The run ends with a table (step, result, duration) and `OK: every piece of
 <env> runs <commit>` or the failure. Exit 0 only when every step passed. Commands run without a shell (each argv as
 printed).
 
@@ -1296,7 +1537,8 @@ which.
 `check-watchdog`: its D1 is then not read either) and deploy and check it by hand, logged in to that account.
 
 **Options.** `--dry-run`; `--yes` (no question); `--from <step>` (deploy from that step on); `--only <step,…>` (only
-those). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
+those); `--strict` (each Worker deploy with wrangler's `--strict`, run without a terminal: "Simpler deploy" above,
+"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
 check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run every time (local files and reads only).
 
 #### If it stops
@@ -1618,7 +1860,9 @@ shows paused, any open council proposal left, and the relay keys still to replac
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
 git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
 change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051).
+`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
+test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the non-test wasm build doesn't read
+them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -1691,6 +1935,15 @@ stayed, the proposal is used up: propose again (a fixed build, or the same once 
   cancel_upgrade --member <m> --yes` (proposing is not a vote), then approves the number it prints with `admin <env>
   owner:vote <id> --member <m> --yes`, and a second, different person runs the same vote with their own `--member`. Once the wait is over anyone holding the wasm may execute it, so do this
   promptly. `get_governance().pending_upgrade` reads `null` afterwards.
+
+**Watching it** (D1093): each step's run writes its events to `.secrets/<env>/runs/` on the machine that ran it, and
+`corepack pnpm deploy:console <env>` shows the upgrade's legs together (prepare, propose #N, each approval and who,
+execute, verify), linked by the proposal number and the build's code hash together. A step names the proposal only once
+the chain shows it is this build's (`contract:approve`'s `--proposal` after its check, the number `contract:propose`
+got after it reads the proposal back), so a mistyped `--proposal` never links. Prepare, execute, verify and a refused
+approval join by the code hash. The record holds no key, signature or transaction, and
+the steps sign and send exactly as without it; a `--dry-run` writes none. The other person's approval is in their
+machine's records; the console's Contract section shows every vote from the chain ("Simpler deploy", "Watching it").
 
 **Still not seen on a real run**: every step is tested against the simulated chain (`scripts/test/sim-chain.ts`) with
 stand-ins for git, the build, the question and the terminal; the RPC's `view_code` and `block` answers are tested
@@ -2277,6 +2530,64 @@ Why this order, and what each other order does:
 --address <the 64-hex NEAR account the page shows>`: one user, three wallets. The partner console's Users page shows the
 NEAR account shortened with a copy button; a user without one shows "No NEAR account yet" in the detail. A reload of an
 older session's page records NEAR once (`POST /v1/wallets/record` answers `near: true`), and later reloads send nothing.
+
+## Solana in the wallet directory (hot-DB migration 0052, D1099)
+
+**Built 2026-12-16 (`feat/solana-phase-1`); deployed nowhere yet.** With the `solana` switch on (a testnet `local*` /
+`sandbox*` env only; off in every checked-in manifest), a user's Solana address joins their other addresses in the
+wallet directory (the partner console's and the admin's Users pages, the Support ID lookup, Passport Home), and a
+Solana key export is labelled `solana` in `user_events`. Migration `apps/api/migrations/0052_solana_wallets.sql`
+rebuilds `end_user_wallets` (`chain` may be `solana`, whose address is 32 to 44 characters; the others keep 42 to 64)
+and `user_events` (`chain` may be `solana`, never on a `mainnet_signature` row), each copy checking itself first, as
+0049 did: same columns, rows and indexes, plus one unique index, `end_user_wallets_one_solana` (one Solana address per
+user and key index). Every env gets the migration, switch or not (the API since Sui requires 0053, which comes after
+it: next section). The API takes Solana only where the manifest has the `solana`
+block (gen-wrangler then writes `SOLANA_WALLETS` `"on"`): only there does `GET /v1/app` list `solana` in
+`walletChains`; elsewhere a Solana record or export label is refused (`400 bad_request`).
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step): `pnpm deploy:prepare <env>` lists 0052; `pnpm deploy:migrate
+<env>` applies it (a Time Travel bookmark first) before the API; then `pnpm deploy:env <env>`. The same order rules
+as NEAR's above: the console before the first Solana row (an older console drops a user with a chain it doesn't know),
+the migration before the API (without it every Solana record fails alone on the CHECK, `directory_solana_unrecorded`
+`no_migration_0052`, the other rows written, and a Solana export is recorded with no chain, `key_export_chain_dropped`
+`solana_chain_unsupported`), the API before the pages. Either API runs on either schema.
+
+**Watch for** `directory_solana_conflict` (a client listing a second Solana address for a user, or one another user of
+the scope lists): it never happens for an honest vault. A derivation change before the address freeze needs the old
+rows deleted, as NEAR's (`DELETE FROM end_user_wallets WHERE chain = 'solana'`, a bookmark first).
+
+**Checking it** (on an env with the switch on): sign in on a page built with SDK 0.9.0, then `admin <env> user:find
+--remote --address <the Solana address the page shows>`: one user, four wallets.
+
+## Sui in the wallet directory (hot-DB migration 0053, D1103)
+
+**Built 2026-12-16 (`feat/sui-phase-1`); deployed nowhere yet.** With the `sui` switch on (a testnet `local*` /
+`sandbox*` env only; off in every checked-in manifest), a user's Sui address joins their other addresses in the wallet
+directory and Passport Home, and a Sui key export is labelled `sui` in `user_events`. Migration
+`apps/api/migrations/0053_sui_wallets.sql` rebuilds `end_user_wallets` (`chain` may be `sui`, whose address is exactly
+66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
+be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
+indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
+the migration, switch or not: the API of this build **requires 0053** (`--require-migrations
+DB:0053_sui_wallets.sql`). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+`SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
+elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
+opens Sui, nor the reverse.
+
+**Deploy**: as Solana's above, with 0053 (after 0052 on an env that has neither): `pnpm deploy:prepare <env>` lists
+it, `pnpm deploy:migrate <env>` applies it (a Time Travel bookmark first) before the API, then `pnpm deploy:env
+<env>`; the console before the first Sui row; without the migration every Sui record fails alone on the CHECK
+(`directory_sui_unrecorded` `no_migration_0053`, the other rows written) and a Sui export is recorded with no chain
+(`key_export_chain_dropped` `sui_chain_unsupported`). Either API runs on either schema.
+
+**Watch for** `directory_sui_conflict` (a second Sui address for a user, or one another user of the scope lists): it
+never happens for an honest vault. A derivation change before the address freeze needs the old rows deleted
+(`DELETE FROM end_user_wallets WHERE chain = 'sui'`, a bookmark first).
+
+**Checking it** (on an env with the switch on): sign in on a page built with SDK 0.9.0, then `admin <env> user:find
+--remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
+needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
+the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -3179,12 +3490,14 @@ a transaction a node already took).
 
 ## EVM transaction preview (D976; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-Phase 1 is the engine, phase 2 the approval window's part (`architecture.md` "EVM transaction preview: core engine"
-and "…: the approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
+Phase 1 is the engine, phase 2 the approval window's part, phases 3 to 5 its permissions, collectibles and the silent
+double-check of every exact card (D1096) (`architecture.md` "EVM transaction preview: core engine" and "…: the
+approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
 to switch it on for sandbox-dev after phase 4 (D1076, decision D3): `envs/sandbox-dev.json` has the block, for both
 chains with the design's providers (Base Sepolia 84532: `sepolia.base.org` and `base-sepolia-rpc.publicnode.com`;
-Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It reaches users from sandbox-dev's
-next page deploy, and only after the steps below. No other manifest has it, and any other env needs a decision of its
+Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It is live on sandbox-dev since its
+deploy of 2026-12-16 (tag `sandbox-dev-2026-12-16`, after the steps below); phase 5 reaches it from its first page
+deploy after that branch merges (nothing to run first: the same switch, providers and CSP). No other manifest has it, and any other env needs a decision of its
 own: the schema refuses the block outside a testnet `local*`/`sandbox*` env, and so do both generators that write it
 (`gen-envs`, `pages-wrangler.ts`) and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 
@@ -3236,7 +3549,7 @@ engine's random reader addresses, the two public endpoints per chain, their CORS
 no key, token or personal data). `parse.test.ts` "recorded answers" checks the same on every run and reads every
 answer as the engine does.
 
-### What turns on at that deploy
+### What turned on at that deploy
 
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
@@ -3249,13 +3562,25 @@ this out first." when a provider fails); every other window is as before. From t
 user's address and the unsigned transaction to those two providers for such windows (`security.md` "The EVM
 transaction preview").
 
+**Phase 5, at its first deploy** (D1096; no manifest, CSP or Worker change): every other ordinary EVM transaction on
+those chains (a plain coin send, a listed token's transfer or approval, a collectible's send) is tried too, silently,
+so the providers then see every EVM transaction a sandbox-dev user is asked to approve there. Users see nothing new on
+such a window unless the test run finds more leaving or more allowed than its card says (the red line and the run's
+rows), the transaction would fail, or the transaction itself stops the run (amber: "Journear couldn’t try this out
+first. Approve only if you expected this from {App}."; also when both providers fail the test run, D1100). An honest
+coin send to a contract that logs its sender (a Safe, a receiver logging `Received`) shows that amber line too; a
+send to WETH9 doesn't (D1101's harmless note). A press of Approve before the first result waits for it up to 2 s
+(D1100).
+
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
 https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-"Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no
+card) and the browser's network panel must show the calls to both providers (a POST of `eth_simulateV1` to each);
+a red line or an amber one on an honest send is **not** a pass. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
 that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
 
 ### Switching it off again
@@ -3305,17 +3630,29 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 -
 
 (The candidate endpoints are the design's; any https endpoints can be given.) It sends only `eth_chainId`,
 `eth_getBlockByNumber`, `eth_getBalance` of the burn address, `eth_getCode` of Permit2's public address
-`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for two zero-value calls from the
+`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for zero-value calls from the
 burn address `0x000000000000000000000000000000000000dEaD` to itself: one with no fee, one paying exactly the latest
-block's base fee with no tip. No key, no user or project data; a simulation sends nothing to the network. For each
+block's base fee with no tip, and (since D1107) one with the base fee and a tip of as much again, and one with the base
+fee and 1,000 bytes of data (non-zero, not repeating, the same each run; up to 500,000 gas). No key, no user or project data; a simulation sends nothing to the network. For each
 call it runs the engine on each endpoint alone, then on both together, and prints one line each. A pass is `ok …
 none changed` (no fee) and `ok … fee … wei, exactly what left the account` (base fee). Anything else is a gap:
 `unavailable (unsupported)` (the method or a parameter isn't supported), `unavailable (malformed)` (an answer the
 strict reader refuses, or an override not applied), `disagree`, a balance that changed, the coin falling by more than
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
-charges something the engine doesn't count, such as an OP Stack L1 data fee). The base-fee call is tried only when the
-burn address holds enough coin on the chain for it (the engine never overrides the sender's balance); otherwise the
-probe prints `base fee: not tried (…)`, and that check is still owed. `--origin` (required) is the env's `authOrigin`:
+charges something the engine doesn't count, such as an OP Stack L1 data fee), and the coin falling by less than
+counted (`less than counted: a tip the chain doesn't collect …`). The tipped and data lines read `base fee <n> wei and
+a tip of <n> wei, …` and `base fee <n> wei and 1000 bytes of data, …`; on an Arbitrum chain the data line ends `L1
+data gas in the run: <n> (the gas above 21,000 and 16 a byte)`. Each fee call is tried only when the
+burn address holds enough coin on the chain for it, twice over (the engine never overrides the sender's balance); otherwise the
+probe prints `base fee: not tried (…)` (or the tipped or data run's `not tried`), and that check is still owed. Also
+printed, for information: `block gap, for information: at most <n> block(s) between the two endpoints' latest in 5
+reads (the engine allows 8)` (`over it` when a pair would often be stale). On an Arbitrum chain (D1107) two more
+lines: `L1 data fee: price <a> and <b> wei a unit (ArbGasInfo.getL1BaseFeeEstimate()): the fee runs below include it,
+charged as gas`, or, when the price is 0, `L1 data fee: not exercised (the price is 0 today): …`, and the result line
+then ends `(the L1 data fee was not exercised: its price was 0)` (D1102 Q2: a pass never reads as the L1 fee
+checked; the two endpoints disagreeing on zero, or an answer that isn't one word, fails); and `sequencer, for
+information: the latest block's miner is …`, the sequencer or not (the engine sends the sequencer as fee recipient
+either way). `--origin` (required) is the env's `authOrigin`:
 the window calls the providers from the browser, so each endpoint must also answer CORS for it; the probe sends the
 browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers:
 content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
@@ -3326,14 +3663,62 @@ pinned chain `no code at its address` fails too (`Permit2: no code at its addres
 it passes only on a chain without a pin (a local node), where no Permit2 row can show. Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
 below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
 without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
-different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
+different code fail. The gas checks (D1102), on each endpoint, `eth_simulateV1` with no fee from the burn address to
+code placed by a state override (one that uses up the gas it is given, one that returns it):
+- **gas cap**: a full reader's gas burnt (so the request's gas pool is where the engine's first read leaves it), then
+  calls asking for the chain's `maxTxGas` and 1,000,000 less. A pass is `gas cap: ok, a call asking for <maxTxGas>
+  (the chain's limit) got all of it, and started as a real send does: overhead <n> (<i> intrinsic gas, 2 for GAS)`:
+  the answers differ by exactly 1,000,000, and the call started with exactly the gas asked less the intrinsic gas the
+  provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
+  Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
+  contract could tell this run from a real send`, and the two endpoints' overheads differing;
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
+  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
+  fails here, named);
+- **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
+  earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
+  blocks past the block being read, the search starts again from the head, each block read once; since D1107, for
+  providers that keep only recent state), found on the first endpoint and replayed on both as soon as each is found (`eth_blockNumber`,
+  blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
+  data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
+  exactly its receipt's gas (the provider runs the chain's current gas rules); where the overhead isn't the old rules'
+  21,002 (Sepolia), at least one must cost other than 21,000 (a value transfer costs that under both rules), else
+  `not proven`, a fail (blocks too large to read are skipped); a refused one is sent again twice, then skipped and
+  said; every one refused is `not checked, this provider refused every replay`, a fail (PublicNode's Sepolia endpoint
+  often refuses a simulation on any block but its latest, `-38026 Client adjustable limit reached`: run it again);
+  none found or none replayed fails (`run the probe again later`). On an Arbitrum chain a transfer counts only when
+  its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
+  the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
+  every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
+- for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
+  the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
+  PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
+  endpoints 16,777,216).
+
+On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
+Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
+Arbitrum Sepolia (`sepolia-rollup.arbitrum.io/rpc`, PublicNode; a placeholder `--origin`, so a person reruns it with
+the env's): CORS, Permit2 (the candidate pin), gas cap and gas pool ok for both (32,000,000; overhead 21,002), the gap
+at most 2 blocks, the L1 price 600,588 wei a unit (not zero, so the fee runs exercised it), the latest miner the
+sequencer, and the no-fee, base-fee, tipped and data runs ok alone and together, each fee exactly what left the
+account (L1 data gas 554 on the data run); the one fail was PublicNode's intrinsic-gas replay (`not checked`, above).
+After the transfer search began following the head (the review of PR 465), four more runs that day passed every check
+on both (the L1 price 0 by then, so `not exercised`).
+PublicNode's Sepolia replays were often refused (`Client adjustable
+limit reached`, its limit on simulating past blocks), and one run had all three refused (`not checked`, a fail; the
+next run passed). Exit code 1 on any gap.
+`--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
 `recordings.json` beside it stays synthetic and says so; the one committed is the 2026-12-15 run's, both chains, step
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
-(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
+(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
+candidates, OP Sepolia (11155420) and Arbitrum Sepolia (421614), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
+fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
+note's contract on the chain ("Harmless notes" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
 
@@ -3349,6 +3734,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 |---|---|---|---|
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
+| Arbitrum Sepolia (421614), a candidate: **awaiting the second person's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -3374,11 +3760,101 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
+**Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
+candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
+a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the code one
+person pinned (<hash>), awaiting the second person's re-derive …` (a pass of that check, never "the known code"), and
+the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_SECOND_PERSON`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
+above, every line must print `421614` and the pin:
+
+```
+for u in https://sepolia-rollup.arbitrum.io/rpc https://arbitrum-sepolia-rpc.publicnode.com \
+         https://arbitrum-sepolia.gateway.tenderly.co; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The verified source (Sourcify; Blockscout's API refused these reads): match, name, compiler, and its on-chain code's hash.
+curl -s "https://sourcify.dev/server/v2/contract/421614/$P?fields=runtimeBytecode,compilation" \
+  | jq -r '"\(.match) \(.compilation.fullyQualifiedName) \(.compilation.compilerVersion)", .runtimeBytecode.onchainBytecode' \
+  | { read -r l; echo "sourcify $l $(codehash "$(cat)")"; }
+```
+
+Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and the pin. Then check by eye
+that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
+deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the second person says so in the
+PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
+
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
 and an explorer, in a PR a second person re-derives before it merges.
+
+### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
+
+OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
+`maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
+limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
+altogether. In order, each step a person's:
+
+| # | What | How to tell it is done |
+|---|---|---|
+| 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok`, `gas pool: ok` and `intrinsic gas: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
+| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
+| 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
+| 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
+| 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
+
+Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reader (the chain's family `'arbitrum'` in
+its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
+(D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
+its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
+re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_SECOND_PERSON`, so the pages' build refuses
+to run if the chain is moved into `PREVIEW_CHAINS` first, and the build and deploy checks refuse an env naming it), so
+steps 1 and 3 are done but for that. Its independent security review (D1102 Q4, PR 465) found it fit to merge as a
+probe-only candidate and named the switch-on gates below. Step 2/4's probe is run by a person against the env's
+real auth origin (it was run on 2026-12-16 with a placeholder):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 421614 --origin <the env's authOrigin> \
+  --rpc https://sepolia-rollup.arbitrum.io/rpc --rpc https://arbitrum-sepolia-rpc.publicnode.com --record /tmp/evm-preview-421614
+```
+
+A pass there also shows `L1 data fee: price …` (or `not exercised`, which the result line repeats) and both
+endpoints' `intrinsic gas: ok`. **Switch-on gates for Arbitrum Sepolia**, each closed before step 5, the first three
+by the Tech Lead's decision:
+
+| Gate | What is open | Closed when |
+|---|---|---|
+| A1, gas at the first opcode | Nitro takes the L1 data fee out of a call's gas before it runs. In a run that fee is estimated from the unsigned call and padded by Nitro itself (`PosterDataCost`: 256 units plus 1 %, at the base block's L1 price), so the call starts short of the real send by (256 units + 1 % of the transaction's units + the few bytes the stand-in signature, nonce and tip add) × the L1 price ÷ the base fee: about 8 to 15 gas on a small call at the 2026-12-16 price (600,588 wei a unit, base fee 0.02 gwei), none while the price is 0, far more where L1 data is dear against L2 gas. A contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact in the window: the real figure is the brotli-compressed size of the signed transaction, whose signature doesn't exist until the user approves, and matching Nitro's padding would mean reproducing its brotli output byte for byte in the browser (which has no brotli encoder) at the inclusion block's price | the Tech Lead accepts it as a known gap (beside behaviour switched by time), or keeps Arbitrum out |
+| A2, PublicNode's intrinsic-gas replay | PublicNode keeps about the latest 128 blocks of state there (32 s); the probe's transfer search now follows the head and replays each transfer at once on both endpoints, and with that PublicNode passed in 4 of 4 full runs on 2026-12-16 (about half had failed before), but a run that finds no transfer near the head still fails it (`not checked`, never a pass) | the person's probe run shows `intrinsic gas: ok` for both endpoints |
+| A3, the block gap and Stylus | `MAX_BLOCK_GAP` is 8 blocks, about 2 s on Arbitrum (about 0.25 s a block): a provider more than 2 s behind gives stale runs (amber, never wrong), and the 2026-12-16 runs saw at most 3; Stylus (WASM) contracts were not tried in a run | the Tech Lead accepts both, or asks for a larger gap or a Stylus test first |
+| A4, the Permit2 pin | one person's read | the second person's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_SECOND_PERSON` in a reviewed change |
+
+Then steps 5 and 6.
+
+### Harmless notes (D1101; a second person re-derives them)
+
+`HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest
+coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed dst, uint256 wad)`.
+
+| Chain | Address | Code hash | Read on 2026-12-16 from (equal) |
+|---|---|---|---|
+| Sepolia (11155111) | `0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14` | `0xc864e10689f2da18833652a3b075d43106e87f0f90d95ee64f6f0b33bc026083` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` |
+| Base Sepolia (84532) | `0x4200000000000000000000000000000000000006` (the OP Stack predeploy) | `0x83f731a17e6c0cdd04bc6f60b15d3e789e215b71403087b84b48650a1e5cbb21` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` |
+
+Each code contains the Deposit topic itself (it is no proxy); the read code is committed as
+`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** a
+second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
+verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
+provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
+no code, other code or two answers that differ fail). **Re-run the probe on Base Sepolia after every OP Stack network
+upgrade** (Base's upgrade notices): its WETH9 is a predeploy that an upgrade can replace, and the engine reads no code
+at run time, so until the probe runs the old pin keeps counting a new code's `Deposit` as harmless. A failing pin is
+fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
+the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
+re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
+Re-derived by the Tech Lead on 2026-12-16, on their own machine with those commands: Sepolia's `sepolia.gateway.tenderly.co`, `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` and `eth-sepolia.blockscout.com` (verified `WETH9`) all printed its pin; Base Sepolia's `base-sepolia.drpc.org`, `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` (verified `WETH9`) all printed its pin.
 
 ### The anvil lane (tests only)
 
@@ -3387,11 +3863,192 @@ and an explorer, in a PR a second person re-derives before it merges.
 helper `scripts/test/anvil.ts` reads it from anvil's own "Listening on" line, so two anvils started at once can't be
 mistaken for each other), set-up transactions waiting for their receipts, with the fixture
 contracts of `packages/core/test-anvil/evm-preview/fixtures/src/Fixtures.sol` placed by `anvil_setCode` (honest and
-dishonest tokens, a router, red pills, failures). `pnpm verify` runs it (step `anvil-preview`, required) when the
+dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) runs anvil with Arbitrum Sepolia's chain
+id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
+which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
 TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
+
+## Solana test run (Solana phase 2, D1104, D1109; built, switched off in every env)
+
+The approval window can test-run a plain SOL send with two providers, silently unless something is wrong; since
+phase 3b the same block also switches on token sends, whose check holds Approve (`docs/architecture.md` "Solana
+token-send check")
+(`docs/architecture.md` "Solana test run"). It is switched on per env by `solana.preview` in the manifest (beside the
+`solana` block, so testnet `local*`/`sandbox*` envs only; `envs/README.md`), then `gen`, a page build and a redeploy
+of the auth Worker (by a person, `pnpm deploy:all <env>`). Switch it off by removing the block the same way. No
+checked-in manifest has it.
+
+### The provider probe (by hand; read-only, no key, nothing sent)
+
+Before a pair goes into a manifest, a person runs the probe from their own machine. It asks each endpoint only public
+reads: `getGenesisHash` (must be devnet's), a CORS preflight and POST from the env's `authOrigin`, the validator list
+(to pick two quiet System accounts: delinquent validators' identities, at least 0.01 SOL each), a recent blockhash,
+`getMultipleAccounts` of the two, and `simulateTransaction` of an unsigned plain send of 1 lamport built locally
+(`sigVerify: false`). It also sends one preflight and POST back to back, as a browser does, and reports what each
+endpoint does with it (not a failure). Then it runs the window's own engine on both together and Approve's re-check.
+Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
+  --rpc https://api.devnet.solana.com --rpc https://solana-devnet.api.onfinality.io/public \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/solana-probe
+```
+
+It ends with `result: both endpoints support the Solana test run` (exit 0) or names what failed (exit 1). `--from
+<address> --to <address>` probes a send between two accounts of your choice instead; `--record <dir>` writes every
+request and answer (public data only). Its tests (`scripts/test/solana-provider-probe.test.ts`) use a scripted fetch.
+
+**2026-12-16 (Claude, read-only):** the Solana Foundation's `https://api.devnet.solana.com` and OnFinality's
+`https://solana-devnet.api.onfinality.io/public`, origin sandbox-dev's `authOrigin`: both devnet, CORS ok for both,
+each alone simulated the 1-lamport send correctly (sender −5,001 lamports, recipient +1; OnFinality returns the
+accounts, the fee and the pre-balances, `replacementBlockhash` null), both together agreed (about 3.6 s), and the
+re-check was ok. A second read-only run the same day: back to back, as a browser, the Foundation answered both
+(preflight cached 86,400 s); OnFinality answered the preflight and refused the POST (429, preflight cached 600 s), so
+the window's first call there each 10 minutes uses its one retry. OnFinality's keyless limits, from its response headers: **one request a second** (a fixed window, the
+CORS preflight counted; two calls at once get 429) and **1,000 a day per IP**. A window uses about 5 or 6 of them, so
+about 170 approvals a day per user's IP before the test run goes quiet (unavailable: the window then shows nothing).
+The person's own run is still owed before the block goes into sandbox-dev's manifest.
+
+### The probe's token run (Solana phase 3b, D1113; by hand, read-only, simulation only)
+
+The token-send check holds Approve, so before it is trusted a person runs the probe's token run once on devnet. It
+needs no key: everything is simulated (`sigVerify: false`), nothing is signed or sent. It needs an address that holds
+some devnet USDC and a little devnet SOL (the fee payer must exist), and for the "existing account" case a second
+address that already has a devnet USDC account. Any Solana address works, for example one shown by a wallet app on
+devnet; the probe never asks for its key.
+
+1. Pick two devnet addresses, A (the sender) and B (the recipient with an existing account).
+2. Give A some devnet SOL: https://faucet.solana.com, paste A, ask for 1 SOL on devnet.
+3. Give A test USDC: https://faucet.circle.com, network "Solana Devnet", token USDC, paste A.
+4. Give B test USDC the same way (so B has a USDC account); B needs no SOL.
+5. Run (from the repository, any machine with network access):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
+  --rpc https://api.devnet.solana.com --rpc https://solana-devnet.api.onfinality.io/public \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --token-from <A> --token-to <B> --record /tmp/solana-token-probe
+```
+
+6. It must end `result: both endpoints support the Solana test run and the token-send check` (exit 0). On the way
+   it prints, per provider: devnet's two listed mints (USDC, EURC) read from the chain as classic Token mints with
+   the list's decimals; a token account's rent minimum; "token check, to a fresh address … exact (setup fee N
+   lamports, opens the account …)" where N must equal each provider's rent minimum (754,475 on 2026-12-16), and the
+   time from the first call to the result (the wait Approve has); "to B … exact (setup fee 0 …, account exists)"; the
+   re-check "the same"; "to … (--token-to's USDC account, a token account): lost" (B's own USDC account as the
+   recipient: it must be red, never "couldn't check"; without `--token-to` it uses the USDC mint's own account); and
+   "fails as it must" for wrong decimals, a frozen destination (the USDC mint's own token
+   account), a Token-2022 mint (devnet PYUSD) through the classic program, and plain `Create` on B's existing account.
+   `--token-handed <C>` (a wallet whose USDC account's owner was changed with SetAuthority) adds CreateIdempotent on
+   it, which must fail; without it the line says "not tried".
+7. Send the output and the `--record` folder (public data only) to the build session: the recording becomes the token
+   check's recorded test fixture (the list's decimals against a real chain answer, and `preTokenBalances` from both).
+
+Any "the design assumed it fails", "the setup fee isn't each provider's rent minimum", "expected lost (red)",
+decimals that differ, or an `unavailable` on one provider: don't switch `solana.preview` on for token sends; report the line.
+
+**Known gap: another page can silence it** (`docs/security.md` "Solana test run, phase 2"; mainnet-readiness row
+7.27). OnFinality's keyless endpoint answers any origin with one request a second per IP, so any page open in the
+user's browser (or anything else on the same network address) that calls it about once a second makes the window's
+call and its retry both get 429, and the window shows nothing. Expect this too on a shared office or VPN address
+that spends the 1,000-a-day budget. It is accepted while the run backs only a plain SOL send. When a tester reports
+the window never warns, check first whether OnFinality answers 429 from their network (run the probe there).
+
+## Sui test run (Sui phase 2, D1112, D1114; built, switched off in every env)
+
+The approval window can test-run a plain SUI send with two providers, silently unless something is wrong
+(`docs/architecture.md` "Sui test run"). It is switched on per env by `sui.preview` in the manifest (beside the `sui`
+block, so testnet `local*`/`sandbox*` envs only; `envs/README.md`), then `gen`, a page build and a redeploy of the
+auth Worker (by a person, `pnpm deploy:all <env>`). Switch it off by removing the block the same way. No checked-in
+manifest has it. The chosen pair (D1112 point 6) is Mysten (`https://fullnode.testnet.sui.io`) and Triton One
+(`https://testnet.sui.rpcpool.com`), after a person's probe; Suiscan (`https://rpc-testnet.suiscan.xyz`) is the spare.
+**Swapping a provider** is one manifest line: change `grpc` or `grpcFallback`, run the probe on the new pair first,
+then `gen`, a page build and a redeploy.
+
+### The provider probe (by hand; read-only, no key, nothing sent)
+
+Before a pair goes into a manifest, a person runs the probe from their own machine. It asks each endpoint, through the
+window's own transport: `GetServiceInfo` (must be testnet's chain identifier), a CORS preflight (`content-type,
+x-grpc-web`) and POST from the env's `authOrigin` (whose answer must also expose `grpc-status` and `grpc-message`,
+or `*`: a refusal comes in those headers with an empty body), then on the first endpoint only `GetEpoch` (the reference gas price
+and the active validators) and `ListOwnedObjects` (a validator's SUI coins, to pay a send's fee from; or `--from`'s).
+It builds an unsigned plain send of 1 MIST locally (checked by core's own decoder and `suiPlainSend`) and simulates
+it on each endpoint alone, then runs the window's own engine on both together and Approve's re-check. Then it checks
+that both say a send with a stale coin (its digest changed) fails, and a send of the whole coin fails for want of
+funds, and prints how each endpoint answers those (a gRPC refusal, and whether the window knows its words, or a failed
+execution). A refusal in words the window doesn't know fails the check: add the text to core's `SUI_OBJECT_REFUSALS`
+only if it means a stale or missing object. Nothing is signed or sent.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
+  --grpc https://fullnode.testnet.sui.io --grpc https://testnet.sui.rpcpool.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/sui-probe
+```
+
+It ends with `result: both endpoints support the Sui test run` (exit 0) or names what failed (exit 1). `--from
+<address>` pays from that address's coins instead of a validator's (any testnet address holding at least 0.05 test
+SUI; only its address is needed, never a key), `--to <address>` names another recipient; `--record <dir>` writes every
+request and answer (public data only). Its tests (`scripts/test/sui-provider-probe.test.ts`) use a scripted fetch.
+The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
+hand-built answers in core's tests.
+
+### Sui token sends (phase 3, D1122; built, switched off in every env)
+
+The vault signs a Sui token send only in a build with the manifest's `sui.preview` block beside `sui`, the build
+whose approval window runs the token-send check that holds Approve (`architecture.md` "Sui token-send check");
+without it every token send is refused before any popup (`sui_token_check_off`). No manifest has the block: nothing to
+deploy or switch for token sends until an env turns it on, after the probe's token run below. **The same two providers
+serve the plain send's silent run and the token check**, so swapping one (one manifest line, `sui.preview.grpc` or
+`grpcFallback`; Suiscan is the named spare) also moves the token check; removing the block stops token sends at once
+(a plain SUI send keeps working). If one provider is down or limiting, token sends wait ("Journear couldn't check this
+send." and "Check again") and nothing is signed; that is the design (mainnet-readiness row 7.30).
+
+**Phases 3a and 3b (PRs 482 and 486) ship in the same deploy, never one without the other.** 3b's vault lets a token
+send reach the window only where the window holds Approve; a 3a approval window still cached in a browser, paired with
+a 3b vault, would show a token send with no hold. No risk today (no env has `sui`), but the deploy that first carries
+either must carry both, and the auth pages and the vault must come from that one build.
+
+**The probe's token run** (Sui phase 3b; by hand, read-only, simulation only). Before the block goes into a
+manifest, a person runs it once on testnet. It needs no key: every send is simulated, nothing is signed or sent. It
+needs a testnet address (A) that holds some testnet USDC as coins and some test SUI; any address works, for example
+one a Sui wallet app shows on testnet; the probe never asks for its key.
+
+1. Give A test SUI: https://faucet.sui.io, network Testnet, paste A.
+2. Give A test USDC: https://faucet.circle.com, network "Sui Testnet", token USDC, paste A. Do it twice, so A holds
+   two USDC coins (the merge and the object-recipient cases need two).
+3. Run (from the repository, any machine with network access):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
+  --grpc https://fullnode.testnet.sui.io --grpc https://testnet.sui.rpcpool.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --token-from <A> --record /tmp/sui-token-probe
+```
+
+4. It must end `result: both endpoints support the Sui test run and the token-send check` (exit 0). On the way it
+   prints, per provider: USDC's metadata (6 decimals, as Journear's list says); how many USDC coins A holds and how
+   much sits in its address balance instead; each provider's own run of the good send (the three balance changes,
+   `object_type` on every changed object, the new coin's owner and type, the fee's computation, storage and rebate);
+   "token check, from one coin: exact" with the time from the first call to the result (the wait Approve has, about
+   1 s expected); the re-check "exact again"; "with a merge of 2 coins: exact"; the same send naming SUI as its type
+   failing on both (the chain refusing a coin that isn't `Coin<T>`, the claim the design rests on) and a type that
+   doesn't exist not exact; the fee from the SUI address balance exact (or "not proven" when A has no SUI in its
+   address balance: not a failure); too little and a stale coin "would fail"; GetObject of a fresh address
+   `NOT_FOUND`; a send to A's other USDC coin's id "lost"; and 20 checks in a row, all exact (`--token-runs <n>`
+   changes the count; any "unavailable" there is a limit or an outage).
+5. Keep the recordings (public data only) for the tests' fixtures, and note the date and the result in the PR that
+   adds the block.
+
+**Adding a token to the list** (`packages/core/src/known-tokens.ts` `sui`, keyed by network, then by the whole type
+as Sui prints it: `0x` and 64 hex characters, `::module::Name`). A token is listed only from its issuer's own page
+(USDC: Circle's "USDC contract addresses"), and its decimals and symbol are checked on that network's coin metadata
+(read-only, for example Mysten's GraphQL `coinMetadata(coinType: "<type>") { decimals symbol }`). Set `read` to the
+day you checked. A testnet entry never answers for mainnet. Then run core's tests (`known-tokens`, `sui-token`), which
+fail on a type that isn't canonical or a symbol another entry already has. The list is code: a release, not a
+manifest change.
 
 ## Reject first on red windows (D1049; built, switched off in every env)
 
@@ -3533,7 +4190,10 @@ today:
    and record a decision.
 2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
    `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
-   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. For a swap whose note also covers the partner fee
+   (piece D, D1089; the draft for the two people is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
+   the implementation and code hash of `SODAX_FEE_READING` exactly; without it a swap with a fee stays red.
+   `pnpm --filter @hana-id/core test` pins every field
    (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
    the decision file must exist, and both reviewers must be named in the procedure).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
@@ -3541,7 +4201,20 @@ today:
 ### Removing an entry (a program upgrade, a bug, a doubt)
 
 Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
-that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change. To take only the
+partner fee row away, remove the entry's `fees`: swaps with a fee read red again, swaps without one keep their card.
+
+### The partner fee row and the upgrade watch (piece D, D1089)
+
+The "Fee" row rests on Journear's reading of Sodax's intents implementation, pinned as `SODAX_FEE_READING` in
+`reviewed-programs.ts` (implementation `0x6695…b512`, code `0xf5b99b66…cdce4dd`, the same values as the
+`sodax-intents` record of the upgrade watch, which a core test holds equal). When `check-reviewed-programs` fails on
+`sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
+row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
+the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
+until the two people sign again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
+upgrade every deployed window keeps showing the row (and the swap cards) until a person runs the check, switches the
+reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
 ### Switching it on for a testnet env (decided by the Tech Lead)
 
@@ -5395,6 +6068,20 @@ either schema: the older one never writes `passkey` and ignores the name when it
 on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
 serves a row naming it; an older vault refuses that app's whole config.
 
+**The late-outcome queue (hot-DB migration 0051, D1097; D972 T8).** `apps/api/migrations/0051_passkey_late_outcomes.sql`
+creates `passkey_late_outcomes` and its index, empty; no other table or row changes. With `PASSKEYS` off nothing
+writes it; the minute's cron reads it (one indexed query, nothing found) and deletes rows over 7 days old hourly.
+**Deploy:** the API of this build **requires 0051** (`--require-migrations DB:0051_passkey_late_outcomes.sql`);
+`pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel bookmark
+first), then `pnpm deploy:env <env>` (or all three with `pnpm deploy:all <env>`). Either API runs on either schema:
+the older one never names the table. Afterwards, to see it is there (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_late_outcomes GROUP BY state"
+```
+
+Rollback: an older API ignores the table; it can stay.
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -5441,6 +6128,18 @@ the step-1 bookmark.
     lands after it ended (a stalled Worker), the address had its slot back in between; a late "no verdict" then
     changes nothing, and a late mismatch still takes the slot for an hour from that moment and is counted as
     usual. The 20 s bound on the second look keeps an ordinary settle inside the lease.
+  - **A refusal nobody heard** (D972 T8, D1097). The caller hung up and `waitUntil`'s allowance ran out, or the
+    150 s deadline ended the wait after the send: the relayer queued the failure (`passkey_late_outcomes`) and the
+    minute's cron records it a minute or two later, with the same rules, the event's detail saying `late: true`.
+    Read such an event as any other; `late` only says when it was written. Watch for: `passkey_late_unqueued`
+    (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
+    `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
+    `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
+    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record),
+    `passkey_late_pruned_unrecorded` (error: pending rows deleted at 7 days, never recorded; should never show, tell
+    the developer team).
+    `passkey_late_outcomes` (info) is the run's counts; a `deferred` above 0 run after run means more rows than the
+    call budget takes ("The API cron's call budget"): tell the developer team.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)
   The fifth for one app in a clock hour says `overThreshold: true` and `stopped: true` and writes a stop with
   `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote. Follow the playbook
@@ -6267,7 +6966,7 @@ the repo root of the main checkout, logged in to the API's Cloudflare account. N
 - **Plan limits on sandbox-dev** (Workers Free plan, the user 2026-11-05; checked 2026-11-05 against Cloudflare's
   docs): sandbox-dev's API, console, admin and watchdog all run on the one account `f0b1e2c42c3e5bd63992958a19d4abca`
   (`watchdog.cloudflare.accountId`, the only account the operator's `wrangler whoami` lists; D125), so M4 puts it at
-  exactly **5 cron triggers** (API `*/15`, console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
+  exactly **5 cron triggers** (API `* * * * *` since D1077, `*/15` before; console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
   plan's limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/): 5 per account): any other
   cron Worker on that account (another project's included) must go first. Also on Free: 10 ms CPU per request and per
   cron run, 50 subrequests (the crons' budget of 40 is under it); Hyperdrive, with 100 000 queries a day
@@ -6529,6 +7228,21 @@ days, it reads the last 10) and the 5-minute worst case's notices 36 (still nine
 (D425: `{at, budgetLeft, calls, failed}`, written on the run's open connection, a query, not a call; the System status
 page reads both). The System status page's NEAR relay tile (D784) takes nothing from these budgets: it reads only
 when staff open the page, and the API's hourly `near_relay_balance_low` check is unchanged.
+
+### The API cron's call budget (D1097)
+
+The API's minute cron is one invocation too, with the same 50 subrequests. Its jobs have no shared budget yet; the
+late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap: **20 outbound calls a run, or one row's
+worst case when that is more** (`lateCallBudget`): one `tx` read per row (`wait_until: NONE`, counted once per
+configured RPC endpoint, since a failover may ask each), one access key read for an unknown transaction, the address
+second look (the env's endpoints + 8) and a record's 5 rate limiter calls (D1 queries not counted). A row's worst
+case is 2 × endpoints + 13, so the cap is 20 with up to three endpoints and **21 with four (sandbox-dev's
+`NEAR_RPC` and its three `apiRpcFallbacks`)**; the first row of a run always fits whole. A row is read only when its
+reads fit and judged only when the judge and the record fit; the rest wait for the next run. One stopped at the
+judge goes first in the next run (oldest first), then rows past 24 h; the budget alone never gives a row up, only
+an outcome still unknown 24 h after its write is. So after an
+RPC incident it takes at most 20 of the 50 (21 with four endpoints), whatever the backlog. Each endpoint added past
+four adds 2.
 
 ### What to watch (Worker logs)
 
@@ -7189,7 +7903,7 @@ admin <env> owner:proposals [--limit 20] [--json]
 admin <env> governance:status [--json]
 admin <env> council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
 admin <env> user:list [--app <app id>] [--provider email|google] [--search <part of the address> | -] [--limit 50] [--json] [--remote]
-admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
+admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account|Solana address> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)
@@ -8340,7 +9054,10 @@ output with the deploy's notes.
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
-the provider and what the record says.
+the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
+or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
+reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
+D); deploy-check prints the same lines under its `reviewed-programs` group.
 
 **What a failure means and what to do:**
 
@@ -8357,7 +9074,9 @@ the provider and what the record says.
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
-program review, in the same PR as their note, with the new block, ledger and date in `read`.
+program review, in the same PR as their note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
+the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
 **Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
 84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
@@ -8373,7 +9092,8 @@ program review, in the same PR as their note, with the new block, ledger and dat
 
 The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
 
-**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
+it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D), the Stellar asset manager's other
 stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
 `HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.
@@ -11499,8 +12219,10 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 
 Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
 `get_scope("s2")` does not; `instant-signin:check` passes; Google and email sign-in on the public demo unchanged (same
-addresses); on the local test page, "Continue with a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
-then Safari/iOS; take the diagnostics JSON), sign out and back in with it gives the same addresses; the API logs show
+addresses); on the local test page, "Use a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
+then Safari/iOS; take the diagnostics JSON), sign out and back in with it ("Sign in with a passkey") gives the same
+addresses; "Create a passkey" again in the same browser says "This device already has a passkey here. Use it to sign
+in."; the API logs show
 no CPU-limit error and no `passkey_address_refusal`; a backup by email at sign-up, and one added later, each with
 their notice mail; a removal asked from the backup sends its notice (`removal_notice_asked` `ok`, not
 `no_issuer_binding`), `admin passkey:removal:show --scope sN --key <key id>` shows it waiting, and "Keep this passkey"
@@ -11514,6 +12236,15 @@ owner removes the client (`remove_client`; adding it back waits 60 s); `admin pa
 passkey proof refused at once; the 2nd confirms); removing the manifest block and redeploying (also closes Google and
 email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
 auth host stop working when testnet moves to its own domain (D1068 point 4).
+
+**Deploy skew: the backup's `noBackup` (D1090).** The vault's plain `done` after a backup chosen on the offer carries
+`noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read). A
+sign-in window loaded before the deploy that ships it doesn't know the field, rejects that `done` (its validator is
+strict on purpose) and shows "Sign-in stopped" with "This sign-in couldn't be read. Start again from the app."
+instead of "Backup not added." Those words are wrong there: the wallet is signed in either way (the backup offer comes only after the sign-in), nothing is added, and the offer comes back at the next
+sign-in after the week, as before. Only windows open across the deploy, after a passkey sign-in, with passkeys on, can
+meet it. No step to take: `deploy:env` deploys the vault and then the sign-in pages straight after, so the gap is
+seconds; just don't deploy the vault alone, ahead of the pages, while passkeys are on.
 
 ## No automatic link into a passkey wallet (D1061)
 
@@ -11676,7 +12407,7 @@ Worker's metrics. Check once after a deploy that no relay URL appears in the Wor
 | `keysWarm` above 0 (D1006) | this request fetched Google's keys (a cold isolate or an expired set), begun beside the gate: compare `tokenCheck`, which before held the whole fetch and now holds what was left of it after `app` and `limits`. Saved: about min(`keysWarm`, `app` + `limits`) |
 | `relayPersist` | a new 100-nonce reservation (~3–30 ms) |
 | `relayOutcome` | the chain: execution, and on derive the MPC (~4.5 s) |
-| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s, and for a sign-in through a shared client in 10 s, which is every sign-in of a lone tester (D1040); its own parts `audClient`, `audConfig`, `audScope`, `audIssuer` say which view was slow: the largest is about `audience`, since D1040 starts `get_scope` beside the others for an app with no web client of its own; two of them adding up to `audience` means a read waited for another; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`), for one of Journear's shared clients the env's config lists (`SHARED_GOOGLE_CLIENTS`, written from the manifest's `sharedGoogleClientIds` at deploy; D1040), or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
+| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s, and for a sign-in through a shared client in 10 s, which is every sign-in of a lone tester (D1040); its own parts `audClient`, `audConfig`, `audScope`, `audIssuer` say which view was slow: the largest is about `audience` and never more (since 2026-12-16 `audience` starts its clock before its reads), since D1040 starts `get_scope` beside the others for an app with no web client of its own; two of them adding up to `audience` means a read waited for another; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`), for one of Journear's shared clients the env's config lists (`SHARED_GOOGLE_CLIENTS`, written from the manifest's `sharedGoogleClientIds` at deploy; D1040), or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
 | `session` large on `/v1/vault/shares` | the RPC node behind `/v1/login`'s optimistic answer: `get_session` re-read every 300 ms (up to 2 s) |
 | `settings`, `insert`, `share`, `advance` large | D1 round trips (each is one or two queries) |
 | `vault_page` `latencyMs` | the vault page's D1 reads that every page load waits for: the app's row, then its origins and settings side by side (since 2026-12-09; two round trips, three before) |
@@ -11940,8 +12671,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the reason it can't be reached (`where` lists the places it applies to; a place not listed still fails). Since
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
-  Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  Dependabot alerts report new advisories against the lockfiles in between: **on** since 2026-12-16 (turned on by the
+  Tech Lead; `gh api repos/Hana-Technology/hana-id/vulnerability-alerts` answers 204). Alerts only: Dependabot
+  security updates (automatic PRs) stay off (`security.md` OPER-9). **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
   from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
   old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
@@ -11955,7 +12687,18 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the guestbook's and the stamps' only). The rest have no fix in
   reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
   2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
-  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own (done 2026-12-16: the five rustls and rustls-webpki
+  entries are gone; operations.md "The sandbox tests' move to near-workspaces 0.24"). No new advisory: 33 read, 33
+  triaged.
+  **Re-checked 2026-12-16** (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; every
+  entry still matches a finding in each place it lists, so none was pruned, and none falls due before 2027-02-28
+  (RUSTSEC-2026-0382), so none was re-dated. No fix came in reach: no newer elliptic (6.6.1) or @near-js/crypto
+  (2.5.1), no patch on curve25519-dalek 4.1, crypto-bigint 0.5, rsa 0.9, near-crypto 0.37 or near-workspaces 0.23
+  (crates.io, read 2026-12-16), and the reachability checks behind each reason still hold (the `cargo tree` queries
+  in the entries, the secp256k1 shims and their aliases, the pinned toolchains). The rustls and rustls-webpki entries
+  still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
+  before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
+  are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
@@ -12089,11 +12832,13 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       build script, unchecked, and on a slow link sat at `Compiling near-jsonrpc-client` for many minutes, or for
       ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
       sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
-      (`scripts/verify.mjs`; darwin-arm64 `292cbc73…`, release 2.13.4): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      (`scripts/verify.mjs`; darwin-arm64 `f0faae2a…`, release 2.14.1): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      hash differs), else the per-user copy at `~/.cache/hana-id/near-sandbox/<version>/near-sandbox` (since
+      2026-12-16, outside every checkout, so removing a worktree never takes the only copy; refused, not skipped, if its
       hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
       `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
-      running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
-      check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
+      running anything (`Nothing was run.`) and prints the commands to put the archive's binary at the per-user path
+      and check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
       no pinned hash and is refused until one is added.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
@@ -12361,34 +13106,40 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     node, accounts and temp home dir; the wasm builds are shared per binary (`OnceLock`) and, across the binaries now
     running side by side, each build, the v3 source export and the Sputnik download hold a lock file beside their
     folder under `target/` (`lock_beside` in `tests/common/mod.rs`; the OS drops it when a process ends); the
-    near-sandbox binary is installed by its build script, and `contracts/integration-tests/.cargo/config.toml` sets
+    near-sandbox binary is installed by near-workspaces' build script, and `contracts/integration-tests/.cargo/config.toml` sets
     `NEAR_ENABLE_SANDBOX_LOG` so no sandbox start calls `set_var` while other tests run
     (`sandbox_starts_set_no_env_vars` checks it). Up to about 24 nodes run at once (8 a lane): under a core and about
     10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
     9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
     reruns (and downloads again) when it changes.
   - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
-    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
-    bucket, in near-workspaces' build script) is unchecked, goes through rustls-webpki 0.103.13 (RUSTSEC-2026-0382),
-    and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB in 21 minutes). `NEAR_SANDBOX_BIN_PATH` is read
+    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (for 2.14.1 an archive of about 29 MB on darwin-arm64,
+    35.6 MB on Linux, from NEAR's S3
+    bucket, in near-workspaces' build script) has no checksum check (since near-workspaces 0.24 it goes through
+    rustls-webpki 0.103.17, past RUSTSEC-2026-0382), and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB
+    in 21 minutes; 2026-12-16, the 2.14.1 archive, about 1 MB a minute). `NEAR_SANDBOX_BIN_PATH` is read
     by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
     `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
     as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
-    `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
+    `contracts/integration-tests` without it still downloads. To put the checked copy at the per-user path verify reads
+    by itself, once per machine and release (the refusal prints the same):
 
     ```sh
-    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.13.4/near-sandbox.tar.gz | tar -xzf - -C <dir>
-    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec
-    NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
+    mkdir -p ~/.cache/hana-id/near-sandbox/2.14.1
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.14.1/near-sandbox.tar.gz | tar -xzf - --strip-components=1 -C ~/.cache/hana-id/near-sandbox/2.14.1 Darwin-arm64/near-sandbox
+    shasum -a 256 ~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox   # f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54
     ```
 
-    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.13.4 for crate
-    0.3.16, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`); another
-    release runs the tests on another protocol. On macOS arm64 the 2.13.4 binary's SHA-256 is
-    `292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec` (`shasum -a 256 <path>`; all 20 checkouts' copies
-    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
+    A bare `cargo test` there can use it too: `NEAR_SANDBOX_BIN_PATH=~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox`.
+    On the dev Mac it is in place since 2026-12-16 (mode 0755, the hash above).
+
+    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.14.1 for crate
+    0.4.2, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`; 2.13.4 for
+    crate 0.3.16 until 2026-12-16); another release runs the tests on another protocol. On macOS arm64 the 2.14.1
+    binary's SHA-256 is `f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54` (`shasum -a 256 <path>`; the archive from NEAR's S3 bucket and the copy
+    near-workspaces' build script downloaded, both 2026-12-16; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
     and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
-  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe) and
+  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe, the sandbox tests' own crate) and
     1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:
     without it the step is skipped and the summary says so; its Solidity dependencies come with `pnpm install`), Playwright's browsers (`pnpm --filter @hana-id/e2e

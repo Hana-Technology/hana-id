@@ -2,7 +2,7 @@
 // repaired or guessed at. Values are read only from the fields named here; other fields (clients add their own) are
 // ignored. JSON is read by the decoders' strict parser (duplicate keys refused, numbers kept exact).
 import { JsonNumber, isJsonObject, parseStrictJson, type StrictJson, type StrictJsonObject } from '../decode/json.ts';
-import { MAX_ANSWER_BYTES } from './limits.ts';
+import { type ChainFamily, MAX_ANSWER_BYTES } from './limits.ts';
 
 /** A provider answer that breaks the rules. Internal: the engine turns it into an `unavailable` run. */
 export class Malformed extends Error {
@@ -14,6 +14,17 @@ export class Malformed extends Error {
 const bad = (what: string): never => {
   throw new Malformed(what);
 };
+
+/**
+ * An answer over MAX_ANSWER_BYTES (the transport's cap, or this parser's). Kept apart from other malformed answers
+ * because the user's call can cause it (logs or return data large enough): when both providers' answers to a round are
+ * too large, the transaction itself stopped the run (source.ts).
+ */
+export class AnswerTooLarge extends Malformed {
+  constructor() {
+    super('answer too large');
+  }
+}
 
 const QUANTITY = /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/u;
 const DATA = /^0x(?:[0-9a-fA-F]{2})*$/u;
@@ -69,7 +80,8 @@ export interface RpcError {
  * Throws Malformed for anything else, including an answer over MAX_ANSWER_BYTES.
  */
 export function parseEnvelope(text: string, id: number): { readonly result: StrictJson } | { readonly error: RpcError } {
-  if (typeof text !== 'string' || utf8Bytes(text) > MAX_ANSWER_BYTES) return bad('size');
+  if (typeof text !== 'string') return bad('size');
+  if (utf8Bytes(text) > MAX_ANSWER_BYTES) throw new AnswerTooLarge();
   let json: StrictJson;
   try {
     json = parseStrictJson(text);
@@ -98,10 +110,18 @@ export interface BlockHeader {
   /** The fee recipient, lowercase. */
   readonly miner: string;
   readonly baseFee: bigint;
+  /**
+   * On an Arbitrum chain only: the L1 block number the block was made at (Nitro's `l1BlockNumber`), what NUMBER reads
+   * inside the EVM there. Absent on every other chain (the field isn't read).
+   */
+  readonly l1BlockNumber?: bigint;
 }
 
-/** Reads an `eth_getBlockByNumber` result. A missing block (null) or a block with no base fee is refused. */
-export function parseHeader(result: StrictJson): BlockHeader {
+/**
+ * Reads an `eth_getBlockByNumber` result. A missing block (null) or a block with no base fee is refused, and on an
+ * Arbitrum chain one without `l1BlockNumber`.
+ */
+export function parseHeader(result: StrictJson, family: ChainFamily = 'ethereum'): BlockHeader {
   const o = object(result, 'block');
   return {
     number: quantity(o.number, 'block number'),
@@ -110,6 +130,7 @@ export function parseHeader(result: StrictJson): BlockHeader {
     gasLimit: quantity(o.gasLimit, 'block gas limit'),
     miner: address(o.miner, 'block miner'),
     baseFee: quantity(o.baseFeePerGas, 'block base fee'),
+    ...(family === 'arbitrum' ? { l1BlockNumber: quantity(o.l1BlockNumber, 'block l1BlockNumber') } : {}),
   };
 }
 

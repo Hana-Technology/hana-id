@@ -460,7 +460,7 @@ describe('two providers over items', () => {
   it('the security review of PR 419: a malformed ERC-1155 log from the user beside a fake "You get": unavailable, no rows', async () => {
     const TOKEN_IN = '0x8888888888888888888888888888888888888888';
     const bent = { ...transferSingleLog(MULTI, USER, USER, SPENDER, 7n, 5n), data: `0x${w(7n)}` };
-    expect(await run(pair(okWith([bent, transferLog(TOKEN_IN, OTHER, USER, 1_000n)], [], { change: { [TOKEN_IN]: 1_000n } })))).toEqual({ kind: 'unavailable', why: 'malformed' });
+    expect(await run(pair(okWith([bent, transferLog(TOKEN_IN, OTHER, USER, 1_000n)], [], { change: { [TOKEN_IN]: 1_000n } })))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
   });
 
   it('round 2 naming an item round 1 didn\'t (the same call on the same state): unavailable', async () => {

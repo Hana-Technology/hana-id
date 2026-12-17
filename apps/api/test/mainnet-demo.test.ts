@@ -335,6 +335,115 @@ describe('key_exported (D430)', () => {
     expect(got.user.events).toEqual([expect.objectContaining({ kind: 'key_exported', chain: 'near' })]);
   });
 
+  it('with the Solana switch off (every checked-in env), exportChain solana is refused (400) and nothing is recorded', async () => {
+    expect(env.SOLANA_WALLETS).toBeUndefined();
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-off' })), exportChain: 'solana' } });
+    expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([400, 'bad_request']);
+    expect(await rows(app.id)).toEqual([]);
+  });
+
+  it('a Solana export is labelled solana (D1099), and staff see it so', async () => {
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-1' })), exportChain: 'solana' }, env: { SOLANA_WALLETS: 'on' } });
+    expect(res.status).toBe(200);
+    const [row] = (await rows(app.id)) as { chain: string; user_id: string }[];
+    expect(row).toMatchObject({ kind: 'key_exported', chain: 'solana', network: null, address: null });
+    const got = (await new AdminRpc(createExecutionContext(), env).getUser({ ...hana(), internalId: row!.user_id })) as unknown as { ok: true; user: { events: Record<string, unknown>[] } };
+    expect(got.user.events).toEqual([expect.objectContaining({ kind: 'key_exported', chain: 'solana' })]);
+  });
+
+  it('before migration 0052 a Solana export is still recorded, with no chain (key_export_chain_dropped), rather than not at all', async () => {
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const real = env.DB;
+    // The table's CHECK before 0052: a row naming solana is refused.
+    const before = new Proxy(real, {
+      get(target, prop) {
+        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!sql.includes('INSERT INTO user_events')) return stmt;
+          return new Proxy(stmt, {
+            get(t, p) {
+              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              return (...args: unknown[]) => (args[3] === 'solana' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
+            },
+          });
+        };
+      },
+    });
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-2' })), exportChain: 'solana' }, env: { DB: before, SOLANA_WALLETS: 'on' } });
+    expect(res.status).toBe(200);
+    await vi.waitFor(async () => expect(await rows(app.id)).toMatchObject([{ kind: 'key_exported', chain: null }]));
+    expect(logs.mock.calls.map((c) => String(c[0])).some((l) => l.includes('key_export_chain_dropped') && l.includes('solana_chain_unsupported'))).toBe(true);
+  });
+
+  it('with the Sui switch off (every checked-in env), exportChain sui is refused (400) and nothing is recorded; the Solana switch doesn’t open it', async () => {
+    expect(env.SUI_WALLETS).toBeUndefined();
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'sui-export-off' })), exportChain: 'sui' }, env: { SOLANA_WALLETS: 'on' } });
+    expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([400, 'bad_request']);
+    expect(await rows(app.id)).toEqual([]);
+  });
+
+  it('a Sui export is labelled sui, and staff see it so', async () => {
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'sui-export-1' })), exportChain: 'sui' }, env: { SUI_WALLETS: 'on' } });
+    expect(res.status).toBe(200);
+    const [row] = (await rows(app.id)) as { chain: string; user_id: string }[];
+    expect(row).toMatchObject({ kind: 'key_exported', chain: 'sui', network: null, address: null });
+  });
+
+  it('before migration 0053 a Sui export is still recorded, with no chain (key_export_chain_dropped), rather than not at all', async () => {
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const real = env.DB;
+    const before = new Proxy(real, {
+      get(target, prop) {
+        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!sql.includes('INSERT INTO user_events')) return stmt;
+          return new Proxy(stmt, {
+            get(t, p) {
+              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              return (...args: unknown[]) => (args[3] === 'sui' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
+            },
+          });
+        };
+      },
+    });
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'sui-export-2' })), exportChain: 'sui' }, env: { DB: before, SUI_WALLETS: 'on' } });
+    expect(res.status).toBe(200);
+    await vi.waitFor(async () => expect(await rows(app.id)).toMatchObject([{ kind: 'key_exported', chain: null }]));
+    expect(logs.mock.calls.map((c) => String(c[0])).some((l) => l.includes('key_export_chain_dropped') && l.includes('sui_chain_unsupported'))).toBe(true);
+  });
+
+  it('the database refuses sui on a mainnet demo signature', async () => {
+    const { app } = await demoApp(false);
+    await expect(
+      env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, 'sui', 'mainnet', ?4, 1, 'r', 1)")
+        .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, EVM)
+        .run(),
+    ).rejects.toThrow(/CHECK/u);
+  });
+
+  it('the database refuses solana on a mainnet demo signature', async () => {
+    const { app } = await demoApp(false);
+    await expect(
+      env.DB.prepare("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES ('mainnet_signature', ?1, ?2, ?3, 'solana', 'mainnet', ?4, 1, 'r', 1)")
+        .bind(app.id, app.scope, `hu_${'a'.repeat(26)}`, EVM)
+        .run(),
+    ).rejects.toThrow(/CHECK/u);
+  });
+
   it('the database refuses near on a mainnet demo signature (the demo is Stellar and EVM only)', async () => {
     const { app } = await demoApp(false);
     await expect(

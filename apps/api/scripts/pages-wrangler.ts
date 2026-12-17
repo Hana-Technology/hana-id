@@ -12,7 +12,7 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, accountIdFields, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewOrigins, evmPreviewPinProblems, isDevEnv, isLoopbackHost } from '@hana-id/env';
+import { type Manifest, accountIdFields, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewOrigins, evmPreviewPinProblems, isDevEnv, isLoopbackHost, solanaDevEnvProblem, solanaPreviewOrigins, suiDevEnvProblem, suiPreviewOrigins } from '@hana-id/env';
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -72,23 +72,47 @@ export function pagesPlacement(m: Manifest, origin: PageOrigin): Placement {
  * Why `/approve` can't be given the EVM preview's origins (D1076, the switch-on for sandbox-dev), or null: the switch
  * in a testnet env not named `local*`/`sandbox*`, or a chain without a Permit2 pin in `permit2Pins` (core's
  * PERMIT2_CODE_HASHES, which gen-wrangler's CLI passes in: this file is loaded where core's sources can't be, as for
- * the sponsor delegates), as packages/web gen-envs refuses the pages' build. A block with no table given is refused.
+ * the sponsor delegates), or a chain whose pin is in `awaiting` (core's PERMIT2_PINS_AWAITING_SECOND_PERSON, passed in
+ * the same way: a pin no second person has re-derived), as packages/web gen-envs refuses the pages' build. A block
+ * with no table or no list given is refused.
  */
-export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<number, string>> | undefined): string | null {
+export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<number, string>> | undefined, awaiting: readonly number[] | undefined): string | null {
   if (!m.evm?.preview) return null;
   const devEnv = evmPreviewDevEnvProblem(m);
   if (devEnv) return devEnv;
   if (permit2Pins === undefined) return `envs/${m.name}.json has evm.preview, but no Permit2 pin table was given to check it against (gen-wrangler's CLI passes core's PERMIT2_CODE_HASHES)`;
-  const pins = evmPreviewPinProblems(m, permit2Pins);
+  if (awaiting === undefined) return `envs/${m.name}.json has evm.preview, but no list of Permit2 pins awaiting a second person's re-derive was given to check it against (gen-wrangler's CLI passes core's PERMIT2_PINS_AWAITING_SECOND_PERSON)`;
+  const pins = evmPreviewPinProblems(m, permit2Pins, awaiting);
   return pins.length ? pins.join('; ') : null;
+}
+
+/**
+ * EVM_PREVIEW_ORIGINS for `/approve`: every origin of `evm.preview`, `solana.preview` and `sui.preview`, sorted, each
+ * once (what apps/api src/pages/host.ts `previewOrigins` accepts); absent when no such block is there. A `solana` or
+ * `sui` block outside a testnet `local*`/`sandbox*` env is refused (solanaDevEnvProblem, suiDevEnvProblem), as the
+ * pages' build refuses it.
+ */
+export function previewOriginsVar(m: Manifest): { EVM_PREVIEW_ORIGINS?: string } {
+  const solana = m.solana?.preview ? solanaPreviewOrigins(m.solana) : [];
+  if (solana.length > 0) {
+    const problem = solanaDevEnvProblem(m);
+    if (problem) throw new Error(problem);
+  }
+  const sui = m.sui?.preview ? suiPreviewOrigins(m.sui) : [];
+  if (sui.length > 0) {
+    const problem = suiDevEnvProblem(m);
+    if (problem) throw new Error(problem);
+  }
+  const all = [...new Set([...evmPreviewOrigins(m.evm?.preview), ...solana, ...sui])].sort();
+  return all.length > 0 ? { EVM_PREVIEW_ORIGINS: all.join(' ') } : {};
 }
 
 /**
  * wrangler config of one page Worker (see src/pages/host.ts for what it serves). `permit2Pins`: the pinned Permit2
  * table an `evm.preview` block is checked against (evmPreviewGenProblem); needed only with the block.
  */
-export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibilityDate: string, opts: { permit2Pins?: Readonly<Record<number, string>> } = {}): Record<string, unknown> {
-  const preview = evmPreviewGenProblem(m, opts.permit2Pins);
+export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibilityDate: string, opts: { permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): Record<string, unknown> {
+  const preview = evmPreviewGenProblem(m, opts.permit2Pins, opts.permit2Awaiting);
   if (preview) throw new Error(preview);
   const placement = pagesPlacement(m, origin);
   const other = pagesPlacement(m, origin === 'vault' ? 'auth' : 'vault');
@@ -115,9 +139,10 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),
             // The mainnet demo (D428): /approve reads a demo wallet's balance, in a dev env on testnet only.
             ...(isDevEnv(m.name) && m.network === 'testnet' ? { MAINNET_DEMO_BALANCE: '1' } : {}),
-            // The EVM transaction preview (D976 phase 2): /approve's connect-src names its providers, only when the
-            // manifest's `evm.preview` switches it on (the build's meta policy does too).
-            ...(m.evm?.preview ? { EVM_PREVIEW_ORIGINS: evmPreviewOrigins(m.evm.preview).join(' ') } : {}),
+            // The EVM transaction preview (D976 phase 2) and the Solana and Sui test runs (their phase 2): /approve's
+            // connect-src names their providers, only when the manifest's `evm.preview`, `solana.preview` or
+            // `sui.preview` switches one on (the build's meta policy does too). One var for all: sorted, each origin once.
+            ...previewOriginsVar(m),
             // Passkey sign-in (piece 6-2): /login's connect-src names the API, only with the manifest's `passkey` block
             // (the build's meta policy does too).
             ...(m.passkey ? { PASSKEYS: 'on' } : {}),
@@ -130,7 +155,7 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
 }
 
 /** Writes both page Workers' configs into `dir` (default apps/api). Returns their paths. */
-export function writePagesWranglerConfigs(m: Manifest, compatibilityDate: string, dir: string = apiDir, opts: { permit2Pins?: Readonly<Record<number, string>> } = {}): string[] {
+export function writePagesWranglerConfigs(m: Manifest, compatibilityDate: string, dir: string = apiDir, opts: { permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): string[] {
   // Build both before writing either, so a refused env leaves no half-updated pair.
   const configs = PAGE_ORIGINS.map((origin) => [origin, pagesWranglerConfig(m, origin, compatibilityDate, opts)] as const);
   return configs.map(([origin, config]) => {

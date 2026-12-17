@@ -94,4 +94,32 @@ export interface HanaEnv {
    * constant: no page, vault message or partner can change it. Absent: the window is as before.
    */
   readonly reviewedPrograms?: true;
+  /**
+   * Solana (the env manifest's `solana` block): the switch for the Solana row and the devnet providers the vault asks
+   * about a transaction's recent blockhash before any popup (`rpc`, then `rpcFallback` when set; every one must
+   * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives
+   * and reports no Solana address, refuses every Solana request and export, and fetches nothing for Solana.
+   */
+  readonly solana?: Readonly<{ readonly network: 'devnet'; readonly rpc: string; readonly rpcFallback?: string }>;
+  /**
+   * Sui (the env manifest's `sui` block): the switch for the Sui row and the testnet GraphQL providers the vault asks
+   * about a transaction's gas coins before any popup (`graphql`, then `graphqlFallback` when set; every one must
+   * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives
+   * and reports no Sui address, refuses every Sui request and export, and fetches nothing for Sui.
+   */
+  readonly sui?: Readonly<{ readonly network: 'testnet'; readonly graphql: string; readonly graphqlFallback?: string }>;
+  /**
+   * The approval window's test run of a plain SOL send (the env manifest's `solana.preview`): the two public devnet
+   * providers, run by different companies, the window asks to try the send out before the user approves it (no keys;
+   * nothing is sent). It never gates signing: the vault never calls them. The window's CSP `connect-src` names exactly
+   * their origins. Absent: no test run, no fetch, and the window's CSP is as without it.
+   */
+  readonly solanaPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
+  /**
+   * The approval window's test run of a plain SUI send (the env manifest's `sui.preview`): the two public
+   * testnet gRPC-web providers, run by different companies, the window asks to try the send out before the user
+   * approves it (no keys; nothing is sent or signed). It never gates signing: the vault never calls them. The window's
+   * CSP `connect-src` names exactly their origins. Absent: no test run, no fetch, and the window's CSP is as without it.
+   */
+  readonly suiPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
 }

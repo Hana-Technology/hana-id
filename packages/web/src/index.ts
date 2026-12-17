@@ -83,6 +83,30 @@ export {
   type NearSignTransactionResult,
 } from './client/near.ts';
 export type { NearNetwork } from '@hana-id/core';
+// `hana.solana`: the Solana address, a plain SOL send, a token send and messages on devnet (only where Journear has
+// switched Solana on).
+export {
+  HanaSolana,
+  type SolanaBytes,
+  type SolanaSignMessageParams,
+  type SolanaSignMessageResult,
+  type SolanaSignTransactionParams,
+  type SolanaSignTransactionResult,
+  type SolanaTokenSendParams,
+} from './client/solana.ts';
+// `hana.sui`: the Sui address, a plain SUI send, a token send and personal messages on Sui testnet (only where Journear
+// has switched Sui on).
+export {
+  HanaSui,
+  type SuiBytes,
+  type SuiInteger,
+  type SuiObjectRefParams,
+  type SuiSignPersonalMessageParams,
+  type SuiSignPersonalMessageResult,
+  type SuiSignTransactionParams,
+  type SuiSignTransactionResult,
+  type SuiTokenSendParams,
+} from './client/sui.ts';
 // `hana.evm`: gas sponsorship for EVM actions (D838; not live: no environment sponsors a chain yet).
 export {
   HanaEvm,

@@ -9,7 +9,7 @@ import { countLinkUsage } from './link-usage.ts';
 import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
 import { hex, sha256 } from './bytes.ts';
-import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed } from './handlers.ts';
+import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed, timedCall } from './handlers.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink, precheckSignupBackup } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
@@ -21,8 +21,8 @@ import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token
 import { appLoginMethods } from './login-methods.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './passkey/chain.ts';
+import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeySuccess, reservePasskeyRelay } from './passkey/limits.ts';
+import { lateTicket, settledPasskeyRelayRecorded } from './passkey/relay.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
@@ -37,6 +37,8 @@ import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, maxSessionMs, toCreateSession, toDeriveKey } from './validate.ts';
 import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews, warmScopeView } from './views.ts';
+import { solanaWalletsOn } from './solana/switch.ts';
+import { suiWalletsOn } from './sui/switch.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
 /**
@@ -55,7 +57,7 @@ export async function exportLimiterKey(appId: string, path: string): Promise<str
 export const SESSION_KEY_IN_USE_PANIC = 'Session key already in use';
 
 /** The chains the export window may name (`exportChain`), the `key_exported` event's `chain`. */
-export const EXPORT_CHAINS = ['stellar', 'evm', 'near'] as const;
+export const EXPORT_CHAINS = ['stellar', 'evm', 'near', 'solana', 'sui'] as const;
 export type ExportChain = (typeof EXPORT_CHAINS)[number];
 
 const CREATE_FIELDS: ReadonlySet<string> = new Set(['jwt', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses']);
@@ -104,8 +106,9 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
     if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
   }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
-  // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
-  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };
+  // 'near' since D755, 'solana' since D1099, 'sui' since Sui phase 1 (an export page sends each only to an API whose
+  // GET /v1/app lists it in `walletChains`).
+  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near', 'solana' or 'sui'" };
   const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
   // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
   // false included (`A sign-up backup takes no link_immediate`).
@@ -250,6 +253,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (token.nonce !== expected) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
   // Only the export window labels its login (D430).
   if (req.exportChain !== null && gate.caller.page !== 'auth') return reject(ctx, 400, 'bad_request', 'Only an export carries exportChain');
+  // D1099: a Solana export label only where the env's Solana switch is on (GET /v1/app lists it then).
+  if (req.exportChain === 'solana' && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'solana' is off in this environment");
+  // A Sui export label likewise only with the env's Sui switch on.
+  if (req.exportChain === 'sui' && !suiWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'sui' is off in this environment");
   let link: LoginToken | null = null;
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and an automatic link comes only from the email
@@ -311,12 +318,13 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // Google token (D1030), so the gate checks the backup's kid then. Every other login gates on its own token's.
     const gateKid = token.kid !== null ? { provider: token.provider, kid: token.kid } : passkey && link?.kid ? { provider: link.provider, kid: link.kid } : null;
     // D1040: the session token's scope check and the chain gate time their own views (`audClient`, `audConfig`,
-    // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up). The link token's check is not timed.
+    // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up; the whole's clock starts first, timedCall).
+    // The link token's check is not timed.
     const part = <T>(name: string, p: Promise<T>): Promise<T> => timed(ctx, name, p);
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
-      settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
+      settle(timedCall(ctx, 'scope', () => checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
       settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
-      timed(ctx, 'chainGate', chainGate(env, gateKid, requestId, part)),
+      timedCall(ctx, 'chainGate', () => chainGate(env, gateKid, requestId, part)),
       link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);
@@ -414,7 +422,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     }
 
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
-    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
+    // It also carries the late-outcome ticket (D1097): a refusal this request never hears is recorded by the cron.
+    const judge = passkey ? { proof: { rpId: passkey.rpId, origin: passkey.origin }, pairWasInForce } : null;
+    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot && judge ? { notAfterMs: slot.notAfterMs, late: lateTicket(slot, app, judge, { requestId, endpoint: '/v1/login' }) } : {});
     const noted = firstSession(env, app, ctx, relayed, exec);
     // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
     // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
@@ -431,40 +441,12 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // that throws settles as no verdict, and a slot nothing settles ends with its lease (PASSKEY_OPEN_LEASE_MS).
     // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
     // address and the app, and a fresh read of the passkey settings for the next proof.
+    // Refused for the proof's web address or passkey domain, the text alone is no verdict (this isolate's read of the
+    // contract's list may be up to a minute old): passkey/relay.ts `judgePasskeyRelay` looks again, on both providers,
+    // BEFORE the slot is settled, so a confirmed address mismatch keeps the address's slot as every other mismatch does.
     let result: RelayResult;
-    let addressVerdict: AddressVerdict | null = null;
-    if (slot) {
-      const settled = await settledPasskeyRelay(
-        slot,
-        exec,
-        relayed,
-        async (r) => {
-          if (r.ok) return false;
-          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
-          // read of the contract's list may be up to a minute old, and the owner may have just dropped the pair.
-          // chain.ts `passkeyAddressVerdict` looks again (both providers, at or after the refusal's block): only
-          // "still in force, no doubt" is a mismatch. It is decided HERE, before the slot is settled, so a
-          // confirmed address mismatch keeps the address's slot as every other mismatch does (side-by-side
-          // refused proofs from one address can't outrun the 3-an-hour rule through this path).
-          if (isPasskeyStateRefusal(env, r) && passkey) {
-            addressVerdict = await passkeyAddressVerdict(env, { rpId: passkey.rpId, origin: passkey.origin }, r.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
-            return addressVerdict === 'in_force';
-          }
-          return isPasskeyVerifierMismatch(env, r);
-        },
-        async (r, wasMismatch) => {
-          if (r.ok) return;
-          if (addressVerdict) {
-            if (addressVerdict === 'in_force') await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
-            else await recordPasskeyAddressRefusal(env, app, r.nearTx, addressVerdict, Date.now(), requestId);
-            return;
-          }
-          if (!wasMismatch) return;
-          forgetPasskeyConfig();
-          await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);
-        },
-      );
-      result = settled.result;
+    if (slot && judge) {
+      result = await settledPasskeyRelayRecorded(env, request, exec, relayed, { slot, app, ...judge, requestId, endpoint: '/v1/login' });
     } else {
       result = await relayed;
     }

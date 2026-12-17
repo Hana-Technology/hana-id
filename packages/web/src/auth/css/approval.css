@@ -1298,8 +1298,10 @@ header.app.app-head > p.queue-line {
   color: var(--jp-fg);
 }
 
-/* What reaches someone else (a path payment's "They get"): not the user's, so neither red nor green. */
-.move .amt.arrive .amt-main {
+/* What reaches someone else (a path payment's "They get"), and a reviewed swap's partner fee (piece D: part of
+   "You send", already counted there): neither red nor green. */
+.move .amt.arrive .amt-main,
+.move .amt.fee .amt-main {
   color: var(--jp-fg);
 }
 

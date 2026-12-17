@@ -57,7 +57,9 @@ export const PK = 'pk_test_1111111111111111111111';
 const G1 = bls.G1.ProjectivePoint;
 const G2 = bls.G2.ProjectivePoint;
 const MSK = 0x1234567890abcdefn;
-export const NETWORK_KEY = `bls12381g2:${base58.encode(G2.BASE.multiply(MSK).toRawBytes(true))}`;
+/** The network's public key (msk·G2), computed once: a G2 multiplication is the costliest step of a fake CKD answer. */
+const NETWORK_PK = G2.BASE.multiply(MSK).toRawBytes(true);
+export const NETWORK_KEY = `bls12381g2:${base58.encode(NETWORK_PK)}`;
 
 export const ENV: HanaEnv = Object.freeze({
   name: 'sandbox-test',
@@ -74,6 +76,16 @@ export const ENV: HanaEnv = Object.freeze({
 
 /** A second RPC endpoint, for envs whose manifest sets rpcFallback (tests pass `{...ENV, rpcFallback: RPC_FALLBACK}`). */
 export const RPC_FALLBACK = 'https://rpc-fallback.test';
+
+/** Solana devnet providers of the fake (tests pass `{...ENV, solana: {network: 'devnet', rpc: SOLANA_RPC, ...}}`). */
+export const SOLANA_RPC = 'https://solana-rpc.test';
+export const SOLANA_RPC_FALLBACK = 'https://solana-rpc-fallback.test';
+
+/** Sui testnet GraphQL providers of the fake (tests pass `{...ENV, sui: {network: 'testnet', graphql: SUI_GRAPHQL, ...}}`). */
+export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
+export const SUI_GRAPHQL_FALLBACK = 'https://sui-graphql-fallback.test/graphql';
+/** Sui testnet's chain identifier (its genesis checkpoint's digest), as the fake answers it by default. */
+const SUI_TESTNET_ID = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
 export const HOUR = 3_600_000;
 export const START_MS = 1_800_000_000_000;
@@ -193,14 +205,24 @@ export async function google(): Promise<Google> {
 
 const g1 = (p: InstanceType<typeof G1>): string => `bls12381g1:${base58.encode(p.toRawBytes(true))}`;
 
+/**
+ * msk·H(pk ‖ app_id) for each app_id: a pure function of the signer and the path, kept so that a test's sign-ins don't
+ * redo the hash to the curve and its multiplication each time (CPU a loaded machine runs ten times slower).
+ */
+const mskH = new Map<string, InstanceType<typeof G1>>();
+
 /** (Y, C) = (y·G1, msk·H(pk ‖ app_id) + y·A), as the MPC answers a CKD request. */
 export function mpcAnswer(pk1: string, path: string, signer = ENV.signer): { big_y: string; big_c: string } {
   const appId = ckdAppId(signer, path);
-  const pkBytes = G2.BASE.multiply(MSK).toRawBytes(true);
-  const h = G1.fromAffine(bls.G1.hashToCurve(Uint8Array.from([...pkBytes, ...appId]), { DST: CKD_DST }).toAffine());
+  const k = Buffer.from(appId).toString('hex');
+  let sh = mskH.get(k);
+  if (!sh) {
+    sh = G1.fromAffine(bls.G1.hashToCurve(Uint8Array.from([...NETWORK_PK, ...appId]), { DST: CKD_DST }).toAffine()).multiply(MSK);
+    mskH.set(k, sh);
+  }
   const y = bls.G1.normPrivateKeyToScalar(bls.utils.randomPrivateKey());
   const a1 = G1.fromHex(base58.decode(pk1.slice('bls12381g1:'.length)));
-  return { big_y: g1(G1.BASE.multiply(y)), big_c: g1(h.multiply(MSK).add(a1.multiply(y))) };
+  return { big_y: g1(G1.BASE.multiply(y)), big_c: g1(sh.add(a1.multiply(y))) };
 }
 
 // ---- fake chain + API + RPC ----
@@ -287,6 +309,22 @@ export class FakeBackend {
   readonly txs = new Map<string, unknown>();
   /** NEAR block hashes (base58) the fake RPC knows (`block`); any other is UNKNOWN_BLOCK. */
   readonly nearBlocks = new Set<string>();
+  /**
+   * The fake Solana providers: blockhashes (base58) each one calls valid (`isBlockhashValid`), keyed by origin, its
+   * genesis hash (devnet's unless a test sets another), the providers that fail, and every call made.
+   */
+  readonly solanaBlockhashes = new Map<string, Set<string>>();
+  readonly solanaGenesis = new Map<string, string>();
+  readonly solanaDown = new Set<string>();
+  readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
+  /**
+   * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
+   * genesis checkpoint's digest (testnet's unless a test sets another), the providers that fail, and every call made.
+   */
+  readonly suiObjects = new Map<string, Map<string, { digest: string; owner: string }>>();
+  readonly suiChain = new Map<string, string>();
+  readonly suiDown = new Set<string>();
+  readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] } | undefined; init: RequestInit | undefined }[] = [];
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -777,6 +815,27 @@ export class FakeBackend {
       headers[k] = v;
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
+      const b = body as { query: string; variables?: { keys: { address: string; version: number }[] } };
+      this.suiCalls.push({ endpoint: url.href, query: b.query, variables: b.variables, init });
+      if (this.suiDown.has(url.href)) throw new TypeError('Failed to fetch');
+      // The chain-only query (a fee from the address balance alone): no multiGetObjects field asked, none answered.
+      if (b.variables === undefined) return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID } } });
+      const known = this.suiObjects.get(url.href) ?? new Map<string, { digest: string; owner: string }>();
+      const objects = b.variables.keys.flatMap((k) => {
+        const o = known.get(`${k.address}@${k.version}`);
+        return o ? [{ address: k.address, version: k.version, digest: o.digest, owner: { __typename: 'AddressOwner', address: { address: o.owner } } }] : [];
+      });
+      return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID }, multiGetObjects: objects } });
+    }
+    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK) {
+      const b = body as { id: number; method: string; params: unknown[] };
+      this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
+      if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });
+      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 1 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
+    }
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
       if (this.rpcDown.has(url.origin)) throw new TypeError('Failed to fetch');
       // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).

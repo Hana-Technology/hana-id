@@ -65,8 +65,11 @@ describe('the module in the package', () => {
     expect(readFileSync(join(root, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/evm-preview"/u);
   });
 
-  it('nothing else in src/ imports it (phase 1: nothing calls the engine)', () => {
-    const outside = files(join(root, 'src')).filter((f) => !relative(join(root, 'src'), f).startsWith('evm-preview'));
+  it('nothing else in src/ imports it (phase 1: nothing calls the engine) but the Solana and Sui test runs, as unpublished', () => {
+    // Solana phase 2: src/solana-preview reuses the transport and the view's types; Sui phase 2: src/sui-preview the
+    // same (the URL rule, the answer cap and the view's types). Both are left out of the published build too
+    // (solana-preview/source.test.ts and sui-preview/source.test.ts "the module in the package").
+    const outside = files(join(root, 'src')).filter((f) => !['evm-preview', 'solana-preview', 'sui-preview'].some((m) => relative(join(root, 'src'), f).startsWith(m)));
     for (const f of outside.filter((x) => x.endsWith('.ts'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/evm-preview/u);
   });
 
@@ -113,6 +116,8 @@ describe('the module in the package', () => {
     }
     const allowed = (p: string) =>
       p.startsWith('packages/core/src/evm-preview/') ||
+      p.startsWith('packages/core/src/solana-preview/') ||
+      p.startsWith('packages/core/src/sui-preview/') ||
       p.startsWith('packages/core/test/') ||
       p.startsWith('packages/core/test-anvil/') ||
       p === 'scripts/lib/evm-preview-probe.ts' ||
@@ -126,8 +131,8 @@ describe('the module in the package', () => {
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
-    // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table and
-    // nothing else of the engine.
+    // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table (and the
+    // list of pins awaiting a second person's re-derive) and nothing else of the engine.
     for (const p of PINS_ONLY) {
       const text = readFileSync(join(repo, p), 'utf8');
       const specifiers = [...text.matchAll(new RegExp(PREVIEW_IMPORT.source, 'gu'))].map((m) => /(['"`])([^'"`]*)\1/u.exec(m[0])![2]);
@@ -135,7 +140,7 @@ describe('the module in the package', () => {
       for (const sp of specifiers) expect(sp, p).toBe('@hana-id/core/evm-preview/permit2-pins');
       const named = [...text.matchAll(/\{([^}]*)\}\s*(?:from\s*|=\s*await\s+import\s*\(\s*)['"`]@hana-id\/core\/evm-preview\/permit2-pins['"`]/gu)].map((m) => m[1]!.trim());
       expect(named.length, p).toBe(specifiers.length);
-      for (const n of named) expect(n, p).toBe('PERMIT2_CODE_HASHES');
+      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON'], p).toContain(n);
     }
   });
 });

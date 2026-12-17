@@ -1,0 +1,57 @@
+/*
+ * The deploy console's own styles, on top of Journear Passport's design system (packages/brand tokens.css and
+ * components.css, served as they are: D772). CSP style-src 'self': no inline style anywhere. Teal for the brand,
+ * red, amber and green only for state.
+ */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--jp-bg-subtle); color: var(--jp-fg); font: var(--jp-text-md)/var(--jp-leading-body) var(--jp-font-body); }
+code, pre { font-family: var(--jp-font-mono); font-size: var(--jp-text-sm); }
+code { background: var(--jp-bg-subtle); padding: 1px 6px; border-radius: var(--jp-radius-sm); }
+.top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 24px; background: var(--jp-ink-surface); color: var(--jp-ink-fg); }
+.top strong { font-size: var(--jp-text-lg); font-weight: var(--jp-weight-semibold); margin-right: 6px; }
+.top .meta { color: var(--jp-ink-muted); font-size: var(--jp-text-sm); display: flex; gap: 8px; align-items: center; }
+.top select { width: auto; height: var(--jp-control-sm); }
+main { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 16px; }
+h2 { margin: 0; font-size: var(--jp-text-xs); letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-fg-muted); font-weight: var(--jp-weight-semibold); }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.big { font-size: var(--jp-text-xl); font-weight: var(--jp-weight-semibold); }
+.sub { color: var(--jp-fg-muted); font-size: var(--jp-text-sm); }
+.muted { color: var(--jp-fg-muted); font-size: var(--jp-text-sm); }
+.bad { color: var(--jp-danger); }
+.warn { color: var(--jp-warning); }
+.yes { color: var(--jp-success); font-weight: 600; }
+.no { color: var(--jp-fg-faint); }
+.c { text-align: center; }
+.jp-table { min-width: 0; }
+.jp-table .num { text-align: right; color: var(--jp-fg-muted); white-space: nowrap; }
+details > summary { cursor: pointer; color: var(--jp-link); font-size: var(--jp-text-sm); margin: 4px 0; }
+details[open] > summary { margin-bottom: 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0 4px; }
+.legs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; padding: 0; list-style: none; }
+.leg { flex: 1 1 100px; padding: 8px 10px; border-radius: var(--jp-radius-md); border: 1px solid var(--jp-border); font-size: var(--jp-text-sm); }
+.leg small { display: block; color: inherit; opacity: .8; font-size: var(--jp-text-xs); overflow-wrap: anywhere; }
+.leg-done { background: var(--jp-success-bg); color: var(--jp-success); border-color: transparent; }
+.leg-now { background: var(--jp-info-bg); color: var(--jp-info); border-color: var(--jp-info); font-weight: 600; }
+.leg-fail { background: var(--jp-danger-bg); color: var(--jp-danger); border-color: var(--jp-danger); font-weight: 600; }
+.leg-todo, .leg-skip { color: var(--jp-fg-faint); }
+.pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.piece { padding: 7px 10px; border: 1px solid var(--jp-border); border-radius: var(--jp-radius-md); font-size: var(--jp-text-sm); display: flex; justify-content: space-between; gap: 8px; }
+.piece span { font-variant-numeric: tabular-nums; font-size: var(--jp-text-xs); opacity: .85; }
+.piece-done { background: var(--jp-success-bg); color: var(--jp-success); border-color: transparent; }
+.piece-now { background: var(--jp-info-bg); color: var(--jp-info); border-color: var(--jp-info); }
+.piece-fail { background: var(--jp-danger-bg); color: var(--jp-danger); border-color: var(--jp-danger); }
+.piece-todo, .piece-skip { color: var(--jp-fg-faint); }
+.three { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 6px 0; }
+.three dt { font-weight: var(--jp-weight-semibold); }
+.three dd { margin: 0; }
+.cmd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.cmd code { overflow-wrap: anywhere; }
+.next p { margin: 4px 0; }
+.props { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--jp-text-sm); }
+.fails { margin: 0; padding-left: 18px; color: var(--jp-danger); font-size: var(--jp-text-sm); }
+.log { max-height: 360px; overflow: auto; background: var(--jp-ink-surface); color: var(--jp-ink-fg); padding: 12px; border-radius: var(--jp-radius-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+.foot { color: var(--jp-fg-muted); font-size: var(--jp-text-sm); text-align: center; }
+.jp-alert ul { margin: 0; padding-left: 18px; }
+.upgrade { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--jp-border); display: grid; gap: 6px; }
+.upgrade h3 { margin: 0; font-size: var(--jp-text-xs); letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-fg-muted); font-weight: var(--jp-weight-semibold); }
+.small { font-size: var(--jp-text-xs); margin-top: 2px; }

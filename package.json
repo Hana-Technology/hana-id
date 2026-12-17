@@ -15,6 +15,7 @@
     "deploy:prepare": "pnpm --filter @hana-id/scripts run deploy-prepare",
     "deploy:migrate": "pnpm --filter @hana-id/scripts run deploy-migrate",
     "deploy:all": "pnpm --filter @hana-id/scripts run deploy-all",
+    "deploy:console": "pnpm --filter @hana-id/deploy-console run start",
     "contract:prepare": "pnpm --filter @hana-id/scripts run contract-upgrade prepare",
     "contract:propose": "pnpm --filter @hana-id/scripts run contract-upgrade propose",
     "contract:approve": "pnpm --filter @hana-id/scripts run contract-upgrade approve",

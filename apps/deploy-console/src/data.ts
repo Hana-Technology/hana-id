@@ -1,0 +1,205 @@
+// The console's data: each route's read, with the real dependencies (this checkout's git, public HTTPS and NEAR RPC
+// reads, the run records), a short cache so several tabs don't multiply the reads, and the wrangler reads in a child
+// process (./wrangler-read.ts) one at a time per env.
+import { spawn } from 'node:child_process';
+import { constants as osConstants } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { repoRoot } from '@hana-id/env';
+import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
+import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
+import { readContract } from './contract.ts';
+import { consoleEnvs, consoleManifest } from './envs.ts';
+import { deployTags } from './git.ts';
+import { readLanded } from './landed.ts';
+import { logTail, readRuns } from './runs.ts';
+import type { ConsoleData } from './server.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
+/** The longest the wrangler reads may take (several wrangler runs, each a login check and a read). */
+export const WRANGLER_TIMEOUT_MS = 180_000;
+
+/** The wrangler reads running now, by process group (each child leads its own). */
+const running = new Set<number>();
+/** The groups sent SIGTERM by stopWranglerReads whose SIGKILL hasn't been sent yet. */
+const escalating = new Set<number>();
+
+/** Stops a child's whole process group (the child, wrangler, and anything wrangler started): nothing is left behind. */
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  // -0 would be this console's own group and -1 every process it may signal: only a real child's group.
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // already gone
+  }
+}
+
+/** SIGKILL, now, to every wrangler read's group still running or still waiting for its SIGKILL. */
+export function killWranglerReadsNow(): void {
+  for (const pid of new Set([...running, ...escalating])) killGroup(pid, 'SIGKILL');
+  escalating.clear();
+}
+
+let exitHooked = false;
+/**
+ * When the console exits through node (its stop, process.exit, an uncaught exception, a second stop signal), every
+ * group still running or still in its grace gets SIGKILL, synchronously, before the process is gone. An end node never
+ * sees (SIGKILL, SIGQUIT, an abort, an out-of-memory kill) skips this: a read then runs until wrangler ends by itself,
+ * as the 180 s limit is this process's own timer and goes with it.
+ */
+function killReadsOnExit(): void {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', killWranglerReadsNow);
+}
+
+/**
+ * Stops every wrangler read still running: SIGTERM to each one's process group, then SIGKILL after `graceMs` for what
+ * is left (they are in their own groups, so the terminal's signal doesn't reach them). Should the console exit within
+ * the grace, its exit sends that SIGKILL at once (killReadsOnExit).
+ */
+export function stopWranglerReads(graceMs = 1_000): void {
+  const pids = [...running];
+  for (const pid of pids) {
+    escalating.add(pid);
+    killGroup(pid, 'SIGTERM');
+  }
+  if (pids.length)
+    setTimeout(() => {
+      for (const pid of pids) {
+        if (!escalating.delete(pid)) continue;
+        killGroup(pid, 'SIGKILL');
+      }
+    }, graceMs);
+}
+
+/** The signals that stop the console: Ctrl-C, a kill, and the terminal closing (PR 441's follow-up, 5). */
+export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/**
+ * Calls `stop` once, on the first of STOP_SIGNALS, after stopping the wrangler reads. A second stop signal (Ctrl-C
+ * pressed again) ends the console at once, as it did before, but SIGKILLs the reads' groups first: before, the second
+ * signal's default action ended the console within the grace and left a read that ignored SIGTERM running. Under
+ * `pnpm deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it takes this path
+ * every time: the reads get SIGKILL with no grace, which is safe as they only read.
+ */
+export function onStopSignals(stop: () => void): void {
+  let done = false;
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (done) {
+      killWranglerReadsNow();
+      process.exit(128 + (osConstants.signals[sig] ?? 0));
+    }
+    done = true;
+    stopWranglerReads();
+    stop();
+  };
+  for (const sig of STOP_SIGNALS) process.on(sig, onSignal);
+}
+
+/**
+ * Runs ./wrangler-read.ts for the env as a child of this node (with tsx's loader) and returns the JSON it printed. The
+ * child leads a process group of its own, so on the time limit the whole group is stopped, wrangler included (PR 441's
+ * review, L4): SIGTERM, then SIGKILL after `graceMs`.
+ */
+export function runWranglerRead(env: string, o: { file?: string; timeoutMs?: number; graceMs?: number; execArgv?: string[] } = {}): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [...(o.execArgv ?? process.execArgv), o.file ?? WRANGLER_READ, env], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const pid = child.pid;
+    if (pid !== undefined) {
+      running.add(pid);
+      killReadsOnExit();
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout!.on('data', (b: Buffer) => {
+      size += b.length;
+      if (size < 4 * 1024 * 1024) chunks.push(b);
+    });
+    let timedOut = false;
+    let hard: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (pid === undefined) return;
+      killGroup(pid, 'SIGTERM');
+      hard = setTimeout(() => killGroup(pid, 'SIGKILL'), o.graceMs ?? 5_000);
+    }, o.timeoutMs ?? WRANGLER_TIMEOUT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      if (pid !== undefined) running.delete(pid);
+    };
+    child.on('error', (e) => {
+      done();
+      if (hard) clearTimeout(hard);
+      reject(e);
+    });
+    child.on('close', (code, signal) => {
+      done();
+      // The child is gone; anything it left in its group goes with the group (the grace kill, when timed out).
+      if (timedOut && pid !== undefined) killGroup(pid, 'SIGKILL');
+      if (hard) clearTimeout(hard);
+      const last = Buffer.concat(chunks).toString('utf8').trim().split('\n').at(-1) ?? '';
+      if (!timedOut) {
+        try {
+          const v = JSON.parse(last) as { error?: string };
+          if (v && typeof v === 'object' && typeof v.error === 'string') return reject(new Error(v.error));
+          return resolve(v);
+        } catch {
+          // below
+        }
+      }
+      return reject(new Error(timedOut ? `the wrangler reads stopped (${signal ?? 'timed out'}): over ${(o.timeoutMs ?? WRANGLER_TIMEOUT_MS) / 1000} s?` : `the wrangler reads failed (exit ${code})`));
+    });
+  });
+}
+
+/** One read at a time per key (a read in flight is shared), and its answer kept for `ttlMs` after it ends. */
+export function cached<T>(ttlMs: number, now: () => number = Date.now): (key: string, f: () => Promise<T>) => Promise<T> {
+  const store = new Map<string, { endedAt: number | null; p: Promise<T> }>();
+  return (key, f) => {
+    const hit = store.get(key);
+    if (hit && (hit.endedAt === null || now() - hit.endedAt < ttlMs)) return hit.p;
+    const entry: { endedAt: number | null; p: Promise<T> } = { endedAt: null, p: f() };
+    store.set(key, entry);
+    entry.p.then(
+      () => {
+        entry.endedAt = now();
+      },
+      () => {
+        if (store.get(key) === entry) store.delete(key);
+      },
+    );
+    return entry.p;
+  };
+}
+
+export interface DataDeps {
+  git?: GitRun;
+  fetch?: typeof fetch;
+  root?: string;
+  wranglerRead?: (env: string) => Promise<unknown>;
+}
+
+export function consoleData(deps: DataDeps = {}): ConsoleData {
+  const git = deps.git ?? gitIn(repoRoot);
+  const envs = consoleEnvs();
+  const manifest = (env: string) => {
+    const got = consoleManifest(env);
+    if ('why' in got) throw new Error(got.why);
+    return got.m;
+  };
+  const landedCache = cached<unknown>(5_000);
+  const contractCache = cached<unknown>(5_000);
+  const wranglerFlight = cached<unknown>(0);
+  return {
+    envs: () => envs,
+    landed: (env) => landedCache(env, () => readLanded(manifest(env), { git, ...(deps.fetch ? { fetch: deps.fetch } : {}) })),
+    contract: (env) => contractCache(env, () => readContract(manifest(env), { git })),
+    // A read in flight is shared; once it ends, the next press reads again.
+    wrangler: (env) => wranglerFlight(env, () => (deps.wranglerRead ?? runWranglerRead)(env)),
+    runs: async (env) => readRuns(env, { tags: deployTags(git, env), ...(deps.root ? { root: deps.root } : {}) }),
+    log: async (env, run, log) => logTail(env, run, log, deps.root ? { root: deps.root } : {}),
+  };
+}

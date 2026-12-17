@@ -88,6 +88,30 @@ export interface Env {
    * allowlist as JSON (evm/sponsor-config.ts). Absent or unreadable: sponsorship is unconfigured (off).
    */
   EVM_SPONSOR?: string;
+  /**
+   * Optional var (manifest `solana`, Solana phase 1): a JSON array of the devnet providers' origins, which the vault
+   * page's CSP connect-src adds. Absent or unreadable: no Solana origin (the vault's Solana check then can't reach a
+   * provider and refuses; nothing else changes).
+   */
+  SOLANA_RPC_ORIGINS?: string;
+  /**
+   * Optional var (manifest `solana`, D1099): `"on"` where the env's manifest has the `solana` block (gen-wrangler
+   * writes it with SOLANA_RPC_ORIGINS). Anything else, absent included: the API takes no Solana record or export label
+   * and doesn't list `solana` in `walletChains` (solana/switch.ts).
+   */
+  SOLANA_WALLETS?: string;
+  /**
+   * Optional var (manifest `sui`, Sui phase 1): a JSON array of the testnet GraphQL providers' origins, which the vault
+   * page's CSP connect-src adds. Absent or unreadable: no Sui origin (the vault's Sui check then can't reach a provider
+   * and refuses; nothing else changes).
+   */
+  SUI_GRAPHQL_ORIGINS?: string;
+  /**
+   * Optional var (manifest `sui`): `"on"` where the env's manifest has the `sui` block (gen-wrangler writes it with
+   * SUI_GRAPHQL_ORIGINS). Anything else, absent included: the API takes no Sui record or export label and doesn't list
+   * `sui` in `walletChains` (sui/switch.ts).
+   */
+  SUI_WALLETS?: string;
   /** Optional secret (D834): JSON array of one `0x`-hex secp256k1 private key, the EVM relayer EOA's (`relayerAddress`). */
   EVM_RELAY_KEYS?: string;
   /**

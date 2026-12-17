@@ -368,7 +368,7 @@ describe('port requests', () => {
     await s.vault.connect(LOGGED_IN);
     const e = await rejection(s.client.signRaw({ chain: 'evm', digest: new Uint8Array(31) }));
     expect(e.code).toBe(-32602);
-    const e2 = await rejection(s.client.exportKey('solana' as never));
+    const e2 = await rejection(s.client.exportKey('aptos' as never));
     expect(e2.code).toBe(-32602);
     expect(s.vault.requests).toHaveLength(0);
     expect(s.vault.invalid).toHaveLength(0);

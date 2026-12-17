@@ -109,6 +109,23 @@ describe('/login/callback', () => {
     expect(a.writeRelay).toHaveBeenCalledTimes(1);
   });
 
+  it('D1118: a second run in the same window (a reload after the entry was taken) says "expired or already used" and writes nothing', async () => {
+    // The load watcher reloads only a callback whose module never ran, so the entry is still there for the reloaded
+    // page. Should a page that did run ever run again in the same window, its storage no longer has the entry: the
+    // second run is refused, shows the expired screen and relays nothing (one of the three locks, with the relay
+    // slot's write-once).
+    const { state, win } = started((st) => `#id_token=${TOKEN}&state=${st}`);
+    const a = api();
+    expect(await runCallbackPage({ win, api: a, now: () => NOW })).toBe('relayed');
+    // A fresh document, the same window's sessionStorage (FakeWindow uses the page's own), the fragment back.
+    document.body.replaceChildren(Object.assign(document.createElement('main'), { id: 'app' }));
+    const reloaded = new FakeWindow('/login/callback', '', `#id_token=${TOKEN}&state=${state}`);
+    expect(reloaded.sessionStorage).toBe(win.sessionStorage);
+    expect(await runCallbackPage({ win: reloaded, api: a, now: () => NOW })).toBe('refused');
+    expect(pageText()).toContain('expired or was already used');
+    expect(a.writeRelay).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a state older than 10 min, and a fragment without a state', async () => {
     const { win } = started((st) => `#id_token=${TOKEN}&state=${st}`);
     const a = api();
@@ -120,8 +137,9 @@ describe('/login/callback', () => {
 
   it.each([
     ['409 relay_used', new ApiError(409, 'relay_used', 'used', null, null), 'already completed'],
-    ['a network error', new TypeError('Failed to fetch'), 'couldn’t be reached'],
+    // A network error (no HTTP answer) waits on "Try again" instead (D1118: relay-try-again.test.ts).
     ['429', new ApiError(429, 'rate_limited', 'slow down', null, null), 'couldn’t be reached'],
+    ['503', new ApiError(503, 'unavailable', 'down', null, null), 'couldn’t be reached'],
   ])('stays open on %s', async (_, err, text) => {
     const { win } = started((st) => `#id_token=${TOKEN}&state=${st}`);
     const a = api(async () => {

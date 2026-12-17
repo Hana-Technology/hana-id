@@ -2,7 +2,8 @@
 // in every tier: the verification notes in docs/verified/ parse, every current-state doc carries its fixed "Last
 // verified" line and none the old growing form, the decision files parse with unique numbers, every decision the
 // code and the docs name exists, the frozen layout names every split decision once, and the frozen "Superseded or
-// amended" table agrees with the files' link lines.
+// amended" table agrees with the files' link lines; and docs/mainnet-readiness.md's summary equals a recount of its
+// rows, whose numbers are unique and in order.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -124,6 +125,7 @@ const KNOWN_GAPS: Record<string, string> = {
   D565: 'the second signer, on a local branch only (contract-interface.md, D998)',
   D993: "left for a branch that merged with no new number (D994's and D995's notes)",
   D1013: 'the passkey removal, on `feat/passkey-removal-contract` until it merges (D1014 notes it)',
+  D1094: 'deploy console phase 2 and its strict rehearsal, on `docs/decisions-console-p2-chains` (PR 450) until it merges',
 };
 const KNOWN_GAP_RANGES: Record<string, string> = {
   'D630–D639': "the second signer's decisions, on a local branch only (contract-interface.md, D998)",
@@ -193,5 +195,119 @@ describe('decision references in the code and the docs', () => {
     const r = referenceProblems(withoutD407, {});
     expect(r.missing).toEqual(expect.arrayContaining([expect.stringMatching(/: D407$/u), expect.stringMatching(/: D630–D639$/u)]));
     expect(r.stale).toEqual([]);
+  });
+});
+
+// docs/mainnet-readiness.md's summary table, recounted from the rows (its note under the table states the rule):
+// each row counts once under the column its Status starts with, closed and lettered rows included.
+const READINESS = 'docs/mainnet-readiness.md';
+const COLUMNS = ['done', 'built, not deployed', 'not built', 'decision needed', 'unclear: check'] as const;
+type Column = (typeof COLUMNS)[number];
+// Other first words, as the note under the summary maps them. Longest first, so `not built` never takes `not checked`.
+const STATUS_ALIASES: [string, Column][] = [
+  ['registry: decision needed', 'decision needed'],
+  ['ready, not switched on', 'not built'],
+  ['phase 1 built', 'not built'],
+  ['partly built', 'not built'],
+  ['not checked', 'not built'],
+  ['open choice', 'decision needed'],
+  ['closed', 'done'],
+];
+
+const statusColumn = (status: string): Column | undefined => {
+  const s = status.replace(/\*\*/gu, '').trim();
+  for (const [words, column] of STATUS_ALIASES) if (s.startsWith(words)) return column;
+  return COLUMNS.find((c) => s.startsWith(c));
+};
+
+const cellsOf = (line: string) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((c) => c.trim());
+
+// Row numbers compare as group, number, then letter: 7.1 < 7.1b < 7.1i < 7.2 < 7.4 < 7.4a < 7.5.
+const rowKey = (n: string) => {
+  const m = /^(\d+)\.(\d+)([a-z]?)$/u.exec(n)!;
+  return [Number(m[1]), Number(m[2]), m[3] ? m[3].charCodeAt(0) - 96 : 0];
+};
+const before = (a: number[], b: number[]) => a[0]! < b[0]! || (a[0] === b[0] && (a[1]! < b[1]! || (a[1] === b[1] && a[2]! < b[2]!)));
+
+function readinessProblems(text: string) {
+  const problems: string[] = [];
+  const counted = new Map<string, number[]>();
+  const stated = new Map<string, number[]>();
+  let total: number[] | undefined;
+  let group: string | undefined;
+  let last: number[] | undefined;
+  let inSummary = false;
+  for (const line of text.split('\n')) {
+    const heading = /^## (?:(\d+)\. (.+)|(.+))$/u.exec(line);
+    if (heading) {
+      group = heading[1];
+      inSummary = heading[3] === 'Summary';
+      last = undefined;
+      if (group) counted.set(group, [0, 0, 0, 0, 0, 0]);
+      continue;
+    }
+    if (inSummary && line.startsWith('| ')) {
+      const cells = cellsOf(line);
+      const nums = cells.slice(1).map((c) => Number(c.replace(/\*\*/gu, '')));
+      const g = /^(\d+)\. /u.exec(cells[0]!)?.[1];
+      if (g) stated.set(g, nums);
+      else if (cells[0] === '**Total**') total = nums;
+      continue;
+    }
+    const row = /^\| (\d+\.\d+[a-z]?) \|/u.exec(line);
+    if (!row || !group) continue;
+    const n = row[1]!;
+    if (!n.startsWith(`${group}.`)) problems.push(`row ${n} is under group ${group}`);
+    const key = rowKey(n);
+    if (last && !before(last, key)) problems.push(`row ${n} is out of order or repeated`);
+    last = key;
+    const cells = cellsOf(line);
+    if (cells.length !== 6) problems.push(`row ${n} has ${cells.length} cells, not 6`);
+    const column = statusColumn(cells[3] ?? '');
+    if (!column) {
+      problems.push(`row ${n}'s Status starts with words the summary's note doesn't map: "${(cells[3] ?? '').slice(0, 40)}"`);
+      continue;
+    }
+    const c = counted.get(group)!;
+    c[0]! += 1;
+    c[1 + COLUMNS.indexOf(column)]! += 1;
+  }
+  for (const [g, c] of counted) {
+    const s = stated.get(g);
+    if (!s) problems.push(`the summary has no line for group ${g}`);
+    else if (s.join() !== c.join()) problems.push(`group ${g}: the summary says ${s.join(' | ')}, the rows count ${c.join(' | ')}`);
+  }
+  for (const g of stated.keys()) if (!counted.has(g)) problems.push(`the summary's group ${g} has no section`);
+  const sum = [...counted.values()].reduce((a, c) => a.map((x, i) => x + c[i]!), [0, 0, 0, 0, 0, 0]);
+  if (!total) problems.push('the summary has no Total line');
+  else if (total.join() !== sum.join()) problems.push(`Total: the summary says ${total.join(' | ')}, the rows count ${sum.join(' | ')}`);
+  return { problems, total: sum };
+}
+
+describe('the mainnet readiness summary (docs/mainnet-readiness.md)', () => {
+  const text = read(READINESS);
+  const { problems, total } = readinessProblems(text);
+
+  it('every group line and the Total equal a recount of the rows; row numbers are unique and in order', () => {
+    expect(problems).toEqual([]);
+    expect(total[0]).toBeGreaterThan(100);
+  });
+
+  it('system-overview.md and roadmap.md quote the same totals', () => {
+    const [rows, done, built, notBuilt, decision] = total;
+    expect(read('docs/system-overview.md')).toContain(
+      `**${done! + built!} of ${rows}** checklist rows are done (${done}) or built (${built}). ${notBuilt} are not built, ${decision} need a decision.`,
+    );
+    expect(read('docs/roadmap.md')).toContain(`everything on the checklist (${rows} rows)`);
+  });
+
+  it('the check bites: a stale count, a repeated row number and unmapped first words are each reported', () => {
+    const stale = text.replace('| 3. Governance | 9 |', '| 3. Governance | 8 |');
+    expect(readinessProblems(stale).problems).toEqual([expect.stringMatching(/^group 3: /u)]);
+    const repeated = text.replace('| 3.9 |', '| 3.8 |');
+    expect(readinessProblems(repeated).problems).toEqual(['row 3.8 is out of order or repeated']);
+    const unmapped = text.replace(/(\| 3\.8 \|[^|]+\|[^|]+\|) not built \|/u, '$1 half built |');
+    const r = readinessProblems(unmapped).problems;
+    expect(r).toEqual(expect.arrayContaining([expect.stringMatching(/^row 3\.8's Status starts with words/u), expect.stringMatching(/^group 3: /u)]));
   });
 });

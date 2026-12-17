@@ -12,23 +12,33 @@
 // N's timestamp plus the chain's block time, N's base fee (capped at what the transaction may pay, so a transaction
 // that could be sent now isn't refused for a base fee it can't know) and a fresh random `prevRandao`. The user's
 // balance is never overridden: only their nonce is set to the transaction's (the SDK fills the pending nonce).
+//
+// On an Arbitrum chain (limits.ts `ChainFamily`) two of those differ, as the chain itself has them: the fee recipient
+// is always the sequencer (ARBITRUM_SEQUENCER: Nitro charges the L1 data fee only in a block it made, as a user's
+// transaction is), and no `prevRandao` is sent (Nitro ignores it; PREVRANDAO is the constant 1 there, on the chain as
+// in a run). The reader is the Arbitrum program, with ARBITRUM_READER_EXTRA_GAS more gas.
 import type { DecodedEvmTx } from '../decode/evm.ts';
-import { READER_FUNDING_HEADROOM, readerGas } from './limits.ts';
-import { READER_CODE, type ReadQuery, readerInput } from './reader.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, READER_FUNDING_HEADROOM, readerGasOn } from './limits.ts';
+import { type ReadQuery, readerCode, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
+import type { HarmlessNote } from './harmless-notes.ts';
 
 const q = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
 /** Everything one round's request is built from. */
 export interface RoundPlan {
   readonly chainId: number;
+  /** The chain's family (limits.ts): which reader, and which simulated block. */
+  readonly family: ChainFamily;
+  /** D1101: the chain's pinned harmless notes (harmless-notes.ts; none when absent). */
+  readonly notes?: readonly HarmlessNote[];
   /** The user, lowercase. */
   readonly user: string;
   readonly tx: DecodedEvmTx & { readonly to: string };
   /** The base block N, as both providers reported it. */
   readonly base: BlockHeader;
   readonly blockSeconds: number;
-  /** `0x` + 64 hex, chosen at random once per run and sent to both providers. */
+  /** `0x` + 64 hex, chosen at random once per run and sent to both providers (not sent on Arbitrum). */
   readonly prevRandao: string;
   /**
    * Fresh random addresses (lowercase), once per run: the before read's sender, the after read's sender (two, so a
@@ -52,6 +62,9 @@ export function effectiveGasPrice(tx: DecodedEvmTx, baseFee: bigint): bigint {
   return tip < tx.maxFeePerGas ? tip : tx.maxFeePerGas;
 }
 
+/** PREVRANDAO on an Arbitrum chain: the constant 1, on the chain and in a simulation. */
+export const ARBITRUM_PREVRANDAO = `0x${'0'.repeat(63)}1`;
+
 /** The values the simulated block must show (the reader checks each from inside the EVM). */
 export interface SimulatedBlock {
   readonly number: bigint;
@@ -63,13 +76,14 @@ export interface SimulatedBlock {
 }
 
 export function simulatedBlock(plan: RoundPlan): SimulatedBlock {
+  const arbitrum = plan.family === 'arbitrum';
   return {
     number: plan.base.number + 1n,
     timestamp: plan.base.timestamp + BigInt(plan.blockSeconds),
     gasLimit: plan.base.gasLimit,
-    feeRecipient: plan.base.miner,
+    feeRecipient: arbitrum ? ARBITRUM_SEQUENCER : plan.base.miner,
     baseFee: simulatedBaseFee(plan.tx, plan.base),
-    prevRandao: plan.prevRandao,
+    prevRandao: arbitrum ? ARBITRUM_PREVRANDAO : plan.prevRandao,
   };
 }
 
@@ -80,7 +94,7 @@ export const rpcBody = (id: number, method: string, params: readonly unknown[]):
 export const blockBody = (id: number, which: 'latest' | bigint): string => rpcBody(id, 'eth_getBlockByNumber', [which === 'latest' ? 'latest' : q(which), false]);
 
 /** The gas limit of each call in a round, in order: reader, user, reader. */
-export const roundGasLimits = (plan: RoundPlan, queries: readonly ReadQuery[]): readonly bigint[] => [readerGas(queries.length), plan.tx.gasLimit, readerGas(queries.length)];
+export const roundGasLimits = (plan: RoundPlan, queries: readonly ReadQuery[]): readonly bigint[] => [readerGasOn(plan.family, queries.length), plan.tx.gasLimit, readerGasOn(plan.family, queries.length)];
 
 /** `eth_getBalance` of `address` at block `n` (the user's coin, when a round said "short of funds" without naming them). */
 export const balanceBody = (id: number, address: string, n: bigint): string => rpcBody(id, 'eth_getBalance', [address, q(n)]);
@@ -102,7 +116,7 @@ export function userCall(plan: RoundPlan): Record<string, unknown> {
 /** One round: the reader for `queries`, the user's call, the reader again; in one simulated block on N. */
 export function roundBody(id: number, plan: RoundPlan, queries: readonly ReadQuery[]): string {
   const block = simulatedBlock(plan);
-  const gas = readerGas(queries.length);
+  const gas = readerGasOn(plan.family, queries.length);
   const read = (from: string) => ({
     from,
     to: plan.helper,
@@ -126,14 +140,14 @@ export function roundBody(id: number, plan: RoundPlan, queries: readonly ReadQue
           time: q(block.timestamp),
           gasLimit: q(block.gasLimit),
           feeRecipient: block.feeRecipient,
-          prevRandao: block.prevRandao,
+          ...(plan.family === 'arbitrum' ? {} : { prevRandao: block.prevRandao }),
           baseFeePerGas: q(block.baseFee),
         },
         stateOverrides: {
           [plan.user]: { nonce: q(plan.tx.nonce) },
           [before]: { balance: funding },
           [after]: { balance: funding },
-          [plan.helper]: { code: READER_CODE },
+          [plan.helper]: { code: readerCode(plan.family) },
         },
         calls: [read(before), userCall(plan), read(after)],
       },

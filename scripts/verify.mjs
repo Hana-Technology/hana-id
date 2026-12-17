@@ -79,7 +79,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
@@ -422,20 +422,29 @@ export const SANDBOX_TEST_THREADS = 8;
 export const SANDBOX_CRATE = 'contracts/integration-tests';
 
 /**
- * The near-sandbox binary the sandbox lanes run (OPER-8, RUSTSEC-2026-0382). Without NEAR_SANDBOX_BIN_PATH,
- * near-workspaces' build script downloads it unchecked, over a TLS stack (rustls-webpki 0.103.13) that accepts
- * distrusted certificates, and the tests then run it. So verify never lets it download: it runs only a binary whose
- * SHA-256 is pinned here. `version` is the release near-sandbox's crate (`crate`, in the sandbox crate's Cargo.lock)
+ * The near-sandbox binary the sandbox lanes run (OPER-8). Without NEAR_SANDBOX_BIN_PATH, near-workspaces' build
+ * script downloads it with no checksum (over rustls-webpki 0.103.17 since near-workspaces 0.24; RUSTSEC-2026-0382 was
+ * 0.103.13's), and the tests then run it. So verify never lets it download: it runs only a binary whose SHA-256 is
+ * pinned here. `version` is the release near-sandbox's crate (`crate`, in the sandbox crate's Cargo.lock)
  * names, the same as ci.yml's NEAR_SANDBOX_VERSION (release-supply-chain.test.ts ties the three together). `sha256`
  * is the extracted binary's, by `${process.platform}-${process.arch}`: darwin-arm64 is the dev Mac's (the S3 tarball
- * `Darwin-arm64/<version>/near-sandbox.tar.gz`, read 2026-12-11). CI pins its Linux tarball in ci.yml and runs
+ * `Darwin-arm64/<version>/near-sandbox.tar.gz`, read 2026-12-16). CI pins its Linux tarball in ci.yml and runs
  * cargo itself, not verify. Another platform has no pin: add its binary's hash here to run the sandbox lanes there.
  */
 export const NEAR_SANDBOX = Object.freeze({
-  crate: '0.3.16',
-  version: '2.13.4',
-  sha256: Object.freeze({ 'darwin-arm64': '292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec' }),
+  crate: '0.4.2',
+  version: '2.14.1',
+  sha256: Object.freeze({ 'darwin-arm64': 'f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54' }),
 });
+
+/**
+ * The fixed per-user place for the checked near-sandbox binary, outside every checkout, so removing a worktree
+ * never takes the only copy with it: `~/.cache/hana-id/near-sandbox/<version>/near-sandbox`. verify only reads it
+ * (SHA-256 checked like any other copy); a person puts the binary there (docs/operations.md "CI and git").
+ */
+export function sandboxCachePath(version = NEAR_SANDBOX.version, home = homedir()) {
+  return join(home, '.cache', 'hana-id', 'near-sandbox', version, 'near-sandbox');
+}
 
 /** Where near-workspaces' build script leaves the binary it downloaded, under a checkout. */
 export function sandboxCopies(checkout, version = NEAR_SANDBOX.version) {
@@ -451,15 +460,17 @@ export function sandboxCopies(checkout, version = NEAR_SANDBOX.version) {
 
 /**
  * The checked near-sandbox binary for the sandbox lanes, or why there is none. NEAR_SANDBOX_BIN_PATH, when set, must
- * be a pinned binary. When it isn't set, the first copy in this clone's checkouts (`git worktree list`) whose hash
- * matches is used, and verify sets NEAR_SANDBOX_BIN_PATH to it for every step. Nothing is downloaded.
+ * be a pinned binary. When it isn't set, the copy at the fixed per-user place (`sandboxCachePath`) is used if its hash
+ * matches, else the first copy in this clone's checkouts (`git worktree list`) whose hash matches, and verify sets
+ * NEAR_SANDBOX_BIN_PATH to it for every step. Nothing is downloaded.
  *
  * @returns {{ ok: true, path: string, how: string } | { ok: false, message: string }}
  */
-export function sandboxBinary({ env = process.env, platform = `${process.platform}-${process.arch}`, checkouts = () => worktrees(), hash = hashFile } = {}) {
+export function sandboxBinary({ env = process.env, platform = `${process.platform}-${process.arch}`, cache = sandboxCachePath(), checkouts = () => worktrees(), hash = hashFile } = {}) {
   const pinned = NEAR_SANDBOX.sha256[platform];
-  const download = `curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/${NEAR_SANDBOX.version}/near-sandbox.tar.gz | tar -xzf - -C <dir>`;
-  const how = `get one: ${download}, then \`shasum -a 256 <dir>/Darwin-arm64/near-sandbox\` must print ${pinned ?? '(the pinned hash)'}, and run verify with NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox (docs/operations.md "CI and git", the sandbox e2e)`;
+  const dir = dirname(cache);
+  const download = `mkdir -p ${dir} && curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/${NEAR_SANDBOX.version}/near-sandbox.tar.gz | tar -xzf - --strip-components=1 -C ${dir} Darwin-arm64/near-sandbox`;
+  const how = `put one at ${cache}: ${download}, then \`shasum -a 256 ${cache}\` must print ${pinned ?? '(the pinned hash)'}; verify then finds it by itself (docs/operations.md "CI and git", the sandbox e2e)`;
   if (!pinned) {
     return { ok: false, message: `the sandbox lanes need a near-sandbox ${NEAR_SANDBOX.version} binary with a pinned SHA-256, and none is pinned for ${platform} (NEAR_SANDBOX in scripts/verify.mjs).` };
   }
@@ -469,10 +480,15 @@ export function sandboxBinary({ env = process.env, platform = `${process.platfor
     if (got === pinned) return { ok: true, path: given, how: 'NEAR_SANDBOX_BIN_PATH, SHA-256 checked' };
     return { ok: false, message: `NEAR_SANDBOX_BIN_PATH (${given}) is not the pinned near-sandbox ${NEAR_SANDBOX.version} for ${platform}: SHA-256 ${got}, expected ${pinned}. Point it at a checked copy, or ${how}.` };
   }
+  if (existsSync(cache)) {
+    const got = hash(cache);
+    if (got === pinned) return { ok: true, path: cache, how: 'the per-user copy, SHA-256 checked' };
+    return { ok: false, message: `${cache} is not the pinned near-sandbox ${NEAR_SANDBOX.version} for ${platform}: SHA-256 ${got}, expected ${pinned}. Remove it and ${how}.` };
+  }
   for (const c of checkouts()) {
     for (const p of sandboxCopies(c)) if (hash(p) === pinned) return { ok: true, path: p, how: 'a checked copy another build downloaded' };
   }
-  return { ok: false, message: `the sandbox lanes need the near-sandbox ${NEAR_SANDBOX.version} binary, and verify won't let near-workspaces download it unchecked (RUSTSEC-2026-0382). No checkout of this clone has a copy with the pinned SHA-256; ${how}.` };
+  return { ok: false, message: `the sandbox lanes need the near-sandbox ${NEAR_SANDBOX.version} binary, and verify won't let near-workspaces download it unchecked (OPER-8). Nothing is at ${cache}, and no checkout of this clone has a copy with the pinned SHA-256; ${how}.` };
 }
 
 /** This clone's checkouts, the main one first (`git worktree list --porcelain`); [ROOT] when git can't say. */
@@ -1497,12 +1513,12 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
 
 /**
  * A line of help for a failure whose cause is known from its log, or null. The sandbox lane's first build in a fresh
- * worktree downloads the near-sandbox binary (about 71 MB) in near-workspaces' build script; when that fails, the
- * binary another checkout already has can be reused (docs/operations.md "CI and git", the sandbox e2e).
+ * worktree downloads the near-sandbox binary (an archive of about 29 MB for 2.14.1) in near-workspaces' build script;
+ * when that fails, the checked binary at the per-user place (`sandboxCachePath`) or another checkout's can be reused (docs/operations.md "CI and git", the sandbox e2e).
  */
 export function failureHint(stepId, log) {
   if (/^sandbox(?:-|$)/u.test(stepId) && /Could not install sandbox|failed to run custom build command for `near-workspaces/u.test(log)) {
-    return 'hint: the near-sandbox binary did not download; set NEAR_SANDBOX_BIN_PATH to one another checkout has and run again (docs/operations.md "CI and git", the sandbox e2e).';
+    return 'hint: the near-sandbox binary did not download; put the checked one at ~/.cache/hana-id/near-sandbox/<version>/near-sandbox, or set NEAR_SANDBOX_BIN_PATH to one another checkout has, and run again (docs/operations.md "CI and git", the sandbox e2e).';
   }
   return null;
 }

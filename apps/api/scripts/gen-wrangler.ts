@@ -37,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins, suiDevEnvProblem, suiOrigins } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -125,6 +125,32 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
   const setting = parseEvmSponsorConfig(value, { network: m.network, envName: m.name, pinnedDelegates: pinned });
   if (setting.status !== 'configured') throw new Error(`envs/${m.name}.json evm.sponsor: the API would refuse it (${setting.problem ?? setting.reason})`);
   return { EVM_SPONSOR: value };
+}
+
+/**
+ * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
+ * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash), and SOLANA_WALLETS
+ * `"on"`, the API's own switch for Solana records and export labels (D1099). Empty without the block (Solana off: the
+ * CSP is as before and the API takes no Solana). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
+ */
+export function solanaVars(m: Manifest): Record<string, string> {
+  if (!m.solana) return {};
+  const problem = solanaDevEnvProblem(m);
+  if (problem) throw new Error(problem);
+  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)), SOLANA_WALLETS: 'on' };
+}
+
+/**
+ * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins as a
+ * JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about a transaction's gas coins), and
+ * SUI_WALLETS `"on"`, the API's own switch for Sui records and export labels. Empty without the block (Sui off).
+ * Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
+ */
+export function suiVars(m: Manifest): Record<string, string> {
+  if (!m.sui) return {};
+  const problem = suiDevEnvProblem(m);
+  if (problem) throw new Error(problem);
+  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(suiOrigins(m.sui)), SUI_WALLETS: 'on' };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */
@@ -255,6 +281,8 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       ...(m.near?.relay ? { NEAR_RELAY: nearRelayVar(m.near.relay) } : {}),
       // EVM gas sponsorship (D834): relayer, chains, limits and the staff-only allowlist; its key is the secret EVM_RELAY_KEYS.
       ...evmSponsorVars(m, opts.sponsorDelegates),
+      ...solanaVars(m),
+      ...suiVars(m),
       // D872: the Neon plan's monthly compute allowance (a free plan), only when the manifest sets one: the API notes
       // each ledger wake-up in D1 and raises `neon_compute_high` at 70% and 90% of the estimate.
       ...(m.usage?.neonPlan ? { NEON_PLAN: neonPlanVar(m.usage.neonPlan) } : {}),
@@ -547,10 +575,11 @@ export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefine
 /**
  * `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests);
  * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars), and
- * `permit2Pins` the pinned Permit2 code hashes an `evm.preview` block is (pages-wrangler evmPreviewGenProblem); the CLI
- * (`cli`) passes core's SPONSOR_DELEGATES and PERMIT2_CODE_HASHES.
+ * `permit2Pins` the pinned Permit2 code hashes an `evm.preview` block is (pages-wrangler evmPreviewGenProblem), with
+ * `permit2Awaiting` the pins still awaiting a second person's re-derive; the CLI (`cli`) passes core's SPONSOR_DELEGATES,
+ * PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_SECOND_PERSON.
  */
-export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): void {
+export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): void {
   const valueFlags = ['--d1-id', '--d1-name', '--usage-hyperdrive-id'];
   const envName = argv.find((a, i) => !a.startsWith('--') && !valueFlags.includes(argv[i - 1] ?? ''));
   if (!envName) {
@@ -585,7 +614,7 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   }
   if (d1Name) console.log(rehearsalLine(loaded.name, d1Name));
   // The page Workers first: they refuse more envs (workers.dev outside dev envs), and a refusal then writes nothing.
-  const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir, opts.permit2Pins ? { permit2Pins: opts.permit2Pins } : {});
+  const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir, { ...(opts.permit2Pins ? { permit2Pins: opts.permit2Pins } : {}), ...(opts.permit2Awaiting ? { permit2Awaiting: opts.permit2Awaiting } : {}) });
   const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name, argv.includes('--issuer-binding'));
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
   console.log(usageCaptureLine(usageHyperdriveId));
@@ -605,10 +634,10 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
  * module load because vitest.config.ts imports this file under Node's own type stripping, which core's sources don't
  * support.
  */
-export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins'> = {}): Promise<void> {
+export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins' | 'permit2Awaiting'> = {}): Promise<void> {
   const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
-  const { PERMIT2_CODE_HASHES } = await import('@hana-id/core/evm-preview/permit2-pins');
-  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES });
+  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } = await import('@hana-id/core/evm-preview/permit2-pins');
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

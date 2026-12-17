@@ -9,7 +9,7 @@ import { hashMessage, hashTypedData, keccak256, parseTransaction, recoverAddress
 import { describe, expect, it } from 'vitest';
 import { APPROVAL_DIGEST_DOMAIN } from '../src/approval.ts';
 import { fromHex, sha256, toHex } from '../src/bytes.ts';
-import { deriveAddresses, deriveWalletAddresses, withChainKey } from '../src/derivation.ts';
+import { chainAddress, deriveAddresses, deriveWalletAddresses as walletAddresses, withChainKey } from '../src/derivation.ts';
 import { encodeNep413Message, nearDelegateActionHash, nearTransactionHash, nep413Hash } from '../src/near/codec.ts';
 import { signNep413Message } from '../src/near/sign.ts';
 import { ed25519 } from '@noble/curves/ed25519';
@@ -17,11 +17,23 @@ import { functionCall, nearDelegateBytes, nearTxBytes, transfer } from './near-f
 import { IDENTITY_MESSAGE_DOMAIN, IDENTITY_WALLET_DOMAIN, walletProofMessage } from '../src/identity.ts';
 import { CKD_PAYLOAD_PREFIX, CREATE_PROOF_PREFIX, SESSION_MESSAGE_DOMAIN, VAULT_MESSAGE_DOMAIN } from '../src/layouts.ts';
 import { recoverEvmAddress } from '../src/signers/evm.ts';
+import { decodeSolanaMessage, solanaPlainTransfer } from '../src/solana/codec.ts';
+import { signSolanaMessage, signSolanaTransfer } from '../src/solana/sign.ts';
+import { SOLANA_MESSAGE_REFUSALS, classifySolanaMessage } from '../src/solana/message.ts';
+import { messageOf, legacyWire, transfer as solTransfer } from './solana-fixtures.ts';
+import { PublicKey } from '@solana/web3.js';
+import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
+import { Ed25519PublicKey } from '@mysten/sui/keypairs/ed25519';
+import { SUI_MESSAGE_REFUSALS, classifySuiMessage, decodeSuiTransactionData, signSuiPersonalMessage, signSuiTransfer, suiPersonalMessageSigningDigest, suiPlainSend } from '../src/sui/index.ts';
+import { plainData, serialize, RECIPIENT as SUI_RECIPIENT } from './sui-fixtures.ts';
+import { base58 } from '@scure/base';
 import { sep53MessageHash, stellarTransactionHash, verifyStellarSignature } from '../src/signers/stellar.ts';
 import {
   WALLET_RECORD_DOMAIN,
   WALLET_RECORD_PROOFS_DOMAIN,
   WALLET_RECORD_PROOFS_DOMAIN_V2,
+  WALLET_RECORD_PROOFS_DOMAIN_V3,
+  WALLET_RECORD_PROOFS_DOMAIN_V4,
   WALLET_RECORD_SESSION_DOMAIN,
   type WalletRecordChain,
   type WalletRecordContext,
@@ -36,6 +48,8 @@ import {
   walletRecordStatement,
 } from '../src/wallet-record.ts';
 
+/** The wallet's addresses, Solana's and Sui's included (deriveWalletAddresses has the three record chains of before). */
+const deriveWalletAddresses = (prk: Uint8Array) => ({ ...walletAddresses(prk), solana: chainAddress(prk, 'solana'), sui: chainAddress(prk, 'sui') });
 const PRK = fromHex('11'.repeat(32));
 const OTHER_PRK = fromHex('22'.repeat(32));
 const ADDR = deriveWalletAddresses(PRK);
@@ -224,9 +238,11 @@ function referenceSessionMessage(c: WalletRecordContext, proofs: WalletRecordPro
   const t = Buffer.alloc(8);
   t.writeBigUInt64LE(BigInt(c.issuedAtMs));
   const near = proofs.near ? [b('near'), b(proofs.near.address), bb(proofs.near.signature)] : [];
-  const domain = proofs.near ? 'hana-id/wallet-record-proofs/v2' : 'hana-id/wallet-record-proofs/v1';
+  const solana = proofs.solana ? [b('solana'), b(proofs.solana.address), bb(proofs.solana.signature)] : [];
+  const sui = proofs.sui ? [b('sui'), b(proofs.sui.address), bb(proofs.sui.signature)] : [];
+  const domain = proofs.sui ? 'hana-id/wallet-record-proofs/v4' : proofs.solana ? 'hana-id/wallet-record-proofs/v3' : proofs.near ? 'hana-id/wallet-record-proofs/v2' : 'hana-id/wallet-record-proofs/v1';
   const p = createHash('sha256')
-    .update(Buffer.concat([Buffer.from(domain), Buffer.of(0), b('stellar'), b(proofs.stellar.address), bb(proofs.stellar.signature), b('evm'), b(proofs.evm.address), bb(proofs.evm.signature), ...near]))
+    .update(Buffer.concat([Buffer.from(domain), Buffer.of(0), b('stellar'), b(proofs.stellar.address), bb(proofs.stellar.signature), b('evm'), b(proofs.evm.address), bb(proofs.evm.signature), ...near, ...solana, ...sui]))
     .digest();
   return Buffer.concat([Buffer.from('hana-id/wallet-record-session/v1'), Buffer.of(0), b(c.env), b(c.signer), b(c.appId), b(c.scopeId), b(c.path), Buffer.from(c.sessionPublicKey), t, p]);
 }
@@ -402,6 +418,289 @@ describe('the session signature with a NEAR record (v2 proofs)', () => {
     // Every NEAR byte is bound.
     expect(verifyWalletRecordSession(ctx, { ...three, near: { ...near!, address: attacker.near } }, sig3)).toBe(false);
     expect(verifyWalletRecordSession(ctx, { ...three, near: { ...near!, signature: Uint8Array.from(near!.signature, (x, i) => (i === 0 ? x ^ 1 : x)) } }, sig3)).toBe(false);
+  });
+});
+
+describe('the Solana record', () => {
+  const seed = () => withChainKey(PRK, 'solana', 0, (k) => Uint8Array.from(k));
+  const signature = sign('solana');
+  const statement = walletRecordStatement(CTX, 'solana', ADDR.solana);
+
+  it('is the documented layout with chain "solana" and the base58 address', () => {
+    expect(toHex(statement)).toBe(referenceStatement(CTX, 'solana', ADDR.solana).toString('hex'));
+    expect(new PublicKey(ADDR.solana).toBase58()).toBe(ADDR.solana);
+  });
+
+  it('verifies by the Solana key only, for the canonical address only, and binds every field', () => {
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature })).toBe(ADDR.solana);
+    const other = deriveWalletAddresses(OTHER_PRK);
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: sign('solana', CTX, OTHER_PRK, ADDR.solana) })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'solana', { address: other.solana, signature })).toBeNull();
+    // Another spelling of the same 32 bytes (a leading '1' is a zero byte: 33 bytes), and a NEAR id for the same key.
+    expect(verifyWalletRecord(CTX, 'solana', { address: `1${ADDR.solana}`, signature })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'solana', { address: toHex(base58.decode(ADDR.solana)), signature })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: signature.subarray(1) })).toBeNull();
+    // A record of another chain on the same curve (another key, another chain name) is not a Solana record, nor the reverse.
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: sign('near') })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: sign('stellar') })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'near', { address: ADDR.near, signature })).toBeNull();
+    expect(() => walletRecordStatement(CTX, 'solana', `1${ADDR.solana}`)).toThrow(/canonical/u);
+    for (const c of [{ path: 's1#google#9999#0' }, { issuedAtMs: CTX.issuedAtMs + 1 }, { appId: 'app_Other' }, { scopeId: 's2', path: 's2#google#1102#0' }, { env: 'sandbox-dev' }, { signer: 'other.test.near' }, { sessionPublicKey: new Uint8Array(32).fill(9) }]) {
+      expect(verifyWalletRecord({ ...CTX, ...c }, 'solana', { address: ADDR.solana, signature })).toBeNull();
+    }
+  });
+
+  it('verifies strictly (RFC 8032, not ZIP 215): the small-order key forgery is refused', () => {
+    const smallKey = Uint8Array.of(1, ...new Uint8Array(31));
+    const small = base58.encode(smallKey);
+    const forged = new Uint8Array(64);
+    forged[0] = 1;
+    expect(ed25519.verify(forged, walletRecordStatement(CTX, 'solana', small), smallKey, { zip215: true })).toBe(true);
+    expect(verifyWalletRecord(CTX, 'solana', { address: small, signature: forged })).toBeNull();
+  });
+
+  it('is never a Solana transaction signature: the statement is no message the vault signs, nor one the network takes', () => {
+    // A message's first byte is its count of required signatures; a statement's is 'h', 104 of them, whose keys alone
+    // would need 104 × 32 bytes: more than the statement and than the 1232-byte packet.
+    expect(statement[0]).toBe(0x68);
+    expect(104 * 32).toBeGreaterThan(Math.max(statement.length, 1232));
+    let decodedAsPlain = false;
+    try {
+      decodedAsPlain = solanaPlainTransfer(decodeSolanaMessage(statement), ADDR.solana).ok;
+    } catch {
+      decodedAsPlain = false;
+    }
+    expect(decodedAsPlain).toBe(false);
+    // And the other way round: the vault's real signature over a real plain send is not a record.
+    const s = seed();
+    try {
+      const me = new PublicKey(ADDR.solana);
+      const message = messageOf(legacyWire([solTransfer(1_000, undefined, me)], me));
+      const signed = signSolanaTransfer(s, message);
+      expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: base58.decode(signed.signature) })).toBeNull();
+      expect(ed25519.verify(base58.decode(signed.signature), message, me.toBytes())).toBe(true);
+    } finally {
+      s.fill(0);
+    }
+  });
+
+  it('is never a Solana message signature: the message rule refuses every statement, and a message is no statement', () => {
+    // Every statement starts with "hana-id" (the reserved prefix), and holds a 0x00 byte (not display-safe text).
+    for (const chain of ['stellar', 'evm', 'near', 'solana'] as const) {
+      const st = walletRecordStatement(CTX, chain, ADDR[chain]);
+      expect(Buffer.from(st.subarray(0, 8)).toString()).toBe('hana-id/');
+      expect(classifySolanaMessage(st, ADDR.solana)).toEqual({ ok: false, reason: 'solana_message_reserved', message: SOLANA_MESSAGE_REFUSALS.solana_message_reserved });
+      expect(st.includes(0)).toBe(true);
+    }
+    const s = seed();
+    try {
+      expect(() => signSolanaMessage(s, statement)).toThrow(SOLANA_MESSAGE_REFUSALS.solana_message_reserved);
+      // And the other way round: a message the vault signs is not a record.
+      const signed = signSolanaMessage(s, new TextEncoder().encode('Sign in to Example'));
+      expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: base58.decode(signed.signature) })).toBeNull();
+    } finally {
+      s.fill(0);
+    }
+  });
+});
+
+describe('the session signature with a Solana record (v3 proofs)', () => {
+  const proofs4 = (ctx: WalletRecordContext, prk = PRK): WalletRecordProofs => {
+    const a = deriveWalletAddresses(prk);
+    return {
+      stellar: { address: a.stellar, signature: sign('stellar', ctx, prk, a.stellar) },
+      evm: { address: a.evm, signature: sign('evm', ctx, prk, a.evm) },
+      near: { address: a.near, signature: sign('near', ctx, prk, a.near) },
+      solana: { address: a.solana, signature: sign('solana', ctx, prk, a.solana) },
+    };
+  };
+
+  it('is the documented layout, v3 domain, stellar, evm, near then solana', () => {
+    const p = proofs4(CTX);
+    expect(toHex(walletRecordSessionMessage(CTX, p))).toBe(referenceSessionMessage(CTX, p).toString('hex'));
+    const domains = [WALLET_RECORD_PROOFS_DOMAIN, WALLET_RECORD_PROOFS_DOMAIN_V2, WALLET_RECORD_PROOFS_DOMAIN_V3];
+    expect(new Set(domains).size).toBe(3);
+    for (const a of domains) for (const b of domains) if (a !== b) expect(a.startsWith(b)).toBe(false);
+  });
+
+  it('refuses a Solana record without the NEAR one (no such body)', () => {
+    const { near: _n, ...noNear } = proofs4(CTX);
+    expect(() => walletRecordSessionMessage(CTX, noNear)).toThrow(/NEAR/u);
+  });
+
+  it('can’t be taken for three chains, nor three for four: a Solana record can’t be added to or taken from a signed body', async () => {
+    const s = await sessionKey();
+    const ctx = { ...CTX, sessionPublicKey: s.publicKey };
+    const four = proofs4(ctx);
+    const { solana, ...three } = four;
+    const sig4 = await signWalletRecordSession(s.privateKey, ctx, four);
+    const sig3 = await signWalletRecordSession(s.privateKey, ctx, three);
+    expect(verifyWalletRecordSession(ctx, four, sig4)).toBe(true);
+    expect(verifyWalletRecordSession(ctx, three, sig3)).toBe(true);
+    expect(verifyWalletRecordSession(ctx, three, sig4)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, four, sig3)).toBe(false);
+    const attacker = deriveWalletAddresses(OTHER_PRK);
+    expect(verifyWalletRecordSession(ctx, { ...three, solana: { address: attacker.solana, signature: sign('solana', ctx, OTHER_PRK, attacker.solana) } }, sig3)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, { ...four, solana: { ...solana!, address: attacker.solana } }, sig4)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, { ...four, solana: { ...solana!, signature: Uint8Array.from(solana!.signature, (x, i) => (i === 0 ? x ^ 1 : x)) } }, sig4)).toBe(false);
+  });
+
+  it('leaves v1 and v2 exactly as before: the session messages hash to what the build before Solana made', () => {
+    const p = proofs4(CTX);
+    const { solana: _s, ...three } = p;
+    const { near: _n, ...two } = three;
+    // Pinned from the build before this change (the same inputs; Ed25519 and RFC 6979 signatures are deterministic).
+    expect(toHex(sha256(walletRecordSessionMessage(CTX, two)))).toBe('f141b2701915933a98af0ea62e92f6ce55745d092d874457f94723815ffad7ce');
+    expect(toHex(sha256(walletRecordSessionMessage(CTX, three)))).toBe('e8c62946f6f1f99f98918882827cab05f3424aa66209762005d751b3719ac984');
+  });
+});
+
+describe('the Sui record', () => {
+  const signature = sign('sui');
+  const statement = walletRecordStatement(CTX, 'sui', ADDR.sui);
+
+  it('is the documented layout with chain "sui" and the 0x address; the proof is Sui’s serialized signature', () => {
+    expect(toHex(statement)).toBe(referenceStatement(CTX, 'sui', ADDR.sui).toString('hex'));
+    expect(signature).toHaveLength(97);
+    expect(signature[0]).toBe(0);
+    const pk = signature.subarray(65);
+    expect(new Ed25519PublicKey(pk).toSuiAddress()).toBe(ADDR.sui);
+    expect(ed25519.verify(signature.subarray(1, 65), statement, pk)).toBe(true);
+  });
+
+  it('verifies by the Sui key only, for the canonical address only, and binds every field', () => {
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature })).toBe(ADDR.sui);
+    const other = deriveWalletAddresses(OTHER_PRK);
+    // Another key's proof for this address (its public key isn't this address's), and this proof for another address.
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: sign('sui', CTX, OTHER_PRK, ADDR.sui) })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'sui', { address: other.sui, signature })).toBeNull();
+    // The other key's public key spliced into this proof: the signature is then not by that key.
+    const spliced = Uint8Array.from([...signature.subarray(0, 65), ...sign('sui', CTX, OTHER_PRK, other.sui).subarray(65)]);
+    expect(verifyWalletRecord(CTX, 'sui', { address: other.sui, signature: spliced })).toBeNull();
+    // Another scheme's flag, a bare 64-byte signature, a short form and another case.
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(signature, (x, i) => (i === 0 ? 1 : x)) })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: signature.subarray(1, 65) })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui.toUpperCase().replace('0X', '0x'), signature })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'sui', { address: `0x${ADDR.sui.slice(3)}`, signature })).toBeNull(); // 63 hex characters
+    // A record of another Ed25519 chain is not a Sui record, nor the reverse.
+    expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from([0, ...sign('solana'), ...signature.subarray(65)]) })).toBeNull();
+    expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: signature.subarray(1, 65) })).toBeNull();
+    expect(() => walletRecordStatement(CTX, 'sui', ADDR.sui.slice(2))).toThrow(/canonical/u);
+    for (const c of [{ path: 's1#google#9999#0' }, { issuedAtMs: CTX.issuedAtMs + 1 }, { appId: 'app_Other' }, { scopeId: 's2', path: 's2#google#1102#0' }, { env: 'sandbox-dev' }, { signer: 'other.test.near' }, { sessionPublicKey: new Uint8Array(32).fill(9) }]) {
+      expect(verifyWalletRecord({ ...CTX, ...c }, 'sui', { address: ADDR.sui, signature })).toBeNull();
+    }
+  });
+
+  it('verifies strictly (RFC 8032, not ZIP 215): the small-order key forgery is refused', () => {
+    const smallKey = Uint8Array.of(1, ...new Uint8Array(31));
+    const address = new Ed25519PublicKey(smallKey).toSuiAddress();
+    const forged = new Uint8Array(64);
+    forged[0] = 1;
+    expect(ed25519.verify(forged, walletRecordStatement(CTX, 'sui', address), smallKey, { zip215: true })).toBe(true);
+    expect(verifyWalletRecord(CTX, 'sui', { address, signature: Uint8Array.from([0, ...forged, ...smallKey]) })).toBeNull();
+  });
+
+  it('is never a Sui transaction or personal-message signature: Sui verifies those over a 32-byte intent digest', async () => {
+    // As a personal message: @mysten/sui's own verifier refuses the record signature for the statement.
+    await expect(verifyPersonalMessageSignature(statement, Buffer.from(signature).toString('base64'), { offline: true, address: ADDR.sui })).rejects.toThrow();
+    // The statement is no transaction (it doesn't decode), and the vault's real signature over a real plain send is
+    // not a record.
+    let decodedAsPlain = false;
+    try {
+      decodedAsPlain = suiPlainSend(decodeSuiTransactionData(statement), ADDR.sui).ok;
+    } catch {
+      decodedAsPlain = false;
+    }
+    expect(decodedAsPlain).toBe(false);
+    const d = plainData(1_000n, SUI_RECIPIENT);
+    const tx = serialize({ V1: { ...d.V1, sender: ADDR.sui, gasData: { ...d.V1.gasData, owner: ADDR.sui } } });
+    const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
+    try {
+      const signed = signSuiTransfer(seed, tx);
+      expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();
+    } finally {
+      seed.fill(0);
+    }
+  });
+
+  it('is never signed as a Sui personal message, and no personal-message signature is a record (phase 2a)', async () => {
+    // The message rule refuses the statement (it starts with "hana-id"), so the signer never signs it as a message.
+    expect(classifySuiMessage(statement, ADDR.sui)).toEqual({ ok: false, reason: 'sui_message_reserved', message: SUI_MESSAGE_REFUSALS.sui_message_reserved });
+    const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
+    try {
+      expect(() => signSuiPersonalMessage(seed, statement)).toThrow(SUI_MESSAGE_REFUSALS.sui_message_reserved);
+      // Even signed at the primitive (past the rule), a personal-message signature over the statement is not a record:
+      // it is over the statement's 32-byte intent digest, not the statement.
+      const pk = ed25519.getPublicKey(seed);
+      const asMessage = Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(statement), seed), ...pk]);
+      expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: asMessage })).toBeNull();
+      // ...though @mysten/sui accepts it as the personal message it is: the two are told apart by what is signed.
+      await expect(verifyPersonalMessageSignature(statement, Buffer.from(asMessage).toString('base64'), { offline: true, address: ADDR.sui })).resolves.toBeDefined();
+      // A real personal-message signature from the signer is not a record either.
+      const signed = signSuiPersonalMessage(seed, new TextEncoder().encode('Sign in to Partner'));
+      expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();
+    } finally {
+      seed.fill(0);
+    }
+  });
+});
+
+describe('the session signature with a Sui record (v4 proofs)', () => {
+  const proofs5 = (ctx: WalletRecordContext, prk = PRK): WalletRecordProofs => {
+    const a = deriveWalletAddresses(prk);
+    return {
+      stellar: { address: a.stellar, signature: sign('stellar', ctx, prk, a.stellar) },
+      evm: { address: a.evm, signature: sign('evm', ctx, prk, a.evm) },
+      near: { address: a.near, signature: sign('near', ctx, prk, a.near) },
+      solana: { address: a.solana, signature: sign('solana', ctx, prk, a.solana) },
+      sui: { address: a.sui, signature: sign('sui', ctx, prk, a.sui) },
+    };
+  };
+
+  it('is the documented layout, v4 domain, stellar, evm, near, solana (when there) then sui', () => {
+    const p = proofs5(CTX);
+    expect(toHex(walletRecordSessionMessage(CTX, p))).toBe(referenceSessionMessage(CTX, p).toString('hex'));
+    const { solana: _s, ...noSolana } = p;
+    expect(toHex(walletRecordSessionMessage(CTX, noSolana))).toBe(referenceSessionMessage(CTX, noSolana).toString('hex'));
+    const domains = [WALLET_RECORD_PROOFS_DOMAIN, WALLET_RECORD_PROOFS_DOMAIN_V2, WALLET_RECORD_PROOFS_DOMAIN_V3, WALLET_RECORD_PROOFS_DOMAIN_V4];
+    expect(new Set(domains).size).toBe(4);
+    for (const a of domains) for (const b of domains) if (a !== b) expect(a.startsWith(b)).toBe(false);
+  });
+
+  it('refuses a Sui record without the NEAR one (no such body)', () => {
+    const { near: _n, solana: _s, ...noNear } = proofs5(CTX);
+    expect(() => walletRecordSessionMessage(CTX, noNear)).toThrow(/NEAR/u);
+  });
+
+  it('no Sui or Solana record can be added to or taken from a signed body', async () => {
+    const s = await sessionKey();
+    const ctx = { ...CTX, sessionPublicKey: s.publicKey };
+    const five = proofs5(ctx);
+    const { sui, ...fourSolana } = five;
+    const { solana, ...fourSui } = five;
+    const sig5 = await signWalletRecordSession(s.privateKey, ctx, five);
+    const sigSol = await signWalletRecordSession(s.privateKey, ctx, fourSolana);
+    const sigSui = await signWalletRecordSession(s.privateKey, ctx, fourSui);
+    expect(verifyWalletRecordSession(ctx, five, sig5)).toBe(true);
+    expect(verifyWalletRecordSession(ctx, fourSui, sigSui)).toBe(true);
+    for (const [p, sig] of [[fourSolana, sig5], [fourSui, sig5], [five, sigSol], [five, sigSui], [fourSolana, sigSui], [fourSui, sigSol]] as const) {
+      expect(verifyWalletRecordSession(ctx, p, sig)).toBe(false);
+    }
+    const attacker = deriveWalletAddresses(OTHER_PRK);
+    expect(verifyWalletRecordSession(ctx, { ...fourSolana, sui: { address: attacker.sui, signature: sign('sui', ctx, OTHER_PRK, attacker.sui) } }, sigSol)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, { ...five, sui: { ...sui!, address: attacker.sui } }, sig5)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, { ...five, solana: { ...solana!, address: attacker.solana } }, sig5)).toBe(false);
+    expect(verifyWalletRecordSession(ctx, { ...five, sui: { ...sui!, signature: Uint8Array.from(sui!.signature, (x, i) => (i === 1 ? x ^ 1 : x)) } }, sig5)).toBe(false);
+  });
+
+  it('leaves v1, v2 and v3 exactly as before: the session messages hash to what the build before Sui made', () => {
+    const p = proofs5(CTX);
+    const { sui: _u, ...four } = p;
+    const { solana: _s, ...three } = four;
+    const { near: _n, ...two } = three;
+    expect(toHex(sha256(walletRecordSessionMessage(CTX, two)))).toBe('f141b2701915933a98af0ea62e92f6ce55745d092d874457f94723815ffad7ce');
+    expect(toHex(sha256(walletRecordSessionMessage(CTX, three)))).toBe('e8c62946f6f1f99f98918882827cab05f3424aa66209762005d751b3719ac984');
+    expect(toHex(sha256(walletRecordSessionMessage(CTX, four)))).toBe('f22836d1c78327bf640fa77c688c18bebc99aa59eb81936929fd7f52fadf78ab');
   });
 });
 

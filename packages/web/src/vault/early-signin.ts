@@ -271,6 +271,8 @@ export interface EarlyDeps {
   mark?(name: string): void;
   /** Handed every piece of background work as it starts (the lookup, each report): tests wait on them (an idle barrier). */
   track?(work: Promise<unknown>): void;
+  /** The page's monotonic clock (performance.now), for `releasedAt` (the `early` timing, D1088); default `performance.now`. */
+  perfNow?(): number;
 }
 
 /** What a sign-in's record write may cover (EarlySignin.writePlan; early-write.ts). */
@@ -387,6 +389,12 @@ export class EarlySignin {
   private readonly timers: Timers;
   /** Settles when the check has (tests). */
   readonly check: Promise<EarlyCheckResult>;
+  /**
+   * D1088: when the one rule let a returning wallet's result (`found`) through, on the page's monotonic clock; null
+   * until then, and for good when nothing was let through before the key. The sign-in's `early` timing (core
+   * timings.ts) is taken from it. A number only: never an address or anything of the result.
+   */
+  releasedAt: number | null = null;
 
   constructor(
     private readonly i: EarlyStartInput,
@@ -429,6 +437,15 @@ export class EarlySignin {
       (this.deps.mark ?? defaultMark)(name);
     } catch {
       // A mark never touches the sign-in.
+    }
+  }
+
+  private perfNow(): number | null {
+    try {
+      const t = this.deps.perfNow ? this.deps.perfNow() : globalThis.performance?.now?.();
+      return typeof t === 'number' && Number.isFinite(t) ? t : null;
+    } catch {
+      return null;
     }
   }
 
@@ -507,6 +524,7 @@ export class EarlySignin {
     }
     this.gate = { at: 'released', path, result, check: r };
     this.mark(EARLY_MARKS.released);
+    if (result.kind === 'found') this.releasedAt = this.perfNow();
     const control: EarlySentControl = {
       sentToPage: (chains) => {
         if (this.over || result.kind !== 'found') return;

@@ -54,6 +54,7 @@ import { D1Shim } from './d1.ts';
 import { demoHost } from './demo.ts';
 import { stampsHost } from './stamps.ts';
 import { E2E_PAGES, authHost, type PagesEnv, vaultHost } from './hosts.ts';
+import { dropStylesheets } from './drop-stylesheet.ts';
 import { serve, servedAt } from './http.ts';
 import { MockEvm, partnerHost } from './partner.ts';
 import { e2eRelayer } from '../relayer-key.ts';
@@ -85,9 +86,12 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.demo, partnerHosts, demoHost());
   await serve(PORTS.stamps, partnerHosts, stampsHost());
   await serve(PORTS.vault, loopback, vaultHost(modules, d1));
-  await serve(PORTS.auth, loopback, authHost(modules));
-  // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on.
-  await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' ') }));
+  // The network-change spec's dropped stylesheet (drop-stylesheet.ts): only for a context that sends its cookie.
+  await serve(PORTS.auth, loopback, dropStylesheets(authHost(modules)));
+  // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on. Passkeys OFF
+  // here (D1088 review): the one auth host left with /login's passkeys-off policy (`frame-ancestors 'none'` alone), so
+  // a spec still loads /login under it (tests/approval-preview.spec.ts).
+  await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false }));
   // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.
   await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
   // "Reject" first on red windows (D1049): E2E_ENV's auth host over the switch-on build, as if at its own origin.

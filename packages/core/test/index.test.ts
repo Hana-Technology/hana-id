@@ -72,6 +72,11 @@ describe('@hana-id/core', () => {
       // Workspace only (D1076): the preview's pinned Permit2 table alone, for the build and deploy checks that refuse the
       // switch without it (no engine, no DOM types). Not in publishConfig.exports (evm-preview/transport.test.ts).
       './evm-preview/permit2-pins': './src/evm-preview/permit2-pins.ts',
+      // Workspace only (Solana phase 2, D1104): the Solana test run. Not in publishConfig.exports
+      // (solana-preview/source.test.ts).
+      './solana-preview': './src/solana-preview/index.ts',
+      // Workspace only (Sui phase 2, D1112): the Sui test run. Not in publishConfig.exports (sui-preview/source.test.ts).
+      './sui-preview': './src/sui-preview/index.ts',
       // Workspace only (D982 piece 1): instant sign-in's fingerprint builders. Not in publishConfig.exports
       // (wallet-fingerprint.test.ts).
       './wallet-fingerprint': './src/wallet-fingerprint/index.ts',

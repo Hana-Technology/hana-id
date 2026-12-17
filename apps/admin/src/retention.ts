@@ -97,6 +97,8 @@ export interface RetentionDeps {
   console: Pick<StaffRpcClient, 'purgeAudit'>;
   budget: Budget;
   now: number;
+  /** The real clock, for the run's end (default Date.now); a test whose `now` is a fixed date passes its own. */
+  clock?: () => number;
 }
 
 export interface RetentionSummary {
@@ -265,8 +267,8 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
   rows.calls = calls;
   const status = errors.length ? 'failed' : incomplete ? 'partial' : 'ok';
   const error = errors.length ? errors.join('; ').slice(0, 500) : null;
-  // The scheduled time, or the real end when later (a run takes seconds; the tests' clocks are ahead of the real one).
-  await d.store.finishRun(id, status, rows, error, Math.max(d.now, Date.now()));
+  // The scheduled time, or the real end when later (a run takes seconds).
+  await d.store.finishRun(id, status, rows, error, Math.max(d.now, (d.clock ?? Date.now)()));
   return { ran: true, runId: id, status, calls, rows, error };
 }
 

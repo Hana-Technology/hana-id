@@ -242,8 +242,38 @@ export const GUIDE_PARTS = [
   {
     file: 'guide-near.ts',
     start: '### NEAR',
-    end: '### Raw signing',
+    end: '### Solana (off for now)',
     prelude: ['declare const button: HTMLButtonElement;', 'declare function onSent(transactionHash: string): void;', 'declare function onError(error: unknown): void;'],
+  },
+  {
+    file: 'guide-solana.ts',
+    start: '### Solana (off for now)',
+    end: '### Sui (off for now)',
+    // The sample's @solana/web3.js objects, as far as it uses them (the pack check installs no Solana package).
+    prelude: [
+      'declare const button: HTMLButtonElement;',
+      'declare const tokenButton: HTMLButtonElement;',
+      'declare const recipient: string;',
+      'declare const tx: { serialize(o: { requireAllSignatures: boolean }): Uint8Array };',
+      'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string>; getLatestBlockhash(): Promise<{ blockhash: string }> };',
+      'declare function verifyOnServer(signature: Uint8Array, signedMessage: Uint8Array, publicKey: Uint8Array): Promise<void>;',
+    ],
+  },
+  {
+    file: 'guide-sui.ts',
+    start: '### Sui (off for now)',
+    end: '### Raw signing',
+    // The sample's @mysten/sui objects, as far as it uses them (the pack check installs no Sui package).
+    prelude: [
+      'declare const button: HTMLButtonElement;',
+      'declare const tokenButton: HTMLButtonElement;',
+      'declare const recipient: string;',
+      'declare const bytes: Uint8Array;',
+      'type Coin = { objectId: string; version: string; digest: string; balance: string };',
+      'declare const client: { executeTransaction(o: { transaction: Uint8Array; signatures: string[] }): Promise<unknown>; listCoins(o: { owner: string; coinType?: string }): Promise<{ objects: Coin[] }>; getReferenceGasPrice(): Promise<{ referenceGasPrice: string }> };',
+      'declare class Transaction { setSender(a: string): void; mergeCoins(destination: unknown, sources: unknown[]): unknown; moveCall(o: { target: string; typeArguments: string[]; arguments: unknown[] }): unknown; object(id: unknown): unknown; pure: { u64(v: bigint): unknown; address(a: string): unknown }; build(o: { client: unknown }): Promise<Uint8Array> }',
+      'declare function verifyOnServer(bytes: string, signature: string, address: string): Promise<void>;',
+    ],
   },
   {
     file: 'guide-errors.ts',

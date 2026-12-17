@@ -21,7 +21,7 @@ and on the mocked chain the scope's `passkey:<scope>` client for an app created 
 the preview and live envs without them), and the demo app lists `passkey`. `tests/passkey-old-sdk.spec.ts` (Chromium)
 shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing naming a passkey and is refused one by
 name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
-clicks the demo's "Sign in with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
+clicks the demo's "Use a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
 
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only
@@ -355,6 +355,38 @@ wait with `closeOf(popup)`, never a bare `popup.waitForEvent('close')` (`tests/f
 while Playwright still performs the click makes the click reject with "Target page, context or browser has been
 closed"; the helpers drop that error only when the window is in fact closed. `waitForEvent('close')` on a window that
 has already closed waits for its whole timeout.
+
+The machine's own network changing during a run (a Wi-Fi drop, a new DHCP address, a VPN) reaches the stack though it
+is all loopback: Chromium fails every request still waiting for a connection with `net::ERR_NETWORK_CHANGED`, the
+ones to `127.0.0.1` too. A page whose scripts fail that way never runs; on 2026-12-16 it left a sign-in callback
+unrun and `approval.spec`'s D471 test waiting for a close that could not come. Every test's context watches for it
+(the auto fixture `hostNetwork`, `src/host-network.ts`): a failed test that had any such request carries a second
+error, "The machine's network changed during this test …", listing them (without queries or fragments); a test that
+passed anyway gets a `host-network-changed` annotation. It retries and waits for nothing (D985): rerun once the network
+is steady, and don't treat that failure as a flake to fix.
+
+Since D1118 a page whose files fail that way reloads itself once and then shows "Couldn’t load." with "Try again"
+(`docs/architecture.md` "When a window's files fail to load"). `tests/network-change.spec.ts` fails the chosen files
+with `route.abort('internetdisconnected')` (Playwright can't raise `ERR_NETWORK_CHANGED` itself): the callback's
+scripts on its first load and on every load, `/login`'s, `/approve`'s, `/login`'s stylesheet, and a script and a
+stylesheet added by someone else (as an extension's) that fail on a healthy page, which must change nothing. Under
+`route.abort` WebKit's reload does not bring back a page whose preloaded chunks failed (it reuses a failed
+`modulepreload` from its memory cache while the failed page is alive), so there the spec checks the line, the one
+reload and the pending call; against real dropped sockets it may recover (a hand check in Safari is pending).
+The same spec's Part B tests fail the callback's relay write (its ID leg's `POST /v1/login-relay`): aborted once (the
+resend after 1 s completes the sign-in), reached the API with its answer dropped (`route.fetch`, then `abort`: the
+resend's `409 relay_used` counts as written), and aborted every time (the line; the network back, "Try again"
+completes it).
+
+`route.abort` fires a stylesheet's `error` before the page's module runs; a really dropped connection often fires it
+after (Firefox and WebKit, Chromium at times), the case `startPage` waits for. So the spec's two `dropStylesheet`
+cases drop the stylesheet's real connection on the stack's server (`src/server/drop-stylesheet.ts`): a context asks
+for it with a cookie on the auth origin (`hana-e2e-drop-css`, value `<id>~<path>~<loads>`); while that context's
+latest auth page is `<path>`, for that page's first `<loads>` loads, its stylesheet requests get no answer, their
+socket destroyed (each load's first request after 500 ms, `DROP_AFTER_MS`, so the module has arrived and waits for the
+stylesheet; Firefox's own retries of it at once). Other contexts are never touched, and the spec removes the cookie
+after each test (no Hana origin may keep one). Dropped without the hold, the error came first in every engine and the
+gap didn't show.
 
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 

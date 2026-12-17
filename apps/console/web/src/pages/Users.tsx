@@ -27,7 +27,7 @@ interface PartnerUser {
   createdAt: number;
   lastSeenAt: number;
   accounts: { kind: string; status: 'active' | 'pending' }[];
-  wallets: { chain: 'stellar' | 'evm' | 'near'; address: string; firstSeenAt: number; lastUsedAt: number }[];
+  wallets: { chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'; address: string; firstSeenAt: number; lastUsedAt: number }[];
   /** The address most recently shared with one of the org's apps, or null. */
   email: string | null;
   /** A user's detail only: each app's shared address. */
@@ -255,7 +255,7 @@ const nameText = (n: NonNullable<PartnerUser['name']>): string => [n.givenName, 
 const namePartHint = (n: NonNullable<PartnerUser['name']>): string | null => (n.familyName === null ? 'first name only' : n.givenName === null ? 'last name only' : null);
 const accountsText = (u: PartnerUser): string => u.accounts.map((a) => `${KIND[a.kind] ?? 'Other'}${a.status === 'pending' ? ' (pending)' : ''}`).join(', ') || '—';
 
-const CHAIN: Record<string, string> = { stellar: 'Stellar', evm: 'EVM', near: 'NEAR' };
+const CHAIN: Record<string, string> = { stellar: 'Stellar', evm: 'EVM', near: 'NEAR', solana: 'Solana', sui: 'Sui' };
 const chainName = (c: string): string => CHAIN[c] ?? c;
 const NO_NEAR = 'No NEAR account yet';
 

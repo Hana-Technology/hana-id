@@ -7,8 +7,8 @@
 // for the answer or depend on it. The report becomes one `home_address_mismatch` security event, which the admin's
 // Security & monitoring view shows and its feed emails to staff (playbook `home-address-mismatch`).
 //
-// What it carries, and only that: the wallet (`scopeId`), which chains differ (1 to 3 of stellar, evm, near, each
-// once), whether the page went on with the wallet's own addresses or stopped (`outcome`), on the identity's own path or
+// What it carries, and only that: the wallet (`scopeId`), which chains differ (1 to 5 of stellar, evm, near, solana,
+// sui, each once), whether the page went on with the wallet's own addresses or stopped (`outcome`), on the identity's own path or
 // its account root's (`path`), and whether the derive's answer was the API's own or one the page looked up on NEAR
 // (`source`). Never an address: the record's address is Journear's own (staff read it from the directory by the
 // Support ID), and the wallet's own is the person's, which they didn't ask to send. Never anything of a key.
@@ -40,7 +40,7 @@ export const HOME_MISMATCH_ENDPOINT = '/v1/home/address-mismatch';
 export const HOME_MISMATCH_PER_IP_MINUTE = 10;
 export const HOME_MISMATCH_PER_KEY_MINUTE = 5;
 
-const CHAINS = ['stellar', 'evm', 'near'] as const;
+const CHAINS = ['stellar', 'evm', 'near', 'solana', 'sui'] as const;
 type Chain = (typeof CHAINS)[number];
 const FIELDS = ['scopeId', 'chains', 'outcome', 'path', 'source'] as const;
 /** A body is a few dozen bytes; anything much longer isn't a report. */
@@ -86,7 +86,7 @@ export async function handleHomeMismatch(request: Request, env: Env, requestId: 
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
   const report = parseMismatchReport(gate.body);
-  if (!report) return reject(ctx, 400, 'bad_request', 'Body must be {scopeId, chains: 1 to 3 of stellar, evm, near, outcome: shown|stopped, path: own|root, source: api|near}');
+  if (!report) return reject(ctx, 400, 'bad_request', 'Body must be {scopeId, chains: 1 to 5 of stellar, evm, near, solana, sui, outcome: shown|stopped, path: own|root, source: api|near}');
   try {
     const key = await identityKeyHex(report.scopeId, gate.identity);
     const row = await env.DB.prepare("SELECT u.support_code FROM end_user_identities i JOIN end_users u ON u.user_id = i.user_id WHERE i.scope_id = ?1 AND i.identity_key = ?2 AND i.status = 'active' LIMIT 1")

@@ -209,11 +209,24 @@ describe('POST /v1/wallets/lookup with a passkey proof (D1088)', { retry: 0 }, (
     expect((await lookup(t, await lookupBody(t, { form: 'registering', otherSigner: true }))).status).toBe(401);
   });
 
-  it('an ordinary proof with no record on chain: refused as /v1/login refuses it (409 passkey_not_set_up)', async () => {
+  it('an ordinary proof with no record on chain (the vault’s wrong candidate, D1152): the quiet `{known: false}`, not /v1/login’s 409; after the proof and signature checks, before any budget, path read or lookup row', async () => {
+    const codes = lookupCodes();
     const s = await setup({ unknown: true });
-    const res = await lookup(s, await lookupBody(s));
-    expect(res.status).toBe(409);
-    expect((await json(res)).code).toBe('passkey_not_set_up');
+    const body = await lookupBody(s);
+    const res = await lookup(s, body);
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ known: false });
+    // The record was read (that is how "no record" is known), nothing after it.
+    expect(s.near.viewCalls.some((v) => v.method === 'get_passkey')).toBe(true);
+    expect(fingerprintWork(s)).toEqual([]);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+    const ik = hexOf(await identityKey(s.app.scope, PASSKEY_PROVIDER, s.passkey.sub));
+    expect(await runInDurableObject(limiter(env, `lookup-id:${ik}`), async (_o, state) => [...(await state.storage.list()).keys()].length)).toBe(0);
+    expect(codes()).toEqual(['lookup_passkey_no_record']);
+    // Still signed first: the same proof signed by another key is 401, with no record read.
+    const t = await setup({ unknown: true });
+    expect((await lookup(t, await lookupBody(t, { otherSigner: true }))).status).toBe(401);
+    expect(t.near.viewCalls.some((v) => v.method === 'get_passkey')).toBe(false);
   });
 
   it('passkeys off in the env, or the app not signing in by passkey: 403 login_method_disabled, no chain read', async () => {

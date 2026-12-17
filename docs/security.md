@@ -3587,6 +3587,37 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
   removed passkey or a refused proof. A sign-up carrying its backup counts as a link
   (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
+- **A passkey's lookup is sent beside the check, but held (D1152, amends D1088).** Only the lookup moves earlier:
+  it leaves when the answer reaches the vault, one per key the ES256 signature verifies under (at most two: an
+  ordinary proof names the key, and only the check's chain read says which). So the proofs leave the browser, and the
+  session key signs the lookup, before the vault has judged the answer. It is the same API and the same
+  domain-separated lookup message as before, and a lookup signature can't stand in for `/v1/login`'s own (the
+  counter-1 signature over the CKD payload). The answers stay inside the vault (`early-held.ts`) until the check has
+  passed, and only the answer for the proof that passed, character for character, goes to the early part. A failed
+  check, a refused, removed or retried answer, a waiting removal (even after `keep`), a sign-up or an abort drops them
+  unseen: no mark, hook, event or timing. A test shows the page sees exactly what it sees with instant sign-in off. In
+  the vault, the early check, its reads, the release, the confirm, the withdrawal, the reports and the record write
+  all still start only after the check. Tests: `early-passkey.test.ts` (the D1152 describe, with mutation checks run
+  by hand), `early-held.test.ts`.
+- **What the server counts and records before the vault's check (D1152 point 5, accepted by the Tech Lead, option A,
+  2026-12-17).** The early lookup is not free of effects at the API. For the candidate whose record exists, it counts
+  against the identity's lookup budget (30 an hour), the app's lookup budget and the session key's count (3; a count of `wallet_lookups` rows, so a removed passkey,
+  which writes no row, doesn't add to it), and, for any wallet found in the directory, it inserts a `wallet_lookups`
+  row (with empty `chains` when the wallet has none, and the answer is then `{known: false}`; the alarm and the
+  confirm filter on chains, so that row is harmless). The confirm, the discard report and the unverified report
+  accept that row as proof of a lookup, and the withdrawal alarm counts it. All of this now happens before the vault
+  has judged the answer, including for sign-ins the vault then refuses or holds back: a waiting removal (even after
+  `keep`), a removed passkey (budgets only: its removal is read after them, and it gets no row), the vault-only
+  refusals (`origin_not_this_env`, `identity_unexpected`, the two providers disagreeing or failing), a refused
+  sign-up backup, a first answer the window retried, and an abort. The vault uses none of it, and misusing the row
+  would need this sign-in's session key, which never leaves the vault. The cost is that such a sign-in uses a little
+  more of its budgets, so a later early lookup may be refused sooner. That only means no early addresses.
+- **The wrong candidate is answered quietly (D1152).** An ordinary proof whose key has no record on chain gets
+  `{known: false}` from the lookup (`lookup_passkey_no_record`), not `/v1/login`'s `409 passkey_not_set_up`. It is
+  answered after the proof's own checks and the session signature, before any budget, path read or row, and it
+  reveals nothing: a (credential, key) pair's record is public chain data, and `{known: false}` is already the answer
+  for a sign-up, a removed passkey or a wallet with no record. `/v1/login` is unchanged. Test:
+  `apps/api/test/passkey-lookup.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider
@@ -4144,26 +4175,36 @@ both limits).
   pass. Raw requests are refused for test apps whatever `raw_sign` says (4100 `raw_not_allowed_for_test_apps`): a
   raw digest could be a mainnet transaction's hash. The partner client refuses switching to or sending on such a chain
   too (not a security boundary).
-- A message that is a blind hash follows the raw-signing rule (D1145; design D1139). A `personal_sign` or
-  `stellar_signMessage` of exactly 32 bytes (whatever they read as), or of readable text that, trimmed, is only a
-  32-byte hash in hex, can authorise anything a verifier ties to it (`toEthSignedMessageHash(bytes32)`: a Safe owner's
-  signature, an ERC-4337 account's operation, Sodax's MPC relay withdrawing or borrowing on Monad) and names no
-  network, so the window can't say what it does. The vault refuses it, before any popup or policy and with no API
-  read, for every test app, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a
-  live app unless its `raw_sign` is `'approval'` (4100 `hash_message_off`; re-read before the request when the last
-  check is 10 s old, failing closed, as for a raw request). With it on, the window classes the message again from its
-  own bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
+- A message that is a blind hash follows the raw-signing rule (D1145; design D1139; D1147). A `personal_sign`,
+  `stellar_signMessage`, `solana_signMessage` or `sui_signPersonalMessage` of exactly 32 bytes (whatever they read as),
+  or of readable text that, trimmed, is only a 32-byte hash in hex, can authorise anything a verifier ties to it
+  (`toEthSignedMessageHash(bytes32)`: a Safe owner's signature, an ERC-4337 account's operation, Sodax's MPC relay
+  withdrawing or borrowing on Monad) and names no network, so the window can't say what it does. A Stellar message
+  also when its text is exactly a 32-byte hash in canonical standard base64 (44 characters ending in "=", the
+  standard alphabet, the unused bits zero, not trimmed); a Solana or Sui message also when its text is canonical
+  base58 (the Bitcoin alphabet) of exactly 32 bytes, not trimmed, so a bare Solana address is treated as a hash. Solana and Sui sign only readable text, so the rule reads the
+  text the window shows (a Solana off-chain message's body, else the whole message) after the chain's own message
+  rule. The vault refuses it, before any popup or policy and with no API read, for every test app, the real-money
+  demo on or off (4100 `hash_message_not_allowed_for_test_apps`), and for a live app unless its `raw_sign` is
+  `'approval'` (4100 `hash_message_off`; re-read before the request when the last check is 10 s old, failing closed,
+  as for a raw request). With raw signing off, that refusal (and a raw request's, `raw_sign_off`) comes before a
+  dormant session wakes: no unlock, no key read, no popup (D1147, `refuseEarly`); the re-read of a stale setting and
+  its fail-closed refusal come before the wake too, and `sign` reads it again when the wake took the check past 10 s. With it on, the window classes the message again from its own
+  bytes and shows raw signing's red window (never the message as text); never auto-approved. On today's envs the
   "Reject first" layout of the red window is off (its build switch is off everywhere, D1070), so a blind hash gets the
-  same red window as raw signing, with "Approve" as the main button. Length decides, not
-  readability: an app picks the hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per
-  try, extrapolated), so a readable 32-byte message is a hash too. Not caught, by design: a hash in base64 or base58 text, one padded
-  to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or in UTF-16;
-  a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which names its
-  recipient) is out of this rule. Solana and Sui are not covered yet: a 32-byte hash written as readable text, or its hex
-  as text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
-  Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. Code:
-  `isHashMessage` (`packages/core/src/decode/message.ts`), `isBlindHashRequest` (`networks.ts`), `approvalSubject`
-  (`vault/signing.ts`); tests: `packages/core/test/hash-message.test.ts`, `packages/web/test/vault/blind-hash.test.ts`,
+  same red window as raw signing, with "Approve" as the main button. Length decides, not readability: an app picks the
+  hash's nonce and can grind one until its 32 bytes read as text (about 1 in 10^11 per try, extrapolated), so a
+  readable 32-byte message is a hash too, on Solana and Sui as well. Not caught, by design: a hash in base58 text on EVM or Stellar,
+  in base64 for a chain other than Stellar, in any non-canonical base64 (whitespace, URL-safe, other padding) or base58
+  (whitespace, a character outside the alphabet, 31 or 33 bytes), one
+  padded to 33 bytes, hex behind an invisible character (that one stays in the amber window, shown as its bytes) or
+  in UTF-16; a verifier would have to accept that odd form for it to matter, and none is known. NEAR (NEP-413, which
+  names its recipient) is out of this rule. Code: `isHashMessage`, `isStellarHashMessage`, `isBase58HashText` (`packages/core/src/decode/message.ts`),
+  `solanaMessageText` (`solana/message.ts`), `isBlindHashRequest`, `isSolanaHashMessage`, `isSuiHashMessage`
+  (`networks.ts`), `approvalSubject` (`vault/signing.ts`), `refuseEarly` (`vault/vault.ts`); tests:
+  `packages/core/test/hash-message.test.ts`, `packages/core/test/hash-message-followups.test.ts`,
+  `packages/core/test/hash-message-base58-spelling.test.ts`,
+  `packages/web/test/vault/blind-hash.test.ts`, `packages/web/test/vault/blind-hash-followups.test.ts`,
   `packages/web/test/auth/blind-hash-window.test.ts`, `packages/web/test/client/blind-hash.test.ts`, and the e2e
   `approval.spec.ts` "a message that is a blind hash". The partner client refuses a test app's blind hash too, before
   any window opens (not a security boundary).
@@ -4171,8 +4212,8 @@ both limits).
   revoke-other-devices, an auto-approve consent request; D55, `goIdle`). Status, address and auto-approve-status reads
   don't count and don't unlock a dormant session, so a page polling them can't keep the key in memory. Neither do key
   requests refused by a check that needs no key (another address, a malformed request, a mainnet for a test app, a
-  raw request or a blind hash message from a test app, a second export, revoke-other-devices on a share that isn't
-  fresh), nor an auto-approve consent request answered from
+  raw request or a blind hash message from a test app, or from a live app whose raw signing is off (D1147), a second
+  export, revoke-other-devices on a share that isn't fresh), nor an auto-approve consent request answered from
   a consent already in force (D112, sweep VAUL-1; `vault.ts` `refuseEarly`). A `'session'` record is unlocked again
   before the next request that uses the key, only for the same share. Residual: a hostile partner page can still
   keep PRK in memory with requests it can get signed (an accepted policy) or by reloading the vault frame, which

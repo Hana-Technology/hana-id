@@ -486,6 +486,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       solanaAddress: () => this.#addresses?.solana ?? null,
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      testApp: this.#testApp,
     });
 
     this.sui = new HanaSui({
@@ -493,6 +494,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       suiPublicKey: () => (this.#addresses?.sui !== undefined ? this.#suiPublicKey : null),
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      testApp: this.#testApp,
     });
 
     this.#conn = new VaultConnection({

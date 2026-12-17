@@ -1126,23 +1126,35 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
 
-Blind hash messages (D1145, design D1139): a `personal_sign` or `stellar_signMessage` whose message is a blind hash
-follows the raw-signing rule. `isHashMessage` (`packages/core/src/decode/message.ts`) says a message is one when it is
-exactly 32 bytes, whatever they read as, or readable text that, trimmed, is only a 32-byte hash in hex
-(`(0x|0X)?` and 64 hex digits, any case). That is the form on-chain EIP-191 checks take (`toEthSignedMessageHash`:
-Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad withdrawals and borrows). Every other message, readable or
-not, keeps its window (other unreadable bytes the amber one). A test app's blind hash is refused before any popup and
-with no API read, the real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`);
-a live app's needs its `raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault
-re-reads the setting as for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in
-`vault/signing.ts`). With it on, the approval window classes the message again from its own bytes and shows it
-exactly as raw signing (its title, red box and note; the bytes only in the details; never as text); it is never
-auto-approved, and the signature is unchanged (`personal_sign`'s or SEP-53's of the bytes). `mainnetOfRequest` still
-answers null for it: a hash names no network. The partner client refuses a test app's blind hash itself before any
-window opens (`client/ethereum.ts`, `client/stellar.ts`); the vault's answer is the one that counts. NEAR (NEP-413),
-Solana and Sui messages are not covered yet (an open point): a 32-byte hash written as readable text, or its hex as
-text, still gets the normal message window there. Each chain has its own key, so it can't be used against an EVM or
-Stellar wallet. Whether to extend the rule is an open question for the Tech Lead. NEAR
+Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
+`sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
+(`packages/core/src/decode/message.ts`) says a message is one when it is exactly 32 bytes, whatever they read as, or
+readable text that, trimmed, is only a 32-byte hash in hex (`(0x|0X)?` and 64 hex digits, any case). That is the form
+on-chain EIP-191 checks take (`toEthSignedMessageHash`: Safe owners, ERC-4337 accounts, Sodax's MPC relay for Monad
+withdrawals and borrows). A Stellar message is one also when its text is exactly a 32-byte hash in canonical standard
+base64 (`isBase64HashText`, `isStellarHashMessage`: 44 characters, the standard alphabet, the last data character's
+unused bits zero, one "="; not trimmed, so whitespace, 43 or 45 characters, the URL-safe alphabet, other padding and
+base64 of 31 or 33 bytes are not). Solana and Sui sign only readable text, so for them the rule reads the text the
+window shows: a Solana off-chain message's body, else the whole message (`solanaMessageText` in `solana/message.ts`,
+`isSolanaHashMessage`, `isSuiHashMessage`); there, text that is canonical base58 (the Bitcoin alphabet) of exactly 32
+bytes is a hash too (`isBase58HashText`: 32 to 44 characters, checked before decoding; not trimmed; it must decode to
+32 bytes and spell them back exactly), so a
+bare Solana address is treated as a hash; their own message rule refuses first (32 bytes that aren't text stay
+`solana_message_not_text` / `sui_message_not_text`). Every other message, readable or not, keeps its window (other
+unreadable bytes the amber one). A test app's blind hash is refused before any popup and with no API read, the
+real-money demo on or off (4100 `hash_message_not_allowed_for_test_apps`, `TEST_APP_HASH_RULE`); a live app's needs its
+`raw_sign` at `'approval'` (else 4100 `hash_message_off`, `HASH_MESSAGE_OFF_RULE`; the vault re-reads the setting as
+for a raw request: `isBlindHashRequest` in `networks.ts`, `approvalSubject` in `vault/signing.ts`). With raw signing
+off, a raw request or a blind hash message is refused before a dormant session wakes (`refuseEarly` in `vault.ts`,
+D1147): no unlock, no key read, no popup; a setting last known as on but checked more than 10 s ago is re-read first
+(GET /v1/app needs no key), and a failed re-read refuses there too; `sign` reuses that read while it is fresh and
+reads again when the wake took it past 10 s. With it
+on, the approval window classes the message again from its own bytes and shows it exactly as raw signing (its title,
+red box and note; the bytes only in the details; never as text); it is never auto-approved, and the signature is
+unchanged (`personal_sign`'s, SEP-53's, Solana's or Sui's of the bytes). `mainnetOfRequest` still answers null for it:
+a hash names no network. The partner client refuses a test app's blind hash itself before any window opens
+(`client/ethereum.ts`, `client/stellar.ts`, `client/solana.ts`, `client/sui.ts`); the vault's answer is the one that
+counts. NEAR (NEP-413, which names its recipient) is not covered. NEAR
 (D726): a test app's `near_signTransaction` or `near_signDelegateAction` for `mainnet` is refused the same way (the
 mainnet demo never covers NEAR). The
 EIP-1193 provider refuses switching to or
@@ -3438,7 +3450,17 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   vault's early check" below): started once the answer passed the vault's check and every notice it led to was
   answered (never while a removal of the passkey waits, even after `keep`: then no early part and no record write;
   a removed passkey never gets that far), from the
-  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). The one rule at the
+  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). Since D1152 the lookup
+  itself leaves earlier, the moment the answer reaches the vault, beside the check, and is held
+  (`early-held.ts` `HeldLookup`): one lookup per key the answer's ES256 signature verifies under
+  (`passkeyCandidateProofs`, at most two), because an ordinary proof names the key and only the check's chain read says
+  which. Once the check passed, the early part takes the answer of the proof that passed, character for character, as
+  its own lookup (no second one), and aborts the others. On anything else (a refused, removed or retried answer, a
+  waiting removal even after `keep`, an abort) it drops them unseen: no mark, hook, event or timing. A sign-up, an RS256
+  passkey and a retried answer get no held lookup; the early part sends its own after the check, as before. Nothing
+  else moves: the early check and its reads, the release, the confirm and every write still wait for the check. At
+  the API the lookup is counted in its budgets and, for a wallet with rows, recorded in `wallet_lookups` before the
+  check ends (D1152 point 5, accepted); the candidate with no record gets `{known: false}` before any of that. The one rule at the
   chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
   early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
   (`wallet_check_failed`), and the record is written after the sign-in (a sign-up or the first sign-in writes, a
@@ -4431,7 +4453,7 @@ On, a full sign-in:
 
 1. **Once the ID token passed its local check** (login step 7), starts the check beside the rest of the sign-in;
    nothing waits for it. For a passkey sign-in (D1088): once the passkey's answer passed the vault's check and any
-   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
+   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup, which (D1152) was already sent beside the vault's check and held until it passed, so here it is taken, not sent. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
    signed by the session key; no retry), `get_identity` of the signed-in identity and
    `get_wallet_fingerprints(path, 1)` of its own path on **each provider alone**. Since step 0 (D982, 2026-12-09)
    there is no display deadline: the lookup is the sign-in's early part's own (`EarlySignin.startLookup`), not the
@@ -4969,6 +4991,9 @@ is the same span on the vault's clock (absent when the window stayed; added only
 `lastLogin.timings.early` (also only while there is room) is the time from the sign-in's answer reaching the vault (the
 Google token, or the passkey's answer) to the early part letting a returning wallet's result through at the chain step
 (`EarlySignin.releasedAt`); absent when nothing was let through. The demo's diagnostics show it with the other stages.
+Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
+end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
+part took the held lookup.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 

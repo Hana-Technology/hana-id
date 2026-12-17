@@ -62,6 +62,7 @@ import {
   terminalRunner,
   NOTED_VARIABLES,
   NO_DOTENV_SCAN,
+  DOTENV_SCANNED,
   defaultDotEnvScan,
   dotEnvScanOf,
   notedNames,
@@ -1353,13 +1354,6 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     'CLOUDFLARE_AUTH_PROFILE',
     'CLOUDFLARE_AUTH_USE_KEYRING',
     'CLOUDFLARE_API_HEADERS',
-    'CLOUDFLARE_API_BASE_URL',
-    'CF_API_BASE_URL',
-    'WRANGLER_API_ENVIRONMENT',
-    'CLOUDFLARE_COMPLIANCE_REGION',
-    'WRANGLER_AUTH_DOMAIN',
-    'WRANGLER_AUTH_URL',
-    'WRANGLER_TOKEN_URL',
     'WRANGLER_CLIENT_ID',
     'WRANGLER_CF_AUTHORIZATION_TOKEN',
     'CLOUDFLARE_ACCESS_CLIENT_ID',
@@ -1406,6 +1400,69 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(shellLine([], ENV)).toBeNull();
   });
 
+  // D1159 (the Tech Lead's option A, 2026-12-17): wrangler's settings that send the API calls or the login elsewhere
+  // are refused, from the shell or a .env file, named and never shown. Listed by hand, so dropping one fails its case.
+  const ENDPOINTS = ['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'];
+  const endpointRefusal = (name: string, where: string) => `REFUSED: ${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+
+  it.each(ENDPOINTS)('refuses %s set in the shell, naming it, never its value; nothing runs', async (name) => {
+    const h = await harness([ENV, '--yes'], { env: { [name]: 'https://u:endpoint-secret-77@elsewhere.example', PATH: '/bin' } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(endpointRefusal(name, 'in the shell'));
+    expect(h.out).not.toContain('endpoint-secret-77');
+    expect(h.out).not.toContain('elsewhere.example');
+    // Refused, not noted: the shell line doesn't name it.
+    expect(h.out).not.toMatch(new RegExp(`shell: .*${name}`, 'u'));
+  });
+
+  it.each(ENDPOINTS)('refuses %s set in a .env file wrangler loads, naming the file; nothing runs', async (name) => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => [`apps/api/.env.local:${name}`, 'apps/api/.env:HTTPS_PROXY'] });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(endpointRefusal(name, 'in apps/api/.env.local'));
+  });
+
+  it('the real scan finds each of them in a .env file, never printing the value', async () => {
+    for (const name of ENDPOINTS) {
+      fakeDotEnv({ 'apps/api/.env': `${name}=https://u:file-secret-88@elsewhere.example\n` });
+      try {
+        const h = await harness([ENV, '--yes'], { env: { PATH: '/bin' }, dotEnv: 'files' });
+        expect(h.code, name).toBe(1);
+        expect(h.ran, name).toEqual([]);
+        expect(h.out).toContain(endpointRefusal(name, 'in apps/api/.env'));
+        expect(h.out).not.toContain('file-secret-88');
+      } finally {
+        fakeDotEnv();
+      }
+    }
+  });
+
+  it("a .env file that can't be read is refused (it could set one); the noted-only names still only note", async () => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => ['apps/api/.env:(unreadable)'] });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain("REFUSED: apps/api/.env can't be read, so it can't be checked for wrangler's endpoint settings: make it a readable file, or remove it, and run again.");
+    // Only the files wrangler loads (.env, .env.local) refuse: a tracked .env.example naming one never does.
+    for (const entry of ['apps/api/.env.example:WRANGLER_AUTH_URL', 'apps/api/.env.production:CLOUDFLARE_API_BASE_URL', 'apps/api/.env.example:(unreadable)']) {
+      const other = await harness([ENV, '--dry-run'], { dotEnv: () => [entry] });
+      expect(other.code, entry).toBe(0);
+      expect(other.out).not.toContain('REFUSED');
+    }
+    const ok = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_HEADERS: '{"a":"b"}', WRANGLER_CLIENT_ID: 'x', CLOUDFLARE_ACCESS_CLIENT_SECRET: 'y', PATH: '/bin' } });
+    expect(ok.code).toBe(0);
+  });
+
+  it('the lists: refused names are scanned for and never noted; the headers, token, key and Access variables stay noted', () => {
+    for (const name of ENDPOINTS) {
+      expect(NOTED_VARIABLES as readonly string[]).not.toContain(name);
+      expect(DOTENV_SCANNED).toContain(name);
+    }
+    for (const name of ['CLOUDFLARE_API_HEADERS', 'CLOUDFLARE_API_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CF_API_KEY', 'WRANGLER_CLIENT_ID', 'WRANGLER_CF_AUTHORIZATION_TOKEN', 'CLOUDFLARE_ACCESS_CLIENT_ID', 'CLOUDFLARE_ACCESS_CLIENT_SECRET']) {
+      expect(NOTED_VARIABLES as readonly string[]).toContain(name);
+    }
+    expect(notedNames({}, () => ['apps/api/.env:WRANGLER_AUTH_URL', 'apps/api/.env:HTTPS_PROXY'])).toEqual(['apps/api/.env:HTTPS_PROXY']);
+  });
+
   // PR 528's review: an injected environment alone no longer turns the scan off; only `dotEnv: null` does.
   it('dotEnvScanOf: the given scan; none only for dotEnv: null; otherwise the files, an injected env or not', () => {
     const given = () => ['x'];
@@ -1427,7 +1484,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
       const h = await harness([ENV, '--dry-run'], { env: { PATH: '/bin' }, dotEnv: 'files' });
       expect(h.out).toContain(`${SHELL}apps/api/.env:CF_EMAIL\n`);
       expect(h.out).not.toContain('someone-secret');
-      expect(dotEnvFiles.read).toEqual(['apps/api/.env']);
+      expect([...new Set(dotEnvFiles.read)]).toEqual(['apps/api/.env']);
     } finally {
       fakeDotEnv();
     }

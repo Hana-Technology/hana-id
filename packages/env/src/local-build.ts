@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { BUILD_VAR, type BuildId, formatBuildId, parseBuildId } from './build-id.ts';
 import { requireMigrations } from './require-migrations.ts';
 import { repoRoot } from './index.ts';
-import { wranglerChildEnv } from './wrangler-env.ts';
+import { wranglerChildEnv, wranglerEndpointProblem } from './wrangler-env.ts';
 
 /** Runs git with these arguments in the repository; returns stdout. */
 export type Git = (args: readonly string[]) => string;
@@ -159,13 +159,16 @@ export function wranglerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Why the environment wrangler would run with is refused, or null: one of WRANGLER_ENV_REFUSED set in this process, or
- * set by a `.env`/`.env.*` file in `dirs` (wrangler loads `.env` and `.env.local` from the directory it runs in, and
+ * Why the environment wrangler would run with is refused, or null: one of WRANGLER_ENV_REFUSED, or of wrangler's
+ * endpoint settings (WRANGLER_ENDPOINT_REFUSED, D1159), set in this process, or set by a `.env`/`.env.*` file in `dirs` (wrangler loads `.env` and `.env.local` from the directory it runs in, and
  * `.env.<env>` with an env; every `.env*` there and in the config's directory is read, to be safe).
  */
 export function wranglerEnvProblem(env: NodeJS.ProcessEnv, dirs: readonly string[], listDir: (dir: string) => string[], read: (path: string) => string): string | null {
   const set = WRANGLER_ENV_REFUSED.find((k) => env[k] !== undefined);
   if (set) return `refused: ${set} is set: it changes what wrangler deploys from the config; unset it`;
+  // wrangler's endpoint settings (D1159), in this process or the same .env files.
+  const endpoint = wranglerEndpointProblem(env, dirs, listDir, read);
+  if (endpoint) return `refused: ${endpoint}`;
   const assigns = new RegExp(`^\\s*(?:export\\s+)?(${WRANGLER_ENV_REFUSED.join('|')})\\s*[=:]`, 'mu');
   for (const dir of new Set(dirs)) {
     let names: string[];

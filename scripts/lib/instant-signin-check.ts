@@ -427,7 +427,7 @@ export interface InstantSigninMainDeps {
 
 /** `wrangler d1 migrations list <db> --remote` in apps/api (read only), as deploy-check --d1 runs it, on the manifest's account when it names one. */
 export function defaultPending(m: Manifest): string[] | null {
-  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...mainAccountEnv(m) }) });
+  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...mainAccountEnv(m) }, apiDir) });
   if (res.error || res.status !== 0) return null;
   return pendingMigrations(`${res.stdout ?? ''}\n${res.stderr ?? ''}`);
 }

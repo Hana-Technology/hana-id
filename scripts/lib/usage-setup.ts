@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
+import { ACCOUNT_ID_VARIABLES, CLOUDFLARE_ACCOUNT_ID_RE, type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import { NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { CloudflareApi, CloudflareApiError, readCloudflareToken, resolveAccount } from './cloudflare-api.ts';
@@ -110,7 +110,7 @@ export function defaultUsageSetupDeps(connect: UsageSetupDeps['connect'], readNe
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     wrangler: (args, input, env) => {
-      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerSecretEnv(process.env, env ?? {}) });
+      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: wranglerSecretEnv(process.env, env ?? {}, apiDir) });
       if (res.error) throw res.error;
       return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
     },
@@ -250,6 +250,19 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
 type Conn = SqlConn & { close(): Promise<void> };
 
 /**
+ * The shell's account id, for hyperdrive without `--account-id` or a manifest account: `CLOUDFLARE_ACCOUNT_ID`, else
+ * `CF_ACCOUNT_ID` (wrangler's old name), each checked to be 32 lowercase hex characters before the plan prints it; one
+ * that isn't is refused by name, never shown (PR 532's review).
+ */
+function shellAccountId(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  for (const name of ACCOUNT_ID_VARIABLES) {
+    const value = env[name]?.trim();
+    if (value && !CLOUDFLARE_ACCOUNT_ID_RE.test(value)) throw new CliError(`${name} in your shell is not a Cloudflare account id (32 lowercase hex characters): unset it, or pass --account-id <id>`);
+  }
+  return ACCOUNT_ID_VARIABLES.map((name) => env[name]?.trim()).find((v) => v);
+}
+
+/**
  * `hyperdrive` (D412): both configs through Cloudflare's API, each role's password only in the HTTPS body (Cloudflare
  * keeps it write-only). A POST whose answer is lost isn't sent again (CloudflareApi): the next run finds the name taken.
  */
@@ -259,7 +272,7 @@ async function hyperdriveCommand(m: Manifest, dir: string, shown: (f: string) =>
   const tokenShown = shown(CLOUDFLARE_HYPERDRIVE_TOKEN_FILE);
   const how = `create an account API token with only "${HYPERDRIVE_PERMISSION}" on this env's account, and save it with \`umask 077; pbpaste > ${tokenShown}\` (docs/operations.md "Usage capture" step 3); revoke it after`;
   const token = readCloudflareToken(join(dir, CLOUDFLARE_HYPERDRIVE_TOKEN_FILE), tokenShown, how);
-  const given = accountFlag ?? m.cloudflare.accountId ?? (deps.env ?? process.env).CLOUDFLARE_ACCOUNT_ID;
+  const given = accountFlag ?? m.cloudflare.accountId ?? shellAccountId(deps.env ?? process.env);
   deps.log(
     `Plan (env ${m.name}): create Hyperdrive configs ${ROLES.map((r) => names[r]).join(' and ')} (caching disabled) from ${ROLES.map((r) => shown(ROLE_FILES[r])).join(' and ')}, ` +
       `through Cloudflare's API in account ${given ?? "(the token's only account)"} with ${tokenShown}; each password goes only in the HTTPS body.`,

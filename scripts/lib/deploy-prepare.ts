@@ -309,6 +309,7 @@ export function checks(command: string, env: string, deps: CommonDeps) {
     skipVerifyReason: undefined,
     stampsSelected: true,
     command,
+    dotEnv: dotEnvScanOf(deps),
   });
 }
 

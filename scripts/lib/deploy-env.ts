@@ -40,7 +40,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
@@ -51,7 +51,7 @@ import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 import { type OnEvent, type RunEvent, newRunId, resolveLogDir, runLogDir, safeOnEvent } from './run-record.ts';
-import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
+import { WRANGLER_ENDPOINT_REFUSED, WRANGLER_LOADED_DOTENV, unreadableDotEnv, wranglerChildEnv, wranglerEndpointRefusal } from '@hana-id/env/wrangler-env';
 
 export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
   Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
@@ -722,6 +722,11 @@ export function preflight(o: {
   command?: string;
   /** Tests only: the pinned Permit2 code hashes an `evm.preview` block is checked against (default core's PERMIT2_CODE_HASHES). */
   permit2Pins?: Readonly<Record<number, string>>;
+  /**
+   * The `.env` files' names (dotEnvScanOf(deps)): one setting WRANGLER_ENDPOINT_REFUSED is refused (D1159). Required,
+   * so a new caller can't leave the files out by accident; a command that runs no wrangler passes NO_DOTENV_SCAN.
+   */
+  dotEnv: DotEnvScan;
 }): Preflight {
   const out: Preflight = { refusals: [], warnings: [], manifest: null, head: null, tree: null, why: null, stamp: null, notes: [] };
   const { env } = o;
@@ -762,6 +767,7 @@ export function preflight(o: {
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
+  out.refusals.push(...endpointRefusals(o.processEnv, o.dotEnv));
   // The manifest's Cloudflare accounts, which every command on them is given (D989 follow-up): a shell naming another
   // one is refused, never overridden either way. The gens of both always run, so both are checked: with the watchdog
   // on its own account, the shell's CLOUDFLARE_ACCOUNT_ID must be unset.
@@ -1037,9 +1043,10 @@ export function verifyLines(stamp: Stamp): string[] {
  * account, the API endpoint, the login, the credentials or the built code (PR 527's review, LOW-3; PR 528's security
  * review), with the old CF_* names it still reads when the new one is unset: the login (CLOUDFLARE_AUTH_PROFILE picks
  * another saved login, CLOUDFLARE_AUTH_USE_KEYRING the store it is read from; the account is pinned, so the worst case
- * is a refusal), the API endpoint (base URL, staging, compliance region), the OAuth login and refresh (auth domain and
- * URL, token URL, client id: a deploy with no saved login starts the login flow), the bundle (build conditions,
- * platform, NODE_ENV) and the connection (Node's proxy and TLS variables, both cases of the proxy ones).
+ * is a refusal), the OAuth client id and Access (a deploy with no saved login starts the login flow), the bundle (build
+ * conditions, platform, NODE_ENV) and the connection (Node's proxy and TLS variables, both cases of the proxy ones).
+ * The settings that send the API calls or the login elsewhere (base URL, staging, compliance region, auth domain and
+ * URL, token URL) are refused instead (WRANGLER_ENDPOINT_REFUSED, D1159).
  */
 export const NOTED_VARIABLES = [
   'HANA_STAMPS_ORIGIN',
@@ -1056,13 +1063,6 @@ export const NOTED_VARIABLES = [
   'CLOUDFLARE_AUTH_PROFILE',
   'CLOUDFLARE_AUTH_USE_KEYRING',
   'CLOUDFLARE_API_HEADERS',
-  'CLOUDFLARE_API_BASE_URL',
-  'CF_API_BASE_URL',
-  'WRANGLER_API_ENVIRONMENT',
-  'CLOUDFLARE_COMPLIANCE_REGION',
-  'WRANGLER_AUTH_DOMAIN',
-  'WRANGLER_AUTH_URL',
-  'WRANGLER_TOKEN_URL',
   'WRANGLER_CLIENT_ID',
   'WRANGLER_CF_AUTHORIZATION_TOKEN',
   'CLOUDFLARE_ACCESS_CLIENT_ID',
@@ -1077,6 +1077,9 @@ export const NOTED_VARIABLES = [
   'NODE_EXTRA_CA_CERTS',
   'NODE_TLS_REJECT_UNAUTHORIZED',
 ] as const;
+
+/** The names a `.env` file is scanned for: the noted ones, and the refused endpoint settings (D1159). */
+export const DOTENV_SCANNED: readonly string[] = [...NOTED_VARIABLES, ...WRANGLER_ENDPOINT_REFUSED];
 
 /** The noted names `.env` files set, as `<repo path>:<NAME>` (names only); see defaultDotEnvScan. */
 export type DotEnvScan = () => string[];
@@ -1094,7 +1097,7 @@ export const defaultDotEnvScan: DotEnvScan = () => {
   } catch {
     // no apps folder: nothing to read
   }
-  return dotEnvAssigned(NOTED_VARIABLES, dirs, (d) => readdirSync(d), (f) => readFileSync(f, 'utf8')).map((a) => `${relative(repoRoot, a.file)}:${a.name ?? '(unreadable)'}`);
+  return dotEnvAssigned(DOTENV_SCANNED, dirs, (d) => readdirSync(d), (f) => readFileSync(f, 'utf8')).map((a) => `${relative(repoRoot, a.file)}:${a.name ?? '(unreadable)'}`);
 };
 
 /** The scan that reads no file: what `dotEnv: null` means (a test's explicit opt-out). */
@@ -1107,9 +1110,31 @@ export const NO_DOTENV_SCAN: DotEnvScan = () => [];
  */
 export const dotEnvScanOf = (deps: { dotEnv?: DotEnvScan | null }): DotEnvScan => (deps.dotEnv === null ? NO_DOTENV_SCAN : (deps.dotEnv ?? defaultDotEnvScan));
 
-/** The noted names that are set: the shell's (NOTED_VARIABLES order), then the `.env` files' (`file:NAME`). */
+/** A scan entry's file and name (`apps/api/.env:NAME`; the name is `(unreadable)` for a file that can't be read). */
+const entryOf = (e: string): { file: string; name: string } => {
+  const at = e.lastIndexOf(':');
+  return { file: e.slice(0, at), name: e.slice(at + 1) };
+};
+const isEndpointName = (name: string): boolean => (WRANGLER_ENDPOINT_REFUSED as readonly string[]).includes(name);
+
+/**
+ * The refusals for wrangler's endpoint settings (D1159): each of WRANGLER_ENDPOINT_REFUSED set in the shell, or in a
+ * `.env` file wrangler loads (WRANGLER_LOADED_DOTENV: `.env`, `.env.local`; a `.env.example` is never loaded, so never
+ * refuses), and such a file that can't be read (it could set one). Names only, never a value.
+ */
+export function endpointRefusals(processEnv: NodeJS.ProcessEnv, scan: DotEnvScan): string[] {
+  const out = WRANGLER_ENDPOINT_REFUSED.filter((k) => processEnv[k] !== undefined).map((k) => wranglerEndpointRefusal(k, 'in the shell'));
+  for (const { file, name } of scan().map(entryOf)) {
+    if (!(WRANGLER_LOADED_DOTENV as readonly string[]).includes(basename(file))) continue;
+    if (isEndpointName(name)) out.push(wranglerEndpointRefusal(name, `in ${file}`));
+    else if (name === '(unreadable)') out.push(unreadableDotEnv(file));
+  }
+  return out;
+}
+
+/** The noted names that are set: the shell's (NOTED_VARIABLES order), then the `.env` files' (`file:NAME`; the refused endpoint settings are refusals, not notes). */
 export function notedNames(processEnv: NodeJS.ProcessEnv, scan: DotEnvScan): string[] {
-  return [...NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined), ...scan()];
+  return [...NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined), ...scan().filter((e) => !isEndpointName(entryOf(e).name))];
 }
 
 /**
@@ -1207,6 +1232,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     skipVerifyReason: skipVerify?.trim(),
     stampsSelected,
     ...(deps.permit2Pins ? { permit2Pins: deps.permit2Pins } : {}),
+    dotEnv: dotEnvScanOf(deps),
   });
 
   if (strict) pre.refusals.push(...strictRefusals(env, pre.manifest, processEnv));

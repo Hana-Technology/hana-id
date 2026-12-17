@@ -21,7 +21,7 @@ import { join, sep } from 'node:path';
 import { type Manifest, repoRoot } from '@hana-id/env';
 import { mainAccountEnv } from './cloudflare-account.ts';
 import { FILE_MODE, ensureSecretDir } from './secrets.ts';
-import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
+import { wranglerChildEnv, wranglerEndpointProblem } from '@hana-id/env/wrangler-env';
 
 export const apiDir = join(repoRoot, 'apps', 'api');
 export const emailIssuerDir = join(repoRoot, 'apps', 'email-issuer');
@@ -63,7 +63,7 @@ function requireWranglerConfig(dir: string, genHint: string): void {
 
 /** Runs `pnpm <argv>` in `dir` (no shell); a failure throws with the output's tail, quoted spans redacted if `redact`. */
 function runPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> | undefined, redact: boolean): string {
-  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env ?? {}) });
+  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env ?? {}, dir) });
   if (res.error) throw res.error;
   if (res.status !== 0) {
     const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
@@ -163,16 +163,14 @@ export const defaultIssuerD1Deps = (): IssuerD1Deps => ({
   env: process.env,
 });
 
-/** The API base: CLOUDFLARE_API_BASE_URL (as wrangler reads it) or the public API; FedRAMP and staging need the base. */
+/**
+ * The API base: always the public API. The operator's login token goes in these calls, so wrangler's endpoint settings
+ * (CLOUDFLARE_API_BASE_URL, staging, a compliance region, the login's URLs) are refused rather than followed (D1159; the
+ * base URL was followed before it).
+ */
 export function cloudflareApiBase(env: Readonly<Record<string, string | undefined>>): string {
-  const base = env.CLOUDFLARE_API_BASE_URL;
-  if (base) {
-    if (!/^https:\/\/\S+$/u.test(base)) throw new Error('CLOUDFLARE_API_BASE_URL must be an https URL');
-    return base.replace(/\/+$/u, '');
-  }
-  if (env.CLOUDFLARE_COMPLIANCE_REGION === 'fedramp_high' || env.WRANGLER_API_ENVIRONMENT === 'staging') {
-    throw new Error('Set CLOUDFLARE_API_BASE_URL for this Cloudflare region or environment (the CLI only knows the public API)');
-  }
+  const problem = wranglerEndpointProblem(env);
+  if (problem) throw new Error(problem);
   return CLOUDFLARE_API;
 }
 

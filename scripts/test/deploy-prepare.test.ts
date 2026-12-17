@@ -254,6 +254,7 @@ async function migrate(
     /** What happens while the question waits (another session, a git pull, the clock). */
     whileAsked?: (w: World, g: GitState) => number | void;
     env?: NodeJS.ProcessEnv;
+    dotEnv?: () => string[];
     onEvent?: OnEvent;
   } = {},
 ): Promise<Run & { w: World }> {
@@ -270,7 +271,7 @@ async function migrate(
     git: fakeGit(g),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
-    dotEnv: null,
+    dotEnv: o.dotEnv ?? null,
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -997,20 +998,37 @@ describe('deploy:prepare: the readers', () => {
 
   // PR 528's security review, L5: deploy:prepare names the new variables, from the shell and from a .env file.
   it("deploy:prepare's shell line names the login, API and connection variables and a .env file's, never a value", async () => {
-    const h = await prepare([ENV], { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-1"}', HTTPS_PROXY: 'http://u:pw-2@proxy', NODE_ENV: 'development' }, dotEnv: () => ['apps/api/.env:WRANGLER_AUTH_URL'] });
-    expect(h.out).toContain(`${SHELL}CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, NODE_ENV, HTTPS_PROXY, apps/api/.env:WRANGLER_AUTH_URL\n`);
+    const h = await prepare([ENV], { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-1"}', HTTPS_PROXY: 'http://u:pw-2@proxy', NODE_ENV: 'development' }, dotEnv: () => ['apps/api/.env:WRANGLER_CLIENT_ID'] });
+    expect(h.out).toContain(`${SHELL}CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, NODE_ENV, HTTPS_PROXY, apps/api/.env:WRANGLER_CLIENT_ID\n`);
     for (const v of ['other-login', 'hdr-secret-1', 'pw-2', 'development']) expect(h.out).not.toContain(v);
+  });
+
+  // D1159: wrangler's settings that send the API calls or the login elsewhere refuse deploy:prepare and deploy:migrate,
+  // from the shell or a .env file, before anything runs; named, never shown.
+  it.each(['CLOUDFLARE_API_BASE_URL', 'CF_API_BASE_URL', 'WRANGLER_TOKEN_URL', 'WRANGLER_AUTH_DOMAIN', 'WRANGLER_AUTH_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_COMPLIANCE_REGION'])('deploy:prepare and deploy:migrate refuse %s, in the shell or a .env file', async (name) => {
+    const why = (where: string) => `REFUSED: ${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`;
+    for (const h of [await prepare([ENV], { env: { [name]: 'https://endpoint-secret-5.example' } }), await migrate([ENV, '--yes'], { env: { [name]: 'https://endpoint-secret-5.example' } })]) {
+      expect(h.code).toBe(1);
+      expect(changes(h.ran)).toEqual([]);
+      expect(h.out).toContain(why('in the shell'));
+      expect(h.out).not.toContain('endpoint-secret-5');
+    }
+    for (const h of [await prepare([ENV], { dotEnv: () => [`apps/admin/.env:${name}`] }), await migrate([ENV, '--yes'], { dotEnv: () => [`apps/admin/.env:${name}`] })]) {
+      expect(h.code).toBe(1);
+      expect(changes(h.ran)).toEqual([]);
+      expect(h.out).toContain(why('in apps/admin/.env'));
+    }
   });
 
   // PR 528's review: an injected env alone doesn't switch the .env scan off (only dotEnv: null does).
   it('deploy:prepare with an injected env but no dotEnv still reads the .env files, names only', async () => {
-    fakeDotEnv({ 'apps/api/.env': 'WRANGLER_AUTH_URL=https://u:pw-secret-3@auth.example\n' });
+    fakeDotEnv({ 'apps/api/.env': 'WRANGLER_CLIENT_ID=client-secret-3\n' });
     try {
       const h = await prepare([ENV], { env: { NODE_ENV: 'x' }, dotEnv: 'files' });
-      expect(h.out).toContain(`${SHELL}NODE_ENV, apps/api/.env:WRANGLER_AUTH_URL\n`);
-      expect(h.out).not.toContain('pw-secret-3');
-      expect(dotEnvFiles.read).toEqual(['apps/api/.env']);
-      fakeDotEnv({ 'apps/api/.env': 'WRANGLER_AUTH_URL=x\n' });
+      expect(h.out).toContain(`${SHELL}NODE_ENV, apps/api/.env:WRANGLER_CLIENT_ID\n`);
+      expect(h.out).not.toContain('client-secret-3');
+      expect([...new Set(dotEnvFiles.read)]).toEqual(['apps/api/.env']);
+      fakeDotEnv({ 'apps/api/.env': 'WRANGLER_CLIENT_ID=x\n' });
       expect((await prepare([ENV], { env: { NODE_ENV: 'x' } })).out).not.toContain('apps/api/.env');
       expect(dotEnvFiles.read).toEqual([]);
     } finally {

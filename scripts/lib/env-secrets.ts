@@ -103,7 +103,7 @@ export interface EnvSecretsDeps {
 export function defaultEnvSecretsDeps(): EnvSecretsDeps {
   return {
     spawn: (argv, opts) => {
-      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, opts.env) });
+      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, opts.env, opts.cwd) });
       return { status: res.status, ...(res.error ? { error: res.error } : {}) };
     },
     log: (line) => console.log(line),
@@ -424,7 +424,7 @@ export const configProblem: (t: WorkerTarget, root: string) => string | null = w
 
 /** A Worker's secret names by `wrangler secret list` (names only), in `cwd` (its generated config's account). */
 export function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Record<string, string>>): string[] {
-  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }) });
+  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }, cwd) });
   const out = `${res.stdout ?? ''}`;
   const start = out.indexOf('[');
   if (res.status !== 0 || start < 0) throw new Error(`wrangler secret list failed (exit ${res.status ?? 'none'})`);

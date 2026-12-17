@@ -3,7 +3,7 @@
 
 export interface PageWindow {
   readonly document: Document;
-  readonly location: { readonly search: string; readonly hash: string; readonly pathname: string; assign(url: string): void };
+  readonly location: { readonly search: string; readonly hash: string; readonly pathname: string; assign(url: string): void; reload(): void };
   readonly history: { replaceState(data: unknown, unused: string, url?: string | null): void };
   readonly sessionStorage: Storage;
   readonly opener: Window | null;

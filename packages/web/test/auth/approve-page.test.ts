@@ -852,6 +852,40 @@ describe('/approve', () => {
     expect(results()).toEqual([]);
   });
 
+  it('a guard armed before the page goes away approves nothing after it (the guard is cleared at pagehide)', () => {
+    send(evmRequest());
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    // The press starts (its pointerdown reaches the page), then the page goes away before the click lands.
+    win.dispatch('pointerdown', { pointerType: 'mouse' });
+    win.dispatch('pagehide');
+    bareClick(primary());
+    expect(results()).toEqual([]);
+    expect(primary()?.disabled).toBe(true);
+  });
+
+  // No test engine here (jsdom, nor Playwright's three browsers for a popup with an opener) produces a `pageshow` with
+  // `persisted: true`, so the back/forward cache's return is checked with the fake window only.
+  it('a page shown again from the back/forward cache reloads, once, so it says hello again', () => {
+    send(evmRequest());
+    win.dispatch('pagehide', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(1);
+    expect(results()).toEqual([]);
+  });
+
+  it('a pageshow that is not from the back/forward cache, or before any pagehide, reloads nothing', () => {
+    send(evmRequest());
+    win.dispatch('pageshow', { persisted: true });
+    expect(win.location.reloads).toBe(0);
+    win.dispatch('pagehide');
+    win.dispatch('pageshow', { persisted: false });
+    expect(win.location.reloads).toBe(0);
+  });
+
   it('the page going away with a consent screen on show answers nothing either', () => {
     send(consentRequest());
     win.dispatch('pagehide');

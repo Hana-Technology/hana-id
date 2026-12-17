@@ -5233,15 +5233,19 @@ or a limit):
   of the queue (the launcher, if it came up after 3 s, hides again on the hello). The vault holds the guarantee
   anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
   the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
-  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, built, not
-  deployed), gives up nothing either: the page answers nothing at `pagehide` (a reload and a close look the same
-  there) and only stops, its guard cleared, so the request stays on show in the vault and the reloaded page's hello
-  gets it again, after the line and "Try again" too. Before D1155 the page sent Reject at `pagehide`, which WebKit
-  delivered (Chromium and Firefox drop it: `event.source` is null), so in Safari a reload ended the request with
-  4001. A closed window still ends it with 4001: the vault polls the window's `closed` every 0.5 s (`approvals.ts`
-  `startClosedPoll`), whichever page opened it. A window navigated to another site keeps its request until it is
-  closed or 5 min pass (`docs/security.md`, the partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both
-  openers, three browsers) and `network-change.spec.ts` "the Safari hand check" check it.
+  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, built, not deployed),
+  gives up nothing either: the page answers nothing at `pagehide` (a reload and a close look the same there) and only
+  stops, its guard cleared, so the request stays on show in the vault and the reloaded page's hello gets it again,
+  after the line and "Try again" too. A page shown again from the back/forward cache (`pageshow` with `persisted`)
+  reloads itself, so it says hello the same way. Before D1155 the page sent Reject at `pagehide`, which WebKit
+  delivered (Chromium and Firefox drop it: `event.source` is null), so in Safari a reload ended the request with 4001.
+  A closed window still ends it with 4001: the vault polls the window's `closed` every 0.5 s (`approvals.ts`
+  `startClosedPoll`), whichever page opened it. That poll is a timer of the vault's frame, which browsers slow or
+  pause in a background tab, so on a phone (where the window is a tab of its own) the 4001 may come only once the
+  app's tab is in front again. A window navigated to another site keeps its request until it is closed or 5 min pass,
+  or sooner in Safari, where the vault's handle then reads closed (4001 within about 2 s; `docs/security.md`, the
+  partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both openers, three browsers) and
+  `network-change.spec.ts` "the Safari hand check" check it.
 
 **WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
 back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache

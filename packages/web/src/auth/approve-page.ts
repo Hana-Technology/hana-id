@@ -770,13 +770,21 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * the page can't tell them apart, so a Reject here would end a request the person only reloaded (WebKit delivers a
    * message posted now; Chromium and Firefox drop it). A closed window still rejects what it shows: the vault sees its
    * handle closed (a 0.5 s poll) and settles it 4001. A reloaded window says hello and is sent the request again.
-   * What is on screen can't be approved any more (the guard cleared, its line's timer with it): a page the browser
-   * keeps in its back/forward cache comes back with Approve off for good, never armed by a page that no longer listens.
+   * What is on screen can't be approved any more (the guard cleared, its line's timer with it): a page that no longer
+   * listens never arms Approve. A page the browser kept in its back/forward cache and shows again (`pageshow` with
+   * `persisted`) reloads, so it says hello again and the vault sends the request to a fresh page and a fresh guard.
    */
   function onPageHide(): void {
     stop();
     guard.cleared();
     quietly(() => hint.cleared());
+    win.addEventListener('pageshow', onPageShow);
+  }
+
+  function onPageShow(event: Event): void {
+    if ((event as PageTransitionEvent).persisted !== true) return;
+    win.removeEventListener('pageshow', onPageShow);
+    win.location.reload();
   }
 
   /**

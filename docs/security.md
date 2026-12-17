@@ -6768,14 +6768,18 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   - navigate it to a page of its own that imitates Hana: the address bar then shows the partner's origin, and the
     imitation can't post as `authOrigin`, so the vault never takes an answer from it. A malicious page could already
     open its own fake popup at any time; holding this handle adds nothing to that. The request in the vault waits
-    until the window closes or 5 min pass (4001), as when a user walks away;
+    until the window closes or 5 min pass (4001), as when a user walks away, or sooner in Safari, where the vault's
+    handle reads closed after a navigation to another site (4001 within about 2 s);
   - close it: the vault sees the window closed and rejects the request on show (4001), as when the user closes it
-    (the vault's 0.5 s poll of the window's `closed`; the window itself answers nothing as it goes, D1155);
+    (the vault's 0.5 s poll of the window's `closed`; the window itself answers nothing as it goes, D1155). The poll
+    is a timer of the vault's frame, which browsers slow or pause in a background tab: on a phone the 4001 may come
+    only once the app's tab is in front again. That delays the end, never approves anything;
   - reload it, or navigate it to `/approve` again: as a user's reload, the new page says hello and the vault shows the
     same request again, its guard started over. That can only delay an approval: the answer still needs a guarded
     Approve in that window, and a result counts once, by id and digest. The going page sends nothing at `pagehide`
     (D1155: before it, its Reject there reached the vault in WebKit only, so in Safari a reload ended the request),
-    and clears its guard, so a page the browser keeps in its back/forward cache comes back with Approve off;
+    and clears its guard, so it can approve nothing once gone; a page the browser shows again from its back/forward
+    cache reloads at once (`pageshow` with `persisted`), says hello and gets a fresh guard;
   - focus or blur it: each focus and blur resets the Approve guard (D36), so this can only delay an approval;
   - post messages to it: the popup takes none (below).
 - **The popup accepts nothing from the partner page.** It accepts requests, consent screens and `hana:approve-close`

@@ -3756,7 +3756,13 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com` (then the email issuer, the sponsored chains' providers and, with the `solana` switch,
   the Solana devnet providers from `SOLANA_RPC_ORIGINS`, and with the `sui` switch the Sui testnet GraphQL providers
-  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none; with a
+  `solana.mainnet` or `sui.mainnet` sub-block, M2b, D1164, the same vars also carry its two mainnet providers' origins,
+  which the schema keeps off the test-network ones' hosts, so 4 is the most a manifest can give; `gen-wrangler`
+  refuses more and the page logs `chain_origins_truncated` if a hand-set var has more; no env has one. The schema
+  asks the two mainnet providers for two registrable domains, neither under a shared hosting suffix (the Public
+  Suffix List's private section), but it can't see who runs them: that they are independent operators is the Tech
+  Lead's check before a pair goes into a manifest); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.
@@ -3787,7 +3793,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   changes the hash in both policies, which deploy together (one Worker serves the page and its header). `/approve`'s `connect-src` is the mainnet demo's two balance
   origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
   2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
-  unless it is a sorted, unique list of https origins); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,
+  unless it is a sorted, unique list of https origins; the Solana and Sui test runs' providers join it, and with a
+  `mainnet.preview` sub-block, M2b, D1164, its two mainnet providers too, none in any env); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,
   `/login/email`, `/approve`, `/export`) `img-src` also names the files origin, in place and in both policies (a test
   holds the header and the meta policy to the same directives); the page shows a logo only from that origin, with
   `alt=""` and `no-referrer`, and drops any other value (D305). No partner-hosted image ever (D74). Since D974's

@@ -486,7 +486,7 @@ const TREE = '266ac008bdae0000000000000000000000000000';
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
 /** contract:verify's noted pass for this source and that code (deploy:all asks for it even with the source unchanged, D1157). */
-const PASSED = { format: 'hana-id/contract-verified/v1', env: ENV, commit: '0db0232781b3000000000000000000000000abcd', source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+const PASSED = { format: 'hana-id/contract-verified/v2', env: ENV, commit: '0db0232781b3000000000000000000000000abcd', source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z', signer: loadEnv(ENV).signer, chainId: 'testnet' };
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const DONE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
 const ONE_VERSION = '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n';
@@ -661,9 +661,9 @@ describe('the real deployAll through the console', () => {
     expect(await k.deploy()).toBe(1);
     expect(k.envRan).toEqual([]);
     const lines = k.c.state(ENV).run!.lines.join('\n');
-    expect(lines).toContain('REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but contract:verify has not shown that');
-    expect(lines).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and records what it checked for deploy:all)');
-    expect(lines).toContain("run deploy:all with --contract-after from a terminal (the deploy console has no such option)");
+    expect(lines).toContain('REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but no contract:verify pass shows');
+    expect(lines).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and notes the pass)');
+    expect(lines).toContain("run deploy:all with --contract-after from a terminal (the deploy console can't pass it)");
     expect(k.view().latest).toMatchObject({ status: 'refused' });
   });
 });

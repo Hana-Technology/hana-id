@@ -2,6 +2,8 @@
 import { loadEnv } from '@hana-id/env';
 import { UPGRADE_RECORD_FORMAT, type UpgradeRpc, recordFile, verifiedFile } from '@hana-id/scripts/lib/contract-upgrade.ts';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
+import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
+import { repoRoot } from '@hana-id/env';
 import { descriptionPrefix } from '@hana-id/scripts/lib/owner-tx.ts';
 import { PROPOSAL_CALL_GAS, type DaoProposal, councilPolicy, functionCallKind, readPin, readPolicyTemplate } from '@hana-id/scripts/lib/sputnik.ts';
 import { describe, expect, it } from 'vitest';
@@ -129,11 +131,37 @@ describe('readContract', () => {
     };
     const none = await readContract(m, { git, rpc: () => chain().rpc, readRecord: () => undefined, now: () => BLOCK });
     expect(none.source).toMatchObject({ blocked: true, at: 'origin/develop' });
-    expect(none.source!.why).toContain('contracts/hana-signer unchanged since sandbox-dev-2026-12-17, but contract:verify has not shown that');
-    expect(none.source!.why).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and records what it checked for deploy:all)');
-    const pass = { format: 'hana-id/contract-verified/v1', env: m.name, commit: HEADC, source: SRC, codeHash: LIVE, stateVersion: 7, verifiedAt: new Date(BLOCK).toISOString() };
+    expect(none.source!.why).toContain('contracts/hana-signer unchanged since sandbox-dev-2026-12-17, but no contract:verify pass shows');
+    expect(none.source!.why).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and notes the pass)');
+    const pass = { format: 'hana-id/contract-verified/v2', env: m.name, commit: HEADC, source: SRC, codeHash: LIVE, stateVersion: 7, verifiedAt: new Date(BLOCK).toISOString(), signer: m.signer, chainId: 'testnet' };
     const ok = await readContract(m, { git, rpc: () => chain().rpc, readRecord: (f) => (f === verifiedFile(m.name) ? pass : undefined), now: () => BLOCK });
-    expect(ok.source).toMatchObject({ blocked: false, why: null });
+    expect(ok.source).toMatchObject({ blocked: false, why: null, needsCargo: false });
+  });
+
+  it('never runs a cargo check (PR 530 review M2): a test-only change says it needs one, at deploy; the network is checked (L2)', async () => {
+    const real = gitIn(repoRoot);
+    const HEADC = real(['rev-parse', '--verify', 'HEAD']).stdout.trim();
+    const SRC = real(['rev-parse', '--verify', `${HEADC}:contracts/hana-signer`]).stdout.trim();
+    const git: GitRun = (a) => {
+      const k = a.join(' ');
+      if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return { status: 0, stdout: `${HEADC}\n` };
+      if (k.startsWith('tag --points-at')) return { status: 0, stdout: '' };
+      if (k.startsWith('tag --list')) return { status: 0, stdout: 'sandbox-dev-2026-12-17\n' };
+      if (k.startsWith('diff ')) return { status: 0, stdout: 'contracts/hana-signer/src/tests/email/passkeys.rs\n' };
+      // The crate's files at the commit (the test-only rule's own checks) from the real repository.
+      if (a[0] === 'ls-tree' || a[0] === 'show' || a[0] === 'rev-parse') return real(a);
+      throw new Error(`a git command the panel must not run: ${k}`);
+    };
+    const pass = { format: 'hana-id/contract-verified/v2', env: m.name, commit: HEADC, source: SRC, codeHash: LIVE, stateVersion: 7, verifiedAt: new Date(BLOCK).toISOString(), signer: m.signer, chainId: 'testnet' };
+    const v = await readContract(m, { git, rpc: () => chain().rpc, readRecord: (f) => (f === verifiedFile(m.name) ? pass : undefined), now: () => BLOCK });
+    expect(v.source).toMatchObject({ blocked: false, why: null, needsCargo: true });
+    expect(v.source!.line).toContain('needs a cargo check (runs at deploy)');
+    // An RPC on another network: the panel's gate line refuses (fail closed), as deploy:all's own read does.
+    const other = { ...chain().rpc, chainId: async () => 'mainnet' };
+    const git2: GitRun = (a) => (a[0] === 'diff' ? { status: 0, stdout: '' } : git(a));
+    const wrong = await readContract(m, { git: git2, rpc: () => other, readRecord: (f) => (f === verifiedFile(m.name) ? pass : undefined), now: () => BLOCK });
+    expect(wrong.source).toMatchObject({ blocked: true });
+    expect(wrong.source!.why).toContain(`says it is "mainnet", not testnet`);
   });
 
   it('a read that fails: the problem, redacted, and nothing else', async () => {

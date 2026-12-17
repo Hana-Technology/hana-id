@@ -50,7 +50,7 @@ export interface ContractView {
    * deploy:all's contract line for the next deploy: contractState at origin/develop (what deploy:all deploys; HEAD
    * when there is no such ref): unchanged since the tag below it, or changed and verified, or blocked.
    */
-  source: { line: string; blocked: boolean; /** Why it would refuse (deploy:all's refusal, redacted), or null. */ why: string | null; at: 'origin/develop' | 'HEAD' } | null;
+  source: { line: string; blocked: boolean; /** Why it would refuse (deploy:all's refusal, redacted), or null. */ why: string | null; /** A test-only question the panel leaves to the deploy's cargo check (NEEDS_CARGO). */ needsCargo: boolean; at: 'origin/develop' | 'HEAD' } | null;
 }
 
 export interface ContractDeps {
@@ -163,8 +163,14 @@ export async function readContract(m: Manifest, deps: ContractDeps): Promise<Con
   const head = develop.status === 0 ? develop : deps.git(['rev-parse', '--verify', 'HEAD']);
   if (head.status === 0) {
     try {
-      const st = await contractState({ git: deps.git, env: m.name, head: head.stdout.trim(), verified, contractAfter: false, liveCodeHash: async () => live.codeHash, signer: m.signer });
-      source = { line: redact(st.line), blocked: st.blocked !== null, why: st.blocked === null ? null : redact(st.blocked), at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
+      // Never a cargo check here (PR 530's review, M2): a test-only question says NEEDS_CARGO, and deploy:all answers it.
+      // The live hash is the gate's only from the manifest's network, as deploy:all's own read (L2).
+      const liveHash = async () => {
+        if (s.chainId !== m.network) throw new Error(`${m.rpc} says it is "${s.chainId}", not ${m.network}`);
+        return live.codeHash;
+      };
+      const st = await contractState({ git: deps.git, env: m.name, head: head.stdout.trim(), verified, contractAfter: false, liveCodeHash: liveHash, signer: m.signer, chainId: m.network, cargo: false });
+      source = { line: redact(st.line), blocked: st.blocked !== null, why: st.blocked === null ? null : redact(st.blocked), needsCargo: st.needsCargo === true, at: develop.status === 0 ? 'origin/develop' : 'HEAD' };
     } catch {
       source = null;
     }

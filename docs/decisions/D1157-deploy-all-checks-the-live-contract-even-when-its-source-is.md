@@ -12,6 +12,19 @@
   first says that an earlier release put the upgrade off and it still hasn't run, and lists the upgrade first. A live
   hash that can't be read, or no such account, refuses (fail closed), as for a changed source. `--contract-after`
   still goes ahead. The deploy console's contract panel shows the gate's own refusal text.
+- **After PR 530's security review (2026-12-17, the same branch).** (M1) A pass is tied to the signer account and
+  the network: `contract:verify` writes `signer` and the chain id its RPC answered (format
+  `hana-id/contract-verified/v2`), and the gate refuses a pass for another signer or network, or one without them (a
+  v1 pass), with `contract:verify <env>` to run again. (L2) The gate's live read checks the RPC's chain id is the
+  manifest's network (testnet), as `contract:verify` does, and each request is cut off after 15 s; either failing is a
+  refusal. (M2) The deploy console's panel never runs the test-only rule's cargo check: it says "needs a cargo check
+  (runs at deploy)"; in `deploy:all` the check's result is kept by commit, its contract tree and cargo-near's build
+  flags (`contracts/hana-signer/target/test-only-check/sources-read.json`, only a success, exact key or run again),
+  and once per commit within an evaluation (N2). (L3) "Put off" is said only when the pass's commit is in this
+  checkout's history, neutral words otherwise, and the remedy when the signer still runs the pass's build is
+  `contract:prepare` at this commit (it says whether this source builds to that same code, then `contract:verify`, or
+  starts the upgrade). (L4) The run-record redactor no longer cuts the word after the bare `pass` or `passes`, so the
+  console shows the gate's lines whole; `pass=x`, `pass: x`, `--pass x` and every longer name are still cut.
 - **Why.** After one release with `--contract-after` (or one deployed step by step while the contract waited), the
   new deploy tag carries the new contract source, so the next `deploy:all` said "unchanged: no contract upgrade in
   this release" although the upgrade never ran, and nothing reminded the operator that the live contract was still

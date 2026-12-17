@@ -5137,7 +5137,7 @@ environment.
 
 ## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
 
-**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); live on sandbox-dev since the `sandbox-dev-2026-12-15c` deploy.** The owner's
 `set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
 not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
 end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,

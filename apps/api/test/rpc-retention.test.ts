@@ -415,7 +415,7 @@ describe('AdminRpc.purgeUsageDays: the browser-counted approvals (app_activity_d
     for (const p of periods) {
       await db()
         .prepare('INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) VALUES (?1, ?2, ?3, ?4)')
-        .bind(app.id, app.org, p, JSON.stringify([{ chain: 'evm', kind: 'evm_tx', shown: 2, approved: 0, rejected: 0, auto: 0 }]))
+        .bind(app.id, app.org, p, JSON.stringify({ 'evm:evm_tx': [2, 0, 0, 0] }))
         .run();
     }
   }

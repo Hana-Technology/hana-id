@@ -22,7 +22,11 @@ import { ROLLUP_STALE_MS, finalThrough, isUtcDay, utcDay } from './usage-rollup.
  */
 export const PLATFORM_USAGE_LIMITS = {
   perKeyPerMinute: 10,
-  perKeyPerDay: 300,
+  /**
+   * 100 a UTC day: a full page reads up to about 6 900 rows (with the browser-counted approvals, D1144), so one key's
+   * day stays near 0.7 M of D1's free 5 M rows read (D417). An hourly walk of four pages fits.
+   */
+  perKeyPerDay: 100,
   /** Rows a page (ordered by app, then period). */
   pageRows: 500,
   /** `by=day`: at most this many days, `from` and `to` included. */
@@ -216,13 +220,21 @@ export interface PlatformUsageSqlRow {
   approvals_json: string | null;
 }
 
-/** The approvals block from the read's JSON array (null or absent: none), each row named field by field. */
+/**
+ * The approvals block from the stored JSON object (null or absent: none): `{"<chain>:<kind>": [shown, approved,
+ * rejected, auto]}`, as migration 0057 holds it. Each row named field by field and sorted by chain then kind here, so
+ * the stored order never matters. Throws when out of shape.
+ */
 export function platformUsageApprovalsOf(json: string | null | undefined): PlatformUsageApprovals {
-  const raw = json === null || json === undefined ? [] : (JSON.parse(json) as unknown);
-  if (!Array.isArray(raw)) throw new TypeError('approvals are not an array');
-  const rows = raw
-    .map((a: Record<string, unknown>) => ({ chain: a.chain, kind: a.kind, shown: a.shown, approved: a.approved, rejected: a.rejected, auto: a.auto }))
-    .sort((x, y) => (`${String(x.chain)}|${String(x.kind)}` < `${String(y.chain)}|${String(y.kind)}` ? -1 : 1));
+  const raw = json === null || json === undefined ? {} : (JSON.parse(json) as unknown);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new TypeError('approvals are not an object');
+  const rows = Object.entries(raw as Record<string, unknown>)
+    .map(([key, v]) => {
+      const at = key.indexOf(':');
+      if (at < 0 || !Array.isArray(v) || v.length !== 4) throw new TypeError('an approvals entry is out of shape');
+      return { chain: key.slice(0, at), kind: key.slice(at + 1), shown: v[0], approved: v[1], rejected: v[2], auto: v[3] };
+    })
+    .sort((x, y) => (x.chain !== y.chain ? (x.chain < y.chain ? -1 : 1) : x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : 0));
   return platformUsageApprovals.parse({ reportedByBrowser: true, rows });
 }
 

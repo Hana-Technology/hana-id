@@ -1,9 +1,10 @@
 // Migration 0057 (D1144, phase 3 of D1132): `app_activity_days`, the browser-counted approvals. Applied to a database at
 // 0056: only the new table, its index and its triggers are added; nothing else in the schema changes. One row per app
-// and period (a day or a month) holding a JSON array; its CHECKs and triggers refuse every malformed id, period, array
-// and element (chain, kind, the four counts, an extra key, a (chain, kind) twice), and every one of core's approval
-// kinds fits; its triggers keep a row's keys fixed and no count shrinking or disappearing (the API's merge adds to
-// them), and refuse a delete before 25 months or 30 days after the app's deletion, by the database's clock. It holds no column for a session,
+// and period (a day or a month) holding a JSON object of `chain:kind` members; its CHECKs and triggers refuse every
+// malformed id, period, object and member (not text, an escape or NUL, a space, a chain or kind out of form, the four
+// counts, a key twice), and every one of core's approval kinds fits; its triggers keep a row's keys fixed and no count
+// shrinking or disappearing, by UPDATE and by INSERT OR REPLACE / REPLACE INTO alike (the API's upsert adds to them),
+// and refuse a delete before 25 months or 30 days after the app's deletion, by the database's clock. It holds no column for a session,
 // share, user, address or web address. It is the last migration (the API's deploy requires its name). Applying the
 // migrations again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
@@ -33,16 +34,16 @@ interface Row {
   period: unknown;
   approvals_json: unknown;
 }
-type El = Record<string, unknown>;
-const el = (o: El = {}): El => ({ chain: 'evm', kind: 'evm_tx', shown: 3, approved: 1, rejected: 0, auto: 0, ...o });
-const row = (o: Partial<Row> & { els?: El[] } = {}): Row => {
-  const { els, ...rest } = o;
-  return { app_id: 'app_a1', org_id: 'org_a', period: '2026-12-01', approvals_json: JSON.stringify(els ?? [el()]), ...rest };
+type Members = Record<string, unknown>;
+const M: Members = { 'evm:evm_tx': [3, 1, 0, 0] };
+const row = (o: Partial<Row> & { m?: Members } = {}): Row => {
+  const { m, ...rest } = o;
+  return { app_id: 'app_a1', org_id: 'org_a', period: '2026-12-01', approvals_json: JSON.stringify(m ?? M), ...rest };
 };
-const insert = (r: Row) => accepted('INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) VALUES (?1, ?2, ?3, ?4)', r.app_id, r.org_id, r.period, r.approvals_json);
-const update = (els: El[], where = "app_id = 'app_a1' AND period = '2026-12-01'") => accepted(`UPDATE app_activity_days SET approvals_json = ?1 WHERE ${where}`, JSON.stringify(els));
-const stored = async (period = '2026-12-01') =>
-  JSON.parse((await db.prepare("SELECT approvals_json AS j FROM app_activity_days WHERE app_id = 'app_a1' AND period = ?1").bind(period).first<{ j: string }>())!.j) as El[];
+const insert = (r: Row, verb = 'INSERT') => accepted(`${verb} INTO app_activity_days (app_id, org_id, period, approvals_json) VALUES (?1, ?2, ?3, ?4)`, r.app_id, r.org_id, r.period, r.approvals_json);
+const update = (m: Members, where = "app_id = 'app_a1' AND period = '2026-12-01'") => accepted(`UPDATE app_activity_days SET approvals_json = ?1 WHERE ${where}`, JSON.stringify(m));
+const stored = async (period = '2026-12-01', app = 'app_a1') =>
+  (await db.prepare('SELECT org_id, approvals_json AS j FROM app_activity_days WHERE app_id = ?1 AND period = ?2').bind(app, period).first<{ org_id: string; j: string }>()) ?? null;
 
 let before: Map<string, Obj>;
 
@@ -78,6 +79,7 @@ describe('migration 0057_app_activity_days', () => {
       'app_activity_days_shape',
       'app_activity_days_shape_update',
       'app_activity_days_only_grows',
+      'app_activity_days_no_replace',
       'app_activity_days_keys_fixed',
       'app_activity_days_no_early_delete',
     ];
@@ -90,38 +92,48 @@ describe('migration 0057_app_activity_days', () => {
     expect(results.filter((c) => c.pk > 0).map((c) => c.name)).toEqual(['app_id', 'period']);
   });
 
-  it('takes a well-formed row (a day or a month; every one of the approval window’s kinds), and refuses every malformed field or element', async () => {
+  it('takes a well-formed row (a day or a month; every one of the approval window’s kinds), and refuses every malformed field or member', async () => {
     expect(await insert(row())).toBe(true);
     expect(await insert(row({ period: '2026-12' }))).toBe(true);
-    expect(await insert(row({ period: '2026-11-30', els: APPROVAL_KINDS.map((kind, i) => el({ kind, chain: i % 2 ? 'evm' : 'stellar' })) }))).toBe(true);
-    const bad: [string, Partial<Row> & { els?: El[] }][] = [
+    expect(await insert(row({ period: '2026-11-30', m: Object.fromEntries(APPROVAL_KINDS.map((kind, i) => [`${i % 2 ? 'evm' : 'stellar'}:${kind}`, [1, 0, 0, 0]])) }))).toBe(true);
+    const p = { period: '2026-10-02' };
+    const bad: [string, Partial<Row> & { m?: Members }][] = [
       ['an app id without app_', { app_id: 'a1', period: '2026-10-01' }],
       ['an org id without org_', { org_id: 'legacy', period: '2026-10-01' }],
       ['an impossible day', { period: '2026-02-30' }],
       ['an impossible month', { period: '2026-13' }],
       ['a time', { period: '2026-12-01T10:00' }],
       ['a year', { period: '2026' }],
-      ['not JSON', { period: '2026-10-02', approvals_json: 'shown=3' }],
-      ['an object, not an array', { period: '2026-10-02', approvals_json: JSON.stringify(el()) }],
-      ['an empty array', { period: '2026-10-02', els: [] }],
-      ['33 elements', { period: '2026-10-02', els: Array.from({ length: 33 }, (_, i) => el({ kind: `k${i}` })) }],
-      ['an element that is a number', { period: '2026-10-02', approvals_json: '[1]' }],
-      ['an extra key (an address)', { period: '2026-10-02', els: [el({ address: '0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826' })] }],
-      ['a missing count', { period: '2026-10-02', els: [{ chain: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0 }] }],
-      ['a key renamed', { period: '2026-10-02', els: [{ network: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0, auto: 0 }] }],
-      ['an unknown chain', { period: '2026-10-02', els: [el({ chain: 'bitcoin' })] }],
-      ['a chain in capitals', { period: '2026-10-02', els: [el({ chain: 'EVM' })] }],
-      ['a kind in capitals', { period: '2026-10-02', els: [el({ kind: 'EVM_TX' })] }],
-      ['a kind with a space', { period: '2026-10-02', els: [el({ kind: 'evm tx' })] }],
-      ['a kind starting with a digit', { period: '2026-10-02', els: [el({ kind: '1evm' })] }],
-      ['a kind of 33 characters', { period: '2026-10-02', els: [el({ kind: 'k'.repeat(33) })] }],
-      ['a kind that is a number', { period: '2026-10-02', els: [el({ kind: 7 })] }],
-      ['all counts 0', { period: '2026-10-02', els: [el({ shown: 0, approved: 0 })] }],
-      ['a negative count', { period: '2026-10-02', els: [el({ rejected: -1 })] }],
-      ['a fractional count', { period: '2026-10-02', els: [el({ shown: 1.5 })] }],
-      ['a count as text', { period: '2026-10-02', els: [el({ shown: '3' })] }],
-      ['a count over 10^12', { period: '2026-10-02', els: [el({ auto: 1_000_000_000_001 })] }],
-      ['a (chain, kind) twice', { period: '2026-10-02', els: [el(), el({ shown: 9 })] }],
+      ['not JSON', { ...p, approvals_json: 'shown=3' }],
+      ['an array, not an object', { ...p, approvals_json: '[[1,0,0,0]]' }],
+      ['a blob', { ...p, approvals_json: new Uint8Array([123, 125]) }],
+      ['a number', { ...p, approvals_json: 7 }],
+      ['an empty object', { ...p, m: {} }],
+      ['33 members', { ...p, m: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`evm:k${i}`, [1, 0, 0, 0]])) }],
+      ['a key twice', { ...p, approvals_json: '{"evm:evm_tx":[1,0,0,0],"evm:evm_tx":[2,0,0,0]}' }],
+      ['a space', { ...p, approvals_json: '{"evm:evm_tx": [1,0,0,0]}' }],
+      ['a NUL in the kind (escaped)', { ...p, approvals_json: '{"evm:evm\\u0000tx":[1,0,0,0]}' }],
+      ['a NUL in the chain (raw)', { ...p, approvals_json: '{"evm\u0000:evm_tx":[1,0,0,0]}' }],
+      ['a newline in the kind (escaped)', { ...p, approvals_json: '{"evm:evm\\ntx":[1,0,0,0]}' }],
+      ['an address as a member', { ...p, m: { 'evm:evm_tx': [1, 0, 0, 0], 'evm:x0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826': [1, 0, 0, 0], '0xcd2a': [1, 0, 0, 0] } }],
+      ['no colon', { ...p, m: { evm_tx: [1, 0, 0, 0] } }],
+      ['an unknown chain', { ...p, m: { 'bitcoin:btc_tx': [1, 0, 0, 0] } }],
+      ['a chain in capitals', { ...p, m: { 'EVM:evm_tx': [1, 0, 0, 0] } }],
+      ['a kind in capitals', { ...p, m: { 'evm:EVM_TX': [1, 0, 0, 0] } }],
+      ['a kind with a second colon', { ...p, m: { 'evm:evm:tx': [1, 0, 0, 0] } }],
+      ['a kind starting with a digit', { ...p, m: { 'evm:1evm': [1, 0, 0, 0] } }],
+      ['a kind of 33 characters', { ...p, m: { [`evm:${'k'.repeat(33)}`]: [1, 0, 0, 0] } }],
+      ['an empty kind', { ...p, m: { 'evm:': [1, 0, 0, 0] } }],
+      ['three counts', { ...p, m: { 'evm:evm_tx': [1, 0, 0] } }],
+      ['five counts', { ...p, m: { 'evm:evm_tx': [1, 0, 0, 0, 0] } }],
+      ['an object for the counts', { ...p, m: { 'evm:evm_tx': { shown: 1 } } }],
+      ['all counts 0', { ...p, m: { 'evm:evm_tx': [0, 0, 0, 0] } }],
+      ['a negative count', { ...p, m: { 'evm:evm_tx': [1, 0, -1, 0] } }],
+      ['a fractional count', { ...p, m: { 'evm:evm_tx': [1.5, 0, 0, 0] } }],
+      ['an exponent', { ...p, approvals_json: '{"evm:evm_tx":[1e3,0,0,0]}' }],
+      ['a count as text', { ...p, m: { 'evm:evm_tx': ['3', 0, 0, 0] } }],
+      ['a count of true', { ...p, m: { 'evm:evm_tx': [true, 0, 0, 0] } }],
+      ['a count over 10^12', { ...p, m: { 'evm:evm_tx': [1_000_000_000_001, 0, 0, 0] } }],
     ];
     for (const [why, o] of bad) expect(await insert(row(o)), why).toBe(false);
     // The same period twice is refused (the API adds to the row instead).
@@ -129,19 +141,46 @@ describe('migration 0057_app_activity_days', () => {
   });
 
   it('an update keeps the shape; no count ever shrinks or disappears; a row’s keys never change', async () => {
-    expect(await update([el({ shown: 4 }), el({ chain: 'near', kind: 'near_tx', shown: 1, approved: 0 })])).toBe(true);
-    expect(await update([el({ shown: 4 }), el({ chain: 'near', kind: 'near_tx', shown: 1, approved: 0, auto: 1 })])).toBe(true);
-    for (const [why, els] of [
-      ['a count lower', [el({ shown: 3 }), el({ chain: 'near', kind: 'near_tx', shown: 1, approved: 0, auto: 1 })]],
-      ['an element gone', [el({ shown: 9 })]],
-      ['out of shape', [el({ shown: 9, address: 'x' }), el({ chain: 'near', kind: 'near_tx', shown: 1, approved: 0, auto: 1 })]],
+    const two = { 'evm:evm_tx': [4, 1, 0, 0], 'near:near_tx': [1, 0, 0, 0] };
+    expect(await update(two)).toBe(true);
+    expect(await update({ ...two, 'near:near_tx': [1, 0, 0, 1] })).toBe(true);
+    for (const [why, m] of [
+      ['a count lower', { 'evm:evm_tx': [3, 1, 0, 0], 'near:near_tx': [1, 0, 0, 1] }],
+      ['a member gone', { 'evm:evm_tx': [9, 9, 9, 9] }],
+      ['out of shape', { 'evm:evm_tx': [9, 1, 0, 0], 'near:near_tx': [1, 0, 0, 1], 'evm:Bad': [1, 0, 0, 0] }],
     ] as const) {
-      expect(await update(els as unknown as El[]), why).toBe(false);
+      expect(await update(m as unknown as Members), why).toBe(false);
     }
-    expect(await stored()).toEqual([el({ shown: 4 }), el({ chain: 'near', kind: 'near_tx', shown: 1, approved: 0, auto: 1 })]);
+    expect(JSON.parse((await stored())!.j)).toEqual({ ...two, 'near:near_tx': [1, 0, 0, 1] });
     for (const set of ["app_id = 'app_a2'", "org_id = 'org_b'", "period = '2026-12-09'"]) {
       expect(await accepted(`UPDATE app_activity_days SET ${set} WHERE app_id = 'app_a1' AND period = '2026-12-01'`), set).toBe(false);
     }
+  });
+
+  it('INSERT OR REPLACE and REPLACE INTO can do no more than an update: never shrink a count, drop a member or change the org', async () => {
+    const kept = { 'evm:evm_tx': [4, 1, 0, 0], 'near:near_tx': [1, 0, 0, 1] };
+    for (const verb of ['INSERT OR REPLACE', 'REPLACE']) {
+      for (const [why, o] of [
+        ['a count lower', { m: { ...kept, 'evm:evm_tx': [3, 1, 0, 0] } }],
+        ['a member dropped', { m: { 'evm:evm_tx': [9, 9, 9, 9] } }],
+        ['another org', { m: { ...kept, 'evm:evm_tx': [9, 9, 9, 9] }, org_id: 'org_b' }],
+      ] as const) {
+        expect(await insert(row(o as Partial<Row> & { m: Members }), verb), `${verb}: ${why}`).toBe(false);
+      }
+      expect(await stored()).toEqual({ org_id: 'org_a', j: JSON.stringify(kept) });
+    }
+    // One that holds every count only adds (as an update may).
+    const grown = { ...kept, 'evm:evm_tx': [5, 1, 0, 0] };
+    expect(await insert(row({ m: grown }), 'REPLACE')).toBe(true);
+    expect(JSON.parse((await stored())!.j)).toEqual(grown);
+    // The API's upsert onto the same row still works.
+    expect(
+      await accepted(
+        `INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) VALUES ('app_a1', 'org_a', '2026-12-01', ?1)
+         ON CONFLICT (app_id, period) DO UPDATE SET approvals_json = excluded.approvals_json`,
+        JSON.stringify({ ...grown, 'sui:sui_tx': [0, 0, 1, 0] }),
+      ),
+    ).toBe(true);
   });
 
   it('a delete is refused before 25 months (a day or a month), and allowed past them or 30 days after the app’s deletion, by the database’s clock', async () => {

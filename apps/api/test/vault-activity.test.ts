@@ -5,18 +5,38 @@
 // another scope, a replay, a report signed for another app: refused, nothing written); a session on app X never raising
 // app Y's counts; the per-session, per-app and per-day caps; the vault gate; and nothing in a row or a log line naming a
 // session, share, user or address.
-import { ACTIVITY_LIMITS, type ActivityEntry, activityMessage } from '@hana-id/core/activity';
+import { ACTIVITY_KINDS, ACTIVITY_LIMITS, ACTIVITY_OUTCOMES, type ActivityEntry, activityKeyFits, activityMessage } from '@hana-id/core/activity';
 import { utcDay } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { limiter } from '../src/handlers.ts';
-import { ACTIVITY_WINDOWS, toActivityReport } from '../src/vault/activity.ts';
+import { ACTIVITY_RESERVE, ACTIVITY_WINDOWS, activityUpsert, toActivityReport } from '../src/vault/activity.ts';
 import { ORIGIN, call, chain, newSessionKey, seedApp, sessionKeyPair } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { spentSession, vaultSetup } from './vault-helpers.ts';
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const APPROVAL_CHAINS = ['stellar', 'evm', 'near', 'solana', 'sui'] as const;
 afterEach(() => vi.restoreAllMocks());
+
+const HOUR_SESSION = [{ name: 'activity:session:hour', windowMs: HOUR, max: ACTIVITY_WINDOWS.perSessionPerHour }];
+const EVENTS_SESSION = [{ name: 'activity:session:events:day', windowMs: DAY, max: ACTIVITY_WINDOWS.eventsPerSessionPerDay }];
+const EVENTS_APP = [{ name: 'activity:app:events:day', windowMs: DAY, max: ACTIVITY_WINDOWS.eventsPerAppPerDay }];
+const READ_SESSION = [{ name: 'activity:session:read:day', windowMs: DAY, max: ACTIVITY_WINDOWS.rowsReadPerSessionPerDay }];
+const WRITTEN_APP = [{ name: 'activity:app:written:day', windowMs: DAY, max: ACTIVITY_WINDOWS.rowsWrittenPerAppPerDay }];
+const READ_ENV = [{ name: 'activity:global:read:day', windowMs: DAY, max: ACTIVITY_WINDOWS.rowsReadPerDay }];
+/** A level's rows windows as they stand: `{read, written}` today. */
+async function rowsAt(name: string, prefix: string): Promise<{ read: number; written: number }> {
+  const c = await limiter(env, name).count([
+    { name: `${prefix}:read:day`, windowMs: DAY },
+    { name: `${prefix}:written:day`, windowMs: DAY },
+  ]);
+  return { read: c[`${prefix}:read:day`] ?? 0, written: c[`${prefix}:written:day`] ?? 0 };
+}
+const sessionRows = (spk: number[]) => rowsAt(`activity:${Buffer.from(spk).toString('hex')}`, 'activity:session');
+const appRows = (appId: string) => rowsAt(`activity-app:${appId}`, 'activity:app');
+const envRows = () => rowsAt('activity:global', 'activity:global');
 
 const ENTRIES: ActivityEntry[] = [
   { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 },
@@ -59,11 +79,11 @@ const json = async (res: Response) => (await res.json()) as Record<string, unkno
 /** The app's day rows, one line per chain, kind and outcome with a count (the month rows: `monthsOf`). */
 const flat = (appId: string, days: boolean) =>
   env.DB.prepare(
-    `SELECT d.app_id, d.org_id, d.period AS ${days ? 'day' : 'month'}, json_extract(j.value, '$.chain') AS chain, json_extract(j.value, '$.kind') AS kind, o.outcome,
-            json_extract(j.value, '$.' || o.outcome) AS n
+    `SELECT d.app_id, d.org_id, d.period AS ${days ? 'day' : 'month'}, substr(j.key, 1, instr(j.key, ':') - 1) AS chain, substr(j.key, instr(j.key, ':') + 1) AS kind,
+            o.outcome, json_extract(j.value, '$[' || o.i || ']') AS n
        FROM app_activity_days d, json_each(d.approvals_json) j,
-            (SELECT 'shown' AS outcome UNION ALL SELECT 'approved' UNION ALL SELECT 'rejected' UNION ALL SELECT 'auto') o
-      WHERE d.app_id = ?1 AND length(d.period) = ?2 AND json_extract(j.value, '$.' || o.outcome) > 0
+            (SELECT 'shown' AS outcome, 0 AS i UNION ALL SELECT 'approved', 1 UNION ALL SELECT 'rejected', 2 UNION ALL SELECT 'auto', 3) o
+      WHERE d.app_id = ?1 AND length(d.period) = ?2 AND json_extract(j.value, '$[' || o.i || ']') > 0
       ORDER BY chain, kind, outcome`,
   )
     .bind(appId, days ? 10 : 7)
@@ -231,17 +251,56 @@ describe('its caps (a session inflating counts)', () => {
     expect(await countOf(app.id)).toBe(ACTIVITY_WINDOWS.perSessionPerHour + 1);
   });
 
-  it('per app: 2 000 reports an hour from all its sessions, then 429; another app is untouched', async () => {
+  it('the rows budgets: a report reserves 400 rows read and 6 written for its session, its app and the env, and is settled to what D1 used', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    const before = await envRows();
+    expect((await report(app, reportBody(app, spk))).status).toBe(200);
+    const s1 = await sessionRows(spk);
+    const a1 = await appRows(app.id);
+    // A first report of the day: two new rows (3 written each); read about 10, far under the reserve.
+    expect(s1.written).toBe(6);
+    expect(s1.read).toBeGreaterThan(0);
+    expect(s1.read).toBeLessThan(ACTIVITY_RESERVE.rowsRead);
+    expect(a1).toEqual(s1);
+    expect(await envRows()).toEqual({ read: before.read + s1.read, written: before.written + 6 });
+    // A second adds to the rows: 2 written.
+    expect((await report(app, reportBody(app, spk))).status).toBe(200);
+    expect((await sessionRows(spk)).written).toBe(8);
+  });
+
+  it('per session and UTC day: 10 000 rows read; a report that would pass them is 429 and gives back every window it took (nothing counted, nothing written)', async () => {
+    const { app, near } = await vaultSetup();
+    const spk = spentSession(near, app.scope);
+    expect((await report(app, reportBody(app, spk))).status).toBe(200);
+    const used = await sessionRows(spk);
+    const sessionLimiter = limiter(env, `activity:${Buffer.from(spk).toString('hex')}`);
+    await sessionLimiter.hit(READ_SESSION, undefined, ACTIVITY_WINDOWS.rowsReadPerSessionPerDay - used.read - ACTIVITY_RESERVE.rowsRead + 1);
+    const hourBefore = (await sessionLimiter.count(HOUR_SESSION))['activity:session:hour'];
+    const over = await report(app, reportBody(app, spk));
+    expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+    // The hour's and the day's events taken before the refusal were given back; the app's and the env's never reached.
+    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(hourBefore);
+    expect((await sessionLimiter.count(EVENTS_SESSION))['activity:session:events:day']).toBe(7);
+    expect(await appRows(app.id)).toEqual(used);
+    expect(await countOf(app.id)).toBe(7);
+    // Another session of the app still counts.
+    expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
+  });
+
+  it('per app and UTC day: 1 000 rows written; past them 429 for every session of the app, the session’s windows given back; another app is untouched', async () => {
     const near = chain();
     const app = await seedApp();
     const other = await seedApp();
-    // The app's window filled as 1 999 earlier reports would leave it.
-    const filled = await limiter(env, `activity-app:${app.id}`).hit([{ name: 'activity:app:hour', windowMs: HOUR, max: ACTIVITY_WINDOWS.perAppPerHour }], undefined, ACTIVITY_WINDOWS.perAppPerHour - 1);
-    expect(filled.ok).toBe(true);
-    expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
-    const over = await report(app, reportBody(app, spentSession(near, app.scope)));
+    await limiter(env, `activity-app:${app.id}`).hit(WRITTEN_APP, undefined, ACTIVITY_WINDOWS.rowsWrittenPerAppPerDay - ACTIVITY_RESERVE.rowsWritten + 1);
+    const spk = spentSession(near, app.scope);
+    const over = await report(app, reportBody(app, spk));
     expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
-    expect(await countOf(app.id)).toBe(7);
+    expect(await sessionRows(spk)).toEqual({ read: 0, written: 0 });
+    const sessionLimiter = limiter(env, `activity:${Buffer.from(spk).toString('hex')}`);
+    expect((await sessionLimiter.count(HOUR_SESSION))['activity:session:hour']).toBe(0);
+    expect(await rowsOf(app.id)).toEqual([]);
     expect((await report(other, reportBody(other, spentSession(near, other.scope)))).status).toBe(200);
   });
 
@@ -273,31 +332,64 @@ describe('its caps (a session inflating counts)', () => {
     expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
     expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await countOf(app.id)).toBe(ACTIVITY_WINDOWS.eventsPerSessionPerDay);
-    // Still one row for the day and one for the month, its 40 keys as 12 (chain, kind) elements in each.
-    const stored = await env.DB.prepare('SELECT period, json_array_length(approvals_json) AS n FROM app_activity_days WHERE app_id = ?1 ORDER BY period').bind(app.id).all<{ period: string; n: number }>();
+    // Still one row for the day and one for the month, its 40 keys as 12 (chain, kind) members in each.
+    const stored = await env.DB.prepare('SELECT period, (SELECT count(*) FROM json_each(approvals_json)) AS n FROM app_activity_days WHERE app_id = ?1 ORDER BY period').bind(app.id).all<{ period: string; n: number }>();
     expect(stored.results.map((r) => r.n)).toEqual([12, 12]);
     expect((await report(app, reportBody(app, spentSession(near, app.scope), { entries: [{ chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 1 }] }))).status).toBe(200);
   });
 
-  it('for the whole env: 10 000 rows written a UTC day (2 a report), then 429 for every app; nothing written past it', async () => {
+  it('for the whole env: 500 000 rows read a UTC day, the last breaker; past it 429 for every app, the app’s and session’s windows given back', async () => {
     const near = chain();
     const app = await seedApp();
     const global = limiter(env, 'activity:global');
-    const rowsDay = [{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }];
-    // The env's window as this file's earlier reports left it, emptied, then filled to 2 rows short.
-    await global.unhit(rowsDay, Date.now(), ACTIVITY_WINDOWS.rowsPerDay);
-    const filled = await global.hit([{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }], undefined, ACTIVITY_WINDOWS.rowsPerDay - 2);
-    expect(filled.ok).toBe(true);
+    const now = await envRows();
+    await global.hit(READ_ENV, undefined, ACTIVITY_WINDOWS.rowsReadPerDay - now.read - ACTIVITY_RESERVE.rowsRead + 1);
     try {
-      expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
-      const other = await seedApp();
-      const over = await report(other, reportBody(other, spentSession(near, other.scope)));
+      const spk = spentSession(near, app.scope);
+      const over = await report(app, reportBody(app, spk));
       expect([over.status, (await json(over)).code]).toEqual([429, 'rate_limited']);
-      expect(await rowsOf(other.id)).toEqual([]);
-      expect(await countOf(app.id)).toBe(7);
+      expect(await rowsOf(app.id)).toEqual([]);
+      expect(await appRows(app.id)).toEqual({ read: 0, written: 0 });
+      expect(await sessionRows(spk)).toEqual({ read: 0, written: 0 });
+      expect((await limiter(env, `activity-app:${app.id}`).count(EVENTS_APP))['activity:app:events:day']).toBe(0);
     } finally {
-      await global.unhit([{ name: 'activity:global:rows:day', windowMs: 24 * HOUR, max: ACTIVITY_WINDOWS.rowsPerDay }], Date.now(), ACTIVITY_WINDOWS.rowsPerDay);
+      await global.unhit(READ_ENV, Date.now(), ACTIVITY_WINDOWS.rowsReadPerDay);
     }
+    expect((await report(app, reportBody(app, spentSession(near, app.scope)))).status).toBe(200);
+  });
+
+  it('the costliest report (40 entries onto rows holding every chain and kind) stays within its reserve, and the windows within a tenth of D1’s free tier', async () => {
+    const app = await seedApp();
+    const all: ActivityEntry[] = [];
+    for (const c of APPROVAL_CHAINS) for (const k of ACTIVITY_KINDS) for (const o of ACTIVITY_OUTCOMES) if (activityKeyFits(c, k, o)) all.push({ chain: c, kind: k, outcome: o, n: 50 } as ActivityEntry);
+    const pairs = [...new Set(all.map((e) => `${e.chain}:${e.kind}`))];
+    const cost = async (entries: ActivityEntry[]) => {
+      const r = await env.DB.batch(activityUpsert(env, { id: app.id, org_id: 'org_legacy' }, '2026-12-17', entries));
+      return { read: r.reduce((n, x) => n + (x.meta.rows_read ?? 0), 0), written: r.reduce((n, x) => n + (x.meta.rows_written ?? 0), 0) };
+    };
+    // New rows: 3 written each (the row and its two index entries).
+    expect((await cost(all.slice(0, 40))).written).toBe(ACTIVITY_RESERVE.rowsWritten);
+    await cost(all.slice(40));
+    // 40 entries spread over the pairs, onto rows that hold every one of them.
+    const spread: ActivityEntry[] = [];
+    for (let i = 0; spread.length < 40; i++) {
+      const e = all.filter((x) => `${x.chain}:${x.kind}` === pairs[i % pairs.length])[Math.floor(i / pairs.length)];
+      if (e && !spread.includes(e)) spread.push(e);
+    }
+    const worst = await cost(spread);
+    // Measured on miniflare: 330 read (165 a statement), 2 written. Production's count is checked once by hand.
+    expect(worst.read).toBeLessThanOrEqual(ACTIVITY_RESERVE.rowsRead);
+    expect(worst.written).toBe(2);
+    const stored = await env.DB.prepare("SELECT (SELECT count(*) FROM json_each(approvals_json)) AS n FROM app_activity_days WHERE app_id = ?1").bind(app.id).all<{ n: number }>();
+    expect(stored.results.map((r) => r.n)).toEqual([pairs.length, pairs.length]);
+    // The levels: a session a fifth of its app, an app a tenth of the env, the env a tenth of 5 000 000 read and 100 000 written.
+    const W = ACTIVITY_WINDOWS;
+    expect(W.rowsReadPerDay).toBeLessThanOrEqual(5_000_000 / 10);
+    expect(W.rowsWrittenPerDay).toBeLessThanOrEqual(100_000 / 10);
+    expect(W.rowsReadPerAppPerDay * 10).toBeLessThanOrEqual(W.rowsReadPerDay);
+    expect(W.rowsWrittenPerAppPerDay * 10).toBeLessThanOrEqual(W.rowsWrittenPerDay);
+    expect(W.rowsReadPerSessionPerDay * 5).toBeLessThanOrEqual(W.rowsReadPerAppPerDay);
+    expect(W.rowsWrittenPerSessionPerDay * 5).toBeLessThanOrEqual(W.rowsWrittenPerAppPerDay);
   });
 
   it('a limiter that fails refuses (503) and writes nothing; a D1 write that fails is 503 with the app and a code logged, nothing else', async () => {

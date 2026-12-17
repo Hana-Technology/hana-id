@@ -870,7 +870,7 @@ and there is no total of people across apps, so nothing says how much two partne
 person (no User ID, Support ID, address or email), and no money. A deleted app leaves the report at once. Each
 partner's rows are about that partner's app only, so you can pass them on as they are.
 
-**Limits.** 10 a minute and 300 a UTC day per key, on top of your key's other limits (`429`,
+**Limits.** 10 a minute and 100 a UTC day per key, on top of your key's other limits (`429`,
 `platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits or
 count as a failed request from your address, so your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
 
@@ -1012,7 +1012,7 @@ All limits are provisional and kept low while you have few partners. Journear ca
 | Journear's database budget for everything else | per organisation and across every organisation; never used by the partner portal | `429`, `platform:budget_org`, `platform:budget_platform` |
 | Organisations using off switches through the API in one minute | 20 (the most that can have the platform switched on) | `429`, `platform:kill_orgs` (stop things in the partner portal; tell Journear) |
 | Self-revokes | 10 a minute per key | `429`, `platform:key:revoke:minute` |
-| Usage report | 10 a minute and 300 a UTC day per key, on top of the key's requests | `429`, `platform:key:report:minute`, `platform:key:report:day` |
+| Usage report | 10 a minute and 100 a UTC day per key, on top of the key's requests | `429`, `platform:key:report:minute`, `platform:key:report:day` |
 
 Clock hours and UTC days are fixed windows; the removal limit is a rolling hour (the last 60 minutes). A refused or
 replayed write doesn't use a unit of the creation, address, key, suspension or revocation quotas, and a removal that changed nothing

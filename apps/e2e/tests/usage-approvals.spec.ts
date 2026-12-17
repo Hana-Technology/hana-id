@@ -7,7 +7,8 @@ import { approve, clickLauncher, expect, login, newApp, okValue, openPartner, ru
 
 interface ActivityRow {
   period: string;
-  approvals: { chain: string; kind: string; shown: number; approved: number; rejected: number; auto: number }[];
+  /** `chain:kind` → [shown, approved, rejected, auto]. */
+  approvals: Record<string, [number, number, number, number]>;
 }
 
 async function activity(appId: string): Promise<ActivityRow[]> {
@@ -43,7 +44,7 @@ test('one sign-in and two approvals on a shared-scope app: counted for that app 
     document.dispatchEvent(new Event('visibilitychange'));
   });
   // One row for the day and one for its month, the same counts in each.
-  const counts = [{ chain: 'evm', kind: 'personal_sign', shown: 2, approved: 2, rejected: 0, auto: 0 }];
+  const counts = { 'evm:personal_sign': [2, 2, 0, 0] };
   await expect.poll(() => activity(app.appId), { timeout: 15_000 }).toEqual([
     { period: expect.stringMatching(/^\d{4}-\d{2}$/u), approvals: counts },
     { period: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/u), approvals: counts },

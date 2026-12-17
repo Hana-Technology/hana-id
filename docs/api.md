@@ -1346,20 +1346,33 @@ session live on chain in the app's scope, read once (`503 session_not_visible` w
 visible, `410 session_ended`, `403 scope_mismatch`); the proof unused (`409 proof_replayed`, a single-use marker per
 session key; the chain read comes first, as on the other single-read routes, so a replayed proof costs one chain read
 within its 60 s); then its windows, each only once the one before it accepted: **60 reports an hour** and **2 000
-counted events (the sum of `n`) a UTC day per session**, **2 000 reports an hour** and **50 000 counted events a UTC day
-per app**, and **10 000 rows written a UTC day for the whole env** (2 a report: at most a tenth of the hot DB's free
-100 000 rows written a day, D417) (`429 rate_limited` with `retry-after`, nothing written). Then one batch adds the
-entries to the app's row of the API's UTC day and its row of the month (`app_activity_days`, one row per app and
-period); a failed write logs `activity_unrecorded` (app and code only) and is `503 activity_unavailable`. No usage
-event is written and the usage ledger is never touched.
+counted events (the sum of `n`) a UTC day per session**, **50 000 counted events a UTC day per app**, and the hot DB's
+own cost in **rows read and rows written a UTC day**: per session 10 000 and 200, per app 50 000 and 1 000, for the
+whole env 500 000 and 10 000 (a tenth of D1's free 5 000 000 read and 100 000 written a day, D417; the env's the last
+breaker). Each report reserves its worst case, 400 read and 6 written, at each level before the write, and is settled
+to D1's own count after it (`meta.rows_read`, `meta.rows_written`: the unused reserve given back, anything past it
+added). A refusal is `429 rate_limited` with `retry-after`, nothing written, and every window the report had taken
+given back. Then one batch adds the entries to the app's row of the API's UTC day and its row of the month
+(`app_activity_days`, one row per app and period); a failed write logs `activity_unrecorded` (app and code only), is
+`503 activity_unavailable` and is settled to what it used. No usage event is written and the usage ledger is never
+touched.
+
+**What a report costs** (`apps/api/test/vault-activity.test.ts`, measured on miniflare): a first small report of the
+day 10 rows read and 6 written (two new rows, 3 each with their index entries); a small one after it about 30 and 2;
+the costliest, 40 entries onto rows holding every chain and kind (16), 330 read and 2 written. So the env's day is at
+most 500 000 read (about 1 500 of the costliest reports, about 16 000 small ones) and 10 000 written (about 5 000
+reports). Miniflare counts the rows of `json_each` in `rows_read`; production's count may differ, and the settling
+uses whatever D1 reports. To be checked once on a deployed env by a person (not by an agent): `wrangler d1 execute
+<db> --remote --command "<the merge statement with a report's values>" --json` and compare its `rows_read` with these.
 
 **What a person can do with it.** A person with a session on an app can raise that app's counts, up to the caps
 above, but only that app's (the app is the gate's and the session must be of its scope). On a scope shared by several
 apps (D912), a session of the scope can count for any app of it through that app's own gate, as signing in on that app
 would let them. That is why the counts are an estimate, labelled so wherever they are read. A flood can also suppress
-counts: 25 sessions at their daily cap fill an app's 50 000 events of the day, and enough reports fill the env's
-10 000 rows, after which honest reports are refused (`429`) until UTC midnight and those counts are lost. Nothing
-else stops working: the approvals and signatures never wait for a report.
+counts: a session's rows budget is a fifth of its app's, so 5 sessions sending the costliest reports (about 30 each a
+day) fill an app's day; an app's is a tenth of the env's, so filling the env takes 50 such sessions on 10 apps.
+Then honest reports are refused (`429`) until UTC midnight and those counts are lost. Nothing else stops working: the
+approvals and signatures never wait for a report.
 
 | Status | Code | When |
 |---|---|---|
@@ -1372,7 +1385,7 @@ else stops working: the approvals and signatures never wait for a report.
 | 409 | `proof_replayed` | this session proof was already used |
 | 410 | `session_ended` | the session expired or was revoked on chain |
 | 413 | `bad_request` | a body over 6 144 bytes |
-| 429 | `rate_limited` | the IP's flood limit, or one of the three windows above |
+| 429 | `rate_limited` | the IP's flood limit, or one of the windows above (the session's, the app's or the env's) |
 | 503 | `session_not_visible`, `rate_limiter_unavailable`, `activity_unavailable` | the session not visible yet, the limiter or the write failed |
 
 Tests: `apps/api/test/vault-activity.test.ts` (every refusal, forgeries, cross-app and shared-scope cases, each cap, a
@@ -3718,7 +3731,7 @@ the table later never appears until it is added there):
   one-app route still answers `404` outside the reach.
 
 **Limits.** Inside the key's ordinary windows (60 a minute, 2 000 a UTC day) and the org's hot-DB bucket, and **its own
-windows on top**, counted in the same hit: **10 a minute and 300 a UTC day per key** (`platform:key:report:minute`,
+windows on top**, counted in the same hit: **10 a minute and 100 a UTC day per key** (`platform:key:report:minute`,
 `…:day`; console-core `PLATFORM_USAGE_LIMITS`). Past one: `429 rate_limited` with `limit` and `retry-after`, and the
 refused call spends none of the key's ordinary windows and gives back its address's slot of requests not admitted
 (check 1), so app operations and kill switches from the same address still work (PR 505's review). The figures change once an hour:
@@ -3732,8 +3745,11 @@ second walk of the periods with browser-counted approvals and no ledger row (`ap
 period, down its primary key), bounded by the first: when the ledger's walk fills the page, the second stops at its
 last key, so it passes at most a page of the ledger's periods and a page of its own. The two are merged and cut to the
 page, and each row's approvals are its period's one row (measured at 40 apps with twelve chain-and-kind approvals on
-every period: 948 to 6 867 rows read a page, about 12 to 14 a row sent; the walk once read every approval row of the
-range). Tests: `apps/api/test/platform-usage.test.ts`, console-core
+every period: 945 to 6 866 rows read a page, about 8 to 14 a row sent; the walk once read every approval row of the
+range). So one key's day of report calls (100) reads at most about 0.7 M rows, near the 0.8 M before phase 3 at 300
+calls, against D1's free 5 M (D417); that is why the report's daily window is 100. **Answer size**: a full page
+measured 0.63 MB with twelve approval rows on each of its 500 rows; at most about 2 MB (every row with 32 approval
+rows, the table's cap, and 31 failure codes). Not capped by bytes: the row count bounds it. Tests: `apps/api/test/platform-usage.test.ts`, console-core
 `platform-usage.test.ts`.
 
 ## Platform screens (`src/platform/activity.ts`; D930) · P5

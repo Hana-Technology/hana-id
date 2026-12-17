@@ -318,10 +318,10 @@ async function activity(a: App, day: string, rows: [string, string, string, numb
 }
 /** Twelve (chain, kind) elements with every count set: a period's approvals as a busy app's might be. */
 const TWELVE = JSON.stringify(
-  [
+  Object.fromEntries([
     ['evm', 'eip712'], ['evm', 'evm_sponsored'], ['evm', 'evm_tx'], ['evm', 'personal_sign'], ['evm', 'raw'], ['near', 'near_delegate'],
     ['near', 'near_message'], ['near', 'near_tx'], ['solana', 'solana_message'], ['solana', 'solana_tx'], ['stellar', 'stellar_tx'], ['sui', 'sui_tx'],
-  ].map(([c, k]) => ({ chain: c, kind: k, shown: 3, approved: 2, rejected: 1, auto: 0 })),
+  ].map(([c, k]) => [`${c}:${k}`, [3, 2, 1, 0]])),
 );
 
 describe('phase 3 (D1144): the browser-counted approvals', () => {
@@ -445,7 +445,7 @@ describe('phase 3 (D1144): the browser-counted approvals', () => {
         `WITH RECURSIVE n(i) AS (SELECT 70 UNION ALL SELECT i + 1 FROM n WHERE i < 91)
          INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, date('2026-08-01', '+' || i || ' days'), ?3 FROM n`,
       )
-        .bind(a.id, a.org, JSON.stringify([{ chain: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0, auto: 0 }]))
+        .bind(a.id, a.org, JSON.stringify({ 'evm:evm_tx': [1, 0, 0, 0] }))
         .run();
     }
     const seen: string[] = [];
@@ -765,7 +765,7 @@ describe('cost and limits', () => {
       // (4 306 for the last page's 92 rows).
       // Phase 3 (D1144), with twelve (chain, kind) approvals on every period (5 640 rows of them): the approvals walk
       // stops at the ledger page's last key, so it passes at most the ledger's page (each skipped after one look-up)
-      // and the apps it walks; each row's approvals are one row. Measured 948–6 867 (before phase 3: 293–2 700).
+      // and the apps it walks; each row's approvals are one row. Measured 945–6 866 (before phase 3: 293–2 700); a full page’s answer 0.63 MB.
       expect(acc.rowsRead, what).toBeLessThan(14 * rows + 400);
     }
   });
@@ -830,7 +830,7 @@ describe('cost and limits', () => {
     expect(left.ok).toBe(true);
   });
 
-  it('300 a UTC day per key, then `429 platform:key:report:day`; app operations still work', async () => {
+  it('100 a UTC day per key, then `429 platform:key:report:day`; app operations still work', async () => {
     const net = await network();
     const now = freshNow();
     expect(await placedStub(env, env.RATE_LIMITER, `platform:key:${net.k.id}`).hit([PLATFORM_WINDOWS.report[1]], now, PLATFORM_USAGE_LIMITS.perKeyPerDay - 1)).toEqual({ ok: true });

@@ -2705,7 +2705,7 @@ recomputed after the erasure no longer counts them among its active and new user
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
 app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months. The
 platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
-minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
+minute and 100 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
 copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
 
 ### Browser-counted approvals (hot-DB migration 0057, D1144, the report's phase 3)
@@ -2717,21 +2717,27 @@ the platform usage report shows them on each row under `approvals`, marked `repo
 within the caps, or use the caps up so that later counts that day are lost).
 
 - Hot-DB migration `apps/api/migrations/0057_app_activity_days.sql`: one table, `app_activity_days` (one row per app
-  and period, a UTC day or month, holding that period's counts by chain and kind as a JSON array, and the app's org),
-  its index on `period`, and five triggers (the array's shape on insert and on update, a count never shrinks or
-  disappears, the keys never change, a delete only after 25 months or 30 days after the app's deletion, by the
-  database's clock). Additive: no other table or row changes; an older API runs on top unchanged (it never writes
+  and period, a UTC day or month, holding that period's counts as a JSON object `{"<chain>:<kind>": [shown,
+  approved, rejected, auto]}`, and the app's org), its index on `period`, and six triggers (the object's shape on
+  insert and on update, a count never shrinks or disappears, no INSERT OR REPLACE / REPLACE INTO around those, the keys
+  never change, a delete only after 25 months or 30 days after the app's deletion, by the database's clock). Additive: no other table or row changes; an older API runs on top unchanged (it never writes
   or reads the table). No usage-ledger (Neon) migration. **Deploy order**: after 0056, before the API (the API's deploy
   requires it, `--require-migrations DB:0057_app_activity_days.sql`); the vault page ships with the API (an older page
   sends no reports; a newer page on an older API gets `404` and drops its counts, silently). No ledger table changes
   (`ledger-check` compares as before).
-- Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows (60 reports an hour and 2 000
-  counted events a UTC day a session, 2 000 an hour and 50 000 counted events a UTC day an app, 10 000 rows written a
-  UTC day for the env: 2 a report) live in the existing rate limiter.
+- Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows live in the existing rate
+  limiter: 60 reports an hour and 2 000 counted events a UTC day a session, 50 000 events a UTC day an app, and rows
+  read and written a UTC day (per session 10 000 and 200, per app 50 000 and 1 000, for the env 500 000 and 10 000: a
+  tenth of D1's free tier, D417), each report reserving 400 read and 6 written and settled to D1's `meta`.
+- **Once on a deployed env (a person, not an agent)**: miniflare counts `json_each` rows in `rows_read`, so check
+  production's count for one merge with `wrangler d1 execute <db> --remote --json` and compare with `docs/api.md`'s
+  measured costs (330 read for the costliest report). The windows settle to whatever D1 reports, so a difference
+  changes how many reports fit, never the budget.
 - **Watch for**: `activity_unrecorded` (`code` `write_failed`, warn): a report's write failed (the hot DB's status);
   that report's counts are lost (the vault never retries). Many `429`s on `/v1/vault/activity` from one app: a session
   or a script inflating its counts; the caps hold it, and the report's figures for that app are an estimate anyway.
-  Once an app's or the env's daily cap is full, honest reports are refused until UTC midnight too (their counts lost).
+  Once an app's or the env's daily cap is full, honest reports are refused until UTC midnight too (their counts lost):
+  5 sessions sending the costliest reports fill an app's day, 50 on 10 apps the env's.
 - **Retention**: the admin Worker's monthly job purges them with the per-app usage copy (`AdminRpc.purgeUsageDays`,
   step `usage_days`: `activityDaysExpired`, `activityDaysDeletedApps`; an API without 0057 answers 0).
 - **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait a minute (or

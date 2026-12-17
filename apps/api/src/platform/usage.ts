@@ -62,7 +62,7 @@ const NO_LEDGER_COLUMNS = raw(
  * index and the primary key, never past it); when it doesn't, there are less than a page of ledger rows from the
  * cursor on. Either way the walk passes at most a page of the ledger's own periods (each skipped after one look-up of
  * its ledger row) and at most a page of browser-only ones (its LIMIT): so a page reads about two pages of keys and the
- * apps it walks, whatever the number of approval rows (measured: about 12 to 14 rows read a row sent).
+ * apps it walks, whatever the number of approval rows (measured: about 8 to 14 rows read a row sent).
  * Each walk is held to the reach on its own and to the row's own `org_id`. Each row then carries its approvals: its
  * period's one `app_activity_days` row (a month has a row of its own), one look-up a row.
  */

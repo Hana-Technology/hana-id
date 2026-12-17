@@ -98,11 +98,9 @@ describe('platformUsageRowOf', () => {
       expect(() => platformUsageRowOf({ ...sql, ...bad } as typeof sql, NOW), JSON.stringify(bad)).toThrow();
     }
   });
-  it('phase 3: the approvals block, always marked reportedByBrowser, by chain then kind, each row named field by field', () => {
-    const approvals = [
-      { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4, address: 'GABC', uid: 'u1_x' },
-      { chain: 'evm', kind: 'evm_tx', shown: 3, approved: 2, rejected: 1, auto: 0 },
-    ];
+  it('phase 3: the approvals block from the stored object, always marked reportedByBrowser, by chain then kind whatever the stored order, each row named field by field', () => {
+    // Stored out of order; a count past the four is never read.
+    const approvals = { 'stellar:stellar_tx': [0, 0, 0, 4], 'evm:evm_tx': [3, 2, 1, 0] };
     const row = platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(approvals) }, NOW);
     expect(row.approvals).toEqual({
       reportedByBrowser: true,
@@ -111,15 +109,25 @@ describe('platformUsageRowOf', () => {
         { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4 },
       ],
     });
-    expect(JSON.stringify(row)).not.toMatch(/GABC|u1_x/u);
+    expect(platformUsageRowOf({ ...sql, approvals_json: '{}' }, NOW).approvals).toEqual({ reportedByBrowser: true, rows: [] });
   });
-  it('phase 3: an approvals row out of shape throws (another chain, a kind not of the form, a negative or fractional count, a missing count, not an array)', () => {
-    const ok = { chain: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0, auto: 0 };
-    for (const bad of [{ chain: 'bitcoin' }, { kind: 'Evm Tx' }, { kind: '1x' }, { kind: 'k'.repeat(33) }, { shown: -1 }, { approved: 0.5 }, { auto: undefined }, { rejected: '1' }]) {
-      expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify([{ ...ok, ...bad }]) }, NOW), JSON.stringify(bad)).toThrow();
-    }
-    expect(() => platformUsageRowOf({ ...sql, approvals_json: '{"chain":"evm"}' }, NOW)).toThrow();
-    expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(Array.from({ length: 101 }, (_, i) => ({ ...ok, kind: `k${i}` }))) }, NOW)).toThrow();
+  it('phase 3: an approvals entry out of shape throws (another chain, a kind not of the form, no colon, a negative or fractional count, a count missing or extra, not an object)', () => {
+    const bad: Record<string, unknown>[] = [
+      { 'bitcoin:btc_tx': [1, 0, 0, 0] },
+      { 'evm:Evm Tx': [1, 0, 0, 0] },
+      { 'evm:1x': [1, 0, 0, 0] },
+      { [`evm:${'k'.repeat(33)}`]: [1, 0, 0, 0] },
+      { evm_tx: [1, 0, 0, 0] },
+      { 'evm:evm_tx': [-1, 0, 0, 0] },
+      { 'evm:evm_tx': [0.5, 0, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0, 0, 0] },
+      { 'evm:evm_tx': ['1', 0, 0, 0] },
+      { 'evm:evm_tx': { shown: 1 } },
+    ];
+    for (const b of bad) expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(b) }, NOW), JSON.stringify(b)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: '[{"chain":"evm","kind":"evm_tx","shown":1,"approved":0,"rejected":0,"auto":0}]' }, NOW)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`evm:k${i}`, [1, 0, 0, 0]]))) }, NOW)).toThrow();
   });
   it('phase 3: a period with approvals and no ledger row: zeros for the ledger’s counts, final by the roll-up’s 3 open days', () => {
     const none = { ...sql, final: null, sign_ins: null, wallet_opens: null, unlocks: null, sign_outs: null, new_users: null, active_users: null, identity_tokens: null, rejected: null, errors: null, failures_json: null };

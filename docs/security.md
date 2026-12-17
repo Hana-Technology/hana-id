@@ -1180,7 +1180,7 @@ its apps in the console (D925, audited).
 
 **What it can't do.** It reads the hot DB only: it never calls the usage ledger and never reads the `USAGE_DB`
 binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
-spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
+spend its free compute-hours. Its own windows per key (10 a minute, 100 a UTC day), counted in the same atomic hit as
 the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
 none of them), and a refused report call gives back its address's slot of requests not admitted (check 1), so a
 poller past 10 a minute can't lock its own address's app operations or kill switches out with `429 platform:ip`
@@ -1211,15 +1211,25 @@ scope_mismatch`), a report signed for another app or env is `401`, and a replay 
 changed count and a body naming an app). On a scope shared by several apps (D912) a session of the scope can count for
 any app of it through that app's gate, as signing in on that app would let it: accepted, the counts being an estimate
 (tested: only the gate's app counts). A session inflating its counts is held to 60 reports an hour, 40 entries of at
-most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 2 000 reports an hour and 50 000
-counted events a UTC day; the whole env to 10 000 rows written a UTC day (2 a report: one row per app and period, so a
-tenth of the hot DB's free 100 000 rows written a day at most, D417) (each cap tested, with the limiter's failure
-`503` and nothing written). These windows are the endpoint's own, so a flood of reports never uses up the app's vault
-quota for unlocks and touches.
+most 50 each (2 000 events a report) and 2 000 counted events a UTC day; an app to 50 000 counted events a UTC day.
+The hot DB's cost is held in its own units, rows read and rows written a UTC day: per session 10 000 and 200, per app
+50 000 and 1 000, for the env 500 000 and 10 000, a tenth of D1's free tier for reads and writes alike (D417). Each
+report reserves its worst case (400 read, 6 written; measured worst 330 and 6) and is settled to D1's own `meta` after
+the write, so the budget is what D1 counts, not an estimate of it. A report refused by any window gives back every
+window it had taken. Each cap is tested, with the limiter's failure `503` and nothing written, and the costliest
+report is measured against its reserve. Miniflare counts `json_each` rows in `rows_read`; production's count is to be
+checked once by a person on a deployed env (`docs/api.md`). These windows are the endpoint's own, so a flood of
+reports never uses up the app's vault quota for unlocks and touches.
 
-**Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: 25 sessions of the
-app's scope at their daily cap (on a shared scope, sessions of any app of it) fill the app's 50 000 events, and enough
-reports from many sessions fill the env's 10 000 rows; honest reports are then refused (`429`) until UTC midnight and
+**The table can't be rewritten around its triggers.** Its counts only grow and its keys never change by UPDATE, and an
+`INSERT OR REPLACE` or `REPLACE INTO` (which runs no delete trigger) must hold the row's org and every one of its
+counts, so a replace can do no more than an update (tested). The stored text is checked character by character (no
+escape, NUL, space or sign), so a key can't hide a control character.
+
+**Suppression, accepted.** A flood can't inflate an app without limit, but it can use its caps up: a session's rows
+budget is a fifth of its app's, so 5 sessions of the app's scope sending the costliest reports (about 30 a session a
+day; on a shared scope, sessions of any app of it) fill the app's day; an app's budget is a tenth of the env's, so
+filling the env's takes 50 such sessions on 10 apps. Honest reports are then refused (`429`) until UTC midnight and
 their counts are lost. Accepted for an estimate: approvals and signatures never wait for a report, and nothing is
 billed or decided on the counts. A replayed proof costs one chain read before its `409` (the same order as the other
 single-read routes, D513), and a proof is only worth replaying within its 60 s.

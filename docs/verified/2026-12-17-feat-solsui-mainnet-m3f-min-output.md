@@ -4,5 +4,6 @@
 - `docs/security.md`: the swap-destination row, the Solana/Sui payout row and finding (r)'s still-open note: the minimum enforced at 80% only with both prices live, the clamped-price residual (which way each side's clamp skews the ratio), the payout row's prices now read by the floor, checked against the same code and `packages/core/test/mainnet-demo-min-output.test.ts` (not merged, not deployed)
 - `docs/integration.md`: section 8's demo refusals, `mainnet_demo_low_minimum` with its `data` fields and `userMessage`, checked against `signing.ts` and `packages/web/src/client/user-messages.ts` (not merged, not deployed)
 - `docs/operations.md`: the mainnet demo's refusal list with `mainnet_demo_low_minimum`, and the step before the Solana and Sui mainnet switch-on: one real Sodax quote per destination-decimals class (7, 9, 18) proving `minOutputAmount` is in the destination token's smallest unit, checked against `checkSwapIntent`'s `decimalAmount(minOutputAmount, output.decimals)` and `demoSwapFloor` (not merged, not deployed)
-- `docs/mainnet-readiness.md`: row 7.31, the same quote check, not done (not merged, not deployed)
+- `docs/mainnet-readiness.md`: row 7.31, the same quote check, not built (not merged, not deployed)
 - `docs/mainnet-demo-and-key-export-spec.md`: the rule's step 6 and R5's row, checked against `mainnet-demo.ts` (not merged, not deployed)
+- `docs/system-overview.md` and `docs/roadmap.md`: the readiness totals (167 rows, 76 not built) recounted with row 7.31 by the docs-records test (not merged, not deployed)

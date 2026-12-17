@@ -178,7 +178,7 @@ describe('readRuns and logTail: from the run records on disk', () => {
   });
 
   it('an env without records: nothing, no error', () => {
-    expect(readRuns('sandbox-dev', { root: tempDir(), tags: [] })).toEqual({ latest: null, upgrades: [], history: [], unreadable: 0 });
+    expect(readRuns('sandbox-dev', { root: tempDir(), tags: [] })).toEqual({ latest: null, running: [], upgrades: [], history: [], unreadable: 0 });
   });
 
   it('a record that is not one is counted, not shown', () => {

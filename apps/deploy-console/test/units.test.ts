@@ -359,3 +359,16 @@ describe('stop signals while the console deploys', () => {
     expect(await c.exited).toEqual({ code: 130, signal: null });
   });
 });
+
+describe('ignoreOutputErrors', () => {
+  it('a write error on a closed terminal no longer throws; added once', async () => {
+    const { EventEmitter } = await import('node:events');
+    const { ignoreOutputErrors } = await import('../src/data.ts');
+    const out = new EventEmitter();
+    expect(() => out.emit('error', new Error('EPIPE'))).toThrow('EPIPE');
+    ignoreOutputErrors([out]);
+    ignoreOutputErrors([out]);
+    expect(out.listenerCount('error')).toBe(1);
+    expect(() => out.emit('error', new Error('EIO'))).not.toThrow();
+  });
+});

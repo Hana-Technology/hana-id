@@ -18,7 +18,7 @@
 //   - The page gets the run's own text lines (the summary, the plan, the results), each redacted, never a command's
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { type DeployAllDeps, codeInQuestion, deployAll } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunResult, SELECTABLE, deployEnv, spawnRunner } from '@hana-id/scripts/lib/deploy-env.ts';
@@ -110,6 +110,8 @@ export interface ControllerDeps {
   echo?: (line: string) => void;
   /** Stand-ins for tests: merged into deployAll's deps (and deploy:env's, for a resume or the checks). */
   extra?: Partial<DeployAllDeps>;
+  /** What the env's latest deploy offers (nextActions of its record): a resume must name its step. */
+  next: (env: string) => NextActions;
   /** The runner of deploy:env's steps (default pipedRun). */
   envRun?: DeployEnvDeps['run'];
 }
@@ -121,7 +123,7 @@ export interface ControllerDeps {
  */
 export function pipedRun(c: Cmd, logPath: string, o: RunOptions): Promise<RunResult> {
   if (o.terminal) return Promise.resolve({ code: 1, output: 'Deploy refused: the deploy console runs no step on a terminal; run this one in your own terminal\n' });
-  return spawnRunner(c, logPath, { stdin: 'ignore' });
+  return spawnRunner(c, logPath, { stdin: 'ignore', quiet: o.quiet === true });
 }
 
 const randomToken = (): string => randomBytes(32).toString('base64url');
@@ -129,40 +131,91 @@ const randomToken = (): string => randomBytes(32).toString('base64url');
 /** The `from` a resume may name: a deploy or check step deploy:env knows. */
 const isStep = (v: unknown): v is string => typeof v === 'string' && SELECTABLE.includes(v);
 
-/** Takes the env's lock file (0600, O_EXCL): false when another live process holds it. A lock left by a dead process is taken over. */
-export function takeLock(file: string, pid: number, alive: (pid: number) => boolean): boolean {
-  for (let i = 0; i < 2; i++) {
-    try {
-      const fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
-      try {
-        writeSync(fd, `${pid}\n`);
-      } finally {
-        closeSync(fd);
-      }
-      return true;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      let holder = Number.NaN;
-      try {
-        holder = Number(readFileSync(file, 'utf8').trim());
-      } catch {
-        // unreadable: treated as held
-        return false;
-      }
-      if (Number.isInteger(holder) && holder > 0 && (holder === pid || alive(holder))) return false;
-      rmSync(file, { force: true });
-    }
+/** Who holds a lock: the console's pid and a nonce made at its start (a pid can be reused). */
+export interface LockOwner {
+  pid: number;
+  nonce: string;
+}
+/** A lock (or the break-in file) that can't be read as an owner is someone's being written, until it is this old. */
+export const LOCK_STALE_MS = 5_000;
+const ownerLine = (o: LockOwner) => `${o.pid} ${o.nonce}\n`;
+
+/** The owner a lock file names, 'unread' when it names none (empty, half-written, not ours), or null when it's gone. */
+function readOwner(file: string): LockOwner | 'unread' | null {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unread';
   }
-  return false;
+  const m = /^([1-9][0-9]{0,9}) ([A-Za-z0-9_-]{8,64})\n$/u.exec(text);
+  return m ? { pid: Number(m[1]), nonce: m[2]! } : 'unread';
 }
 
-/** Removes the lock file when it is this process's. */
-export function dropLock(file: string, pid: number): void {
+const olderThan = (file: string, ms: number, now: number): boolean => {
   try {
-    if (Number(readFileSync(file, 'utf8').trim()) === pid) rmSync(file, { force: true });
+    return now - lstatSync(file).mtimeMs > ms;
   } catch {
-    // gone already
+    return false;
   }
+};
+
+/** Writes the owner to a private temp file and links it to `file`: the lock appears whole or not at all. */
+function linkLock(file: string, owner: LockOwner): boolean {
+  const tmp = `${file}.${owner.pid}.${owner.nonce}.tmp`;
+  const fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, ownerLine(owner));
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    return false;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Takes the env's lock file (0600, made whole by a link): false when another live console holds it. A lock is taken
+ * over when its process is dead or is this one (a pid reused, or our own lock left behind), or when it names no owner
+ * and is older than LOCK_STALE_MS. Taking one over happens under a second lock (`<file>.break`, made the same way), and
+ * the lock is read again under it: of two consoles racing for a dead lock, one takes it and the other is refused.
+ */
+export function takeLock(file: string, owner: LockOwner, alive: (pid: number) => boolean, now: () => number = Date.now): boolean {
+  if (linkLock(file, owner)) return true;
+  const held = (o: LockOwner | 'unread' | null): boolean => {
+    if (o === null) return false;
+    if (o === 'unread') return !olderThan(file, LOCK_STALE_MS, now());
+    return o.pid !== owner.pid && alive(o.pid);
+  };
+  const seen = readOwner(file);
+  if (held(seen)) return false;
+  const brk = `${file}.break`;
+  if (!linkLock(brk, owner)) {
+    // Another console is taking it over now, or one died doing so (its break file then goes after LOCK_STALE_MS).
+    if (!olderThan(brk, LOCK_STALE_MS, now())) return false;
+    rmSync(brk, { force: true });
+    if (!linkLock(brk, owner)) return false;
+  }
+  try {
+    const again = readOwner(file);
+    if (held(again) || JSON.stringify(again) !== JSON.stringify(seen)) return false;
+    rmSync(file, { force: true });
+    return linkLock(file, owner);
+  } finally {
+    rmSync(brk, { force: true });
+  }
+}
+
+/** Removes the lock file when it is this console's (its pid and nonce). */
+export function dropLock(file: string, owner: LockOwner): void {
+  const o = readOwner(file);
+  if (o && o !== 'unread' && o.pid === owner.pid && o.nonce === owner.nonce) rmSync(file, { force: true });
 }
 
 export interface DeployController {
@@ -187,6 +240,7 @@ export function deployController(deps: ControllerDeps): DeployController {
   const pid = deps.pid ?? process.pid;
   const alive = deps.alive ?? processAlive;
   const echo = deps.echo ?? ((l: string) => console.log(l));
+  const owner: LockOwner = { pid, nonce: randomBytes(12).toString('base64url') };
   const lockFile = (env: string) => join((deps.lockDir ?? ((e: string) => {
     const d = secretsDir(e);
     ensureSecretDir(d);
@@ -236,10 +290,16 @@ export function deployController(deps: ControllerDeps): DeployController {
     const ask = (question: string): Promise<string> =>
       new Promise((resolve) => {
         if (interrupted) return resolve('');
+        const code = codeInQuestion(question);
+        // deploy:all's question always carries its plan's code; one without is not a question the page may answer.
+        if (r.kind === 'deploy' && code === null) {
+          log("deploy console: deploy:all asked a question without its plan's code, so the page can't answer it: the run stops, nothing changed.");
+          return resolve('');
+        }
         echo(`${question.trim()} (answer it in the deploy console's page)`);
         // No answer in time counts as none: the run stops, nothing changed (deploy:all's plan is too old by then anyway).
         const timer = setTimeout(() => settle(r, ''), deps.questionMs ?? PREPARE_MAX_AGE_MS);
-        r.question = { id: random(), code: codeInQuestion(question), env: r.env, resolve, timer };
+        r.question = { id: random(), code, env: r.env, resolve, timer };
       });
     const extra = deps.extra ?? {};
     const common = { ...extra, interactive: () => true, ask, log, onEvent: rec.onEvent, interrupted: () => interrupted || (extra.interrupted?.() ?? false) };
@@ -288,24 +348,26 @@ export function deployController(deps: ControllerDeps): DeployController {
       if (!RUN_KINDS.includes(b.kind as RunKind)) return refuse(400, 'unknown action');
       const kind = b.kind as RunKind;
       if (kind === 'resume' ? !isStep(b.from) : b.from !== undefined) return refuse(400, 'unknown step');
+      // Resume only from the step the latest deploy offers (never after a strict stop: that is finished in a terminal).
+      if (kind === 'resume' && deps.next(env).resume !== b.from) return refuse(409, 'that step is not one to resume from now: reload the page');
       if (interrupted) return refuse(409, 'the console is stopping');
       if (active) return refuse(409, `a deploy runs already (${active.env})`);
       if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
       const file = lockFile(env);
-      if (!takeLock(file, pid, alive)) return refuse(409, 'another deploy console is deploying this env');
+      if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
       const r: Run = { id: random(), token: random(), env, kind, from: kind === 'resume' ? (b.from as string) : null, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null };
       active = r;
       last.set(env, r);
       actionToken = random();
-      void launch(r, () => dropLock(file, pid));
+      void launch(r, () => dropLock(file, owner));
       return { ok: true, id: r.id };
     },
 
     answer: (body, token) => {
       const b = obj(body);
       const r = active;
-      if (!r || b.id !== r.id) return refuse(409, 'that deploy is not running');
-      if (!tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      if (b.id !== r.id) return refuse(409, 'that deploy is not running');
       const q = r.question;
       if (!q || b.question !== q.id) return refuse(409, 'that question is not waiting any more');
       // The confirmation is bound to the plan the page showed: another code means the plan changed since.
@@ -318,8 +380,8 @@ export function deployController(deps: ControllerDeps): DeployController {
     stop: (body, token) => {
       const b = obj(body);
       const r = active;
-      if (!r || b.id !== r.id) return refuse(409, 'that deploy is not running');
-      if (!tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
+      if (b.id !== r.id) return refuse(409, 'that deploy is not running');
       if (!r.question) return refuse(409, 'it can be stopped here only at a question; Ctrl-C in the console\'s terminal stops it before its next step');
       settle(r, '');
       return { ok: true };

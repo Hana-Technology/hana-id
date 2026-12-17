@@ -221,7 +221,10 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
   const ok = { method: 'POST', path: '/api/deploy/start', host: '127.0.0.1:4870', origin: 'http://127.0.0.1:4870', secFetchSite: 'same-origin', cookie: undefined };
   it('guard: a POST only to an action path, naming this origin, never from a link', () => {
     expect(guard(ok, 4870)).toEqual({ ok: true });
-    expect(guard({ ...ok, secFetchSite: undefined, origin: 'http://localhost:4870' }, 4870)).toEqual({ ok: true });
+    expect(guard({ ...ok, secFetchSite: undefined, host: 'localhost:4870', origin: 'http://localhost:4870' }, 4870)).toEqual({ ok: true });
+    // The Origin must be the Host it was sent to: both are this console's, but not the same address.
+    expect(guard({ ...ok, origin: 'http://localhost:4870' }, 4870)).toMatchObject({ ok: false, status: 403 });
+    expect(guard({ ...ok, host: 'localhost:4870' }, 4870)).toMatchObject({ ok: false, status: 403 });
     for (const [what, change, status] of [
       ['another path', { path: '/api/landed' }, 405],
       ['no path', { path: undefined }, 405],

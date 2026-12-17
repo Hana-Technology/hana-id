@@ -38,7 +38,7 @@
 // custom domain at all is refused, `strictRefusals`). The resume a stop prints has no --strict, so wrangler asks on the
 // terminal as usual. Without the flag nothing changes.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -274,6 +274,25 @@ export function judgeRollout(r: RunResult, worker: string): Verdict {
   return { ok: true, note: 'one version at 100%' };
 }
 
+/**
+ * What a rollout read leaves in the step log: only its `versions` (id and share), not the rest wrangler prints (the
+ * deployment's author email, its message); output that isn't that JSON is kept with any email address masked.
+ */
+export function rolloutLogText(r: RunResult): string {
+  const from = r.output.indexOf('{');
+  const to = r.output.lastIndexOf('}');
+  try {
+    const versions = (JSON.parse(r.output.slice(from, to + 1)) as { versions?: unknown }).versions;
+    if (from >= 0 && Array.isArray(versions)) {
+      const kept = versions.map((v) => (v && typeof v === 'object' ? { version_id: (v as { version_id?: unknown }).version_id, percentage: (v as { percentage?: unknown }).percentage } : v));
+      return `${JSON.stringify({ versions: kept })}\n`;
+    }
+  } catch {
+    // not that JSON: kept below, masked
+  }
+  return `${r.output.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu, '[email]')}${r.output.endsWith('\n') || r.output === '' ? '' : '\n'}(exit ${r.code})\n`;
+}
+
 /** The demo's and the stamps site's Worker names (their gen-wrangler.ts `demoWorkerName`, `stampsWorkerName`): their configs are made inside their deploy. */
 export const demoWorker = (env: string): string => `hana-id-demo-${env}`;
 export const stampsWorker = (env: string): string => `hana-id-stamps-${env}`;
@@ -309,6 +328,13 @@ export function rolloutReads(m: Manifest, step: string, account: Readonly<Record
     default:
       return [];
   }
+}
+
+/** A strict deploy step's rollout reads: a deploy step with none is a bug (its rollout would go unchecked), never a plan. */
+export function strictReads(m: Manifest, step: string, account: Readonly<Record<string, string>>): RolloutRead[] {
+  const reads = rolloutReads(m, step, account);
+  if (!reads.length) throw new Error(`deploy:env --strict: the deploy step ${step} has no rollout read (rolloutReads), so a gradual rollout could be replaced without a question`);
+  return reads;
 }
 
 /**
@@ -537,7 +563,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   const strict = o.strict === true;
   // With --strict every deploy step runs piped (no terminal): wrangler's --strict stops a deploy only when it can't ask.
   const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (strict ? (r) => judgeStrictDeploy(r, 1, `the ${id} Worker`) : (r) => judgeDeploy(r, 1)) : (r) => judgeCommand(r, kind, { ledger })) =>
-    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' && !strict, ...(kind === 'deploy' && strict ? { before: rolloutReads(m, id, id === 'watchdog' ? wd : main) } : {}) });
+    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' && !strict, ...(kind === 'deploy' && strict ? { before: strictReads(m, id, id === 'watchdog' ? wd : main) } : {}) });
   const missing = (what: string) => `envs/${env}.json has no ${what}`;
 
   add('install', 'install (frozen lockfile)', 'prep', cmd(pnpm('install', '--frozen-lockfile')), null);
@@ -818,6 +844,8 @@ const sh = (v: string): string => (/^[\w@%+=:,./-]+$/u.test(v) ? v : `'${v.repla
 export interface RunOptions {
   /** Run on the terminal (deploy steps): see `terminalRunner`. */
   terminal: boolean;
+  /** Only return the output: copy it to neither the terminal nor the step log (the caller logs what it keeps). */
+  quiet?: boolean;
 }
 
 export interface DeployEnvDeps {
@@ -881,15 +909,17 @@ function childEnv(base: NodeJS.ProcessEnv, c: Cmd): NodeJS.ProcessEnv {
  * the terminal and the step's log and kept for the verdict. None of these asks a question: the gens don't run wrangler,
  * and the pre-flight's and the checks' wrangler runs only read.
  */
-export function spawnRunner(c: Cmd, logPath: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; out?: NodeJS.WritableStream; err?: NodeJS.WritableStream; stdin?: 'inherit' | 'ignore' } = {}): Promise<RunResult> {
+export function spawnRunner(c: Cmd, logPath: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; out?: NodeJS.WritableStream; err?: NodeJS.WritableStream; stdin?: 'inherit' | 'ignore'; quiet?: boolean } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     const file = createWriteStream(logPath, { flags: 'a', mode: 0o600 });
-    file.write(`$ ${showCmd(c)}\n`);
+    if (!opts.quiet) file.write(`$ ${showCmd(c)}\n`);
     const chunks: string[] = [];
     const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: [opts.stdin ?? 'inherit', 'pipe', 'pipe'] });
     const tee = (to: NodeJS.WritableStream) => (b: Buffer) => {
-      to.write(b);
-      file.write(b);
+      if (!opts.quiet) {
+        to.write(b);
+        file.write(b);
+      }
       chunks.push(b.toString('utf8'));
     };
     child.stdout!.on('data', tee(opts.out ?? process.stdout));
@@ -1149,7 +1179,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
 
   // The run's log folder: never a reason to stop (PR 441's review, M1): a folder that can't be made is a temp one.
   const dir = resolveLogDir(env, deps.logDir ?? (() => runLogDir(env, newRunId('deploy:env', now()))), (l) => log(`!!! ${l}`));
-  const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p)));
+  const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p, { quiet: o.quiet === true })));
   const t0 = now();
   const results = new Map<string, { result: string; ms: number }>();
   const deployed: string[] = [];
@@ -1193,7 +1223,12 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     if (s.cmd) {
       // --strict: each Worker's deployment read first; one that isn't a single version at 100% stops the step here.
       for (const b of s.before ?? []) {
-        const r = await run(b.cmd, join(dir, logName), { terminal: false });
+        const r = await run(b.cmd, join(dir, logName), { terminal: false, quiet: true });
+        try {
+          appendFileSync(join(dir, logName), `$ ${showCmd(b.cmd)}\n${rolloutLogText(r)}`, { mode: 0o600 });
+        } catch {
+          // a log that can't be written never stops a deploy
+        }
         const bv: Verdict = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : judgeRollout(r, b.worker);
         if (!bv.ok) {
           v = bv;

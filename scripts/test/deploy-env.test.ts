@@ -39,7 +39,10 @@ import {
   judgeStrictDeploy,
   judgeRollout,
   rolloutReads,
+  rolloutLogText,
   rolloutStopWhy,
+  strictReads,
+  ADDRESS_FIELDS,
   addressRefusals,
   demoWorker,
   stampsWorker,
@@ -752,6 +755,32 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
       expect(v, output).toMatchObject({ ok: false, why: rolloutStopWhy(w), strict: { worker: w, partly: false, reason: expect.stringContaining(reason) } });
     }
     expect(judgeRollout({ code: 127, output: '' }, w)).toMatchObject({ ok: false, strict: { reason: expect.stringContaining('exit 127') } });
+  });
+
+  it('every deploy step has its rollout read under --strict; a deploy step without one is a bug, thrown', () => {
+    const m = parseManifest(ENV, MANIFEST);
+    for (const id of DEPLOY_STEPS) expect(strictReads(m, id, {}).length, id).toBeGreaterThan(0);
+    expect(() => strictReads(m, 'a-new-worker', {})).toThrow('deploy:env --strict: the deploy step a-new-worker has no rollout read (rolloutReads), so a gradual rollout could be replaced without a question');
+  });
+
+  it('ADDRESS_FIELDS covers every address strictRefusals checks (strictOrigins)', () => {
+    const m = parseManifest(ENV, MANIFEST);
+    for (const [field] of strictOrigins(m)) expect(ADDRESS_FIELDS, field).toContain(field);
+  });
+
+  it("a rollout read's step log keeps only its versions: no author email; other output masked", async () => {
+    expect(rolloutLogText({ code: 0, output: ONE_VERSION })).toBe('{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n');
+    expect(rolloutLogText({ code: 1, output: '✘ [ERROR] Authentication error for dev@example.com\n' })).toBe('✘ [ERROR] Authentication error for [email]\n(exit 1)\n');
+    const logDir = testTempDir('deploy-env-rollout-');
+    const h = await harness([ENV, '--yes', '--strict', '--only', 'files'], { logDir: () => logDir, respond: (c) => strictOutput(c) });
+    expect(h.code, h.out).toBe(0);
+    const logs = readdirSync(logDir).filter((f) => f.endsWith('-files.log'));
+    expect(logs).toHaveLength(1);
+    const text = readFileSync(join(logDir, logs[0]!), 'utf8');
+    expect(text).toContain('wrangler deployments status --json');
+    expect(text).toContain('"percentage":100');
+    expect(text).not.toContain('dev@example.com');
+    expect(text).not.toContain('author_email');
   });
 
   it("rolloutReads: the demo's and stamps' Worker names are their gen-wrangler's; nothing for a step that deploys nothing", async () => {

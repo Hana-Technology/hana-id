@@ -101,8 +101,8 @@ export function tokenMatches(given: string | null | undefined, token: string): b
 
 /**
  * The checks every request passes before any route: method, Host, Origin, Sec-Fetch-Site (not the cookie or a token: see
- * the routes). A POST, on the deploy actions only, must name this origin and may not come from a link or the address
- * bar (Sec-Fetch-Site none).
+ * the routes). A POST, on the deploy actions only, must name this origin (exactly its Host) and may not come from a link
+ * or the address bar (Sec-Fetch-Site none).
  */
 export function guard(r: GuardRequest, port: number): GuardResult {
   const action = r.method === 'POST' && (ACTION_PATHS as readonly string[]).includes(r.path ?? '');
@@ -110,6 +110,8 @@ export function guard(r: GuardRequest, port: number): GuardResult {
   if (!r.host || !ownHosts(port).includes(r.host.toLowerCase())) return { ok: false, status: 421, why: 'this server answers only 127.0.0.1 and localhost on its own port' };
   if (r.origin !== undefined && !ownHosts(port).map((h) => `http://${h}`).includes(r.origin.toLowerCase())) return { ok: false, status: 403, why: 'cross-origin request refused' };
   if (action && r.origin === undefined) return { ok: false, status: 403, why: 'a request that changes something must come from this page' };
+  // A POST's Origin is exactly the address it was sent to (http://127.0.0.1:<port> with that Host, localhost with localhost).
+  if (action && r.origin!.toLowerCase() !== `http://${r.host.toLowerCase()}`) return { ok: false, status: 403, why: 'a request that changes something must come from this page' };
   if (r.secFetchSite !== undefined && r.secFetchSite !== 'same-origin' && (action || r.secFetchSite !== 'none')) return { ok: false, status: 403, why: 'cross-site request refused' };
   return { ok: true };
 }

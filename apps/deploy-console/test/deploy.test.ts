@@ -52,7 +52,7 @@ function fakeRecorder(): { make: (c: string) => Recorder; made: string[]; logged
 }
 
 /** A controller with stand-in libraries that record their calls and wait on `gate` when told. */
-function setup(o: { elsewhere?: boolean; lockDir?: string; alive?: (pid: number) => boolean; questionMs?: number } = {}) {
+function setup(o: { elsewhere?: boolean; lockDir?: string; alive?: (pid: number) => boolean; questionMs?: number; resume?: string | null; pid?: number } = {}) {
   const rec = fakeRecorder();
   const all: { argv: readonly string[]; deps: DeployAllDeps }[] = [];
   const env: { argv: readonly string[]; deps: DeployEnvDeps }[] = [];
@@ -64,10 +64,11 @@ function setup(o: { elsewhere?: boolean; lockDir?: string; alive?: (pid: number)
   const c = deployController({
     envs: () => [ENV, 'sandbox-x'],
     runningElsewhere: () => o.elsewhere ?? false,
+    next: () => ({ resume: o.resume === undefined ? 'pages' : o.resume, checks: true }),
     recorder: rec.make as never,
     lockDir: () => lockDir,
     alive: o.alive ?? (() => false),
-    pid: 4242,
+    pid: o.pid ?? 4242,
     random: () => `tok${++n}`.padEnd(43, 'x'),
     echo: () => undefined,
     ...(o.questionMs ? { questionMs: o.questionMs } : {}),
@@ -133,6 +134,16 @@ describe('start: only the page holding the token, a known env and action, one ru
     expect(s.rec.made).toEqual(['deploy:env', 'deploy:env']);
   });
 
+  it('a resume names exactly the step the latest deploy offers; none after a strict stop (checked here, not only on the page)', () => {
+    const s = setup({ resume: 'pages' });
+    const t = () => s.c.state(ENV).token;
+    expect(s.c.start(startBody('resume', { from: 'api' }), t())).toEqual({ ok: false, status: 409, why: 'that step is not one to resume from now: reload the page' });
+    const stopped = setup({ resume: null });
+    expect(stopped.c.start(startBody('resume', { from: 'pages' }), stopped.c.state(ENV).token)).toMatchObject({ ok: false, status: 409 });
+    expect(s.env).toEqual([]);
+    expect(stopped.env).toEqual([]);
+  });
+
   it('refused without the action token, or with one already used (a new one after each start)', async () => {
     const s = setup();
     const first = s.c.state(ENV).token;
@@ -183,29 +194,89 @@ describe('start: only the page holding the token, a known env and action, one ru
     expect(t.all).toEqual([]);
   });
 
-  it('the lock file: another live console holding it refuses; a dead one\'s is taken over; it goes when the run ends', async () => {
+  it('the lock file: another live console holding it refuses (naming the file); a dead one\'s is taken over; it goes when the run ends', { retry: 0 }, async () => {
     const dir = tempDir();
     const file = join(dir, LOCK_FILE);
-    writeFileSync(file, '777\n', { mode: 0o600 });
+    writeFileSync(file, '777 someoneelse01\n', { mode: 0o600 });
     const live = setup({ lockDir: dir, alive: (p) => p === 777 });
-    expect(live.c.start(startBody(), live.c.state(ENV).token)).toEqual({ ok: false, status: 409, why: 'another deploy console is deploying this env' });
+    expect(live.c.start(startBody(), live.c.state(ENV).token)).toEqual({ ok: false, status: 409, why: 'another deploy console is deploying this env (its lock: .secrets/sandbox-dev/deploy-console.lock)' });
     expect(live.all).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe('777 someoneelse01\n');
     const s = setup({ lockDir: dir, alive: () => false });
     const held = s.held();
     s.script(() => held);
     expect(s.c.start(startBody(), s.c.state(ENV).token)).toMatchObject({ ok: true });
-    expect(readFileSync(file, 'utf8')).toBe('4242\n');
-    expect((await import('node:fs')).statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, 'utf8')).toMatch(/^4242 [A-Za-z0-9_-]{16}\n$/u);
+    const { statSync, readdirSync } = await import('node:fs');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir)).toEqual([LOCK_FILE]);
     s.finish(1);
     await s.c.idle();
     expect(existsSync(file)).toBe(false);
-    // The helpers on their own.
-    expect(takeLock(file, 1, () => true)).toBe(true);
-    expect(takeLock(file, 2, () => true)).toBe(false);
-    dropLock(file, 2);
+  });
+
+  it('takeLock: whole or absent, owner by pid and nonce, a half-written lock held until stale, our own pid taken over', { retry: 0 }, async () => {
+    const { utimesSync, readdirSync } = await import('node:fs');
+    const dir = tempDir();
+    const file = join(dir, LOCK_FILE);
+    const a = { pid: 1, nonce: 'aaaaaaaaaaaa' };
+    const b = { pid: 2, nonce: 'bbbbbbbbbbbb' };
+    const alive = () => true;
+    expect(takeLock(file, a, alive)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('1 aaaaaaaaaaaa\n');
+    expect(takeLock(file, b, alive)).toBe(false);
+    dropLock(file, b);
+    dropLock(file, { pid: 1, nonce: 'notthesame00' });
     expect(existsSync(file)).toBe(true);
-    dropLock(file, 1);
+    // The same pid with another nonce (a reused pid, or our own left behind) is not a live holder.
+    expect(takeLock(file, { pid: 1, nonce: 'cccccccccccc' }, alive)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('1 cccccccccccc\n');
+    dropLock(file, { pid: 1, nonce: 'cccccccccccc' });
     expect(existsSync(file)).toBe(false);
+    // Empty or unreadable as an owner: held while fresh (it may be one being written), taken once stale.
+    for (const text of ['', '12', 'garbage here\n', '0 aaaaaaaaaaaa\n']) {
+      writeFileSync(file, text, { mode: 0o600 });
+      expect(takeLock(file, b, alive), JSON.stringify(text)).toBe(false);
+      const old = (Date.now() - 6_000) / 1000;
+      utimesSync(file, old, old);
+      expect(takeLock(file, b, alive), JSON.stringify(text)).toBe(true);
+      dropLock(file, b);
+    }
+    // A takeover under way (its break file fresh) is not raced; one left by a crash goes once stale.
+    writeFileSync(file, '9 deaddeaddead\n', { mode: 0o600 });
+    writeFileSync(`${file}.break`, '8 breakbreak00\n', { mode: 0o600 });
+    expect(takeLock(file, b, () => false)).toBe(false);
+    const old = (Date.now() - 6_000) / 1000;
+    utimesSync(`${file}.break`, old, old);
+    expect(takeLock(file, b, () => false)).toBe(true);
+    expect(readdirSync(dir)).toEqual([LOCK_FILE]);
+  });
+
+  it('two consoles racing for a dead lock: exactly one gets it', { retry: 0 }, async () => {
+    const { spawn } = await import('node:child_process');
+    for (let round = 0; round < 5; round++) {
+      const dir = tempDir();
+      const file = join(dir, LOCK_FILE);
+      writeFileSync(file, '999999 deaddeaddead\n', { mode: 0o600 });
+      const script = `import { takeLock } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'deploy.ts'))};
+        const at = Number(process.argv[2]);
+        while (Date.now() < at) {}
+        process.stdout.write(String(takeLock(${JSON.stringify(file)}, { pid: process.pid, nonce: 'n' + process.pid + 'xxxxxxxx' }, (p) => p !== 999999)));`;
+      const at = Date.now() + 1_500;
+      const outs = await Promise.all(
+        [0, 1, 2].map(
+          () =>
+            new Promise<string>((resolve) => {
+              const p = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, String(at)], { cwd: join(import.meta.dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'] });
+              let out = '';
+              p.stdout.on('data', (c: Buffer) => (out += c));
+              p.on('exit', () => resolve(out));
+            }),
+        ),
+      );
+      expect(outs.filter((o) => o === 'true'), JSON.stringify(outs)).toHaveLength(1);
+      expect(outs.filter((o) => o === 'false')).toHaveLength(2);
+    }
   });
 
   it('a run that throws ends with its error redacted, the lock gone, and the next start allowed', async () => {
@@ -227,14 +298,14 @@ describe('start: only the page holding the token, a known env and action, one ru
 });
 
 describe('the question: answered by the page, bound to the run, the question and its plan', () => {
-  async function asking(questions: string[]) {
+  async function asking(questions: string[], body: object = startBody()) {
     const s = setup();
     const got: string[] = [];
     s.script(async (deps) => {
       for (const q of questions) got.push(await deps.ask!(q));
       return 0;
     });
-    s.c.start(startBody(), s.c.state(ENV).token);
+    expect(s.c.start(body, s.c.state(ENV).token)).toMatchObject({ ok: true });
     await until(() => s.c.state(ENV).run?.question !== null);
     return { ...s, got };
   }
@@ -247,6 +318,9 @@ describe('the question: answered by the page, bound to the run, the question and
     const body = { id: r.id, question: r.question!.id, code: CODE, answer: CODE };
     expect(s.c.answer(body, 'guess')).toEqual({ ok: false, status: 403, why: 'reload the page and try again' });
     expect(s.c.answer(body, s.c.state(ENV).token)).toMatchObject({ ok: false, status: 403 });
+    // The token is checked first: a wrong one learns nothing about which run is going.
+    expect(s.c.answer({ ...body, id: 'other' }, 'guess')).toMatchObject({ ok: false, status: 403 });
+    expect(s.c.stop({ id: 'other' }, 'guess')).toMatchObject({ ok: false, status: 403 });
     expect(s.c.answer({ ...body, id: 'other' }, r.token!)).toMatchObject({ ok: false, status: 409 });
     expect(s.c.answer({ ...body, question: 'old' }, r.token!)).toEqual({ ok: false, status: 409, why: 'that question is not waiting any more' });
     expect(s.c.answer({ ...body, answer: 42 }, r.token!)).toMatchObject({ ok: false, status: 400 });
@@ -284,8 +358,21 @@ describe('the question: answered by the page, bound to the run, the question and
     expect(s.got).toEqual([ENV, 'sandbox-dev-0a1b2c']);
   });
 
+  it("deploy:all's question without its plan's code is never put to the page: the run stops", async () => {
+    const s = setup();
+    const got: string[] = [];
+    s.script(async (deps) => {
+      got.push(await deps.ask!(`\nType the env name (${ENV}) to go on: `));
+      return 1;
+    });
+    s.c.start(startBody(), s.c.state(ENV).token);
+    await until(() => s.c.state(ENV).run?.done === true);
+    expect(got).toEqual(['']);
+    expect(s.c.state(ENV).run!.lines.join('\n')).toContain("deploy:all asked a question without its plan's code, so the page can't answer it: the run stops, nothing changed.");
+  });
+
   it("deploy:env's question (the env name only) has no code: the answer needs none", async () => {
-    const s = await asking([`\nThis deploys 6576104a9541 to ${ENV}. Type the env name (${ENV}) to go on: `]);
+    const s = await asking([`\nThis deploys 6576104a9541 to ${ENV}. Type the env name (${ENV}) to go on: `], startBody('resume', { from: 'pages' }));
     const r = s.c.state(ENV).run!;
     expect(r.question!.code).toBeNull();
     expect(s.c.answer({ id: r.id, question: r.question!.id, answer: ENV }, r.token!)).toEqual({ ok: true });
@@ -481,7 +568,8 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
   };
   const c = deployController({
     envs: () => [ENV],
-    runningElsewhere: (env) => readRuns(env, { root, tags: [] }).latest?.status === 'running',
+    runningElsewhere: (env) => deployRunning(env, { root }),
+    next: (env) => nextActions(readRuns(env, { root, tags: [] }).latest),
     recorder: (command) => createRecorder(command, { root, warn: () => undefined }),
     lockDir: () => join(root, '.secrets', ENV),
     echo: () => undefined,
@@ -559,5 +647,41 @@ describe('the real deployAll through the console', () => {
     expect(lines).toContain("REFUSED: a Worker's web address or name changed since sandbox-dev-2026-12-11 (https://old-auth.tingtc.workers.dev → https://hana-id-console-auth-sandbox-dev.tingtc.workers.dev, console.authOrigin)");
     expect(lines).toContain('deploy from your terminal, where wrangler asks: corepack pnpm deploy:all sandbox-dev');
     expect(k.view().latest).toMatchObject({ status: 'refused' });
+  });
+});
+
+describe('a deploy running in a terminal blocks the console, whatever ran after it', () => {
+  const HEAD_ = 'a'.repeat(40);
+  /** A record as a terminal writes it: started (with its pid), and ended unless `running`. */
+  function record(root: string, command: 'deploy:all' | 'deploy:migrate' | 'deploy:prepare', at: number, o: { pid: number; running?: boolean }) {
+    let t = at;
+    const r = createRecorder(command, { root, now: () => (t += 1000), pid: o.pid, random: () => 'abc123', warn: () => undefined });
+    r.onEvent({ type: 'run-started', command, env: ENV, head: HEAD_, flags: [] });
+    if (o.running) return;
+    r.onEvent({ type: 'run-ended', verdict: 'pass', exit: 0 });
+    r.finish(0);
+  }
+
+  it('an older deploy:all still running (live pid) behind a newer deploy:migrate that ended: refused, and the page says so', { retry: 0 }, () => {
+    const k = realConsole();
+    const t0 = Date.parse('2026-12-17T03:00:00Z');
+    record(k.root, 'deploy:all', t0, { pid: process.pid, running: true });
+    record(k.root, 'deploy:migrate', t0 + 60_000, { pid: process.pid });
+    const view = k.view();
+    expect(view.latest).toMatchObject({ command: 'deploy:migrate', status: 'pass' });
+    expect(view.running.map((r) => r.command)).toEqual(['deploy:all']);
+    expect(deployRunning(ENV, { root: k.root })).toBe(true);
+    expect(k.c.start({ env: ENV, kind: 'deploy' }, k.c.state(ENV).token)).toEqual({ ok: false, status: 409, why: 'a deploy runs in a terminal now' });
+    expect((consoleActions(k.c, { root: k.root }).state(ENV) as { elsewhere: boolean }).elsewhere).toBe(true);
+    // Its process gone: the record is "lost", not running, and the console may deploy.
+    expect(deployRunning(ENV, { root: k.root, alive: () => false })).toBe(false);
+  });
+
+  it('a run whose process is gone, or one that ended, does not block', () => {
+    const k = realConsole();
+    const t0 = Date.parse('2026-12-17T03:00:00Z');
+    record(k.root, 'deploy:all', t0, { pid: 2 ** 22 + 12345, running: true });
+    record(k.root, 'deploy:prepare', t0 + 60_000, { pid: process.pid });
+    expect(deployRunning(ENV, { root: k.root, alive: (p) => p === process.pid })).toBe(false);
   });
 });

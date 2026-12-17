@@ -76,6 +76,15 @@ export function stopWranglerReads(graceMs = 1_000): void {
     }, graceMs);
 }
 
+/**
+ * Lets writes to a closed terminal fail quietly (EPIPE, EIO after SIGHUP): the console then still ends its deploy's
+ * step and record instead of crashing on an unhandled 'error' (its run's lines still go to the record and the page).
+ */
+export function ignoreOutputErrors(streams: NodeJS.EventEmitter[] = [process.stdout, process.stderr]): void {
+  for (const s of streams) if (!s.listeners('error').includes(swallow)) s.on('error', swallow);
+}
+const swallow = (): void => undefined;
+
 /** While a deploy runs, a second stop signal this soon after the first is the same Ctrl-C passed on by pnpm. */
 export const BUSY_REPEAT_MS = 1_000;
 
@@ -194,10 +203,16 @@ export interface DataDeps {
   wranglerRead?: (env: string) => Promise<unknown>;
 }
 
-/** Whether a deploy command is recorded as running on the env (from this machine's run records). */
-export function deployRunning(env: string, o: { root?: string } = {}): boolean {
-  const latest = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) }).latest;
-  return latest !== null && latest.status === 'running' && DEPLOY_COMMANDS.includes(latest.command);
+/** Whether any deploy run on the env is in progress on this machine (its record: started, no end, its process alive). */
+const anyDeployRunning = (runs: { running: readonly { command: string }[] }): boolean => runs.running.some((r) => DEPLOY_COMMANDS.includes(r.command));
+
+/**
+ * Whether a deploy command is recorded as running on the env (from this machine's run records): any of them, not only
+ * the newest, so a newer run that ended can't hide one still going. One-way: a terminal deploy started while the
+ * console runs one is not stopped by this (D1094 point 4).
+ */
+export function deployRunning(env: string, o: { root?: string; alive?: (pid: number) => boolean } = {}): boolean {
+  return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
 /** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
@@ -206,7 +221,7 @@ export function consoleActions(controller: DeployController, o: { root?: string 
     state: (env) => {
       const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && runs.latest?.status === 'running' && DEPLOY_COMMANDS.includes(runs.latest.command), next: nextActions(runs.latest) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest) };
     },
     start: controller.start,
     answer: controller.answer,

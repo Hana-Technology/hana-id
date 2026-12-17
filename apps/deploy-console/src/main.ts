@@ -3,8 +3,9 @@
 // start's token) and runs until Ctrl-C. See ./server.ts for what keeps the port safe, and docs/operations.md "Deploy
 // console" for what it shows and does.
 import { randomBytes } from 'node:crypto';
-import { consoleActions, consoleData, deployRunning, onStopSignals } from './data.ts';
-import { deployController } from './deploy.ts';
+import { consoleActions, consoleData, deployRunning, ignoreOutputErrors, onStopSignals } from './data.ts';
+import { deployController, nextActions } from './deploy.ts';
+import { readRuns } from './runs.ts';
 import { consoleEnvs, consoleManifest } from './envs.ts';
 import { DEFAULT_PORT, parseArgs, USAGE } from './args.ts';
 import { HOST, TOKEN_PARAM, startConsoleServer } from './server.ts';
@@ -33,7 +34,7 @@ async function main(): Promise<number> {
   }
   const token = randomBytes(32).toString('base64url');
   const data = consoleData();
-  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e) });
+  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), next: (e) => nextActions(readRuns(e, { tags: [] }).latest) });
   const actions = consoleActions(controller);
   let started;
   try {
@@ -51,6 +52,8 @@ async function main(): Promise<number> {
     // record, and then the console ends.
     onStopSignals(
       () => {
+        // The terminal may be gone (SIGHUP): a write to it then fails, and must not end the console mid-step.
+        ignoreOutputErrors();
         if (controller.busy()) console.log('\nStopping: the deploy stops before its next step. Ctrl-C again quits at once.');
         controller.interrupt();
         started.server.close();

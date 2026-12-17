@@ -60,7 +60,14 @@ import {
   tagEvent,
   tagMessage,
   terminalRunner,
+  NOTED_VARIABLES,
+  defaultDotEnvScan,
+  dotEnvScanOf,
+  notedNames,
+  shellLine,
 } from '../lib/deploy-env.ts';
+import { dotEnvAssigned } from '@hana-id/env/local-build';
+import { redact } from '../lib/run-record.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
@@ -199,7 +206,7 @@ interface Harness {
   events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: () => string[] } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const events: RunEvent[] = [];
   const ran: string[] = [];
@@ -217,6 +224,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
+    ...(o.dotEnv ? { dotEnv: o.dotEnv } : {}),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       fetched.push({ url, method: init?.method ?? 'GET', headers: { ...(init?.headers as Record<string, string>) }, redirect: init?.redirect });
@@ -1316,17 +1324,20 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(tagged.out).toContain('since sandbox-dev-2026-12-01'); // the tag on HEAD itself isn't the last deploy
   });
 
+  const SHELL = 'shell:    set here or in a .env file wrangler loads (file:NAME), passed to every command, values not shown; check they are meant for sandbox-dev: ';
+
   it('names the shell variables that change where a deploy goes, never their values', async () => {
     const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', HANA_STAMPS_ORIGIN: 'https://elsewhere.example', PATH: '/bin' } });
-    expect(h.out).toContain('shell:    set here, and passed to every command: HANA_STAMPS_ORIGIN, CLOUDFLARE_API_TOKEN (values not shown)');
+    expect(h.out).toContain(`${SHELL}HANA_STAMPS_ORIGIN, CLOUDFLARE_API_TOKEN\n`);
     expect(h.out).not.toContain('cf-token-value-123');
     expect(h.out).not.toContain('elsewhere.example');
     expect((await harness([ENV, '--dry-run'])).out).not.toContain('shell:');
   });
 
-  // PR 527's review, LOW-3: what wrangler 4.172.1 reads that changes the login, the API endpoint, the OAuth refresh or
-  // the bundle. Listed here by hand, so dropping one from NOTED_VARIABLES fails its case.
-  it.each([
+  // PR 527's review, LOW-3, and PR 528's security review (L2-L4): what changes the account, the API endpoint, the
+  // login, the credentials, the connection or the built code. Listed here by hand, so dropping one from
+  // NOTED_VARIABLES fails its case.
+  const ADDED = [
     'CF_ACCOUNT_ID',
     'CF_API_TOKEN',
     'CLOUDFLARE_API_KEY',
@@ -1341,6 +1352,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     'WRANGLER_API_ENVIRONMENT',
     'CLOUDFLARE_COMPLIANCE_REGION',
     'WRANGLER_AUTH_DOMAIN',
+    'WRANGLER_AUTH_URL',
     'WRANGLER_TOKEN_URL',
     'WRANGLER_CLIENT_ID',
     'WRANGLER_CF_AUTHORIZATION_TOKEN',
@@ -1348,18 +1360,66 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     'CLOUDFLARE_ACCESS_CLIENT_SECRET',
     'WRANGLER_BUILD_CONDITIONS',
     'WRANGLER_BUILD_PLATFORM',
-  ])('names %s when it is set, never its value', async (name) => {
+    'NODE_ENV',
+    'HTTPS_PROXY',
+    'https_proxy',
+    'HTTP_PROXY',
+    'http_proxy',
+    'NODE_EXTRA_CA_CERTS',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+  ];
+  it.each(ADDED)('names %s when it is set, never its value', async (name) => {
     const value = name === 'CLOUDFLARE_API_HEADERS' ? '{"authorization":"Bearer hdr-secret-77"}' : `value-of-${name.toLowerCase()}-77`;
     const h = await harness([ENV, '--dry-run'], { env: { [name]: value, PATH: '/bin' } });
-    expect(h.out).toContain(`shell:    set here, and passed to every command: ${name} (values not shown)`);
+    expect(h.out).toContain(`${SHELL}${name}\n`);
     expect(h.out).not.toContain(value);
     expect(h.out).not.toContain('-77');
   });
 
-  it('names CLOUDFLARE_AUTH_PROFILE and CLOUDFLARE_API_HEADERS together, with the token, and no value of any', async () => {
-    const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-99"}', PATH: '/bin' } });
-    expect(h.out).toContain('shell:    set here, and passed to every command: CLOUDFLARE_API_TOKEN, CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS (values not shown)');
+  it.each(ADDED)('names %s when a .env file wrangler loads sets it', async (name) => {
+    const h = await harness([ENV, '--dry-run'], { dotEnv: () => [`apps/api/.env:${name}`] });
+    expect(h.out).toContain(`${SHELL}apps/api/.env:${name}\n`);
+  });
+
+  it('names CLOUDFLARE_AUTH_PROFILE and CLOUDFLARE_API_HEADERS together, with the token and a .env file, and no value of any', async () => {
+    const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', CLOUDFLARE_AUTH_PROFILE: 'other-login', CLOUDFLARE_API_HEADERS: '{"x-auth":"hdr-secret-99"}', PATH: '/bin' }, dotEnv: () => ['apps/demo/.env.local:HTTPS_PROXY'] });
+    expect(h.out).toContain(`${SHELL}CLOUDFLARE_API_TOKEN, CLOUDFLARE_AUTH_PROFILE, CLOUDFLARE_API_HEADERS, apps/demo/.env.local:HTTPS_PROXY\n`);
     for (const v of ['cf-token-value-123', 'other-login', 'hdr-secret-99']) expect(h.out).not.toContain(v);
+  });
+
+  // PR 528's review, N1: the run record's redact must leave the line whole whatever the last name is.
+  it.each([...NOTED_VARIABLES])('the shell line naming %s alone, or from a .env file, passes the run record\'s redact unchanged', (name) => {
+    for (const names of [[name], [`apps/api/.env:${name}`], [...NOTED_VARIABLES, name]]) {
+      const line = shellLine(names, ENV)!;
+      expect(redact(line)).toBe(line);
+    }
+  });
+
+  it('notedNames: the shell first, in NOTED_VARIABLES order, then the files; an injected environment reads no file', () => {
+    expect(notedNames({ NODE_ENV: 'x', CLOUDFLARE_API_TOKEN: 'y', OTHER: 'z' }, () => ['apps/api/.env:CF_EMAIL'])).toEqual(['CLOUDFLARE_API_TOKEN', 'NODE_ENV', 'apps/api/.env:CF_EMAIL']);
+    expect(shellLine([], ENV)).toBeNull();
+    expect(dotEnvScanOf({ env: {} })()).toEqual([]);
+    const given = () => ['x'];
+    expect(dotEnvScanOf({ env: {}, dotEnv: given })).toBe(given);
+    expect(dotEnvScanOf({})).toBe(defaultDotEnvScan);
+  });
+
+  it('dotEnvAssigned: the noted names each .env file sets, never a value; an unreadable file is named', () => {
+    const files: Record<string, string> = {
+      '/a/.env': 'CLOUDFLARE_API_TOKEN=tok-secret-1\nexport HTTPS_PROXY = http://user:pw-secret-2@proxy\nOTHER=x\n# CF_EMAIL=commented\nCLOUDFLARE_API_TOKEN=again\n',
+      '/a/.env.local': 'CLOUDFLARE_AUTH_PROFILE: other\n',
+      '/a/README.md': 'CLOUDFLARE_EMAIL=nope\n',
+    };
+    const listDir = (d: string) => (d === '/a' ? ['.env', '.env.local', 'README.md', '.env.broken'] : d === '/b' ? [] : (() => { throw new Error('no dir'); })());
+    const read = (f: string) => { if (f in files) return files[f]!; throw new Error('EACCES'); };
+    const out = dotEnvAssigned(NOTED_VARIABLES, ['/a', '/b', '/missing'], listDir, read);
+    expect(out).toEqual([
+      { file: '/a/.env', name: 'CLOUDFLARE_API_TOKEN' },
+      { file: '/a/.env', name: 'HTTPS_PROXY' },
+      { file: '/a/.env.broken', name: null },
+      { file: '/a/.env.local', name: 'CLOUDFLARE_AUTH_PROFILE' },
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/secret|other|again/u);
   });
 
   it('shows the steps the recorded verify run skipped', async () => {

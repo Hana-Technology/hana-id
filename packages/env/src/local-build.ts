@@ -188,6 +188,37 @@ export function wranglerEnvProblem(env: NodeJS.ProcessEnv, dirs: readonly string
   return null;
 }
 
+/**
+ * Which of `names` a `.env`/`.env.*` file in `dirs` assigns, file by file (the files wranglerEnvProblem reads: wrangler
+ * loads `.env` and `.env.local` from the directory it runs in into its own environment). Names only: a value is never
+ * returned. A file that can't be read is listed with `name: null` (PR 528's security review, M1).
+ */
+export function dotEnvAssigned(names: readonly string[], dirs: readonly string[], listDir: (dir: string) => string[], read: (path: string) => string): { file: string; name: string | null }[] {
+  if (!names.length) return [];
+  const assigns = new RegExp(`^\\s*(?:export\\s+)?(${names.join('|')})\\s*[=:]`, 'gmu');
+  const out: { file: string; name: string | null }[] = [];
+  for (const dir of new Set(dirs)) {
+    let files: string[];
+    try {
+      files = listDir(dir);
+    } catch {
+      continue;
+    }
+    for (const f of files.filter((n) => /^\.env(?:\..+)?$/u.test(n)).sort()) {
+      const file = join(dir, f);
+      let text: string;
+      try {
+        text = read(file);
+      } catch {
+        out.push({ file, name: null });
+        continue;
+      }
+      for (const name of new Set([...text.matchAll(assigns)].map((m) => m[1]!))) out.push({ file, name });
+    }
+  }
+  return out;
+}
+
 /** `wrangler deploy -c <absolute config> [--dry-run] [--strict] --var HANA_BUILD:<id>`. */
 export function stampedDeployArgv(id: string, configPath: string, dryRun = false, strict = false): string[] {
   if (!parseBuildId(id)) throw new Error('Not a build id');

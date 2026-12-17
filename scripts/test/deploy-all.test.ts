@@ -201,6 +201,8 @@ interface RunOpts {
   logDir?: () => string;
   /** The deploy console's run (strictWorkers). */
   strict?: boolean;
+  /** The noted names .env files set (deploy-env.ts DotEnvScan). */
+  dotEnv?: () => string[];
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
@@ -242,6 +244,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       git: fakeGit(g),
       readStamp: () => stampOf(),
       env: r.env ?? {},
+      ...(r.dotEnv ? { dotEnv: r.dotEnv } : {}),
       log: (l) => lines.push(l),
       now: () => (clock.t += 1000),
       secretsEnvDir: () => SECRETS,
@@ -337,6 +340,23 @@ describe('deploy:all without a terminal: the first run prints the summary and a 
 });
 
 describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
+  // PR 528's security review, L5 and M1: the confirmation code covers the noted names, the shell's and a .env file's.
+  it.each([
+    ['CLOUDFLARE_AUTH_PROFILE in the shell', { env: { CLOUDFLARE_AUTH_PROFILE: 'other-login' } }],
+    ['CLOUDFLARE_API_HEADERS in the shell', { env: { CLOUDFLARE_API_HEADERS: '{"x":"y"}' } }],
+    ['HTTPS_PROXY in the shell', { env: { HTTPS_PROXY: 'http://proxy' } }],
+    ['a .env file setting CLOUDFLARE_API_TOKEN', { dotEnv: () => ['apps/api/.env:CLOUDFLARE_API_TOKEN'] }],
+  ] as [string, RunOpts][])('a code made without %s is refused with it, and a code made with it goes ahead', async (_what, o) => {
+    const s = session();
+    const plain = codeIn((await s.run([ENV])).out);
+    const refused = await s.run([ENV, '--confirm', plain], o);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain(`REFUSED: the code ${plain} is not this plan's`);
+    expect(changes(refused.ran)).toEqual([]);
+    const withIt = codeIn((await s.run([ENV], o)).out);
+    expect((await s.run([ENV, '--confirm', withIt], o)).code).toBe(0);
+  });
+
   it('the right code: migrate exactly the record, then deploy:env, its checks and the tag; prepare is not run again', async () => {
     const s = session();
     const code = codeIn((await s.run([ENV])).out);

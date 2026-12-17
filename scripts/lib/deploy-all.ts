@@ -36,7 +36,7 @@ import { gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type SourcesRead, sourcesReadAt, testOnlyChange } from './contract-test-only.ts';
 import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
-import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, STRICT_PLAN_LINES, addressRefusals, askOnTerminal, defaultManifestText, deployEnv, planListing, planSteps, previousDeployTag, showCmd, strictRefusals } from './deploy-env.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, STRICT_PLAN_LINES, addressRefusals, askOnTerminal, defaultManifestText, deployEnv, dotEnvScanOf, notedNames, planListing, planSteps, previousDeployTag, showCmd, strictRefusals } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
 import { NearRpc } from './near.ts';
 import { type OnEvent, type RunEvent, safeOnEvent } from './run-record.ts';
@@ -377,7 +377,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
       }));
     const contract = await contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter, liveCodeHash, signer: pre.manifest.signer, ...(deps.contractSourcesRead ? { sourcesRead: deps.contractSourcesRead } : {}) });
     const hash = recordHash(raw);
-    const shell = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
+    const shell = notedNames(processEnv, dotEnvScanOf(deps));
     const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest, strict), confirmations, contractAfter, shell, nonce: withNonce });
     return { code, head: pre.head, tree: pre.tree, recordHash: hash, record: raw as PrepareRecord, secrets: found, contract, confirmations, listing: planListing(planSteps(pre.manifest, { treeClean: () => true, ...(strict ? { strict } : {}) })) };
   };
@@ -491,6 +491,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
       ...(deps.git ? { git: deps.git } : {}),
       ...(deps.readStamp ? { readStamp: deps.readStamp } : {}),
       ...(deps.env ? { env: deps.env } : {}),
+      ...(deps.dotEnv ? { dotEnv: deps.dotEnv } : {}),
       ...(deps.log ? { log: deps.log } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.interrupted ? { interrupted: deps.interrupted } : {}),

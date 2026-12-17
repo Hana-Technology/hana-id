@@ -38,14 +38,14 @@
 // custom domain at all is refused, `strictRefusals`). The resume a stop prints has no --strict, so wrangler asks on the
 // terminal as usual. Without the flag nothing changes.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, createWriteStream, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
-import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
+import { WRANGLER_ENV_REFUSED, dotEnvAssigned } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
@@ -850,6 +850,8 @@ export interface RunOptions {
 }
 
 export interface DeployEnvDeps {
+  /** The noted names `.env` files set (default: the files, unless `env` is given: see dotEnvScanOf). */
+  dotEnv?: DotEnvScan;
   /** envs/<env>.json's text, or null when there is none. */
   readManifestText?: (env: string) => string | null;
   /** Tests only: the pinned Permit2 code hashes the pre-flight checks an `evm.preview` block against (default core's). */
@@ -1025,13 +1027,16 @@ export function verifyLines(stamp: Stamp): string[] {
 }
 
 /**
- * Shell variables that change where a deploy goes, who it acts as or what it builds; the plan names any that are set,
- * never their values (several carry credentials: an API token or key, Access secrets, CLOUDFLARE_API_HEADERS, which
- * wrangler adds to every API call). deploy:all's confirmation code covers the names set. The wrangler ones are those
- * wrangler 4.172.1 reads (PR 527's review, LOW-3), with the old CF_* names it still reads when the new one is unset:
- * the login (CLOUDFLARE_AUTH_PROFILE picks another saved login, CLOUDFLARE_AUTH_USE_KEYRING the store it is read from;
- * the account is pinned, so the worst case is a refusal), the API endpoint (base URL, staging, compliance region), the
- * OAuth refresh (auth domain, token URL, client id) and the bundle (build conditions, platform).
+ * Variables that change where a deploy goes, who it acts as, which API it calls, how it connects or what it builds;
+ * the plan names any that are set, in the shell or in a `.env` file wrangler loads, never their values (several carry
+ * credentials: an API token or key, Access secrets, CLOUDFLARE_API_HEADERS, which wrangler adds to every API call).
+ * deploy:all's confirmation code covers the names set. The wrangler ones are those of wrangler 4.172.1 that change the
+ * account, the API endpoint, the login, the credentials or the built code (PR 527's review, LOW-3; PR 528's security
+ * review), with the old CF_* names it still reads when the new one is unset: the login (CLOUDFLARE_AUTH_PROFILE picks
+ * another saved login, CLOUDFLARE_AUTH_USE_KEYRING the store it is read from; the account is pinned, so the worst case
+ * is a refusal), the API endpoint (base URL, staging, compliance region), the OAuth login and refresh (auth domain and
+ * URL, token URL, client id: a deploy with no saved login starts the login flow), the bundle (build conditions,
+ * platform, NODE_ENV) and the connection (Node's proxy and TLS variables, both cases of the proxy ones).
  */
 export const NOTED_VARIABLES = [
   'HANA_STAMPS_ORIGIN',
@@ -1053,6 +1058,7 @@ export const NOTED_VARIABLES = [
   'WRANGLER_API_ENVIRONMENT',
   'CLOUDFLARE_COMPLIANCE_REGION',
   'WRANGLER_AUTH_DOMAIN',
+  'WRANGLER_AUTH_URL',
   'WRANGLER_TOKEN_URL',
   'WRANGLER_CLIENT_ID',
   'WRANGLER_CF_AUTHORIZATION_TOKEN',
@@ -1060,7 +1066,49 @@ export const NOTED_VARIABLES = [
   'CLOUDFLARE_ACCESS_CLIENT_SECRET',
   'WRANGLER_BUILD_CONDITIONS',
   'WRANGLER_BUILD_PLATFORM',
+  'NODE_ENV',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
 ] as const;
+
+/** The noted names `.env` files set, as `<repo path>:<NAME>` (names only); see defaultDotEnvScan. */
+export type DotEnvScan = () => string[];
+
+/**
+ * The noted names a `.env`/`.env.*` file in an app's folder sets (`apps/<app>`, where every wrangler of a deploy runs;
+ * wrangler loads `.env` and `.env.local` there into its own environment, PR 528's security review, M1), as
+ * `apps/api/.env:NAME`; an unreadable file as `apps/api/.env:(unreadable)`. Never a value.
+ */
+export const defaultDotEnvScan: DotEnvScan = () => {
+  const apps = join(repoRoot, 'apps');
+  let dirs: string[] = [];
+  try {
+    dirs = readdirSync(apps, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(apps, d.name));
+  } catch {
+    // no apps folder: nothing to read
+  }
+  return dotEnvAssigned(NOTED_VARIABLES, dirs, (d) => readdirSync(d), (f) => readFileSync(f, 'utf8')).map((a) => `${relative(repoRoot, a.file)}:${a.name ?? '(unreadable)'}`);
+};
+
+/** The scan a command uses: `dotEnv` when given; otherwise the files, unless the environment is injected (a test's). */
+export const dotEnvScanOf = (deps: { env?: unknown; dotEnv?: DotEnvScan }): DotEnvScan => deps.dotEnv ?? (deps.env === undefined ? defaultDotEnvScan : () => []);
+
+/** The noted names that are set: the shell's (NOTED_VARIABLES order), then the `.env` files' (`file:NAME`). */
+export function notedNames(processEnv: NodeJS.ProcessEnv, scan: DotEnvScan): string[] {
+  return [...NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined), ...scan()];
+}
+
+/**
+ * The plan's line naming them, or null for none. The names come last (PR 528's review, N1): the run record's redact
+ * reads a secret-looking name followed by more words as `name value`, and cut "(values not shown)" off the line.
+ */
+export function shellLine(names: readonly string[], env: string): string | null {
+  return names.length ? `  shell:    set here or in a .env file wrangler loads (file:NAME), passed to every command, values not shown; check they are meant for ${env}: ${names.join(', ')}` : null;
+}
 
 /**
  * What the plan says with `--strict` (D1094; the deploy console's Worker leg): wrangler 4.172.1's `--strict` stops a
@@ -1175,8 +1223,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (pre.stamp) for (const l of verifyLines(pre.stamp)) log(l);
   const key = pre.manifest?.near?.demoStampsPublishableKey;
   if (key) log(`  stamps:   app key ${key.slice(0, 12)}… from envs/${env}.json near.demoStampsPublishableKey (a public pk_test_ key)`);
-  const noted = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
-  if (noted.length) log(`  shell:    set here, and passed to every command: ${noted.join(', ')} (values not shown): check they are meant for ${env}`);
+  const shell = shellLine(notedNames(processEnv, dotEnvScanOf(deps)), env);
+  if (shell) log(shell);
   for (const n of pre.notes) log(`  note:     ${n}`);
   for (const w of pre.warnings) log(`\n!!! WARNING: ${w}\n`);
   if (strict) for (const l of STRICT_PLAN_LINES) log(l);

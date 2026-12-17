@@ -81,9 +81,9 @@ describe('the secret uploaders: no log file, sanitized logs', () => {
     const d = defaultIdentityKeyDeps();
     d.putSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {});
     secret(last());
-    d.putIssuerSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {});
+    d.putIssuerSecret!(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {});
     secret(last());
-    d.putSecretsBulk(M, { A: 'v' } as never, {});
+    d.putSecretsBulk!(M, { A: 'v' } as never, {});
     secret(last());
   });
   it('usage-setup (every wrangler call: a Hyperdrive connection string or a secret)', () => {

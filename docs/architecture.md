@@ -2336,6 +2336,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
+   **A swap's minimum (M3f, D1174).** Last, after the cap: a swap whose deposited and output assets both have live
+   prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
+   rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
+   with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
+   price fixed there is no floor. Sends, transfers, approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Never auto-approved.

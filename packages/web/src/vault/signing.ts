@@ -54,7 +54,7 @@ import {
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
-import { type DemoAssessment, MAINNET_DEMO, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd } from '@hana-id/core/mainnet-demo';
+import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_SWAP_FLOOR_PERCENT, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, usdMicrosToString } from '@hana-id/core/mainnet-demo';
 import {
   parseStellarAuthPreimage,
   parseStellarEnvelope,
@@ -300,18 +300,30 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   return subject;
 }
 
-/** The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap. */
+/**
+ * The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap; under a
+ * swap's floor (D1174), the deposit's value (rounded up), the minimum's (rounded down), both exact dollars, the
+ * minimum as a percentage of the deposit (rounded down) and the floor, for a developer: never in the user's sentence.
+ */
 function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
   const message = a.reason === 'mainnet_not_allowed' ? TEST_APP_NETWORK_RULE : a.message;
   return new VaultError(ErrorCode.unauthorized, message, {
     reason: a.reason,
     ...mainnet,
     ...(a.usdMicros !== undefined ? { usd: formatUsd(a.usdMicros), capUsd: formatUsd(MAINNET_DEMO.txCapUsdMicros) } : {}),
+    ...(a.swapFloor
+      ? {
+          inputUsd: usdMicrosToString(a.swapFloor.inputUsdMicros),
+          minimumUsd: usdMicrosToString(a.swapFloor.minimumUsdMicros),
+          minimumPercent: a.swapFloor.ratioBps === null ? null : `${(a.swapFloor.ratioBps / 100n).toString()}.${(a.swapFloor.ratioBps % 100n).toString().padStart(2, '0')}`,
+          floorPercent: MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString(),
+        }
+      : {}),
   });
 }
 
 /** The reasons a mainnet demo refusal carries (`mainnet_not_allowed` stays D39's). */
-export const MAINNET_DEMO_REFUSALS: ReadonlySet<string> = new Set(['mainnet_demo_unknown_call', 'mainnet_demo_unpriced', 'mainnet_demo_wrong_destination', 'mainnet_demo_over_cap', 'mainnet_demo_prices_stale']);
+export const MAINNET_DEMO_REFUSALS: ReadonlySet<string> = new Set(['mainnet_demo_unknown_call', 'mainnet_demo_unpriced', 'mainnet_demo_wrong_destination', 'mainnet_demo_over_cap', 'mainnet_demo_prices_stale', 'mainnet_demo_low_minimum']);
 
 /** What the launcher flashes when the vault refuses a mainnet demo request (in Journear Passport's own UI, at most 80 characters). */
 export function demoRefusalFlash(reason: string): string {
@@ -324,6 +336,8 @@ export function demoRefusalFlash(reason: string): string {
       return 'Refused: Journear’s mainnet demo prices need a review';
     case 'mainnet_demo_wrong_destination':
       return 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
+    case 'mainnet_demo_low_minimum':
+      return 'Refused: this swap could return much less than it takes (mainnet demo)';
     default:
       return 'Refused: Journear can’t tell how much this mainnet request moves';
   }

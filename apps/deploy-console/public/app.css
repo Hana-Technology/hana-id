@@ -55,3 +55,6 @@ details[open] > summary { margin-bottom: 8px; }
 .upgrade { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--jp-border); display: grid; gap: 6px; }
 .upgrade h3 { margin: 0; font-size: var(--jp-text-xs); letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-fg-muted); font-weight: var(--jp-weight-semibold); }
 .small { font-size: var(--jp-text-xs); margin-top: 2px; }
+.confirm p { margin: 0 0 6px; }
+.confirm .actions { margin: 4px 0 0; }
+.confirm input { flex: 1 1 220px; max-width: 320px; font-family: var(--jp-font-mono); }

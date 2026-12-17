@@ -37,6 +37,15 @@ import {
   judgeApiDeploy,
   judgeDeploy,
   judgeStrictDeploy,
+  judgeRollout,
+  rolloutReads,
+  rolloutLogText,
+  rolloutStopWhy,
+  strictReads,
+  ADDRESS_FIELDS,
+  addressRefusals,
+  demoWorker,
+  stampsWorker,
   STRICT_PLAN_LINES,
   strictStopWhy,
   strictOrigins,
@@ -108,6 +117,8 @@ interface GitOpts {
   diff?: string;
   /** `git log --format=%s%x1f%b%x1e <prev>..<head>`'s output (the tag's message is drafted from it). */
   log?: string;
+  /** envs/sandbox-dev.json at the last deploy tag (`git show <tag>:envs/…`; default: as now; null: git fails). */
+  shown?: string | null;
 }
 
 function fakeGit(o: GitOpts = {}): GitRun {
@@ -122,6 +133,7 @@ function fakeGit(o: GitOpts = {}): GitRun {
     if (k.startsWith('tag --list')) return ok((o.listed ?? ['sandbox-dev-2026-12-02', 'sandbox-dev-2026-12-01']).join('\n'));
     if (k.startsWith('diff ')) return ok(o.diff ?? '');
     if (k.startsWith('log --format=%s%x1f%b%x1e ')) return ok(o.log ?? '');
+    if (/^show sandbox-dev-[\d-]+[b-z]?:envs\/sandbox-dev\.json$/u.test(k)) return o.shown === null ? { status: 128, stdout: '' } : ok(o.shown ?? MANIFEST);
     throw new Error(`unexpected git ${k}`);
   };
 }
@@ -134,6 +146,7 @@ function normalOutput(c: Cmd): RunResult {
   if (s.includes('@hana-id/admin gen')) return { code: 0, output: `wrote apps/admin/wrangler.jsonc (env sandbox-dev, worker hana-id-admin-sandbox-dev)\n${adminFeedLine('0123')}\n` };
   if (s.includes('@hana-id/api gen')) return { code: 0, output: `wrote apps/api/wrangler.jsonc (env sandbox-dev, worker hana-id-api-sandbox-dev)\n${usageCaptureLine('0123')}\n` };
   if (s.includes('migrations list')) return { code: 0, output: '✅ No migrations to apply!\n' };
+  if (s.includes('deployments status --json')) return { code: 0, output: ONE_VERSION };
   if (s.includes('usage-migrate')) return { code: 0, output: 'sandbox-dev is up to date (11 applied)\n' };
   if (s.includes('--skip-head')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 0db0232781b3\n' };
   if (s.includes('deploy-check')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 6576104a9541 (this checkout)\n' };
@@ -147,6 +160,11 @@ function normalOutput(c: Cmd): RunResult {
 }
 
 const DONE_ONCE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
+
+/** `wrangler deployments status --json` of a Worker with one version at 100% (wrangler 4.151.1's shape). */
+const deployment = (versions: { version_id: string; percentage: number }[]) =>
+  `${JSON.stringify({ id: 'd-1', source: 'wrangler', strategy: 'percentage', author_email: 'dev@example.com', annotations: {}, versions, created_on: '2026-12-02T10:00:00Z' }, null, 2)}\n`;
+const ONE_VERSION = deployment([{ version_id: '0b6f2c1e-0000-4000-8000-000000000000', percentage: 100 }]);
 
 /** What the live API answers the relay route's preflight, by default: an API with D984's fixed route. */
 const relayRouteOk = (): Response =>
@@ -572,10 +590,25 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     expect(f.out).toContain('  corepack pnpm deploy:env sandbox-dev --from files\n');
   });
 
-  it('passes --strict to every Worker deploy (the pages through deploy:pages:strict), runs them piped, and says what that means', async () => {
+  /** The reads before each strict deploy, by step (rolloutReads): each Worker's deployment, on the step's account. */
+  const status = (dir: string, ...args: string[]) => [`${ON}corepack pnpm --dir ${dir} exec wrangler deployments status --json`, ...args].join(' ');
+  const READS: Record<(typeof DEPLOY_STEPS)[number], string[]> = {
+    files: [status('apps/files')],
+    api: [status('apps/api')],
+    pages: [status('apps/api', '-c', 'wrangler.vault.jsonc'), status('apps/api', '-c', 'wrangler.auth.jsonc')],
+    'email-issuer': [status('apps/email-issuer')],
+    console: [status('apps/console')],
+    'console-auth': [status('apps/console-auth')],
+    admin: [status('apps/admin')],
+    demo: [status('apps/api', '--name', 'hana-id-demo-sandbox-dev')],
+    stamps: [status('apps/api', '--name', 'hana-id-stamps-sandbox-dev')],
+    watchdog: [status('apps/watchdog')],
+  };
+
+  it('passes --strict to every Worker deploy (the pages through deploy:pages:strict), runs them piped, each after its deployment read, and says what that means', async () => {
     const h = await harness([ENV, '--yes', '--strict'], { respond: strictOutput });
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([...STRICT_MANUAL.slice(0, 8), ...PREFLIGHT, ...STRICT_MANUAL.slice(8)]);
+    expect(h.ran).toEqual([...STRICT_MANUAL.slice(0, 8), ...PREFLIGHT, ...DEPLOY_STEPS.flatMap((id, i) => [...READS[id], STRICT_MANUAL[8 + i]!]), ...STRICT_MANUAL.slice(18)]);
     expect(deploysOf(h.ran.map((r) => r.replace(/:strict$| --strict$/u, '')))).toHaveLength(10);
     expect(h.terminal).toEqual([]);
     expect(h.out).toContain(STRICT_PLAN_LINES.join('\n'));
@@ -664,6 +697,128 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     }
     expect(strictRefusals('testnet-prod', m, {})).toEqual(['--strict is for the strict rehearsal on a sandbox* env only; testnet-prod is not one. Run it without --strict']);
     expect(strictRefusals('testnet-prod', null, { HANA_STAMPS_ORIGIN: 'x' })).toHaveLength(2);
+  });
+
+  const twoVersions = deployment([
+    { version_id: '0b6f2c1e-0000-4000-8000-000000000000', percentage: 60 },
+    { version_id: '1c7a3d2f-0000-4000-8000-000000000000', percentage: 40 },
+  ]);
+
+  it('a gradual rollout stops its step before the upload: nothing uploaded, the reason, and the resume in the terminal (no --strict)', async () => {
+    const h = await harness([ENV, '--yes', '--strict'], { respond: (c, s) => (s === READS.api[0] ? { code: 0, output: twoVersions } : strictOutput(c)) });
+    expect(h.code).toBe(1);
+    // The API's deploy never ran, nor anything after it; files went out before.
+    expect(h.ran).toContain(STRICT_MANUAL[8]);
+    expect(h.ran).not.toContain(STRICT_MANUAL[9]);
+    expect(h.ran.at(-1)).toBe(READS.api[0]);
+    const why = 'the check before the upload stopped this step (strict mode). Nothing was uploaded for hana-id-api-sandbox-dev.';
+    expect(rolloutStopWhy('hana-id-api-sandbox-dev')).toBe(why);
+    expect(h.out).toContain(`FAILED at api: ${why}`);
+    expect(h.out).toContain('What wrangler found: a gradual rollout is in progress: 2 versions share its traffic (60%, 40%). Finish it or roll it back in the dashboard first.');
+    expect(h.out).toMatch(/^api\s+FAIL \(strict mode: nothing uploaded\)/mu);
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from api\n');
+    expect(h.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', failedAt: 'api', resume: 'corepack pnpm deploy:env sandbox-dev --from api', partly: null, stop: { worker: 'hana-id-api-sandbox-dev', reason: expect.stringContaining('gradual rollout') } });
+  });
+
+  it('pages: both Workers are read before either uploads; a rollout on the sign-in Worker uploads neither', async () => {
+    const h = await harness([ENV, '--yes', '--strict', '--only', 'pages'], { respond: (c, s) => (s === READS.pages[1] ? { code: 0, output: twoVersions } : strictOutput(c)) });
+    expect(h.code).toBe(1);
+    expect(h.ran.filter((r) => r.includes('deploy:pages'))).toEqual([]);
+    expect(h.ran.filter((r) => r.includes('deployments status'))).toEqual(READS.pages);
+    expect(h.out).toContain('FAILED at pages: the check before the upload stopped this step (strict mode). Nothing was uploaded for the sign-in Worker.');
+    expect(h.out).not.toContain('May be partly deployed');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --only pages\n');
+  });
+
+  it('a deployment that cannot be read stops the step too (a Worker never deployed, the login), nothing uploaded', async () => {
+    const h = await harness([ENV, '--yes', '--strict', '--only', 'watchdog'], { respond: (c, s) => (s === READS.watchdog[0] ? { code: 1, output: '✘ [ERROR] The Worker hana-id-watchdog-sandbox-dev has no deployments.\n' } : strictOutput(c)) });
+    expect(h.code).toBe(1);
+    expect(h.ran.some((r) => r.includes('@hana-id/watchdog run deploy'))).toBe(false);
+    expect(h.out).toContain('What wrangler found: its deployments could not be read (wrangler deployments status, exit 1)');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --only watchdog\n');
+  });
+
+  it('judgeRollout, as a function', () => {
+    const w = 'the files Worker';
+    expect(judgeRollout({ code: 0, output: ONE_VERSION }, w)).toEqual({ ok: true, note: 'one version at 100%' });
+    // pnpm's or wrangler's lines around the JSON don't matter.
+    expect(judgeRollout({ code: 0, output: `> wrangler\n${ONE_VERSION}done\n` }, w)).toMatchObject({ ok: true });
+    for (const [output, reason] of [
+      [twoVersions, 'a gradual rollout is in progress: 2 versions'],
+      [deployment([{ version_id: 'a', percentage: 50 }]), 'serves 50% of its traffic'],
+      [deployment([]), 'printed something unexpected'],
+      ['{"versions": "x"}', 'printed something unexpected'],
+      ['not json', 'printed something unexpected'],
+      ['{ broken', 'printed something unexpected'],
+    ] as const) {
+      const v = judgeRollout({ code: 0, output }, w);
+      expect(v, output).toMatchObject({ ok: false, why: rolloutStopWhy(w), strict: { worker: w, partly: false, reason: expect.stringContaining(reason) } });
+    }
+    expect(judgeRollout({ code: 127, output: '' }, w)).toMatchObject({ ok: false, strict: { reason: expect.stringContaining('exit 127') } });
+  });
+
+  it('every deploy step has its rollout read under --strict; a deploy step without one is a bug, thrown', () => {
+    const m = parseManifest(ENV, MANIFEST);
+    for (const id of DEPLOY_STEPS) expect(strictReads(m, id, {}).length, id).toBeGreaterThan(0);
+    expect(() => strictReads(m, 'a-new-worker', {})).toThrow('deploy:env --strict: the deploy step a-new-worker has no rollout read (rolloutReads), so a gradual rollout could be replaced without a question');
+  });
+
+  it('ADDRESS_FIELDS covers every address strictRefusals checks (strictOrigins)', () => {
+    const m = parseManifest(ENV, MANIFEST);
+    for (const [field] of strictOrigins(m)) expect(ADDRESS_FIELDS, field).toContain(field);
+  });
+
+  it("a rollout read's step log keeps only its versions: no author email; other output masked", async () => {
+    expect(rolloutLogText({ code: 0, output: ONE_VERSION })).toBe('{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n');
+    expect(rolloutLogText({ code: 1, output: '✘ [ERROR] Authentication error for dev@example.com\n' })).toBe('✘ [ERROR] Authentication error for [email]\n(exit 1)\n');
+    const logDir = testTempDir('deploy-env-rollout-');
+    const h = await harness([ENV, '--yes', '--strict', '--only', 'files'], { logDir: () => logDir, respond: (c) => strictOutput(c) });
+    expect(h.code, h.out).toBe(0);
+    const logs = readdirSync(logDir).filter((f) => f.endsWith('-files.log'));
+    expect(logs).toHaveLength(1);
+    const text = readFileSync(join(logDir, logs[0]!), 'utf8');
+    expect(text).toContain('wrangler deployments status --json');
+    expect(text).toContain('"percentage":100');
+    expect(text).not.toContain('dev@example.com');
+    expect(text).not.toContain('author_email');
+  });
+
+  it("rolloutReads: the demo's and stamps' Worker names are their gen-wrangler's; nothing for a step that deploys nothing", async () => {
+    const { demoWorkerName } = await import('../../apps/demo/scripts/gen-wrangler.ts');
+    const { stampsWorkerName } = await import('../../apps/stamps/scripts/gen-wrangler.ts');
+    expect(demoWorker(ENV)).toBe(demoWorkerName(ENV));
+    expect(stampsWorker(ENV)).toBe(stampsWorkerName(ENV));
+    const m = parseManifest(ENV, MANIFEST);
+    expect(rolloutReads(m, 'check', {})).toEqual([]);
+    expect(rolloutReads(m, 'watchdog', { CLOUDFLARE_ACCOUNT_ID: 'x' })[0]!.cmd.env).toEqual({ WRANGLER_SEND_METRICS: 'false', CI: '1', CLOUDFLARE_ACCOUNT_ID: 'x' });
+    // Without --strict no step has reads.
+    const h = await harness([ENV, '--yes']);
+    expect(h.ran.filter((r) => r.includes('deployments status'))).toEqual([]);
+  });
+
+  it("a Worker's web address or name changed since the last deploy tag: refused before anything runs (a custom domain new to a Worker)", async () => {
+    const raw = JSON.parse(MANIFEST) as { console: Record<string, unknown>; files: Record<string, unknown> };
+    for (const [what, before] of [
+      ['console.origin', JSON.stringify({ ...raw, console: { ...raw.console, origin: 'https://console-old.tingtc.workers.dev' } })],
+      ['files.workerName', JSON.stringify({ ...raw, files: { ...raw.files, workerName: 'hana-id-files-old' } })],
+    ] as const) {
+      const h = await harness([ENV, '--yes', '--strict'], { git: { shown: before } });
+      expect(h.code, what).toBe(1);
+      expect(h.ran, what).toEqual([]);
+      expect(h.out, what).toMatch(new RegExp(`REFUSED: a Worker's web address or name changed since sandbox-dev-2026-12-02 \\(\\S+ → \\S+, ${what.replace('.', '\\.')}\\)`, 'u'));
+      expect(h.out, what).toContain("wrangler may ask to take a custom domain over, and without a terminal it would say yes: deploy from your terminal, where wrangler asks: corepack pnpm deploy:env sandbox-dev");
+      // Without --strict wrangler asks on the terminal: not refused.
+      expect((await harness([ENV, '--yes'], { git: { shown: before } })).code, what).toBe(0);
+    }
+    const none = await harness([ENV, '--yes', '--strict', '--from', 'admin'], { git: { listed: [] } });
+    expect(none.code).toBe(1);
+    expect(none.out).toContain("REFUSED: there is no earlier sandbox-dev deploy tag to compare the Workers' web addresses with, so a custom domain new to a Worker can't be ruled out: deploy from your terminal, where wrangler asks: corepack pnpm deploy:env sandbox-dev --from admin");
+    const unread = await harness([ENV, '--yes', '--strict'], { git: { shown: null } });
+    expect(unread.out).toContain('REFUSED: envs/sandbox-dev.json could not be read at sandbox-dev-2026-12-02');
+    // The same addresses: no refusal, and the comparison is of the raw files (key order and other fields don't count).
+    const g = fakeGit();
+    const reordered = JSON.stringify({ ...raw, rpc: 'https://other.example' });
+    expect(addressRefusals({ git: g, env: ENV, head: HEAD, manifestText: reordered, then: 'x' })).toEqual([]);
   });
 
   it('judgeStrictDeploy, as a function', () => {

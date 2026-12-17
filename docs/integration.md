@@ -319,20 +319,6 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.9.0** (after 0.8.0, **not yet published**; this note grows until it is). Additive: code written for 0.8.0
-builds and works as it is.
-
-- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
-  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
-  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
-  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
-  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
-  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
-  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
-- **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
-  cause none of the three names. Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
-  gets exactly the `4001` it got before, with no reason.
-
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
 `loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
@@ -405,6 +391,20 @@ nothing to install, and no code of yours changes. From `sandbox-dev`'s next depl
   that user's unlocked browser can use the wallet for that long.
 - Auto-approve still asks the user again at least once a day.
 - Other environments: unchanged (at most 23 h 50 min).
+
+**Coming in 0.9.0** (after 0.8.0, **not yet published**; this note grows until it is). Additive: code written for
+0.8.0 builds and works as it is.
+
+- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
+  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
+  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
+  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
+  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
+  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
+  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
+- **`data.reason` may be missing**: from Journear Passport's windows and service before this release, and for a
+  cause none of the three names. Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0 or earlier
+  gets exactly the `4001` it got before, with no reason.
 
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in

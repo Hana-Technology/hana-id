@@ -1137,7 +1137,8 @@ unused bits zero, one "="; not trimmed, so whitespace, 43 or 45 characters, the 
 base64 of 31 or 33 bytes are not). Solana and Sui sign only readable text, so for them the rule reads the text the
 window shows: a Solana off-chain message's body, else the whole message (`solanaMessageText` in `solana/message.ts`,
 `isSolanaHashMessage`, `isSuiHashMessage`); there, text that is canonical base58 (the Bitcoin alphabet) of exactly 32
-bytes is a hash too (`isBase58HashText`: not trimmed, it must decode to 32 bytes and spell them back exactly), so a
+bytes is a hash too (`isBase58HashText`: 32 to 44 characters, checked before decoding; not trimmed; it must decode to
+32 bytes and spell them back exactly), so a
 bare Solana address is treated as a hash; their own message rule refuses first (32 bytes that aren't text stay
 `solana_message_not_text` / `sui_message_not_text`). Every other message, readable or not, keeps its window (other
 unreadable bytes the amber one). A test app's blind hash is refused before any popup and with no API read, the

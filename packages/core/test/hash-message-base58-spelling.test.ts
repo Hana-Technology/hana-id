@@ -13,16 +13,18 @@ const { isBase58HashText } = await import('../src/decode/message.ts');
 const { base58 } = await import('@scure/base');
 
 describe('isBase58HashText: the text must spell its bytes back', () => {
-  const value = new Uint8Array(32).fill(0xff);
+  // A value whose spelling is short enough that one more "1" stays within 32 bytes' longest spelling (44).
+  const value = Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 1 : 0xff));
   const canonical = base58.encode(value);
 
   it('the canonical spelling is a hash', () => {
     expect(canonical.startsWith('1')).toBe(false);
+    expect(canonical.length).toBeLessThanOrEqual(43);
     expect(isBase58HashText(canonical)).toBe(true);
   });
 
   it('a spelling a lenient decoder reads as the same 32 bytes, but that doesn’t spell them, is not', () => {
-    expect(base58.decode(`11${canonical}`)).toHaveLength(32);
-    expect(isBase58HashText(`11${canonical}`)).toBe(false);
+    expect(base58.decode(`1${canonical}`)).toHaveLength(32);
+    expect(isBase58HashText(`1${canonical}`)).toBe(false);
   });
 });

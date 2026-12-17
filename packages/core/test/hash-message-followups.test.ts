@@ -259,6 +259,10 @@ describe('Solana and Sui: exactly 32 bytes in canonical base58 (the Tech Lead’
     ['a space before', ` ${HASH_B58}`],
     ['a newline after', `${HASH_B58}\n`],
     ['a space inside', swap(HASH_B58, 10, ' ')],
+    // Within the 44-character bound, so the whitespace itself is what refuses them.
+    ['32 zero bytes’ spelling with a newline after', `${'1'.repeat(32)}\n`],
+    ['32 zero bytes’ spelling with a space before', ` ${'1'.repeat(32)}`],
+    ['a tab after a short spelling', `${base58.encode(zeroLed)}\t`],
     ['a "solana:" prefix', `solana:${HASH_B58}`],
   ];
 
@@ -288,6 +292,19 @@ describe('Solana and Sui: exactly 32 bytes in canonical base58 (the Tech Lead’
     expect(isSolanaHashMessage(utf8(text))).toBe(false);
     expect(isSuiHashMessage(utf8(text))).toBe(false);
     expect(isBlindHashRequest(req('solana_signMessage', m64(utf8(text))))).toBe(false);
+  });
+
+  it('the length bounds are exact (32 zero bytes, and 2^256 − 1), and a long message is refused without decoding it', () => {
+    expect(base58.encode(new Uint8Array(32))).toHaveLength(32);
+    expect(base58.encode(new Uint8Array(32).fill(0xff))).toHaveLength(44);
+    expect(isBase58HashText('1'.repeat(32))).toBe(true);
+    expect(isBase58HashText(base58.encode(new Uint8Array(32).fill(0xff)))).toBe(true);
+    const long = 'a'.repeat(65_535);
+    const start = performance.now();
+    expect(isBase58HashText(long)).toBe(false);
+    expect(isSolanaHashMessage(utf8(long))).toBe(false);
+    expect(isSuiHashMessage(utf8(long))).toBe(false);
+    expect(performance.now() - start).toBeLessThan(200);
   });
 
   it('only Solana and Sui read base58: personal_sign and Stellar messages of the same text are not hashes', () => {

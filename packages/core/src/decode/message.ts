@@ -91,6 +91,10 @@ export function isStellarHashMessage(bytes: Uint8Array): boolean {
   return isStellarHashDecodedMessage(decodeMessage(bytes));
 }
 
+/** The shortest and longest base58 spellings of 32 bytes: 32 zero bytes ("1" × 32), and 2^256 − 1. */
+const BASE58_HASH_MIN_CHARS = 32;
+const BASE58_HASH_MAX_CHARS = 44;
+
 /**
  * Text that is exactly 32 bytes in canonical base58 (the Bitcoin alphabet, as Solana and Sui print keys and hashes):
  * only alphabet characters (no 0, O, I or l), nothing trimmed (whitespace anywhere is not), decoding to exactly 32
@@ -98,6 +102,9 @@ export function isStellarHashMessage(bytes: Uint8Array): boolean {
  * The decoder is strict: any other character, whitespace included, throws.
  */
 export function isBase58HashText(text: string): boolean {
+  // 32 bytes are 32 to 44 base58 characters. Checked first: decoding is quadratic in the length, and a message can be
+  // 65,535 characters.
+  if (text.length < BASE58_HASH_MIN_CHARS || text.length > BASE58_HASH_MAX_CHARS) return false;
   let bytes: Uint8Array;
   try {
     bytes = base58.decode(text);

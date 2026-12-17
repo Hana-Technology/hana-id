@@ -156,6 +156,33 @@ describe('page Worker configs', () => {
     expect(() => previewOriginsVar({ ...alone, name: 'staging' } as Manifest)).toThrow(/sui is for local\*\/sandbox\* envs only/u);
   });
 
+  it('auth: the mainnet test runs’ providers join EVM_PREVIEW_ORIGINS, only with `mainnet.preview` (M2b, D1164)', () => {
+    const solMain = { rpc: 'https://solana-rpc.publicnode.com', rpcFallback: 'https://solana-mainnet.gateway.tatum.io' };
+    const suiMain = { grpc: 'https://fullnode.mainnet.sui.io', grpcFallback: 'https://rpc-mainnet.suiscan.xyz' };
+    const solana = { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com', mainnet: { ...solMain, preview: solMain } };
+    const sui = { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql', mainnet: { ...suiMain, preview: suiMain } };
+    // A block whose only test run is mainnet's still counts (no `preview`).
+    const alone = variant({ solana, sui });
+    expect((pagesWranglerConfig(alone, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://fullnode.mainnet.sui.io https://rpc-mainnet.suiscan.xyz https://solana-mainnet.gateway.tatum.io https://solana-rpc.publicnode.com',
+    );
+    expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // With the test-network runs too: all, sorted, each once.
+    const withTest = variant({
+      solana: { ...solana, preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } },
+      sui: { ...sui, preview: { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' } },
+    });
+    expect(previewOriginsVar(withTest)).toEqual({
+      EVM_PREVIEW_ORIGINS:
+        'https://api.devnet.solana.com https://fullnode.mainnet.sui.io https://fullnode.testnet.sui.io https://rpc-mainnet.suiscan.xyz https://solana-devnet.api.onfinality.io https://solana-mainnet.gateway.tatum.io https://solana-rpc.publicnode.com https://testnet.sui.rpcpool.com',
+    });
+    // The vault pair alone (no `mainnet.preview`): no var, as without the sub-block.
+    expect(previewOriginsVar(variant({ solana: { ...solana, mainnet: solMain }, sui: { ...sui, mainnet: suiMain } }))).toEqual({});
+    // Outside local*/sandbox* (a renamed copy that skipped the schema): refused.
+    expect(() => previewOriginsVar({ ...variant({ solana }), name: 'staging' } as Manifest)).toThrow(/solana is for local\*\/sandbox\* envs only/u);
+    expect(() => previewOriginsVar({ ...variant({ sui }), name: 'staging' } as Manifest)).toThrow(/sui is for local\*\/sandbox\* envs only/u);
+  });
+
   it('D1076: refuses the preview without the Permit2 pin table, with a chain it names unpinned, or outside local*/sandbox* envs; both configs or neither', () => {
     const real = loadEnv('sandbox-dev');
     expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();

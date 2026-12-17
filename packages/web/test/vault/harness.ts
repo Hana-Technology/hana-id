@@ -40,6 +40,7 @@ import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } 
 import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud, passkeyCkdPayload, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { identityKey as linkIdentityKey, linkAccountNonce, sessionMessage as signedSessionMessage, signupBackupNonceFor, verifyEd25519 as verifySessionEd25519 } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
+import { type GrpcProvider, grpcFake } from './sui-grpc-fake.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
@@ -92,8 +93,10 @@ export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
 export const SUI_GRAPHQL_FALLBACK = 'https://sui-graphql-fallback.test/graphql';
 /**
  * M2e: Sui mainnet's two gRPC-web providers of the fake (`{...ENV, sui: {...}, suiMainnet: {grpc: SUI_MAINNET_GRPC,
- * grpcFallback: SUI_MAINNET_GRPC_FALLBACK}}`). No request reaches them in M2: every call is logged into
- * `suiMainnetCalls` and fails as a network failure, so a test sees any that is made.
+ * grpcFallback: SUI_MAINNET_GRPC_FALLBACK}}`). No mainnet request reaches them in M2; M2g's test-send check asks
+ * them about each testnet request in a demo build. Every call is logged into `suiMainnetCalls`; each answers as
+ * `suiMainnet` scripts it (by default: on mainnet, holding no coin), and one in `suiMainnetDown` fails as a network
+ * failure.
  */
 export const SUI_MAINNET_GRPC = 'https://sui-mainnet-a.test';
 export const SUI_MAINNET_GRPC_FALLBACK = 'https://sui-mainnet-b.test';
@@ -338,8 +341,12 @@ export class FakeBackend {
   readonly suiChain = new Map<string, string>();
   readonly suiDown = new Set<string>();
   readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] } | undefined; init: RequestInit | undefined }[] = [];
-  /** M2e: every call to a Sui mainnet gRPC-web provider of the fake (none is expected in M2). */
+  /** M2e: every call to a Sui mainnet gRPC-web provider of the fake (M2g: only the test-send check's). */
   readonly suiMainnetCalls: { url: string; init: RequestInit | undefined }[] = [];
+  /** M2g: what each Sui mainnet provider of the fake answers (sui-grpc-fake.ts; a test may replace an entry). */
+  readonly suiMainnet: Record<string, GrpcProvider> = { [SUI_MAINNET_GRPC]: {}, [SUI_MAINNET_GRPC_FALLBACK]: {} };
+  readonly suiMainnetDown = new Set<string>();
+  private readonly suiMainnetFake = grpcFake(this.suiMainnet).fetchFn;
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -832,7 +839,8 @@ export class FakeBackend {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (url.origin === SUI_MAINNET_GRPC || url.origin === SUI_MAINNET_GRPC_FALLBACK) {
       this.suiMainnetCalls.push({ url: url.href, init });
-      throw new TypeError('Failed to fetch');
+      if (this.suiMainnetDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      return this.suiMainnetFake(input, init);
     }
     if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
       const b = body as { query: string; variables?: { keys: { address: string; version: number }[] } };

@@ -1784,7 +1784,8 @@ block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/REA
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
 run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
 `suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
-and no request reaches it: the port still takes only `testnet` (M3 opens mainnet).
+and no mainnet request reaches it: the port still takes only `testnet` (M3 opens mainnet). In such a build each
+testnet request is also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1842,7 +1843,19 @@ has 8 s (the body's read included, whatever the fetch does with the abort), the 
 (20 s), answers up to 64 KiB, with the window transport's rules (no credentials, referrer, cache or redirect). With no
 coin (the address balance alone) both must still answer mainnet's chain identifier within the gap. A transaction the signing rule refuses (`suiTransaction`, testnet's in M2) is refused in its words before any
 provider is asked. Mainnet refusals
-say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are as above. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are as above.
+**The test-send check (M2g).** In a build with the mainnet view (a demo build whose env has `suiMainnet`), a testnet
+request with any coin object (gas or a token send's) is also asked of mainnet's pair, started at the same time as the
+testnet check (`chain-network.ts` `withMainnetCheck`, the coins from the same single `suiTransaction` evaluation):
+`SuiGrpcView.anyCoinOn`, one round of the same calls with the same gap check and 20 s budget, no re-ask. Either
+provider holding any one coin at its version and digest as the sender's is 4100 `sui_is_mainnet`; either failing,
+out of time, out of shape, not on mainnet, the two more than 60 checkpoints apart, or a coin named twice is
+`api_unavailable` `sui_mainnet_check_unavailable`; only both answering that they hold none lets the request go on.
+Both refusals say signing.ts's generic "The request could not be signed", with `chain: 'sui'`. Both checks are
+settled before answering: when the testnet check refuses, its refusal is the answer, words and data unchanged. With
+no coin object (the fee and the send from the address balance) nothing is asked of mainnet: the rule has bound the
+transaction to testnet offline. Without the mainnet view, nothing changes. Solana's devnet path doesn't ask mainnet
+yet. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖

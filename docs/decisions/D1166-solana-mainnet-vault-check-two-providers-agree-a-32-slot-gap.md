@@ -103,4 +103,27 @@
   Rejected: GraphQL plus gRPC (two readers whose answers don't compare field for field); counting a per-object status
   other than 5 and 11 as "not there" (a node's internal error would read as a refusal, or a refusal as a pass on
   re-ask); a per-provider re-ask (one provider could tip the answer alone); re-asking on two different refusals.
+- **Test-send check note (M2g, 2026-12-17, `feat/solsui-mainnet-m2g-test-sends`; engineering choices, for the Tech
+  Lead's review).** The Tech Lead's answer to the M2 plan's question 1 (option A, 2026-12-17): in a demo build, each
+  Sui testnet request is also asked of the mainnet pair. Built for Sui; Solana's half follows on the one-provider
+  demo change.
+  1. **The question is the reverse of `coinsOn`, so is its agreement**: `SuiGrpcView.anyCoinOn` is `held` as soon as
+     either provider holds any one coin (gas or token) at its version and digest as the sender's, and `not_held` only
+     when both answered (chain identifier every time, within the 60-checkpoint gap) and neither holds any. One round,
+     no re-ask (a disagreement is already a refusal), the same 20 s budget. A coin named twice, none at all, or more
+     than one batch is unavailable (the rules refuse those first).
+  2. **`chain-network.ts` `withMainnetCheck(testnet, mainnet)`** runs both checks at once and settles both: testnet's
+     refusal wins, unchanged; then `<chain>_mainnet_check_unavailable` (`api_unavailable`), then `<chain>_is_mainnet`
+     (4100). Only a definite "not on mainnet" passes. With no mainnet view it is exactly the testnet check. The coins
+     come from the one `suiTransaction` evaluation `checkSuiNetwork` already does (no second one).
+  3. **Wording: none new.** Both refusals say signing.ts's generic "The request could not be signed"; the reason is in
+     the data, with `chain`. For the Tech Lead to confirm, with M3's wording.
+  4. **No coin object, no ask**: a fee and send from the address balance alone are bound to testnet offline by the
+     rule (the reservation's mask, or an empty payment's expiry naming testnet).
+  5. **Solana's half (not built)**: the same helper, with the mainnet view's blockhash answer inverted: refused when
+     the blockhash is current on mainnet per the mainnet view (which may have one provider in the demo), or when it
+     can't answer.
+  Rejected: the first refusal to arrive wins (the answer would depend on timing); re-asking a split (it can only
+  turn a refusal into a pass); "not on mainnet" as soon as one coin is absent (enough in principle, as a transaction
+  needs every object it names; the stricter "none of them there" costs a genuine test send nothing).
 - Address impact: **none**. No derivation path, key, domain string or address call changes.

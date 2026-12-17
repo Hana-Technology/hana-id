@@ -31,10 +31,21 @@ import { fail } from '../decode/errors.ts';
 
 /**
  * Solana devnet's genesis hash (base58): the vault signs only when every provider it asks answers getGenesisHash with
- * exactly this, so no manifest or provider can make "devnet" another cluster. Mainnet-beta's is
- * 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d.
+ * exactly this, so no manifest or provider can make "devnet" another cluster.
  */
 export const SOLANA_DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+/**
+ * Solana mainnet-beta's genesis hash (base58), the same rule for "mainnet": every provider asked must answer exactly
+ * this. Naming it lets a check ask for mainnet; it doesn't let anything sign there (the port still takes only
+ * `devnet`).
+ */
+export const SOLANA_MAINNET_GENESIS_HASH = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+/** A network a provider check can ask for: `devnet` (the test network) or `mainnet` (mainnet-beta). */
+export type SolanaCheckNetwork = 'devnet' | 'mainnet';
+/** Each network's genesis hash, the identity every provider must answer for it (frozen). */
+export const SOLANA_GENESIS_HASH_OF: Readonly<Record<SolanaCheckNetwork, string>> = Object.freeze({ devnet: SOLANA_DEVNET_GENESIS_HASH, mainnet: SOLANA_MAINNET_GENESIS_HASH });
+/** Whether `v` is a network a provider check can ask for (an own key of SOLANA_GENESIS_HASH_OF, nothing else). */
+export const isSolanaCheckNetwork = (v: unknown): v is SolanaCheckNetwork => typeof v === 'string' && Object.hasOwn(SOLANA_GENESIS_HASH_OF, v);
 
 /** The network's packet limit (PACKET_DATA_SIZE, 1280 − 48): no transaction is larger. */
 export const SOLANA_MAX_TRANSACTION_BYTES = 1232;

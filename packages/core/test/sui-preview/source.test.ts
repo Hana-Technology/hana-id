@@ -268,3 +268,63 @@ describe('the module in the package', () => {
     for (const f of files(join(root, 'src', 'sui-preview'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/(?:from|import)\s*\(?\s*['"](?:@mysten|@protobuf-ts)/u);
   });
 });
+
+describe('the network the source is asked for (M2a, D1163): testnet by default, or mainnet; each provider must prove it', () => {
+  const MAINNET = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+  const TESTNET = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
+  const on = (network: 'testnet' | 'mainnet' | undefined, a: Parameters<typeof scripted>[1], b: Parameters<typeof scripted>[1] = a) => {
+    const ta = scripted('https://fullnode.mainnet.sui.example', a);
+    const tb = scripted('https://rpc-mainnet.suiscan.example', b);
+    const sleep = async (_: number, signal: AbortSignal) => {
+      if (signal.aborted) throw new Error('aborted');
+    };
+    return { ta, tb, source: suiTestRunSource({ endpoints: [ta, tb], sleep, ...(network === undefined ? {} : { network }) }) };
+  };
+  const main = () => ({ info: [infoAnswer({ chainId: MAINNET })] });
+
+  it('mainnet: two providers that name mainnet’s chain identifier run, as testnet’s do', async () => {
+    const { ta, source } = on('mainnet', main());
+    expect(await source.run(REQUEST, live())).toMatchObject({ kind: 'run' });
+    expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD]);
+    expect(await source.recheck(REQUEST, live())).not.toBe('cannot');
+  });
+
+  it.each([
+    ['testnet’s', TESTNET],
+    ['an empty one', ''],
+    ['devnet-like text', 'devnet'],
+  ])('mainnet asked, a provider names %s: unavailable (chain), nothing more asked of it, and no re-check', async (_, chainId) => {
+    const { ta, source } = on('mainnet', { info: [infoAnswer({ chainId })] }, main());
+    expect(await source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD]);
+    expect(await source.recheck(REQUEST, live())).toBe('cannot');
+  });
+
+  it('both on testnet the same way, mainnet asked: unavailable', async () => {
+    expect(await on('mainnet', {}).source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+  });
+
+  it('a provider re-pointed between two runs (mainnet, then testnet) is caught on the second: the identifier is asked every run', async () => {
+    const { ta, source } = on('mainnet', { info: [infoAnswer({ chainId: MAINNET }), infoAnswer({ chainId: TESTNET })] }, main());
+    expect(await source.run(REQUEST, live())).toMatchObject({ kind: 'run' });
+    expect(await source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(await source.recheck(REQUEST, live())).toBe('cannot');
+    expect(ta.calls.filter((c) => c.method === SUI_SERVICE_INFO_METHOD)).toHaveLength(2);
+  });
+
+  it('testnet (said or left out): a mainnet provider is unavailable (chain), the reverse rule; the default is unchanged', async () => {
+    for (const network of ['testnet', undefined] as const) {
+      const { ta, source } = on(network, main(), {});
+      expect(await source.run(REQUEST, live())).toEqual({ kind: 'unavailable', why: 'chain' });
+      expect(ta.calls.map((c) => c.method)).toEqual([SUI_SERVICE_INFO_METHOD]);
+      expect(await on(network, {}).source.run(REQUEST, live())).toMatchObject({ kind: 'run' });
+    }
+  });
+
+  it.each([['mainnet-beta'], ['Mainnet'], ['devnet'], [''], [null], ['toString'], ['__proto__']])('a network that isn’t one (%s) throws at once, before any provider is asked', (network) => {
+    const ta = scripted('https://a.example');
+    const tb = scripted('https://b.example.net');
+    expect(() => suiTestRunSource({ endpoints: [ta, tb], network: network as never })).toThrow(TypeError);
+    expect([...ta.calls, ...tb.calls]).toEqual([]);
+  });
+});

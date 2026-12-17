@@ -45,7 +45,7 @@ import { fail } from '../decode/errors.ts';
  * Sui testnet's chain identifier: base58 of its genesis checkpoint's digest (`4c78adac…`, whose first four bytes are
  * the `4c78adac` Sui's older JSON-RPC `sui_getChainIdentifier` answers). The vault signs only when every provider it
  * asks names exactly this, so no manifest or provider can make "testnet" another network. Mainnet's is
- * 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S (`35834a8a…`).
+ * SUI_MAINNET_CHAIN_IDENTIFIER.
  */
 export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
@@ -55,8 +55,19 @@ export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
-/** Sui mainnet's chain identifier (only to name a mainnet coin reservation as another network). */
-const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/**
+ * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
+ * Naming it lets a check ask for mainnet, and names a mainnet coin reservation or expiry as another network; it
+ * doesn't let anything sign there (the port still takes only `testnet`, and a mainnet reservation or expiry is
+ * refused).
+ */
+export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/** A network a provider check can ask for: `testnet` or `mainnet`. */
+export type SuiCheckNetwork = 'testnet' | 'mainnet';
+/** Each network's chain identifier, the identity every provider must answer for it (frozen). */
+export const SUI_CHAIN_IDENTIFIER_OF: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({ testnet: SUI_TESTNET_CHAIN_IDENTIFIER, mainnet: SUI_MAINNET_CHAIN_IDENTIFIER });
+/** Whether `v` is a network a provider check can ask for (an own key of SUI_CHAIN_IDENTIFIER_OF, nothing else). */
+export const isSuiCheckNetwork = (v: unknown): v is SuiCheckNetwork => typeof v === 'string' && Object.hasOwn(SUI_CHAIN_IDENTIFIER_OF, v);
 /** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
 export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
 

@@ -130,6 +130,10 @@ export class SolanaView {
         if (url.protocol !== 'https:') throw new Error('Solana mainnet: a provider is not https');
         if (url.username !== '' || url.password !== '') throw new Error('Solana mainnet: a provider URL carries credentials');
         if (url.hostname === '' || url.hostname.endsWith('.')) throw new Error('Solana mainnet: a provider host ends in a dot');
+        // A provider is a company's named host: no IP literal (the parser turns every IPv4 spelling into dotted
+        // decimal; IPv6 is bracketed) and no loopback name.
+        if (url.hostname.startsWith('[') || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(url.hostname)) throw new Error('Solana mainnet: a provider host is an IP address');
+        if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) throw new Error('Solana mainnet: a provider host is localhost');
         return url.hostname;
       });
       if (hosts[0] === hosts[1]) throw new Error('Solana mainnet: the two providers must be on two hosts');

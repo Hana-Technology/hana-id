@@ -1705,7 +1705,7 @@ provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` 
 network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
 can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
-trailing-dot host, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
 both proving mainnet's genesis hash each time,
 both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
 exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
@@ -1800,8 +1800,9 @@ Without the block nothing changes anywhere: no address is derived or reported, e
 (4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`). The
 block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/README.md "sui.mainnet"): two mainnet
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
-run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). Nothing reads them yet: the port still takes only
-`testnet` (M3).
+run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
+`suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
+and no request reaches it: the port still takes only `testnet` (M3 opens mainnet).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1845,7 +1846,25 @@ chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` 
 that they are unspent; with the reservation alone, the chain identifier only, `SUI_CHAIN_QUERY`), with no credentials, no referrer and no redirects, 8 s each,
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
-testnet (Mysten's; mainnet-readiness 7.25). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+testnet (Mysten's; mainnet-readiness 7.25). The check lives in `vault/chain-network.ts` (`checkSuiNetwork(views, bytes,
+owner, network)`, the network the request names; a network without a view is 4200 "Sui mainnet is off in this
+Journear Passport environment", nothing fetched; M2e, D1166's Sui note). Mainnet, which no request can name yet, has
+its own reader, `vault/sui-grpc.ts` `SuiGrpcView`, on gRPC-web: exactly two https origins on two hosts (no port, path,
+query, credentials, trailing-dot host, IP literal or `localhost`, letter case normalised; a pair it refuses leaves mainnet
+off with a console warning, not the vault). Per provider, one call after the other and the two side by side, every
+time, one provider's failure stopping the other's calls: `LedgerService/GetServiceInfo` (its chain identifier must be
+mainnet's, else nothing more is asked of it; its checkpoint height kept), then one `LedgerService/BatchGetObjects` of the gas and token coins at their versions (core
+`parseBatchGetObjects`, strict). A coin stands only with the transaction's digest, owner kind address and the sender as
+owner; a per-object `NOT_FOUND` (5) or `OUT_OF_RANGE` (11) is "not there", any other status or call failure is
+unavailable. The two heights must be at most core's `SUI_MAX_CHECKPOINT_GAP` (60) apart, checked before the answers
+are read (each height is the provider's own word: the gap stops honest lag, not a liar). The same answer from both is
+the answer; exactly one `valid` is asked again of both after `SUI_MAINNET_REASK_MS` (1,000 ms) and passes only as two
+`valid`, else the strictest refusal of either round; two refusals are the stricter at once, never re-asked. Each call
+has 8 s (the body's read included, whatever the fetch does with the abort), the whole check `SUI_GRPC_CHECK_BUDGET_MS`
+(20 s), answers up to 64 KiB, with the window transport's rules (no credentials, referrer, cache or redirect). With no
+coin (the address balance alone) both must still answer mainnet's chain identifier within the gap. A transaction the signing rule refuses (`suiTransaction`, testnet's in M2) is refused in its words before any
+provider is asked. Mainnet refusals
+say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are as above. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖

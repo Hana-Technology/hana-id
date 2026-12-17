@@ -1,12 +1,16 @@
-// vault/chain-network.ts: the Solana network check by the network asked (M2d, D1166), without the port. Devnet's
-// words and data are phase 1's, byte for byte; a network the build has no view for is refused before any fetch; the
-// mainnet branch names its network. Hostile cases are marked H.
-import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, sha256, utf8 } from '@hana-id/core';
+// vault/chain-network.ts: the Solana and Sui network checks by the network asked (M2d, M2e, D1166), without the port.
+// The test networks' words and data are as they were, byte for byte; a network the build has no view for is refused
+// before any fetch; the mainnet branches name their network. Hostile cases are marked H.
+import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
-import { checkSolanaNetwork, type SolanaNetworkName } from '../../src/vault/chain-network.ts';
+import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName } from '../../src/vault/chain-network.ts';
 import { VaultError } from '../../src/vault/errors.ts';
 import { SolanaView } from '../../src/vault/solana.ts';
+import { SUI_COIN_UNKNOWN, SuiView } from '../../src/vault/sui.ts';
+import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
+import { coin, suiSend, suiTokenSend } from '../sui-bytes.ts';
+import { type GrpcProvider, MYSTEN, OWNER, SUISCAN, grpcFake, held } from './sui-grpc-fake.ts';
 
 const DEV = 'https://devnet.example';
 const MA = 'https://mainnet-a.example';
@@ -161,5 +165,153 @@ describe('checkSolanaNetwork: mainnet (no caller in M2: the port takes only devn
     const { views: v, calls } = views(honest);
     await expect(checkSolanaNetwork(v, Uint8Array.from([1, 2, 3]), 'mainnet')).rejects.toThrow();
     expect(calls).toEqual([]);
+  });
+});
+
+// Sui (M2e, D1166's Sui note): testnet asks the build's GraphQL providers (SuiView), as Sui phase 1 and 3 did, word for
+// word; mainnet asks its two gRPC-web providers (SuiGrpcView). No caller reaches mainnet in M2: the port takes only testnet.
+describe('checkSuiNetwork', () => {
+  const GQL = 'https://sui-graphql.example/graphql';
+  const OWNER_ADDR = OWNER;
+  const GAS = coin(0x11);
+  const TOKEN = coin(0x21);
+  const plain = suiSend(OWNER_ADDR, { coins: [GAS] });
+  const token = suiTokenSend(OWNER_ADDR, { gasCoins: [GAS], tokenCoins: [TOKEN] });
+
+  /** A testnet GraphQL provider holding `holds` (as `${id}@${version}`), on `chain`. */
+  function graphql(holds: Set<string>, chain = SUI_TESTNET_CHAIN_IDENTIFIER) {
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      const b = JSON.parse(String(init?.body)) as { variables?: { keys: { address: string; version: number }[] } };
+      const objects = (b.variables?.keys ?? []).flatMap((k) => (holds.has(`${k.address}@${k.version}`) ? [{ address: k.address, version: k.version, digest: [GAS, TOKEN].find((c) => c.objectId === k.address)?.digest, owner: { __typename: 'AddressOwner', address: { address: OWNER_ADDR } } }] : []));
+      return new Response(JSON.stringify({ data: { checkpoint: { digest: chain }, ...(b.variables ? { multiGetObjects: objects } : {}) } }));
+    }) as typeof fetch;
+    return { fetchFn, calls };
+  }
+  const both = new Set([`${GAS.objectId}@7`, `${TOKEN.objectId}@7`]);
+  function suiViews(o: { testnet?: Set<string> | null; mainnet?: Record<string, GrpcProvider> | null } = {}) {
+    const g = graphql(o.testnet === undefined ? both : (o.testnet ?? new Set()));
+    const m = grpcFake(o.mainnet ?? { [MYSTEN]: { coins: held(GAS, TOKEN) }, [SUISCAN]: { coins: held(GAS, TOKEN) } });
+    return {
+      gqlCalls: g.calls,
+      grpcCalls: m.calls,
+      views: {
+        testnet: o.testnet === null ? null : new SuiView([GQL], g.fetchFn),
+        mainnet: o.mainnet === null ? null : new SuiGrpcView([MYSTEN, SUISCAN], m.fetchFn, undefined, { network: 'mainnet', sleep: async () => undefined }),
+      },
+    };
+  }
+
+  describe('testnet (Sui phase 1’s and 3’s words and data, as they were)', () => {
+    it('passes coins the testnet provider holds, asking no mainnet provider', async () => {
+      const s = suiViews();
+      await checkSuiNetwork(s.views, token, OWNER_ADDR, 'testnet');
+      expect(s.gqlCalls).toEqual([GQL]);
+      expect(s.grpcCalls).toEqual([]);
+    });
+
+    it('no testnet view: unsupportedMethod, the old words, nothing fetched', async () => {
+      const s = suiViews({ testnet: null });
+      const e = await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment', undefined]);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('a provider down: api_unavailable, sui_rpc_unavailable, no network field', async () => {
+      const s = suiViews();
+      const down = new SuiView([GQL], (async () => new Response('', { status: 503 })) as typeof fetch);
+      const e = await refusal(checkSuiNetwork({ ...s.views, testnet: down }, plain, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.message, e.data]).toEqual(['api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' }]);
+    });
+
+    it('a gas coin not held: 4100 sui_gas_unknown, the old words and data', async () => {
+      const e = await refusal(checkSuiNetwork(suiViews({ testnet: new Set() }).views, plain, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' }]);
+    });
+
+    it('a token coin not held: 4100 sui_coin_unknown, the approved words, the old data', async () => {
+      const e = await refusal(checkSuiNetwork(suiViews({ testnet: new Set([`${GAS.objectId}@7`]) }).views, token, OWNER_ADDR, 'testnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' }]);
+    });
+
+    it('H a mainnet-valid transaction checked as testnet on an honest testnet provider: refused, as today (regression pin)', async () => {
+      // Both mainnet providers hold the coins; the testnet one doesn't. Testnet asks only testnet.
+      const s = suiViews({ testnet: new Set() });
+      expect((await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'testnet'))).data?.reason).toBe('sui_gas_unknown');
+      expect(s.grpcCalls).toEqual([]);
+    });
+  });
+
+  describe('mainnet (no caller in M2: the port takes only testnet)', () => {
+    it('passes when both mainnet providers hold every coin, asking no testnet provider', async () => {
+      const s = suiViews();
+      await checkSuiNetwork(s.views, token, OWNER_ADDR, 'mainnet');
+      expect(new Set(s.grpcCalls.map((c) => c.origin))).toEqual(new Set([MYSTEN, SUISCAN]));
+      expect(s.gqlCalls).toEqual([]);
+    });
+
+    it('H no mainnet view: unsupportedMethod, nothing fetched', async () => {
+      const s = suiViews({ mainnet: null });
+      const e = await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'mainnet'));
+      expect([e.code, e.message]).toEqual([ErrorCode.unsupportedMethod, 'Sui mainnet is off in this Journear Passport environment']);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('H providers disagree on a gas coin (again after the re-ask): 4100 sui_gas_unknown, network mainnet', async () => {
+      const s = suiViews({ mainnet: { [MYSTEN]: { coins: held(GAS, TOKEN) }, [SUISCAN]: { missing: 11 } } });
+      const e = await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'mainnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui mainnet: build it again from a mainnet RPC', { reason: 'sui_gas_unknown', chain: 'sui', network: 'mainnet' }]);
+      expect(s.grpcCalls.filter((c) => c.method.endsWith('BatchGetObjects'))).toHaveLength(4);
+    });
+
+    it('H providers disagree on a token coin: 4100 sui_coin_unknown in mainnet’s words, network mainnet', async () => {
+      const s = suiViews({ mainnet: { [MYSTEN]: { coins: held(GAS, TOKEN) }, [SUISCAN]: { coins: held(GAS) } } });
+      const e = await refusal(checkSuiNetwork(s.views, token, OWNER_ADDR, 'mainnet'));
+      expect([e.code, e.message, e.data]).toEqual([ErrorCode.unauthorized, SUI_MAINNET_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui', network: 'mainnet' }]);
+      expect(SUI_MAINNET_COIN_UNKNOWN).toBe('This transaction’s coins aren’t on Sui mainnet: build it again from a mainnet RPC');
+    });
+
+    it('H one silent: api_unavailable, sui_rpc_unavailable, network mainnet; the other’s answer never passes alone', async () => {
+      const s = suiViews({ mainnet: { [MYSTEN]: { coins: held(GAS, TOKEN) }, [SUISCAN]: { answer: () => 'throw' } } });
+      const e = await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, 'mainnet'));
+      expect([e.code, e.message, e.data]).toEqual(['api_unavailable', 'Journear couldn’t check this transaction on Sui mainnet, try again', { reason: 'sui_rpc_unavailable', network: 'mainnet' }]);
+    });
+
+    it('H a mainnet provider that is really testnet, or one far behind: unavailable', async () => {
+      const t = suiViews({ mainnet: { [MYSTEN]: { coins: held(GAS) }, [SUISCAN]: { coins: held(GAS), chain: SUI_TESTNET_CHAIN_IDENTIFIER } } });
+      expect((await refusal(checkSuiNetwork(t.views, plain, OWNER_ADDR, 'mainnet'))).data).toEqual({ reason: 'sui_rpc_unavailable', network: 'mainnet' });
+      const lag = suiViews({ mainnet: { [MYSTEN]: { coins: held(GAS), checkpoint: 1_000_061n }, [SUISCAN]: { coins: held(GAS) } } });
+      expect((await refusal(checkSuiNetwork(lag.views, plain, OWNER_ADDR, 'mainnet'))).data?.reason).toBe('sui_rpc_unavailable');
+    });
+
+    it.each(['mainnet-beta', 'Mainnet', 'devnet', ''])('H a network outside the two (%s): unsupportedMethod, nothing fetched', async (network) => {
+      const s = suiViews();
+      expect((await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, network as SuiNetworkName))).code).toBe(ErrorCode.unsupportedMethod);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it.each<['testnet' | 'mainnet']>([['testnet'], ['mainnet']])('H a transaction the rule refuses (a send to oneself), checked as %s: refused in the rule’s words before any provider is asked, never as one without token coins', async (network) => {
+      const s = suiViews();
+      const self = suiSend(OWNER_ADDR, { to: OWNER_ADDR, coins: [GAS] });
+      const e = await refusal(checkSuiNetwork(s.views, self, OWNER_ADDR, network));
+      expect(e.code).toBe(ErrorCode.unauthorized);
+      expect(e.data).toEqual({ reason: 'sui_send_to_self', chain: 'sui', ...(network === 'mainnet' ? { network: 'mainnet' } : {}) });
+      expect(e.message).toBe(SUI_REFUSALS.sui_send_to_self);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('H a token send the M2 rule refuses (an expiry naming mainnet): refused by the rule, not checked without its token coins; nothing fetched', async () => {
+      const s = suiViews();
+      const e = await refusal(checkSuiNetwork(s.views, suiTokenSend(OWNER_ADDR, { gasCoins: [GAS], tokenCoins: [TOKEN], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER }), OWNER_ADDR, 'mainnet'));
+      expect(e.data).toEqual({ reason: 'sui_other_network', chain: 'sui', network: 'mainnet' });
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('bytes that don’t decode throw before any fetch', async () => {
+      const s = suiViews();
+      await expect(checkSuiNetwork(s.views, Uint8Array.from([1, 2, 3]), OWNER_ADDR, 'mainnet')).rejects.toThrow();
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
   });
 });

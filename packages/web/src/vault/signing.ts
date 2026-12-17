@@ -136,6 +136,16 @@ function refuseReservedRaw(request: SignRequest, rules: SubjectRules): void {
 }
 
 /**
+ * A message that is a blind hash (`isBlindHashRequest`) follows the raw-signing rule: refused for a test app (reason
+ * `hash_message_not_allowed_for_test_apps`), and for a live app while its raw signing is off (reason `hash_message_off`).
+ */
+function refuseBlindHash(request: SignRequest, rules: SubjectRules): void {
+  if (!isBlindHashRequest(request)) return;
+  if (rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
+  if (rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, HASH_MESSAGE_OFF_RULE, { reason: 'hash_message_off' });
+}
+
+/**
  * The approval subject of a sign request for this vault's addresses. Throws VaultError 4100 when the request names
  * another address, when raw signing is off (for a raw request, or a message that is a blind hash: reason
  * `hash_message_off`), when a test app asks for a mainnet (reason `mainnet_not_allowed`), for a raw signature (reason
@@ -165,11 +175,9 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (request.method === 'hana_signRaw' && rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_RAW_RULE, { reason: 'raw_not_allowed_for_test_apps' });
   if (request.method === 'hana_signRaw' && rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, 'Raw signing is off for this app', { reason: 'raw_sign_off' });
   // A message that is a blind hash (32 bytes, or text that is only a 32-byte hash in hex) follows the same rule: it can
-  // authorise anything its verifier ties to it, a mainnet action included, and the window can't say what.
-  if (isBlindHashRequest(request)) {
-    if (rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
-    if (rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, HASH_MESSAGE_OFF_RULE, { reason: 'hash_message_off' });
-  }
+  // authorise anything its verifier ties to it, a mainnet action included, and the window can't say what. EVM and
+  // Stellar here; Solana and Sui after their own message rule (below), whose refusals come first.
+  if (request.method !== 'solana_signMessage' && request.method !== 'sui_signPersonalMessage') refuseBlindHash(request, rules);
   refuseReservedRaw(request, rules);
   const chain = approvalChain(request);
   if (chain === 'near' && !isNearImplicitAccountId(addresses.near)) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no NEAR account');
@@ -223,6 +231,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (request.method === 'solana_signMessage') {
     const checked = classifySolanaMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    refuseBlindHash(request, rules);
   }
   // Sui: only a plain SUI send (phase 1) or a token send (phase 3) from this address, its fee from its own coins or
   // testnet SUI balance, refused before any popup in the rule's words (sui/token.ts suiTransaction; the window and the
@@ -244,6 +253,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (request.method === 'sui_signPersonalMessage') {
     const checked = classifySuiMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    refuseBlindHash(request, rules);
   }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {

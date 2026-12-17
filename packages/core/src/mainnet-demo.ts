@@ -118,9 +118,10 @@ export interface DemoStellar {
 
 /**
  * What a swap may pay out on Solana or Sui (a SodaxPayoutListing, with the fixed table's price on each asset). A payout
- * is never valued, since nothing is deposited there; the prices are for Solana and Sui sends a later release values,
- * and nothing here reads them yet. Each asset's hub asset is the one @sodax/types 2.4.0 lists for that token,
- * which the hub's `assetInfo` names back.
+ * isn't counted toward the cap, since nothing is deposited there. Its asset is valued only by a swap's minimum-output
+ * floor (demoSwapFloor), at the book's live price by symbol, never at the `priceUsdMicros` here; Solana and Sui sends
+ * are valued by a later release. Each asset's hub asset is the one @sodax/types 2.4.0 lists for that token, which the
+ * hub's `assetInfo` names back.
  */
 type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros };
 export interface DemoPayoutListing extends SodaxPayoutListing {
@@ -212,8 +213,8 @@ export const MAINNET_DEMO = Object.freeze({
   }) as DemoStellar,
   // Payout only (stage A1): SOL and USDC (by mint) on Solana; SUI and USDC (by coin type) on Sui. The USDC identifiers
   // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. Each has
-  // the fixed table's price (M3a), which nothing reads yet: what the demo values is the deposit on the source chain,
-  // and nothing is signed on Solana or Sui mainnet.
+  // the fixed table's price (M3a). The cap values the deposit on the source chain; a swap's minimum-output floor values
+  // the payout at the book's live price (by symbol, never this field). Nothing is signed on Solana or Sui mainnet.
   solana: Object.freeze({
     native: Object.freeze({ symbol: 'SOL', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SOL.ceilingUsdMicros, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
     tokens: Object.freeze({
@@ -281,24 +282,29 @@ export type DemoRefusalReason =
   | 'mainnet_demo_prices_stale'
   | 'mainnet_demo_low_minimum';
 
-/**
- * A swap's minimum against what it takes (demoSwapFloor): what a `mainnet_demo_low_minimum` refusal carries, for a
- * developer (never the user's line).
- */
+/** A swap's minimum against what it takes (demoSwapFloor). */
 export interface DemoSwapFloor {
   /** The deposit, rounded up to the micro. */
   readonly inputUsdMicros: UsdMicros;
   /** The intent's minimum output, rounded down to the micro. */
   readonly minimumUsdMicros: UsdMicros;
-  /** `floor(minimum × 10,000 / input)`, in basis points; null when the input is worth nothing. */
-  readonly ratioBps: bigint | null;
   /** Whether the minimum is worth less than MAINNET_DEMO_SWAP_FLOOR_PERCENT of the input: the swap is refused. */
   readonly below: boolean;
 }
 
+/**
+ * What a `mainnet_demo_low_minimum` refusal carries, for a developer (never the user's line): the two values and the
+ * minimum as `floor(minimum × 10,000 / input)` basis points. A refused swap's input is always worth more than 0.
+ */
+export interface DemoLowMinimum {
+  readonly inputUsdMicros: UsdMicros;
+  readonly minimumUsdMicros: UsdMicros;
+  readonly ratioBps: bigint;
+}
+
 export type DemoAssessment =
   | { readonly ok: true; readonly network: DemoNetwork; readonly usdMicros: UsdMicros; readonly capUsdMicros: UsdMicros; readonly movements: readonly DemoMovement[]; readonly bridge?: DemoBridge; readonly swap?: DemoSwap }
-  | { readonly ok: false; readonly reason: DemoRefusalReason; readonly message: string; readonly network: DemoNetwork | null; readonly usdMicros?: UsdMicros; readonly swapFloor?: DemoSwapFloor };
+  | { readonly ok: false; readonly reason: DemoRefusalReason; readonly message: string; readonly network: DemoNetwork | null; readonly usdMicros?: UsdMicros; readonly swapFloor?: DemoLowMinimum };
 
 /**
  * What the vault tells the SDK about an app with the mainnet demo on (the `mainnetDemo` port event), so the page can
@@ -354,7 +360,6 @@ export function demoSwapFloor(
   return {
     inputUsdMicros,
     minimumUsdMicros,
-    ratioBps: inputUsdMicros > 0n ? (minimumUsdMicros * 10_000n) / inputUsdMicros : null,
     below: minimumUsdMicros * 100n < inputUsdMicros * MAINNET_DEMO_SWAP_FLOOR_PERCENT,
   };
 }
@@ -630,11 +635,13 @@ export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, price
   const swapFloor = ctx.swap ? liveSwapFloor(ctx.swap, prices) : null;
   if (swapFloor === 'unlisted') return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell what this swap returns, so the mainnet demo won’t sign it' };
   if (swapFloor?.below) {
+    // `below` means minimum × 100 < input × 80, so the input is worth more than 0.
+    const { inputUsdMicros, minimumUsdMicros } = swapFloor;
     return {
       ok: false,
       reason: 'mainnet_demo_low_minimum',
       network,
-      swapFloor,
+      swapFloor: { inputUsdMicros, minimumUsdMicros, ratioBps: (minimumUsdMicros * 10_000n) / inputUsdMicros },
       message: `This swap could return much less than it takes: its minimum is worth under ${MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString()}% of what goes in, so the mainnet demo won’t sign it`,
     };
   }

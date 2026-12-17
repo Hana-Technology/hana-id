@@ -19,8 +19,8 @@ import {
   usdOfDown,
 } from '../src/mainnet-demo.ts';
 import { MAINNET_DEMO_LIVE_MAX_AGE_MS, type MainnetDemoAsset } from '../src/mainnet-demo-prices.ts';
-import { Asset, Operation } from '@stellar/stellar-base';
-import { type Captured, EVM_USER, HUB_TRANSFER_ABI, NOW, OTHER_EVM, SDK_FIXTURES, WALLETS, baseSwapWith, evmSubject, stellarSubject, stellarSwapWith, subjectOf } from './sodax-subjects.ts';
+import { Asset, Operation, xdr } from '@stellar/stellar-base';
+import { type Captured, EVM_USER, HUB_TRANSFER_ABI, NOW, OTHER_EVM, SDK_FIXTURES, type StellarCall, WALLETS, baseSwapWith, depositOp, evmSubject, scArgs, stellarSubject, stellarSwapWith, subjectOf } from './sodax-subjects.ts';
 import { OTHER } from './stellar-fixtures.ts';
 
 const ALL_WALLETS = { ...WALLETS, solana: SDK_FIXTURES.solanaUser, sui: SDK_FIXTURES.suiUser } as const;
@@ -86,8 +86,8 @@ const MAX_UINT = 2n ** 256n - 1n;
 describe('demoSwapFloor: exact integer maths, against the user', () => {
   const USD6 = { decimals: 6, priceUsdMicros: 1_000_000n };
   it('passes exactly 80% and refuses one micro under', () => {
-    expect(demoSwapFloor({ amount: 5_000_000n, asset: USD6 }, { amount: 4_000_000n, asset: USD6 })).toEqual({ inputUsdMicros: 5_000_000n, minimumUsdMicros: 4_000_000n, ratioBps: 8_000n, below: false });
-    expect(demoSwapFloor({ amount: 5_000_000n, asset: USD6 }, { amount: 3_999_999n, asset: USD6 })).toEqual({ inputUsdMicros: 5_000_000n, minimumUsdMicros: 3_999_999n, ratioBps: 7_999n, below: true });
+    expect(demoSwapFloor({ amount: 5_000_000n, asset: USD6 }, { amount: 4_000_000n, asset: USD6 })).toEqual({ inputUsdMicros: 5_000_000n, minimumUsdMicros: 4_000_000n, below: false });
+    expect(demoSwapFloor({ amount: 5_000_000n, asset: USD6 }, { amount: 3_999_999n, asset: USD6 })).toEqual({ inputUsdMicros: 5_000_000n, minimumUsdMicros: 3_999_999n, below: true });
     expect(demoSwapFloor({ amount: 5_000_000n, asset: USD6 }, { amount: 5_000_000n, asset: USD6 }).below).toBe(false);
   });
   it('rounds the input up and the minimum down, so a fraction of a micro never lets a swap through', () => {
@@ -103,8 +103,8 @@ describe('demoSwapFloor: exact integer maths, against the user', () => {
     expect(demoSwapFloor({ amount: 100n, asset: SEVEN }, { amount: 80n, asset: SEVEN })).toMatchObject({ inputUsdMicros: 10n, minimumUsdMicros: 8n, below: false });
   });
   it('refuses a zero minimum against anything, and passes a swap of nothing', () => {
-    expect(demoSwapFloor({ amount: 1n, asset: USD6 }, { amount: 0n, asset: USD6 })).toMatchObject({ minimumUsdMicros: 0n, ratioBps: 0n, below: true });
-    expect(demoSwapFloor({ amount: 0n, asset: USD6 }, { amount: 0n, asset: USD6 })).toEqual({ inputUsdMicros: 0n, minimumUsdMicros: 0n, ratioBps: null, below: false });
+    expect(demoSwapFloor({ amount: 1n, asset: USD6 }, { amount: 0n, asset: USD6 })).toMatchObject({ minimumUsdMicros: 0n, below: true });
+    expect(demoSwapFloor({ amount: 0n, asset: USD6 }, { amount: 0n, asset: USD6 })).toEqual({ inputUsdMicros: 0n, minimumUsdMicros: 0n, below: false });
   });
   it('takes huge amounts without overflow: a uint256 minimum passes, a uint256 input with a small minimum is refused', () => {
     const ETH = { decimals: 18, priceUsdMicros: 8_000_000_000n };
@@ -112,7 +112,7 @@ describe('demoSwapFloor: exact integer maths, against the user', () => {
     expect(huge.below).toBe(false);
     expect(huge.minimumUsdMicros).toBe((MAX_UINT * 8_000_000_000n) / 10n ** 18n);
     expect(demoSwapFloor({ amount: MAX_UINT, asset: ETH }, { amount: 10n ** 30n, asset: USD6 }).below).toBe(true);
-    expect(demoSwapFloor({ amount: MAX_UINT, asset: USD6 }, { amount: MAX_UINT, asset: USD6 })).toMatchObject({ ratioBps: 10_000n, below: false });
+    expect(demoSwapFloor({ amount: MAX_UINT, asset: USD6 }, { amount: MAX_UINT, asset: USD6 })).toMatchObject({ minimumUsdMicros: (MAX_UINT * 1_000_000n) / 1_000_000n, below: false });
   });
 });
 
@@ -132,7 +132,7 @@ describe('the mainnet demo refuses a swap whose minimum is worth under 80% of it
     // The popup reads the same bytes at the same book, and refuses the same.
     expect(reason(assess(withMinimum(c, least - 1n), LIVE, NOW, 'shown'))).toBe('mainnet_demo_low_minimum');
     const [input] = sides(c).map(priced) as [DemoAsset];
-    expect(!under.ok && under.swapFloor).toMatchObject({ inputUsdMicros: usdOf(BigInt(c.amount), input), below: true });
+    expect(!under.ok && under.swapFloor).toMatchObject({ inputUsdMicros: usdOf(BigInt(c.amount), input) });
   });
 
   it('carries the values for a developer, and says the approved line without them', () => {
@@ -140,7 +140,7 @@ describe('the mainnet demo refuses a swap whose minimum is worth under 80% of it
     const c = SDK_FIXTURES.swaps.find((s) => s.name === 'Base USDC → Stellar USDC' && s.fee === 'none')!;
     const r = assess(withMinimum(c, 5_000_000n));
     if (r.ok) throw new Error('allowed');
-    expect(r).toMatchObject({ reason: 'mainnet_demo_low_minimum', network: { chain: 'evm', chainId: 8453 }, swapFloor: { inputUsdMicros: 1_000_000n, minimumUsdMicros: 500_000n, ratioBps: 5_000n, below: true } });
+    expect(r).toMatchObject({ reason: 'mainnet_demo_low_minimum', network: { chain: 'evm', chainId: 8453 }, swapFloor: { inputUsdMicros: 1_000_000n, minimumUsdMicros: 500_000n, ratioBps: 5_000n } });
     expect(r.message.startsWith('This swap could return much less than it takes')).toBe(true);
     expect(r.message).not.toMatch(/\$|0\.5|50%/u);
   });
@@ -196,6 +196,9 @@ describe('the floor never touches anything but a swap', () => {
       ...SDK_FIXTURES.bridges.map((b) => [b.name, subjectOf(b)] as [string, ApprovalSubject]),
       ...SDK_FIXTURES.solsuiBridges.map((b) => [b.name, subjectOf(b)] as [string, ApprovalSubject]),
       ['an XLM payment', stellarSubject([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '5' })])],
+      // Sodax deposits with no hub calls (empty data): a deposit, not a swap, so no minimum to check.
+      ['an empty-data USDC deposit on Base', evmSubject(depositOf(subjectOf(USDC_SWAP), 1_000_000n, '0x'))],
+      ['an empty-data USDC deposit on Stellar', stellarSubject([depositOp([...scArgs(STELLAR_USDC_SWAP.tx as StellarCall).slice(0, 4), xdr.ScVal.scvBytes(Buffer.alloc(0))])])],
     ];
     for (const [name, s] of subjects) expect([name, reason(assess(s))]).toEqual([name, 'ok']);
   });
@@ -205,12 +208,22 @@ describe('the floor never touches anything but a swap', () => {
 });
 
 /** A Base fixture swap's subject with the deposit's amount replaced (its hub calls kept). */
-function depositOf(s: ApprovalSubject, amount: bigint): { to: Hex; value: string; data: Hex } {
+function depositOf(s: ApprovalSubject, amount: bigint, hubData?: Hex): { to: Hex; value: string; data: Hex } {
   const tx = parseTransaction(`0x${Buffer.from(s.bytes).toString('hex')}` as Hex);
   const [token, to, , data] = decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: tx.data! }).args;
-  return { to: tx.to!, value: '0', data: encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [token, to, amount, data] }) };
+  return { to: tx.to!, value: '0', data: encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [token, to, amount, hubData ?? data] }) };
 }
 const USDC_SWAP = SDK_FIXTURES.swaps.find((s) => s.name === 'Base USDC → Stellar USDC' && s.fee === 'none')!;
+const STELLAR_USDC_SWAP = SDK_FIXTURES.swaps.find((s) => s.name === 'Stellar USDC → Base USDC' && s.fee === 'none')!;
+
+describe('the output asset is named by its hub asset alone', () => {
+  it('every listed asset has a hub asset, and no two share one (the floor finds the output by it)', () => {
+    const hubs = ALL_LISTED.map((a) => a.sodaxHubAsset?.toLowerCase());
+    expect(hubs.every((h) => typeof h === 'string' && /^0x[0-9a-f]{40}$/u.test(h))).toBe(true);
+    expect(new Set(hubs).size).toBe(hubs.length);
+    expect(hubs.length).toBe(3 + 2 + 3 + 2 + 2);
+  });
+});
 
 describe('what goes in is the deposit, even when the intent takes less of it', () => {
   it('values the deposit, not the intent’s input: 1.5 of 2 USDC is under, 1.6 meets it', () => {

@@ -7,7 +7,10 @@
      rounded down (`usdOfDown`). Refused when `minimum × 100 < input × 80` (`demoSwapFloor`), so exactly 80% passes.
      A zero minimum is refused; a swap of nothing passes.
   3. Each side is valued at the price the vault's book gives it. That book's live prices are the market plus 5% on
-     both sides, so the ratio is the market's. The floor applies only when the book marks both the deposited asset and
+     both sides, so the ratio is the market's while both prices are inside their bands. A live price clamped to its
+     band end (the market outside the band) still counts as live and skews the ratio: an input clamped down or an
+     output clamped up loosens the floor, the opposite tightens it. That case is kept as it is, bounded by the $9.99
+     cap, and documented in `security.md`. The floor applies only when the book marks both the deposited asset and
      the output asset `live`. A book past its age limit is not taken at all (the fixed table is used), so there is no
      floor.
   4. The output asset is the listed asset the intent's hub asset names, looked up in `MAINNET_DEMO` (Base, Arbitrum,

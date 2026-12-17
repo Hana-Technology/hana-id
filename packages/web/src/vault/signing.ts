@@ -315,7 +315,7 @@ function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNull
       ? {
           inputUsd: usdMicrosToString(a.swapFloor.inputUsdMicros),
           minimumUsd: usdMicrosToString(a.swapFloor.minimumUsdMicros),
-          minimumPercent: a.swapFloor.ratioBps === null ? null : `${(a.swapFloor.ratioBps / 100n).toString()}.${(a.swapFloor.ratioBps % 100n).toString().padStart(2, '0')}`,
+          minimumPercent: `${(a.swapFloor.ratioBps / 100n).toString()}.${(a.swapFloor.ratioBps % 100n).toString().padStart(2, '0')}`,
           floorPercent: MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString(),
         }
       : {}),

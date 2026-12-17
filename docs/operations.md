@@ -5295,6 +5295,22 @@ it can be set, and only for a test app). Each is immediate, an `app_changes` row
 `settings_version` bump; open vaults follow within 10 s. `--mainnet-demo` goes alone (no other setting flag in the
 same call).
 
+**Before the Solana and Sui mainnet switch-on: check the swap floor's units against real quotes (M3f, D1174).** The
+floor reads a swap intent's `minOutputAmount` as a whole number of the destination token's smallest unit, at that
+token's listed decimals. Nothing offline proves Sodax encodes it that way for every destination, so before the switch-on
+a person gets one real Sodax quote (a swap built by `@sodax/sdk`, not signed) per destination-decimals class. Then
+`minOutputAmount / 10^decimals` must match the quote's minimum in whole tokens:
+
+| Class | Destination to quote | Decimals |
+|---|---|---|
+| 7 | Stellar USDC or XLM | 7 |
+| 9 | Solana SOL and Sui SUI (one each) | 9 |
+| 18 | ETH on Base or Arbitrum | 18 |
+
+A mismatch (a hub-side 18-decimal amount, for example) would make the floor refuse honest swaps or pass bad ones.
+Don't switch on: fix the reading first. Record each quote's pair, amount and decoded minimum in the switch-on notes
+(`mainnet-readiness.md` row 7.31).
+
 **Seeing the usage.** Each demo signature and each key export is a row in `user_events` (no key, token, signature or
 path): the admin console's **Users** detail and **Support ID lookup** list them under "Key exports and mainnet demo
 signatures" (both by the user's internal id: exports recorded by the API, signatures reported by the user's own vault

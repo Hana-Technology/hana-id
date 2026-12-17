@@ -7354,12 +7354,15 @@ trigger left (5 of 5). So the jobs are **spread over the minutes of the one trig
 worst case passes **40 calls** (D1141, the Tech Lead's 40 of 50, as the admin crons). The table is
 `apps/api/src/cron-schedule.ts`; `apps/api/test/cron-budget.test.ts` recounts it from the jobs' own caps and
 measures real runs at each minute twice: once with every endpoint failing (the worst case) and once with every
-endpoint answering (each job's normal reads, counted exactly per read). Where a job's cap is enforced in code (the
-floor, issuer keys, late outcomes, NEAR billing, the safety checks, the usage copies), a call past it is refused before
-it is sent and the test sees the stop; where it is only counted (the usage partitions' one statement, the roll-up,
-the EVM check's chain reads with sponsorship on), an added call shows only as a changed measured count. So the test
-catches an added call in the paths it runs, not in every branch a job could take: phase 2's shared budget (below)
-is what holds in every branch.
+endpoint answering (each job's normal reads, counted exactly per read). Both measured runs have every backlog full,
+the EVM billing copy's too (more records than its 5 statements take; the worst case has the ledger refusing them, so
+the one-by-one retries reach the cap), and check three things: each job's calls as the run's `api_cron_budget` line
+counted them, each ledger statement by what it is (the partitions' one, the copies', the roll-up's, the NEAR and EVM
+billing copies'), and that **every call the run sent was charged to the run's budget**. That last check is what makes
+the jobs with no cap of their own measured rather than assumed: the hourly D1 jobs have no share at all, so one
+outside call added to them fails it, and so does a ledger statement sent without its take. A call past a job's cap
+is refused before it is sent and the test sees the stop. So the test catches an added call in the paths it runs, not
+in every branch a job could take: phase 2's shared budget (below) is what holds in every branch.
 
 **One shared budget a run (D1141, phase 2).** Every run has one budget of 40 (`CronBudget`, `apps/api/src/call-limit.ts`;
 the run itself is `apps/api/src/cron-run.ts`), and every outside call takes one from it before it is sent: each NEAR
@@ -7394,7 +7397,13 @@ whose chain has no read left stays open, never settled or lost on a refused read
 `evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
 block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
-its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
+its deadline) is started again past that point, so every read a `lost` rests on is made after it. From that point a
+sweep is also started again once it is an hour old (`POLL_FRESH_MS`, PR 507's re-check), so no "no receipt" behind a
+`lost` is more than an hour old: before, it could be 6 hours old, and a hash that mined in between, with the relayer
+having forgotten the digest, was billed at the reservation. The re-reads come out of the same per-chain 8, inside the
+EVM relay check's share (the run's last backlog share): never from the safety checks. The cost: about 6 hashes a run
+on the 4 billing minutes, so a row with more than about 24 hashes is never given up by the cron; it stays open, and
+`evm_relay_stuck` (hourly) raises it, and an engineer looks (docs/playbooks.md, the EVM relayer's step 5). A receipt found with
 no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
 deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
@@ -7443,8 +7452,16 @@ schedule would never run the jobs at :01, :05 or :10. `gen` writes it (`scripts/
 version, so a schedule changed by hand stays until the next deploy (a `wrangler rollback` doesn't restore it). Two
 checks:
 
-- `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output shows exactly `schedule: * * * * *` under
-  "Deployed … triggers" (`judgeApiDeploy`). Without script(1) the output isn't read: then check by hand.
+- `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output has exactly one `Deployed <worker>
+  triggers (<s> sec)` line and the indented target lines right under it list exactly one schedule, `schedule: * * * *
+  *` (`judgeApiDeploy`, wrangler 4.151.1's shape). Anything it doesn't know fails the step: no such line or two, the
+  time in another format, a schedule line anywhere else, a schedule worded differently, another schedule or a second
+  one. The step fails after the API is live: check the trigger by hand (below), then resume with the command
+  deploy:env prints. Without script(1) the output isn't read: then check by hand.
+- A wrangler upgrade that rewords those lines fails the scripts' tests before any deploy: `scripts/test/deploy-env.test.ts`
+  reads the installed wrangler's `cli.js` for the calls that print them (`triggersDeploy`, `formatTime`, the
+  schedules' PUT). If it fails after a bump, re-check one real API deploy's output and update `judgeApiDeploy` and
+  `scripts/test/wrangler-output.ts` together.
 - At run time, a run fired by any other schedule logs `cron_trigger_unexpected` (error).
 
 By hand, after a deploy whose output wasn't read or whenever in doubt: Cloudflare dashboard → Workers & Pages → the

@@ -426,6 +426,13 @@ export async function readReceipts(chain: SponsorChainPort, hashes: readonly Hex
 
 /** A sweep older than this is started again (a hash read long ago could have been mined since). */
 export const POLL_SWEEP_MS = 6 * HOUR;
+/**
+ * Once a row may be given up, the oldest "no receipt" a `lost` may rest on: a sweep older than this is started again,
+ * so every hash behind a `lost` was read within this span (the share allows about 6 hashes a run on the 4 billing
+ * minutes an hour: up to about 24 in it). A row with more hashes than that never gets a `none` and stays open
+ * (`evm_relay_stuck` tells staff), rather than being billed on old reads.
+ */
+export const POLL_FRESH_MS = HOUR;
 
 type SweepRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } | { kind: 'error' } | { kind: 'deferred' };
 
@@ -437,14 +444,19 @@ type SweepRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } |
  * deadline can still be given up as `lost`); `deferred` when the share ran out first (the sweep is kept for the next
  * run); `error` when a read failed (kept too: the next run reads only what is left). A sweep older than POLL_SWEEP_MS,
  * or started before `freshFrom` (the moment the row may be given up: every read a `lost` rests on is made after it, as
- * when one run read them all), starts again. Without the table (before 0056) each run starts afresh. Never throws.
+ * when one run read them all), starts again; from `freshFrom` on, so does one older than POLL_FRESH_MS, so a hash
+ * read "no receipt" in an earlier run is never more than that old when `none` is returned (its re-read comes out of
+ * the same share). Without the table (before 0056) each run starts afresh. Never throws.
  */
 async function readReceiptsResumable(env: Env, chain: SponsorChainPort, sendId: string, hashes: readonly Hex[], budget: CallBudget, now: number, freshFrom: number): Promise<SweepRead> {
   let startedAt = now;
   const polled = new Set<Hex>();
   try {
     const had = await env.DB.prepare('SELECT started_at, polled_json FROM evm_sponsor_polls WHERE send_id = ?1').bind(sendId).first<{ started_at: number; polled_json: string }>();
-    if (had && now - had.started_at < POLL_SWEEP_MS && (had.started_at >= freshFrom || now < freshFrom)) {
+    // Before the row may be given up, a sweep only looks for a receipt: kept up to POLL_SWEEP_MS. From then on its reads
+    // may end in `lost`: kept only while begun after that point and younger than POLL_FRESH_MS.
+    const keep = (h: { started_at: number }): boolean => (now < freshFrom ? now - h.started_at < POLL_SWEEP_MS : h.started_at >= freshFrom && now - h.started_at < POLL_FRESH_MS);
+    if (had && keep(had)) {
       startedAt = had.started_at;
       for (const h of parseHashes(had.polled_json)) polled.add(h);
     }

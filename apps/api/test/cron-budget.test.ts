@@ -39,7 +39,7 @@ import {
 } from '../src/cron-schedule.ts';
 import worker from '../src/index.ts';
 import { GOOGLE_JWKS_URL, ISSUER_TX_FETCHES, ISSUER_VIEWS_PER_RUN, JWKS_FETCHES_PER_RUN } from '../src/issuer-keys.ts';
-import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, nearBillingBacklog, nearBillingMaintenance } from '../src/near/relay-billing.ts';
+import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, RECORD_NEAR_RELAYED_SQL, nearBillingBacklog, nearBillingMaintenance } from '../src/near/relay-billing.ts';
 import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, nearRpc, rpcHealth } from '../src/near/rpc.ts';
 import { LATE_BATCH, LATE_MIN_AGE_MS, lateCallBudget, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { waitForOutcome } from '../src/near/tx.ts';
@@ -50,6 +50,7 @@ import { newKey, seedApp } from './helpers.ts';
 import { switchOn } from './platform-helpers.ts';
 import { RP_ID, RP_ORIGIN } from './passkey-helpers.ts';
 import { RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
+import { ENSURE_PARTITIONS_SQL } from '../src/usage/partitions.ts';
 import { NearMock } from './near-mock.ts';
 import { ledger } from './usage-ledger.ts';
 
@@ -166,9 +167,45 @@ async function seedUsageRows(): Promise<void> {
 
 const billingStore = () => env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('near-relay:billing'));
 
+/** EVM billing records not yet copied to the ledger (sponsorship off still copies them): `n` of them. */
+async function seedEvmBilling(n: number): Promise<void> {
+  const t = Date.now() - HOUR;
+  await env.DB.prepare('DELETE FROM evm_sponsor_billing').run();
+  await env.DB.prepare(
+    `WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?1)
+     INSERT INTO evm_sponsor_billing (chain_id, record_key, send_id, org_id, app_id, environment, tx_hash, outcome, settled_wei, call_count, targets_json, with_setup, created_at, settled_at)
+     SELECT 31337, printf('0x%064x', i), 'es_budget_' || i, 'org_b', 'app_b', 'test', printf('0x%064x', i), 'executed', '1', 1, '[]', 0, ?2, ?2 + i FROM k`,
+  )
+    .bind(n, t)
+    .run();
+}
+
+/** The ledger refusing the EVM copy's input (SQLSTATE 22023): its batch, then its rows one by one, all refused. */
+async function refuseEvmCopy(): Promise<void> {
+  const pg = (await import('pg')).default;
+  ledger.fail = (sql) => (sql === RECORD_EVM_SPONSORED_SQL ? Object.assign(new pg.DatabaseError('evm row: an amount', 0, 'error'), { code: '22023' }) : undefined);
+}
+
+/** The run's ledger statements by what they are (the roll-up's from its own transport). */
+function statementsOf(): Record<string, number> {
+  const name: Record<string, string> = { [ENSURE_PARTITIONS_SQL]: 'partitions', [RECORD_IDENTITY_SQL]: 'identity', [RECORD_EMAIL_SQL]: 'email', [RECORD_NEAR_RELAYED_SQL]: 'near_billing', [RECORD_EVM_SPONSORED_SQL]: 'evm_copy' };
+  const out: Record<string, number> = {};
+  for (const c of ledger.calls) out[name[c.sql] ?? c.sql] = (out[name[c.sql] ?? c.sql] ?? 0) + 1;
+  if (ledger.rollupCalls.length) out.rollup = ledger.rollupCalls.length;
+  return out;
+}
+
+/** The run's `api_cron_budget` line: what its budget counted, in all and per job. */
+function charged(lines: Record<string, unknown>[]): { used: number; jobs: Record<string, number> } {
+  const b = lines.filter((l) => l.event === 'api_cron_budget');
+  expect(b).toHaveLength(1);
+  const cb = b[0]!.cronBudget as { used: number; jobs: Record<string, { used: number }> };
+  return { used: cb.used, jobs: Object.fromEntries(Object.entries(cb.jobs).map(([j, s]) => [j, s.used])) };
+}
+
 beforeEach(async () => {
   rpcHealth.clear();
-  await env.DB.batch([env.DB.prepare('DELETE FROM passkey_late_outcomes'), env.DB.prepare('DELETE FROM near_relay_billing')]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM passkey_late_outcomes'), env.DB.prepare('DELETE FROM near_relay_billing'), env.DB.prepare('DELETE FROM evm_sponsor_billing')]);
   await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
 });
 afterEach(() => {
@@ -280,16 +317,50 @@ describe('the minute gates', () => {
   });
 });
 
+/**
+ * What one measured run sent and what its budget counted. `statements`: its ledger statements by kind; `jobs`: each
+ * job's `used` from the run's `api_cron_budget` line. Each run must have charged exactly what it sent (checked in
+ * `sentAndCharged`), so a call no share counts (an hourly D1 job's: they have none; a statement sent without its take)
+ * fails even where the totals would still add up.
+ */
+interface Measured {
+  fetches: number;
+  ledger: number;
+  statements: Record<string, number>;
+  jobs: Record<string, number>;
+}
+
+function sentAndCharged(minute: number, fetches: number, lines: Record<string, unknown>[]): Measured {
+  const sent = { fetches, ledger: ledger.calls.length + ledger.rollupCalls.length };
+  const c = charged(lines);
+  expect(c.used, `minute ${minute}: the run sent calls its budget did not count (a call outside every share)`).toBe(sent.fetches + sent.ledger);
+  return { ...sent, statements: statementsOf(), jobs: c.jobs };
+}
+
+/** The backlogs as each run of a measured test starts: the billing records, late rows and EVM copies unread again. */
+async function resetBacklogs(): Promise<void> {
+  await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
+  await env.DB.exec('UPDATE passkey_late_outcomes SET attempts = 0, dropped_seen = 0');
+  await env.DB.exec('UPDATE evm_sponsor_billing SET mirrored_at = NULL, quarantined_at = NULL');
+  await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
+}
+
+/** The usage hour's statements at :01, and the EVM copy's with a full backlog (sponsorship off: copies only). */
+const USAGE_STATEMENTS = { partitions: USAGE_PARTITION_CALLS, identity: IDENTITY_SYNC_MAX_CALLS, email: EMAIL_SYNC_MAX_CALLS, rollup: ROLLUP_CALLS };
+const EVM_STATEMENTS = { evm_copy: EVM_RELAY_CHECK_CALLS_OFF };
+/** More EVM billing records than the copy takes in a run (MIRROR_BATCHES full batches), so it always has more to send. */
+const EVM_BACKLOG = EVM_MIRROR_BATCH * MIRROR_BATCHES + 5;
+
 describe('measured: every endpoint gives no answer, every backlog full', () => {
-  /** The fetches and ledger statements of one run at `minute`. */
-  async function measure(minute: number): Promise<{ fetches: number; ledger: number }> {
+  async function measure(minute: number): Promise<Measured> {
     rpcHealth.clear();
     ledger.calls = [];
-    const seen = countingFetch(noNearAnswer);
     ledger.rollupCalls = [];
+    const lines = logLines();
+    const seen = countingFetch(noNearAnswer);
     await runAt(minute);
     vi.restoreAllMocks();
-    return { fetches: seen.length, ledger: ledger.calls.length + ledger.rollupCalls.length };
+    return sentAndCharged(minute, seen.length, lines);
   }
 
   it('each minute class stays within its declared worst case, and makes exactly the calls counted here', async () => {
@@ -297,20 +368,36 @@ describe('measured: every endpoint gives no answer, every backlog full', () => {
     await seedBillingRows(12, 2);
     await seedUsageRows();
     await seedPlatformApp();
+    await seedEvmBilling(EVM_BACKLOG);
+    // The ledger refuses the EVM copy's input: its batch, then rows one by one, up to its cap.
+    await refuseEvmCopy();
     // floor: four providers' views refused, two of them retried (FLOOR_RUN_RETRIES) = 6. Issuer keys: 3 JWKS fetches and
     // 3 views on 4 endpoints = 15 (no view answered: no transaction). Late outcomes: one `tx` read per row on 4
     // endpoints while two reads fit in 21 = 16. Billing: 2 nonce reads + 8 FINAL reads = 10, and its copy 1. Usage:
-    // partitions 1, the identity and email copies 2 each (capped). Allowance and funds: 4 each.
-    // The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
-    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
-    const got: Record<number, { fetches: number; ledger: number }> = {};
+    // partitions 1, the identity and email copies 2 each (capped). Allowance and funds: 4 each. The roll-up's statement
+    // (ROLLUP_CALLS) after the copies at :01. The EVM relay check with sponsorship off: its refused batch and four rows
+    // one by one = its declared 5. The hourly D1 jobs at :10: nothing (no share, and nothing sent uncharged).
+    const near = { sessions_floor: 6, near_billing_nonces: 2, near_billing: 9 };
+    const MEASURED: Record<number, Measured> = {
+      0: { fetches: 21, ledger: 0, statements: {}, jobs: { sessions_floor: 6, issuer_keys: 15 } },
+      1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS + 5, statements: { near_billing: 1, ...USAGE_STATEMENTS, ...EVM_STATEMENTS }, jobs: { ...near, usage: 5, usage_rollup: ROLLUP_CALLS, evm_relay_check: 5 } },
+      2: { fetches: 22, ledger: 0, statements: {}, jobs: { sessions_floor: 6, late_outcomes: 16 } },
+      5: { fetches: 30, ledger: 0, statements: {}, jobs: { sessions_floor: 6, owner_allowance: 4, relay_funds: 4, late_outcomes: 16 } },
+      10: { fetches: 22, ledger: 0, statements: {}, jobs: { sessions_floor: 6, late_outcomes: 16 } },
+      16: { fetches: 16, ledger: 1 + 5, statements: { near_billing: 1, ...EVM_STATEMENTS }, jobs: { ...near, evm_relay_check: 5 } },
+    };
+    const got: Record<number, Measured> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
       // Each run starts from the same backlog.
-      await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
-      await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
+      await resetBacklogs();
       got[m] = await measure(m);
       expect(got[m]!.fetches + got[m]!.ledger, `minute ${m}`).toBeLessThanOrEqual(cronWorstCalls(at(m), 4));
     }
+    // The declared worst cases that were only a convention are now measured: the EVM check's 5 with sponsorship off,
+    // the partitions' one statement, and the hourly D1 jobs' 0 (the :10 run sends only the floor's and late outcomes').
+    for (const m of [1, 16]) expect(got[m]!.statements.evm_copy, `minute ${m}`).toBe(EVM_RELAY_CHECK_CALLS_OFF);
+    expect(got[1]!.statements.partitions).toBe(USAGE_PARTITION_CALLS);
+    expect(Object.keys(got[10]!.jobs).sort()).toEqual(['late_outcomes', 'sessions_floor']);
     expect(got, 'a run made a call this test did not count: update MEASURED here, the declared table above and docs/operations.md').toEqual(MEASURED);
   });
 });
@@ -341,7 +428,7 @@ describe('measured: every endpoint answers, every backlog full', () => {
   }
 
   type Reads = Record<string, number>;
-  async function measure(minute: number): Promise<{ fetches: number; ledger: number; reads: Reads }> {
+  async function measure(minute: number): Promise<Measured & { reads: Reads }> {
     rpcHealth.clear();
     ledger.calls = [];
     ledger.rollupCalls = [];
@@ -356,7 +443,7 @@ describe('measured: every endpoint answers, every backlog full', () => {
       const k = x.url === GOOGLE_JWKS_URL ? 'jwks' : [x.method, x.requestType, x.methodName].filter(Boolean).join(':');
       reads[k] = (reads[k] ?? 0) + 1;
     }
-    return { fetches: seen.length, ledger: ledger.calls.length + ledger.rollupCalls.length, reads };
+    return { ...sentAndCharged(minute, seen.length, lines), reads };
   }
 
   it('each minute makes exactly the reads counted here: an extra read in any job fails it', async () => {
@@ -364,26 +451,27 @@ describe('measured: every endpoint answers, every backlog full', () => {
     await seedBillingRows(12, 2);
     await seedUsageRows();
     await seedPlatformApp();
+    await seedEvmBilling(EVM_BACKLOG);
     // Every job reads once and stops: the floor its view and block (2); issuer keys 3 JWKS fetches and 3 views (the
     // chain already has Google's kid: no transaction); late outcomes one `tx` per row (10); billing a nonce per relay
     // key (2) and FINAL reads to its budget (8), and its copy (1); usage: partitions 1, the copies 2 each; allowance
-    // and funds one read each. The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
+    // and funds one read each. The roll-up's statement (ROLLUP_CALLS) after the copies at :01. The EVM relay check
+    // with sponsorship off: MIRROR_BATCHES full batches of its copy (5).
     const floor = { block: 1, 'query:call_function:get_config': 1 };
     const late = { tx: LATE_BATCH };
     const billing = { 'query:view_access_key': 2, tx: NEAR_BILLING_FETCHES - 2 };
-    const ANSWERED = {
-      0: { fetches: 8, ledger: 0, reads: { jwks: 3, block: 1, 'query:call_function:get_config': 2, 'query:call_function:get_issuer': 1, 'query:call_function:get_key_changes': 1 } },
-      1: { fetches: 12, ledger: 1 + 5 + ROLLUP_CALLS, reads: { ...floor, ...billing } },
-      2: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
-      5: { fetches: 14, ledger: 0, reads: { ...floor, ...late, 'query:view_access_key_list': 1, 'query:view_account': 1 } },
-      10: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
-      16: { fetches: 12, ledger: 1, reads: { ...floor, ...billing } },
+    const near = { sessions_floor: 2, near_billing_nonces: 2, near_billing: 9 };
+    const ANSWERED: Record<number, Measured & { reads: Reads }> = {
+      0: { fetches: 8, ledger: 0, statements: {}, jobs: { sessions_floor: 2, issuer_keys: 6 }, reads: { jwks: 3, block: 1, 'query:call_function:get_config': 2, 'query:call_function:get_issuer': 1, 'query:call_function:get_key_changes': 1 } },
+      1: { fetches: 12, ledger: 1 + 5 + ROLLUP_CALLS + 5, statements: { near_billing: 1, ...USAGE_STATEMENTS, ...EVM_STATEMENTS }, jobs: { ...near, usage: 5, usage_rollup: ROLLUP_CALLS, evm_relay_check: 5 }, reads: { ...floor, ...billing } },
+      2: { fetches: 12, ledger: 0, statements: {}, jobs: { sessions_floor: 2, late_outcomes: 10 }, reads: { ...floor, ...late } },
+      5: { fetches: 14, ledger: 0, statements: {}, jobs: { sessions_floor: 2, owner_allowance: 1, relay_funds: 1, late_outcomes: 10 }, reads: { ...floor, ...late, 'query:view_access_key_list': 1, 'query:view_account': 1 } },
+      10: { fetches: 12, ledger: 0, statements: {}, jobs: { sessions_floor: 2, late_outcomes: 10 }, reads: { ...floor, ...late } },
+      16: { fetches: 12, ledger: 1 + 5, statements: { near_billing: 1, ...EVM_STATEMENTS }, jobs: { ...near, evm_relay_check: 5 }, reads: { ...floor, ...billing } },
     };
-    const got: Record<number, { fetches: number; ledger: number; reads: Reads }> = {};
+    const got: Record<number, Measured & { reads: Reads }> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
-      await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
-      await env.DB.exec("UPDATE passkey_late_outcomes SET attempts = 0, dropped_seen = 0");
-      await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
+      await resetBacklogs();
       got[m] = await measure(m);
       expect(got[m]!.fetches + got[m]!.ledger, `minute ${m}`).toBeLessThanOrEqual(cronWorstCalls(at(m), 1));
     }
@@ -391,6 +479,8 @@ describe('measured: every endpoint answers, every backlog full', () => {
     // beside the floor's view and block and the late outcomes' reads. A second read after a good answer shows here.
     expect(got[5]!.reads['query:view_access_key_list']).toBe(1);
     expect(got[5]!.reads['query:view_account']).toBe(1);
+    // The EVM copy sent MIRROR_BATCHES full batches a run, and the rest waits (EVM_BACKLOG has 5 more).
+    expect(ledger.evmCopies.slice(-MIRROR_BATCHES).map((b) => b.length)).toEqual(Array<number>(MIRROR_BATCHES).fill(EVM_MIRROR_BATCH));
     expect(got, 'a run made a call this test did not count: update ANSWERED here, the declared table and docs/operations.md').toEqual(ANSWERED);
   });
 });

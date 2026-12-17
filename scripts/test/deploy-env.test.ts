@@ -34,6 +34,8 @@ import {
   judgeLedgerList,
   API_CRON,
   UNSEEN_NOTE,
+  TRIGGERS_HEADER,
+  deployedTargets,
   judgeApiDeploy,
   judgeDeploy,
   judgeStrictDeploy,
@@ -54,6 +56,7 @@ import {
 } from '../lib/deploy-env.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { apiDeployOutput } from './wrangler-output.ts';
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -140,8 +143,8 @@ function normalOutput(c: Cmd): RunResult {
   // What wrangler 4.151.1 prints at the end of a completed deploy; the pages step runs two.
   const done = 'Uploaded hana-id-x (3.10 sec)\nDeployed hana-id-x triggers (0.80 sec)\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
-  // The API's deploy also lists its one trigger under "Deployed … triggers" (judgeApiDeploy).
-  if (/@hana-id\/api run deploy( --strict)?$/u.test(s)) return { code: 0, output: done.replace('triggers (0.80 sec)\n', 'triggers (0.80 sec)\n  schedule: * * * * *\n') };
+  // The API's deploy also lists its one trigger under "Deployed … triggers" (judgeApiDeploy), as wrangler 4.151.1 does.
+  if (/@hana-id\/api run deploy( --strict)?$/u.test(s)) return { code: 0, output: apiDeployOutput() };
   if (/ run deploy$/u.test(s)) return { code: 0, output: done };
   return { code: 0, output: 'ok\n' };
 }
@@ -529,14 +532,44 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
 
   it('judgeApiDeploy: the API deploy must show exactly the one-minute trigger (D1141)', () => {
     const ok = { ok: true } as const;
-    const out = (schedules: string[]) => `Uploaded hana-id-api (3.10 sec)\nDeployed hana-id-api triggers (0.80 sec)\n  https://api.example\n${schedules.map((c) => `  schedule: ${c}\n`).join('')}${DONE_ONCE}`;
+    const out = (crons: string[], places?: string[]) => apiDeployOutput({ crons, places });
+    // wrangler 4.151.1's shape (wrangler-output.ts), with a custom domain or the workers.dev URL before the cron.
     expect(judgeApiDeploy({ code: 0, output: out([API_CRON]) }, ok)).toEqual(ok);
+    expect(judgeApiDeploy({ code: 0, output: out([API_CRON], ['https://hana-id-api-x.sub.workers.dev']) }, ok)).toEqual(ok);
+    // script(1)'s log, before plainText: carriage returns.
+    expect(judgeApiDeploy({ code: 0, output: out([API_CRON]).replace(/\n/gu, '\r\n') }, ok)).toEqual(ok);
     expect(judgeApiDeploy({ code: 0, output: out([]) }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('it showed none') });
     expect(judgeApiDeploy({ code: 0, output: out(['*/15 * * * *']) }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('"*/15 * * * *"') });
     expect(judgeApiDeploy({ code: 0, output: out([API_CRON, '0 * * * *']) }, ok).ok).toBe(false);
+    expect(judgeApiDeploy({ code: 0, output: out([API_CRON, API_CRON]) }, ok).ok).toBe(false);
     // An unread output can't be judged (said by the base verdict's note); a failed base stays failed.
     expect(judgeApiDeploy({ code: 0, output: '', unseen: true }, { ok: true, note: UNSEEN_NOTE })).toEqual({ ok: true, note: UNSEEN_NOTE });
     expect(judgeApiDeploy({ code: 1, output: out([API_CRON]) }, { ok: false, why: 'exit 1' })).toEqual({ ok: false, why: 'exit 1' });
+  });
+
+  it('judgeApiDeploy fails safe on any output it does not know (a wrangler that words its triggers differently)', () => {
+    const ok = { ok: true } as const;
+    const good = apiDeployOutput();
+    const header = good.split('\n').find((l) => TRIGGERS_HEADER.test(l))!;
+    const noBlock = { ok: false, why: expect.stringContaining('did not print one "Deployed <worker> triggers (… sec)" line') };
+    // No targets at all ("No targets deployed for …"): no trigger was set.
+    expect(judgeApiDeploy({ code: 0, output: apiDeployOutput({ places: [], crons: [] }) }, ok)).toMatchObject(noBlock);
+    // The header reworded, or its time in another format: the block isn't recognised, whatever follows.
+    for (const other of ['Deployed hana-id-api-sandbox-dev triggers', 'Deployed hana-id-api-sandbox-dev triggers (804 ms)', 'Published hana-id-api-sandbox-dev triggers (0.80 sec)', `  ${header}`]) {
+      expect(judgeApiDeploy({ code: 0, output: good.replace(header, other) }, ok), other).toMatchObject(noBlock);
+    }
+    // Two triggers lines: not one API deploy.
+    expect(judgeApiDeploy({ code: 0, output: good + good }, ok)).toMatchObject(noBlock);
+    // The schedule's target reworded: the block lists no schedule.
+    for (const other of ['  cron: * * * * *', '  schedules: * * * * *', '  Schedule: * * * * *', '   schedule: * * * * *', '\tschedule: * * * * *']) {
+      expect(judgeApiDeploy({ code: 0, output: good.replace('  schedule: * * * * *', other) }, ok), other).toMatchObject({ ok: false });
+    }
+    // A schedule line outside the block counts for nothing: after an unknown line that ends the block, or anywhere else.
+    expect(judgeApiDeploy({ code: 0, output: apiDeployOutput({ crons: [] }).replace('Current Version ID', 'Something new\n  schedule: * * * * *\nCurrent Version ID') }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('it showed none') });
+    expect(judgeApiDeploy({ code: 0, output: `  schedule: * * * * *\n${apiDeployOutput({ crons: [] })}` }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('it showed none') });
+    // The targets as read: what follows the header up to the first line that isn't indented by two spaces.
+    expect(deployedTargets(good)).toEqual(['api.example.test (custom domain)', 'schedule: * * * * *']);
+    expect(deployedTargets('Uploaded x (1.00 sec)\n')).toBeNull();
   });
 });
 
@@ -551,7 +584,7 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     const s = c.argv.join(' ');
     const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
     if (s.endsWith('run deploy:pages:strict')) return { code: 0, output: done + done };
-    if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: `  schedule: * * * * *\n${done}` };
+    if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: apiDeployOutput() };
     if (/ run deploy --strict$/u.test(s)) return { code: 0, output: done };
     return undefined;
   };
@@ -686,6 +719,22 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     // Strict stops only without a terminal: on one, the same function asks instead.
     expect(cli).toMatch(/if \(nonInteractive && strictMode\) \{/u);
     for (const text of ['set via the Cloudflare Dashboard', 'last updated via the script API', 'existing remote secret', 'already exist and belong to different workers']) expect(cli, text).toContain(text);
+  });
+
+  it("wrangler 4.151.1 prints the API's triggers as judgeApiDeploy reads them (and as wrangler-output.ts builds them)", () => {
+    const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
+    const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
+    const why = 'wrangler prints its deploy triggers differently: re-check judgeApiDeploy (scripts/lib/deploy-env.ts) and wrangler-output.ts against a real API deploy';
+    // The header, then each target on a line of its own after " " (logger.log joins with util.format: two spaces).
+    expect(cli, why).toMatch(/logger\.log\(`Deployed \$\{workerName\} triggers`, formatTime\(\w+\)\);\s*for \(const (\w+) of targets\) \{\s*logger\.log\(" ", \1\);/u);
+    expect(cli, why).toMatch(/function formatTime\((\w+)\) \{\s*return `\(\$\{\(\1 \/ 1e3\)\.toFixed\(2\)\} sec\)`;/u);
+    // A cron's target, after the PUT that replaces the Worker's schedules; a failed PUT lists none.
+    expect(cli, why).toMatch(/method: "PUT",\s*body: JSON\.stringify\(crons\.map\(\((\w+)\) => \(\{ (?:cron: )?\1 \}\)\)\)/u);
+    expect(cli, why).toMatch(/targets: crons\.map\(\((\w+)\) => `schedule: \$\{\1\}`\)/u);
+    expect(cli, why).toMatch(/\(error\w*\) => \(\{ category: "Cron schedules", targets: \[\], error: error\w* \}\)/u);
+    // Only workers.dev targets get a prefix: a schedule's line is printed as built.
+    expect(cli, why).toContain('(target) => (target.endsWith("workers.dev") ? "https://" : "") + target');
+    expect(cli, why).toContain('logger.log("No targets deployed for", workerName, formatTime(deployMs));');
   });
 });
 

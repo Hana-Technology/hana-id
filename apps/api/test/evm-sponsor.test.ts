@@ -8,10 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { checkEvmSponsorRelay, evmSponsorConfig, sponsorFaults, EVM_SPONSOR_PREPARE_ENDPOINT as PREPARE, EVM_SPONSOR_SEND_ENDPOINT as SEND, EVM_SPONSOR_STATUS_ENDPOINT as STATUS, sponsorPins, sponsorTiming } from '../src/evm/sponsor.ts';
 import { DEFAULT_SPONSOR_PORTS, type Hex, keccakHex, sponsorPorts } from '../src/evm/sponsor-ports.ts';
-import { type SendRow, POLL_SWEEP_MS, persistHashes, pruneEvmSponsorSends, reconcileEvmSends, settleNotCharged } from '../src/evm/sponsor-settle.ts';
+import { type SendRow, POLL_FRESH_MS, POLL_SWEEP_MS, persistHashes, pruneEvmSponsorSends, reconcileEvmSends, settleNotCharged } from '../src/evm/sponsor-settle.ts';
 import { checksumEvmAddress } from '../src/evm/sponsor-config.ts';
 import { BILLING_LATE_MS, mirrorEvmBilling, RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
-import { CallBudget, charge } from '../src/call-limit.ts';
+import { CallBudget, CronBudget, charge } from '../src/call-limit.ts';
+import { SAFETY_JOBS, runScheduled } from '../src/cron-run.ts';
+import { CRON_CALL_BUDGET, CRON_TRIGGER } from '../src/cron-schedule.ts';
+import { rpcHealth } from '../src/near/rpc.ts';
 import { usageTransport } from '../src/usage/record.ts';
 import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
@@ -1207,6 +1210,135 @@ describe('the reconciler under the cron’s per-chain share (D1141, PR 507’s r
     // Past POLL_SWEEP_MS the sweep starts again from the first hash.
     await run(s, first.started_at + POLL_SWEEP_MS + 1);
     expect((await sweeps())[0]!.started_at).toBe(first.started_at + POLL_SWEEP_MS + 1);
+  });
+
+  it('past the give-up point a lost never rests on a "no receipt" older than POLL_FRESH_MS: a hash that mined since is read again and found (PR 507’s re-check)', async () => {
+    const s = await setup();
+    receiptKind = 'none';
+    const signed = signedSend(s.user);
+    expect((await send(s, signed.body)).status).toBe(504);
+    const req = s.relayer.sends[0]!;
+    const hash = keccakHex(rawFor(req));
+    // The relayer forgot the digest: only the receipts can tell.
+    s.relayer.lookupOverride = async () => null;
+    await ageRows();
+    const row = (await env.DB.prepare('SELECT id FROM evm_sponsor_sends').first<{ id: string }>())!;
+    // The row's own hash first, then 19 more: three runs' reads.
+    await persistHashes(env, row.id, Array.from({ length: 19 }, (_, i) => `0x${(i + 300).toString(16).padStart(64, '0')}` as Hex));
+    meter(s.chain);
+    const giveUp = Number(signed.body.deadline) * 1000 + 61 * 60_000;
+    const receiptsRead = (): string[] => s.chain.calls.filter((c) => c.method === 'receipt').map((c) => String(c.args));
+    // Run 1 reads the row's own hash: no receipt yet.
+    s.chain.calls.length = 0;
+    expect(await run(s, giveUp)).toMatchObject({ deferred: 1, lost: 0 });
+    expect(receiptsRead()).toContain(hash);
+    // Then it mines. Run 2 (40 minutes on: missed runs, or other rows took the share) reads on from where run 1 stopped.
+    s.chain.receipts.set(hash, receiptFor(req, hash, 'executed'));
+    s.chain.calls.length = 0;
+    expect(await run(s, giveUp + 40 * 60_000)).toMatchObject({ deferred: 1, lost: 0 });
+    expect(receiptsRead()).not.toContain(hash);
+    // Run 3 would read the last 6 and, resting on run 1's "no receipt" 80 minutes old, give the row up as lost billed at
+    // its reservation. Past POLL_FRESH_MS the sweep starts again instead: the hash is read again, found, and settled.
+    s.chain.calls.length = 0;
+    const third = await run(s, giveUp + 80 * 60_000);
+    expect(third).toMatchObject({ settled: 1, lost: 0 });
+    expect(receiptsRead()[0]).toBe(hash);
+    expect(third.used).toBeLessThanOrEqual(SHARE);
+    expect(await billingRows()).toMatchObject([{ outcome: 'executed', tx_hash: hash }]);
+    expect(await sweeps()).toEqual([]);
+  });
+
+  it('every read behind a lost is younger than POLL_FRESH_MS, within the chain’s share each run; a row too big for that span stays open', async () => {
+    const s = await setup();
+    s.relayer.onSend = async () => {
+      throw new Error('the object was reset');
+    };
+    const signed = signedSend(s.user);
+    expect((await send(s, signed.body)).status).toBe(503);
+    s.relayer.lookupOverride = async () => null;
+    await ageRows();
+    const row = (await env.DB.prepare('SELECT id FROM evm_sponsor_sends').first<{ id: string }>())!;
+    // 7 reads a run (one kept back) at the 4 billing minutes an hour: 28 hashes need 4 runs, 45 minutes, so they fit.
+    const hashes = Array.from({ length: 28 }, (_, i) => `0x${(i + 400).toString(16).padStart(64, '0')}` as Hex);
+    await persistHashes(env, row.id, hashes);
+    meter(s.chain);
+    const giveUp = Number(signed.body.deadline) * 1000 + 61 * 60_000;
+    const reads: { at: number; hash: string }[] = [];
+    let lostAt = 0;
+    for (let i = 0; i < 4 && !lostAt; i++) {
+      const at = giveUp + i * 15 * 60_000;
+      s.chain.calls.length = 0;
+      const r = await run(s, at);
+      expect(r.used, `run ${i}`).toBeLessThanOrEqual(SHARE);
+      reads.push(...s.chain.calls.filter((c) => c.method === 'receipt').map((c) => ({ at, hash: String(c.args) })));
+      if (r.lost) lostAt = at;
+    }
+    expect(lostAt).toBe(giveUp + 45 * 60_000);
+    expect(new Set(reads.map((r) => r.hash))).toEqual(new Set(hashes));
+    for (const r of reads) expect(lostAt - r.at).toBeLessThan(POLL_FRESH_MS);
+
+    // 40 hashes can't all be read within POLL_FRESH_MS at 7 a run: the sweep starts again each hour and the row is never
+    // given up on old reads; it stays open (and counted as stuck).
+    const s2 = await setup();
+    s2.relayer.onSend = async () => {
+      throw new Error('the object was reset');
+    };
+    const signed2 = signedSend(s2.user);
+    expect((await send(s2, signed2.body)).status).toBe(503);
+    s2.relayer.lookupOverride = async () => null;
+    await ageRows();
+    const row2 = (await env.DB.prepare('SELECT id FROM evm_sponsor_sends WHERE id <> ?1').bind(row.id).first<{ id: string }>())!;
+    await env.DB.prepare("UPDATE evm_sponsor_sends SET status = 'lost' WHERE id = ?1").bind(row.id).run();
+    await persistHashes(env, row2.id, Array.from({ length: 40 }, (_, i) => `0x${(i + 500).toString(16).padStart(64, '0')}` as Hex));
+    meter(s2.chain);
+    const giveUp2 = Number(signed2.body.deadline) * 1000 + 61 * 60_000;
+    for (let i = 0; i < 12; i++) {
+      const r = await run(s2, giveUp2 + i * 15 * 60_000);
+      expect(r, `run ${i}`).toMatchObject({ lost: 0, deferred: 1 });
+      expect(r.used).toBeLessThanOrEqual(SHARE);
+    }
+    expect((await env.DB.prepare('SELECT status FROM evm_sponsor_sends WHERE id = ?1').bind(row2.id).first<{ status: string }>())!.status).not.toBe('lost');
+  });
+
+  it('in a cron run the re-reads come out of the EVM relay check’s backlog share, after the safety checks took theirs in full', async () => {
+    const s = await setup();
+    s.relayer.onSend = async () => {
+      throw new Error('the object was reset');
+    };
+    expect((await send(s, signedSend(s.user).body)).status).toBe(503);
+    s.relayer.lookupOverride = async () => null;
+    await ageRows();
+    const row = (await env.DB.prepare('SELECT id FROM evm_sponsor_sends').first<{ id: string }>())!;
+    const hashes = Array.from({ length: 30 }, (_, i) => `0x${(i + 600).toString(16).padStart(64, '0')}` as Hex);
+    await persistHashes(env, row.id, hashes);
+    // Its deadline 4 hours gone, and a sweep begun 2 hours ago (after the give-up point) that read the first 7.
+    const now = Date.now();
+    await env.DB.prepare('UPDATE evm_sponsor_sends SET deadline = ?2 WHERE id = ?1').bind(row.id, Math.floor((now - 4 * 3_600_000) / 1000)).run();
+    await env.DB.prepare('INSERT INTO evm_sponsor_polls (send_id, started_at, polled_json) VALUES (?1, ?2, ?3)').bind(row.id, now - 2 * 3_600_000, JSON.stringify(hashes.slice(0, 7))).run();
+    meter(s.chain);
+    // Every NEAR endpoint answers 429: the safety checks use their whole shares.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('rate limited', { status: 429 }));
+    const billingMinute = Date.UTC(2026, 11, 17, 9, 16);
+    const full = new CronBudget(CRON_CALL_BUDGET);
+    s.chain.calls.length = 0;
+    await runScheduled(cronEnv(s), billingMinute, CRON_TRIGGER, full);
+    const jobs = full.summary();
+    // The kept reads were 2 hours old: read again, first, from the chain's share (its balance, then 6 receipts).
+    expect(s.chain.calls.map((c) => c.method)).toEqual(['balance', ...Array<string>(6).fill('receipt')]);
+    expect(s.chain.calls.filter((c) => c.method === 'receipt').map((c) => String(c.args))).toEqual(hashes.slice(0, 6));
+    expect(jobs.evm_relay_check!.used).toBeGreaterThanOrEqual(7);
+    for (const job of SAFETY_JOBS) if (jobs[job]) expect(jobs[job]!.share, job).toBe(jobs[job]!.ceiling);
+    // With only the safety checks' calls in the run, they still get theirs in full and the re-reads get nothing.
+    const safety = SAFETY_JOBS.reduce((n, job) => n + (jobs[job]?.ceiling ?? 0), 0);
+    s.chain.calls.length = 0;
+    rpcHealth.clear();
+    const tight = new CronBudget(safety);
+    await runScheduled(cronEnv(s), billingMinute + 15 * 60_000, CRON_TRIGGER, tight);
+    const tightJobs = tight.summary();
+    for (const job of SAFETY_JOBS) if (tightJobs[job]) expect(tightJobs[job]!.share, job).toBe(tightJobs[job]!.ceiling);
+    expect(tightJobs.evm_relay_check).toMatchObject({ share: 0, used: 0 });
+    expect(s.chain.calls.filter((c) => c.method === 'receipt')).toEqual([]);
+    expect((await env.DB.prepare('SELECT status FROM evm_sponsor_sends WHERE id = ?1').bind(row.id).first<{ status: string }>())!.status).not.toBe('lost');
   });
 
   it('a receipt found with no read left for its block’s time: the row is left for the next run, never billed without the time', async () => {

@@ -5,6 +5,7 @@
 // Postgres: the functions themselves are tested on PGlite (test-usage/). `realTransport` is pg itself, for the tests
 // that point USAGE_DB at a refusing server.
 import type { UsageEventV1 } from '@hana-id/console-core';
+import { RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
 import { RECORD_EMAIL_SQL } from '../src/usage/email-sync.ts';
 import { RECORD_IDENTITY_SQL } from '../src/usage/identity-sync.ts';
 import { ENSURE_PARTITIONS_SQL } from '../src/usage/partitions.ts';
@@ -39,6 +40,8 @@ export const ledger = {
   email: [] as EmailRow[],
   /** `months_ahead` of each `usage.ensure_partitions` call. */
   partitionCalls: [] as number[],
+  /** The EVM billing records each `usage.record_evm_sponsored` call copied (their keys). */
+  evmCopies: [] as string[][],
   /** Every statement the writer ran, in order (one per attempt). */
   calls: [] as { sql: string; at: number }[],
   /** When set, an attempt throws what it returns, unless undefined (e.g. a pg error with a SQLSTATE, a connection error). */
@@ -77,6 +80,9 @@ export const fakeTransport: UsageTransport['query'] = async (_binding, sql, para
     }
   } else if (sql === ENSURE_PARTITIONS_SQL) {
     ledger.partitionCalls.push(Number(params[0]));
+  } else if (sql === RECORD_EVM_SPONSORED_SQL) {
+    // As the function: idempotent on (chain, key), so only what was sent is kept here.
+    ledger.evmCopies.push((value as { record_key: string }[]).map((r) => r.record_key));
   } else throw new Error(`unexpected ledger statement ${sql}`);
 };
 
@@ -85,6 +91,7 @@ export function resetLedger(): void {
   ledger.identity = [];
   ledger.email = [];
   ledger.partitionCalls = [];
+  ledger.evmCopies = [];
   ledger.calls = [];
   ledger.fail = null;
   ledger.rollupCalls = [];

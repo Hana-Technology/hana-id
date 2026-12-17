@@ -231,20 +231,59 @@ export function judgeStrictDeploy(r: RunResult, deploys: number, fallback: strin
 /**
  * D1141: every API cron job runs on its own minutes of the one-minute trigger (apps/api/scripts/gen-wrangler.ts), so a
  * Worker left with another schedule (`*\/15`, set by hand: triggers are the Worker's settings, not its version) would
- * silently skip most of them. `wrangler deploy` replaces the schedules with the config's and prints each as
- * `schedule: <cron>` (wrangler 4.151.1, under "Deployed … triggers"); its absence means the PUT failed or wrangler
- * changed.
+ * silently skip most of them. `wrangler deploy` replaces the schedules with the config's and lists each in its
+ * triggers block (TRIGGERS_HEADER); a missing one means the PUT failed or wrangler changed.
  */
 export const API_CRON = '* * * * *';
-const SCHEDULE_LINE = /^\s*schedule: (.+?)\s*$/gmu;
 
-/** The API's deploy: as `base` judged it, and its output must show exactly the one-minute trigger. */
+/**
+ * What wrangler 4.151.1 prints once a deploy's triggers are set (`triggersDeploy`): `Deployed <worker> triggers (<s>
+ * sec)` (`formatTime`: two decimals), then one line per target, `logger.log(" ", target)`: two spaces and the target
+ * (a route, a custom domain, the workers.dev URL, `schedule: <cron>` for each cron, a queue, a workflow…). With no
+ * target at all it prints `No targets deployed for <worker>` instead. scripts/test/deploy-env.test.ts checks these
+ * calls in the installed wrangler, so a wrangler that words them differently fails the tests before any deploy.
+ */
+export const TRIGGERS_HEADER = /^Deployed \S+ triggers \(\d+\.\d{2} sec\)$/u;
+const TARGET_LINE = /^ {2}(\S.*)$/u;
+const SCHEDULE_TARGET = /^schedule: (.+)$/u;
+
+/**
+ * The targets wrangler listed under its triggers line: the indented lines right after it, up to the first line that
+ * isn't one. Null unless the output has exactly one triggers line (none: the triggers were not set, or wrangler words
+ * it differently; two: not one API deploy).
+ */
+export function deployedTargets(output: string): string[] | null {
+  const lines = output.split('\n').map((l) => l.replace(/\r$/u, '').trimEnd());
+  const at = lines.flatMap((l, i) => (TRIGGERS_HEADER.test(l) ? [i] : []));
+  if (at.length !== 1) return null;
+  const targets: string[] = [];
+  for (const l of lines.slice(at[0]! + 1)) {
+    const m = TARGET_LINE.exec(l);
+    if (!m) break;
+    targets.push(m[1]!);
+  }
+  return targets;
+}
+
+/**
+ * The API's deploy: as `base` judged it, and wrangler's triggers block must list exactly one schedule, the one-minute
+ * trigger. Anything else fails the step: no triggers line or two, a schedule line outside the block, another
+ * schedule, a second one, or a schedule worded differently (then the block lists none).
+ */
 export function judgeApiDeploy(r: RunResult, base: Verdict): Verdict {
   if (!base.ok || r.unseen) return base;
-  const schedules = [...r.output.matchAll(SCHEDULE_LINE)].map((m) => m[1]);
+  const see = 'See docs/operations.md "The API cron\'s call budget"';
+  const targets = deployedTargets(r.output);
+  if (targets === null) {
+    return {
+      ok: false,
+      why: `wrangler did not print one "Deployed <worker> triggers (… sec)" line, so the API's one-minute trigger ("schedule: ${API_CRON}") can't be seen: the API is deployed, but check its trigger by hand before you go on. ${see}`,
+    };
+  }
+  const schedules = targets.flatMap((t) => SCHEDULE_TARGET.exec(t)?.[1] ?? []);
   if (schedules.length === 1 && schedules[0] === API_CRON) return base;
   const saw = schedules.length ? schedules.map((c) => `"${c}"`).join(', ') : 'none';
-  return { ok: false, why: `wrangler did not show the API's one-minute trigger ("schedule: ${API_CRON}"; it showed ${saw}): most cron jobs would not run. See docs/operations.md "The API cron's call budget"` };
+  return { ok: false, why: `wrangler did not show the API's one-minute trigger ("schedule: ${API_CRON}"; it showed ${saw}): most cron jobs would not run. ${see}` };
 }
 
 /** The admin's gen: as any gen, and with a usage ledger it must print "feed and watcher: on". */

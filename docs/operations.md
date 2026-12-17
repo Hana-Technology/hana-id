@@ -2866,9 +2866,15 @@ stored as `mainnet_signature` rows of `user_events`), **counted by chain (`evm`,
   writes them to the same rows: a period with signatures and no ledger row gets a row of zeros for the ledger's counts,
   an open row whose signatures are gone (an erasure) is cleared, a final row never changes. First, so a day the run makes
   final already has its count. **No Neon read and no extra wake-up**: the platform report still reads D1 only. The
-  backfill (`admin <env> usage:rollup ... --yes`) runs the same statement first for its range (days and whole months).
-- **Cost**: one more D1 statement a run; it reads the window's `mainnet_signature` rows of at most 40 apps (the
-  demo allows at most 120 reports an app an hour) and the open rows that already have counts. No outbound call.
+  backfill (`admin <env> usage:rollup ... --yes`) runs the same statement first for its range (days and whole months);
+  its dry run counts the periods with signatures (`pilot` in its result and its last line).
+- **Cost**: one more D1 statement a run, no outbound call. It reads each `mainnet_signature` row of the run's apps in
+  its window **once** (down `user_events_app`; the days and the months are both counted from the per-day counts, PR
+  529's review), from the 1st of the window's first month (at most about 35 days back), plus the run's apps' open rows
+  that already have counts. So a run reads about as many rows as the window has signatures: a handful for the staff
+  demo. The ceiling is the demo's cap of 120 reports an app an hour: one app at the cap all month is at most about
+  100 800 rows a run and 2.4 M a day (24 runs), half of D1's free 5 M (D417); before the review the statement read
+  them twice. Watch D1's rows read if the demo is ever used at volume.
 - **Retention**: copied, not read live, so the counts follow the row's rules (25 months, 30 days after the app's
   deletion, `AdminRpc.purgeUsageDays`) while `user_events` itself keeps 24 months (D433, unchanged).
 - **Rows already final at the migration** keep `{}`: the next run fills the open ones (today − 3 on, the current

@@ -1270,7 +1270,9 @@ counts ride the ledger's row, read in the same statement under the same two filt
 the row), so another org's app, a deleted app (at once), a staff-made app or an unnamed scope's never appear; the
 roll-up writes only the run's own live platform-made apps of orgs whose switch is on. **The vault's word**: the demo's
 report is signed by the session and the address's own wallet proof, single use and capped at 120 an app an hour, but
-the API never sees the signature, so the block says `reportedByBrowser: true` and nothing is billed on it. **Erasure**:
+the API never sees the signature, so the block says `reportedByBrowser: true` and nothing is billed on it. A person with
+their own session can file reports for their own account, up to 120 an hour per app, so an app's count can be
+inflated within its org (D428's design); the rows are marked `reportedByBrowser` for that reason. **Erasure**:
 `uid-erase` deletes the person's `user_events`; an open row recounted afterwards drops them, a final row keeps a count
 that names no one (as the ledger's own final rows do).
 

@@ -129,15 +129,16 @@ describe('usage:rollup', PGLITE, () => {
 
   it('without --yes reads and counts, and writes nothing', async () => {
     const r = await run(['--from', '2026-12-20']);
-    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 0, finalized: 0 });
+    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 0, finalized: 0, pilot: 0 });
     expect(api.prepare('SELECT COUNT(*) AS n FROM app_usage_days').get()).toEqual({ n: 0 });
-    expect(statements.every((s) => /^SELECT/u.test(s))).toBe(true);
+    // Reads only (the pilot count, D1158, is a WITH ... SELECT).
+    expect(statements.every((s) => /^(SELECT|WITH)\b/u.test(s) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\b/u.test(s))).toBe(true);
     expect(out.join('\n')).toMatch(/Dry run: --yes writes them/u);
   });
 
   it('--yes writes each live platform app’s days and months, final by the job’s rules; a rerun writes nothing', async () => {
     const r = await run(['--from', '2026-12-20', '--yes']);
-    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 7, finalized: 0 });
+    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 7, finalized: 0, pilot: 0 });
     // Days 2026-12-25, 2027-01-15 final; 2027-02-09 open (final through Feb 7). Months: December is not covered whole
     // (from the 20th), so no row; January's whole and final (the 10th of February is past the 4th); February's to
     // today, open.
@@ -165,7 +166,11 @@ describe('usage:rollup', PGLITE, () => {
     signed('app_p1', 'stellar', '2027-01-20T12:00:00Z');
     signed('app_p1', 'stellar', '2026-12-10T12:00:00Z'); // before --from
     for (const a of ['app_hana', 'app_gone', 'app_off']) signed(a, 'evm', '2027-01-15T11:00:00Z');
-    await run(['--from', '2026-12-20', '--yes']);
+    // A dry run counts the periods with signatures (2026-12-25, 2027-01, 2027-01-15, 2027-01-20) and writes nothing.
+    expect(await run(['--from', '2026-12-20'])).toMatchObject({ written: 0, pilot: 4 });
+    expect(out.at(-1)).toMatch(/4 period\(s\) with pilot signatures\. Dry run/u);
+    expect(api.prepare("SELECT COUNT(*) AS n FROM app_usage_days WHERE pilot_json <> '{}'").get()).toEqual({ n: 0 });
+    expect(await run(['--from', '2026-12-20', '--yes'])).toMatchObject({ pilot: 4 });
     const pilot = (app: string) => api.prepare("SELECT period, pilot_json, sign_ins, final FROM app_usage_days WHERE app_id = ? AND pilot_json <> '{}' ORDER BY period").all(app);
     expect(pilot('app_p1')).toEqual([
       { period: '2026-12-25', pilot_json: '{"evm":1}', sign_ins: 1, final: 1 },
@@ -177,7 +182,7 @@ describe('usage:rollup', PGLITE, () => {
     for (const a of ['app_hana', 'app_gone', 'app_off']) expect(pilot(a), a).toEqual([]);
     expect(out.at(-1)).toMatch(/, 4 with pilot signatures written\./u);
     // Again: nothing written.
-    await run(['--from', '2026-12-20', '--yes']);
+    expect(await run(['--from', '2026-12-20', '--yes'])).toMatchObject({ written: 0, pilot: 0 });
     expect(out.at(-1)).toMatch(/0 written, 0 marked final, 0 with pilot signatures written\./u);
   });
 

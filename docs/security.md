@@ -4322,7 +4322,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
   both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
   requiring both). The vault's half is built (M2d, D1166) and has no caller yet: a mainnet `SolanaView` takes
-  exactly two https providers on two hosts (else it throws, and the vault leaves mainnet off: 4200; the schema's
+  exactly two https providers on two hosts, neither an IP literal nor `localhost` (else it throws, and the vault leaves mainnet off: 4200; the schema's
   two-registrable-domain rule needs the Public Suffix List, which the vault page doesn't carry, so it holds at build
   time only), asks each its genesis hash every time before anything else,
   needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
@@ -4480,7 +4480,8 @@ into one). Off,
   lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
   and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
   different companies, both required to agree.** The vault's half is built (M2e, D1166's Sui note) and has no caller
-  yet: a mainnet `SuiGrpcView` (gRPC-web) takes exactly two https origins on two hosts (else it throws, and the vault
+  yet: a mainnet `SuiGrpcView` (gRPC-web) takes exactly two https origins on two hosts, neither an IP literal nor
+  `localhost` (else it throws, and the vault
   leaves mainnet off: 4200; the schema's two-registrable-domain rule needs the Public Suffix List, which the vault page
   doesn't carry, so it holds at build time only), asks each its chain identifier every time before anything else,
   needs both to hold every gas and token coin at its version and digest as the sender's (owner kind address, exactly;

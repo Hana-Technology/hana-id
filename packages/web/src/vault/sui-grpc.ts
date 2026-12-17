@@ -116,6 +116,10 @@ export class SuiGrpcView {
       if (url.protocol !== 'https:') throw new Error(`Sui ${network}: a provider is not https`);
       if (url.username !== '' || url.password !== '') throw new Error(`Sui ${network}: a provider URL carries credentials`);
       if (url.hostname === '' || url.hostname.endsWith('.')) throw new Error(`Sui ${network}: a provider host ends in a dot`);
+      // A provider is a company's named host: no IP literal (the parser turns every IPv4 spelling into dotted
+      // decimal; IPv6 is bracketed) and no loopback name.
+      if (url.hostname.startsWith('[') || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(url.hostname)) throw new Error(`Sui ${network}: a provider host is an IP address`);
+      if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) throw new Error(`Sui ${network}: a provider host is localhost`);
       if (url.port !== '') throw new Error(`Sui ${network}: a provider names a port`);
       if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || /[?#]/u.test(u)) throw new Error(`Sui ${network}: a provider is not an origin (a path, query or fragment)`);
       return url.hostname;
@@ -130,29 +134,38 @@ export class SuiGrpcView {
   }
 
   /**
-   * One unary call, given up after the smaller of the call limit and what is left of the check's budget. The limit
-   * covers the whole call, the answer's body included, whatever the fetch does with the abort. Every failure is
-   * SuiRpcUnavailable.
+   * One unary call, given up after the smaller of the call limit and what is left of the check's budget (a monotonic
+   * clock), or as soon as the round is stopped (the other provider failed: its answer can't stand alone, so nothing
+   * more is asked). The limit covers the whole call, the answer's body included, whatever the fetch does with the
+   * abort. Every failure is SuiRpcUnavailable.
    */
-  private async call(t: SuiGrpcTransport, method: string, request: Uint8Array, deadline: number): Promise<Uint8Array> {
+  private async call(t: SuiGrpcTransport, method: string, request: Uint8Array, deadline: number, round: AbortSignal): Promise<Uint8Array> {
     const what = `Sui gRPC ${t.name}: ${method.split('/')[1] ?? method}`;
-    const limit = Math.min(this.timeoutMs, deadline - Date.now());
+    if (round.aborted) throw new SuiRpcUnavailable(`${what}: stopped, the other provider failed`);
+    const limit = Math.min(this.timeoutMs, deadline - performance.now());
     if (limit <= 0) throw new SuiRpcUnavailable(`${what}: out of time`);
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
+    let stop: (() => void) | undefined;
+    const ended = new Promise<never>((_, reject) => {
       timer = globalThis.setTimeout(() => {
         ctl.abort();
         reject(new SuiRpcUnavailable(`${what} timed out`));
       }, limit);
+      stop = () => {
+        ctl.abort();
+        reject(new SuiRpcUnavailable(`${what}: stopped, the other provider failed`));
+      };
+      round.addEventListener('abort', stop, { once: true });
     });
     try {
-      return await Promise.race([t.unary(method, request, ctl.signal), expired]);
+      return await Promise.race([t.unary(method, request, ctl.signal), ended]);
     } catch (e) {
       if (e instanceof SuiRpcUnavailable) throw e;
       throw new SuiRpcUnavailable(`${what} failed (${failure(e)})`);
     } finally {
       globalThis.clearTimeout(timer);
+      if (stop) round.removeEventListener('abort', stop);
     }
   }
 
@@ -161,8 +174,8 @@ export class SuiGrpcView {
    * mid-page, or between the first ask and the re-ask, is caught, not trusted from an earlier answer), and nothing
    * else is asked of one that isn't on the view's network; then, when `refs` isn't empty, one batch for them all.
    */
-  private async read(t: SuiGrpcTransport, refs: readonly SuiVersionedId[], deadline: number): Promise<SuiGrpcRead> {
-    const infoBytes = await this.call(t, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), deadline);
+  private async read(t: SuiGrpcTransport, refs: readonly SuiVersionedId[], deadline: number, round: AbortSignal): Promise<SuiGrpcRead> {
+    const infoBytes = await this.call(t, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), deadline, round);
     let info: ReturnType<typeof parseServiceInfo>;
     try {
       info = parseServiceInfo(infoBytes);
@@ -172,7 +185,14 @@ export class SuiGrpcView {
     if (info.chainId !== this.chainId) throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: the provider is not on ${this.network}`);
     let objects: readonly SuiBatchObject[] = [];
     if (refs.length > 0) {
-      const bytes = await this.call(t, SUI_BATCH_GET_OBJECTS_METHOD, batchGetObjectsRequest(refs), deadline);
+      let request: Uint8Array;
+      try {
+        request = batchGetObjectsRequest(refs);
+      } catch {
+        // A coin core's batch can't ask about (an id that isn't canonical, say): no answer, so no check.
+        throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: a coin the batch can't ask about`);
+      }
+      const bytes = await this.call(t, SUI_BATCH_GET_OBJECTS_METHOD, request, deadline, round);
       try {
         objects = parseBatchGetObjects(bytes, refs);
       } catch {
@@ -209,7 +229,15 @@ export class SuiGrpcView {
    * defence against a liar is that both of two providers must prove the network and vouch.
    */
   private async round(refs: readonly SuiVersionedId[], gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string, deadline: number): Promise<[SuiGasAnswer, SuiGasAnswer]> {
-    const [a, b] = (await Promise.all(this.transports.map((t) => this.read(t, refs, deadline)))) as [SuiGrpcRead, SuiGrpcRead];
+    // One controller per round: the first provider to fail stops the other's calls (in flight, and any not yet sent).
+    const round = new AbortController();
+    const reads = this.transports.map((t) =>
+      this.read(t, refs, deadline, round.signal).catch((e: unknown) => {
+        round.abort();
+        throw e;
+      }),
+    );
+    const [a, b] = (await Promise.all(reads)) as [SuiGrpcRead, SuiGrpcRead];
     const gap = a.checkpoint > b.checkpoint ? a.checkpoint - b.checkpoint : b.checkpoint - a.checkpoint;
     if (gap > SUI_MAX_CHECKPOINT_GAP) throw new SuiRpcUnavailable('Sui gRPC: the two providers are too many checkpoints apart');
     return [SuiGrpcView.answerOf(a, refs, gas, tokenCoins, owner), SuiGrpcView.answerOf(b, refs, gas, tokenCoins, owner)];
@@ -230,7 +258,7 @@ export class SuiGrpcView {
    * the two are too far apart: no single answer can stand in for a missing one.
    */
   async coinsOn(coins: readonly SuiObjectRef[], owner: string, tokenCoins: readonly SuiObjectRef[] = []): Promise<SuiGasAnswer> {
-    const deadline = Date.now() + SUI_GRPC_CHECK_BUDGET_MS;
+    const deadline = performance.now() + SUI_GRPC_CHECK_BUDGET_MS;
     // Each object once, at the version first named; a coin named again at another version or digest can't stand.
     const refs: SuiVersionedId[] = [];
     const seen = new Set<string>();

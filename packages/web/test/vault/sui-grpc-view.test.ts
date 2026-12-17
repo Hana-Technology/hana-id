@@ -272,6 +272,29 @@ describe('SuiGrpcView.coinsOn: one silent or out of shape', () => {
     await unavailable(view({ [A]: { coins: BOTH }, [B]: { coins: BOTH, answer: twice } }).v.coinsOn([GAS], OWNER));
   });
 
+  it('H one provider failing stops the other’s calls: the in-flight one aborted, the next never sent', async () => {
+    const f = grpcFake({ [A]: { coins: BOTH }, [B]: { coins: BOTH, answer: (m) => (m === 'GetServiceInfo' ? 'throw' : undefined) } });
+    const signals: AbortSignal[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input)).origin === A) {
+        signals.push(init?.signal as AbortSignal);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return f.fetchFn(input, init);
+    }) as typeof fetch;
+    await unavailable(new SuiGrpcView([A, B], fetchFn, undefined, { network: 'mainnet' }).coinsOn([GAS], OWNER));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(f.calls.filter((c) => c.origin === A && c.method.endsWith('BatchGetObjects'))).toEqual([]);
+  });
+
+  it('H a coin the batch can’t ask about (an id not canonical): unavailable, no batch sent', async () => {
+    const { v, calls } = view({ [A]: { coins: BOTH }, [B]: { coins: BOTH } });
+    await unavailable(v.coinsOn([{ ...GAS, objectId: `0x${'AB'.repeat(32)}` }], OWNER), /can't ask about/u);
+    expect(calls.filter((c) => c.method.endsWith('BatchGetObjects'))).toEqual([]);
+  });
+
   it('H one silent only on the re-ask: unavailable, not the first round’s answer', async () => {
     const { v, waits } = view({ [A]: { coins: BOTH }, [B]: { answer: (m, n) => (m === 'BatchGetObjects' && n === 1 ? grpcStatus(14) : undefined) } });
     await unavailable(v.coinsOn([GAS], OWNER));
@@ -383,7 +406,13 @@ describe('SuiGrpcView: the constructor re-checks the pair', () => {
     ['the same origin twice', [A, A], /two hosts/u],
     ['the same host in capitals', [A, A.toUpperCase()], /two hosts/u],
     ['the same host with its default port spelled out', [A, `${A}:443`], /two hosts/u],
-    ['the same IPv4 host spelled two ways', ['https://127.0.0.1', 'https://2130706433'], /two hosts/u],
+    ['an IPv4 host', [A, 'https://1.2.3.4'], /is an IP address/u],
+    ['an IPv4 host in its number spelling', [A, 'https://2130706433'], /is an IP address/u],
+    ['an IPv4 host in hex and short spelling', [A, 'https://0x7f.1'], /is an IP address/u],
+    ['an IPv6 loopback', [A, 'https://[::1]'], /is an IP address/u],
+    ['an IPv6 host', [A, 'https://[2001:db8::1]'], /is an IP address/u],
+    ['localhost', [A, 'https://localhost'], /is localhost/u],
+    ['a name under localhost', [A, 'https://sui.localhost'], /is localhost/u],
     ['the same host on another port', [A, `${A}:8443`], /names a port/u],
     ['another host on a port', [A, 'https://c.example:8443'], /names a port/u],
     ['a trailing-dot host (the same name)', [A, `${A}.`], /ends in a dot/u],
@@ -400,6 +429,11 @@ describe('SuiGrpcView: the constructor re-checks the pair', () => {
     ['a URL that doesn’t parse', [A, 'not a url'], /not a URL/u],
   ])('H %s: throws, saying why', (_, endpoints, why) => {
     expect(() => new SuiGrpcView(endpoints, fetchFn, undefined, { network: 'mainnet' })).toThrow(why);
+  });
+
+  it('the IP and localhost reasons, word for word', () => {
+    expect(() => new SuiGrpcView([A, 'https://8.8.8.8'], fetchFn, undefined, { network: 'mainnet' })).toThrow('Sui mainnet: a provider host is an IP address');
+    expect(() => new SuiGrpcView([A, 'https://localhost'], fetchFn, undefined, { network: 'mainnet' })).toThrow('Sui mainnet: a provider host is localhost');
   });
 
   it('the reasons name the network', () => {

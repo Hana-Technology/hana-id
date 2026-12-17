@@ -1,7 +1,7 @@
 // vault/chain-network.ts: the Solana and Sui network checks by the network asked (M2d, M2e, D1166), without the port.
 // The test networks' words and data are as they were, byte for byte; a network the build has no view for is refused
 // before any fetch; the mainnet branches name their network. Hostile cases are marked H.
-import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
+import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
 import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, type SolanaNetworkName, type SuiNetworkName } from '../../src/vault/chain-network.ts';
@@ -288,6 +288,23 @@ describe('checkSuiNetwork', () => {
     it.each(['mainnet-beta', 'Mainnet', 'devnet', ''])('H a network outside the two (%s): unsupportedMethod, nothing fetched', async (network) => {
       const s = suiViews();
       expect((await refusal(checkSuiNetwork(s.views, plain, OWNER_ADDR, network as SuiNetworkName))).code).toBe(ErrorCode.unsupportedMethod);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it.each<['testnet' | 'mainnet']>([['testnet'], ['mainnet']])('H a transaction the rule refuses (a send to oneself), checked as %s: refused in the rule’s words before any provider is asked, never as one without token coins', async (network) => {
+      const s = suiViews();
+      const self = suiSend(OWNER_ADDR, { to: OWNER_ADDR, coins: [GAS] });
+      const e = await refusal(checkSuiNetwork(s.views, self, OWNER_ADDR, network));
+      expect(e.code).toBe(ErrorCode.unauthorized);
+      expect(e.data).toEqual({ reason: 'sui_send_to_self', chain: 'sui', ...(network === 'mainnet' ? { network: 'mainnet' } : {}) });
+      expect(e.message).toBe(SUI_REFUSALS.sui_send_to_self);
+      expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
+    });
+
+    it('H a token send the M2 rule refuses (an expiry naming mainnet): refused by the rule, not checked without its token coins; nothing fetched', async () => {
+      const s = suiViews();
+      const e = await refusal(checkSuiNetwork(s.views, suiTokenSend(OWNER_ADDR, { gasCoins: [GAS], tokenCoins: [TOKEN], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER }), OWNER_ADDR, 'mainnet'));
+      expect(e.data).toEqual({ reason: 'sui_other_network', chain: 'sui', network: 'mainnet' });
       expect([...s.gqlCalls, ...s.grpcCalls]).toEqual([]);
     });
 

@@ -1687,7 +1687,7 @@ provider is enough (D1098 point 4). The check lives in `vault/chain-network.ts` 
 network)`, the network the request names; a network without a view is 4200 "Solana mainnet is off in this Journear
 Passport environment", nothing fetched) and `SolanaView` takes a network (M2d, D1166). On mainnet, which no request
 can name yet, the view needs exactly two https providers on two hosts (not one host on two ports or paths, no
-trailing-dot host, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
+trailing-dot host, no IP literal or `localhost`, no credentials; a pair it refuses leaves mainnet off with a console warning, not the vault),
 both proving mainnet's genesis hash each time,
 both calling the blockhash valid, at `context.slot`s at most `SOLANA_MAX_SLOT_GAP` (32) apart (else unavailable);
 exactly one "no" is asked again of both after `SOLANA_MAINNET_REASK_MS` (1,200 ms) and passes only as two "yes";
@@ -1828,10 +1828,10 @@ testnet (Mysten's; mainnet-readiness 7.25). The check lives in `vault/chain-netw
 owner, network)`, the network the request names; a network without a view is 4200 "Sui mainnet is off in this
 Journear Passport environment", nothing fetched; M2e, D1166's Sui note). Mainnet, which no request can name yet, has
 its own reader, `vault/sui-grpc.ts` `SuiGrpcView`, on gRPC-web: exactly two https origins on two hosts (no port, path,
-query, credentials or trailing-dot host, letter case and number spellings normalised; a pair it refuses leaves mainnet
+query, credentials, trailing-dot host, IP literal or `localhost`, letter case normalised; a pair it refuses leaves mainnet
 off with a console warning, not the vault). Per provider, one call after the other and the two side by side, every
-time: `LedgerService/GetServiceInfo` (its chain identifier must be mainnet's, else nothing more is asked of it; its
-checkpoint height kept), then one `LedgerService/BatchGetObjects` of the gas and token coins at their versions (core
+time, one provider's failure stopping the other's calls: `LedgerService/GetServiceInfo` (its chain identifier must be
+mainnet's, else nothing more is asked of it; its checkpoint height kept), then one `LedgerService/BatchGetObjects` of the gas and token coins at their versions (core
 `parseBatchGetObjects`, strict). A coin stands only with the transaction's digest, owner kind address and the sender as
 owner; a per-object `NOT_FOUND` (5) or `OUT_OF_RANGE` (11) is "not there", any other status or call failure is
 unavailable. The two heights must be at most core's `SUI_MAX_CHECKPOINT_GAP` (60) apart, checked before the answers
@@ -1840,7 +1840,8 @@ the answer; exactly one `valid` is asked again of both after `SUI_MAINNET_REASK_
 `valid`, else the strictest refusal of either round; two refusals are the stricter at once, never re-asked. Each call
 has 8 s (the body's read included, whatever the fetch does with the abort), the whole check `SUI_GRPC_CHECK_BUDGET_MS`
 (20 s), answers up to 64 KiB, with the window transport's rules (no credentials, referrer, cache or redirect). With no
-coin (the address balance alone) both must still answer mainnet's chain identifier within the gap. Mainnet refusals
+coin (the address balance alone) both must still answer mainnet's chain identifier within the gap. A transaction the signing rule refuses (`suiTransaction`, testnet's in M2) is refused in its words before any
+provider is asked. Mainnet refusals
 say "Sui mainnet" and carry `network: 'mainnet'`; testnet's words and data are as above. The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`

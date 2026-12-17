@@ -88,6 +88,18 @@
      address's, and 10 in a row; testnet until M2c's `--network`. Claude's read-only mainnet run (2026-12-17,
      Mysten and Suiscan): CORS ok, every expected answer, gap 0 to 2 checkpoints, about 0.5 s a check, no 429 in 7
      checks (operations.md).
+  8. **After the security review of PR 553** (approved; its fix round): both mainnet views (`SolanaView` too) refuse
+     an IP-literal host (any IPv4 spelling, which the URL parser turns into dotted decimal, or anything in `[...]`)
+     and `localhost` or a name under it, with pinned reasons; each Sui round shares one `AbortController`, so the
+     first provider to fail stops the other's calls (in flight and not yet sent); the budget runs on
+     `performance.now()` (monotonic); a coin core's batch can't ask about is unavailable, not a thrown `TypeError`;
+     and `checkSuiNetwork` refuses a transaction the signing rule refuses (`suiTransaction` `ok: false`), in the
+     rule's words and reason (as `signing.ts` refuses it first on testnet), before any provider is asked, instead of
+     checking it as one without token coins.
+  9. **Lag within the gap after the re-ask reads as "not on mainnet".** A coin one node has and the other hasn't
+     seen yet, still split after 1,000 ms though the heights are within 60, is refused as `sui_gas_unknown` ("aren’t
+     on Sui mainnet"), not as unavailable. M3 should measure how often that happens with the probe before settling
+     the wording or the wait.
   Rejected: GraphQL plus gRPC (two readers whose answers don't compare field for field); counting a per-object status
   other than 5 and 11 as "not there" (a node's internal error would read as a refusal, or a refusal as a pass on
   re-ask); a per-provider re-ask (one provider could tip the answer alone); re-asking on two different refusals.

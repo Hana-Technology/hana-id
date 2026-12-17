@@ -357,8 +357,20 @@ describe('SolanaView.currentBlockhash on mainnet', () => {
     ['another scheme', [A, 'wss://c.example'], /not https/u],
     ['credentials in the URL', [A, 'https://user:pw@c.example'], /credentials/u],
     ['a URL that doesn’t parse', [A, 'not a url'], /not a URL/u],
+    ['an IPv4 host', [A, 'https://1.2.3.4'], /is an IP address/u],
+    ['an IPv4 host in its number spelling', [A, 'https://2130706433'], /is an IP address/u],
+    ['an IPv4 host in hex and short spelling', [A, 'https://0x7f.1/rpc'], /is an IP address/u],
+    ['an IPv6 loopback', [A, 'https://[::1]:8899'], /is an IP address/u],
+    ['an IPv6 host', [A, 'https://[2001:db8::1]'], /is an IP address/u],
+    ['localhost', [A, 'https://localhost:8899'], /is localhost/u],
+    ['a name under localhost', [A, 'https://solana.localhost'], /is localhost/u],
   ])('H a mainnet view with %s: the constructor throws, saying why', (_, endpoints, why) => {
     expect(() => new SolanaView(endpoints, fake({}).fetchFn, undefined, { network: 'mainnet' })).toThrow(why);
+  });
+
+  it('the IP and localhost reasons, word for word', () => {
+    expect(() => new SolanaView([A, 'https://8.8.8.8'], fake({}).fetchFn, undefined, { network: 'mainnet' })).toThrow('Solana mainnet: a provider host is an IP address');
+    expect(() => new SolanaView([A, 'https://localhost'], fake({}).fetchFn, undefined, { network: 'mainnet' })).toThrow('Solana mainnet: a provider host is localhost');
   });
 
   it('two https hosts, paths and ports as given: built', () => {

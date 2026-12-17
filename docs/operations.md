@@ -6306,12 +6306,22 @@ due time); a write that fails logs `passkey_removal_record_failed` (error) and c
 cut-off (`apps/api/src/removal-cutoff.ts`; the late outcomes' minutes but :05, the first backlog job, at most 2 rows a
 run, 8 calls worst: "The API cron's call budget") reads `get_account` at `final` for each row that has come due: in
 force, the wallet's shares opened before it took force end (`link_shares_revoked`, endpoint `cron:removal_cutoff`,
-with the count) and the row closes `ended`; no removal, `cancelled` (nothing ends); still waiting, read again at the
-chain's own time; no answer, read again a minute on, and 14 days past due `expired` (`passkey_removal_cutoff_expired`,
-error). Hourly at :10, rows closed 30 days ago are deleted. **Its line:** `passkey_removal_cutoff` with
-`removalCutoff: {read, ended, cancelled, waiting, failed, deferred, expired}`, only on a run that had a row due; `info`,
-`warn` when a read failed or a row gave up. A `deferred` above 0 run after run means more removals come due than 2 a
-minute: tell the developer team. A `failed` that keeps coming back is the RPC (`near_rpc_failover` lines). With
+with the count) and the row closes `ended`. In force but not yet recorded on chain (during a pause: an unpause that
+raises the unlock floor can send it back to waiting, PR 538's review M1), the shares end the same way but the row stays
+`waiting`, read again hourly until the chain records it or 14 days pass (`unrecorded` in the line; past the 14 days
+`passkey_removal_cutoff_unrecorded` `gave_up`, warn, and the row closes `ended`). No removal: `cancelled` (nothing
+ends). Still waiting: read again at the chain's own time, a day on at most. No answer (or a moment of taking force past
+the API's clock + 2 minutes): read again a minute on, and 14 days past due `expired` (`passkey_removal_cutoff_expired`,
+error). A row whose D1 writes fail is moved on the same way, as best it can be (`passkey_removal_cutoff_failed`, warn,
+with `what`: the error's class and first line, so `no such table` tells apart from a D1 outage). Hourly at :10, rows
+closed 30 days ago are deleted. **Its line:** `passkey_removal_cutoff` with `removalCutoff: {read, ended, unrecorded,
+cancelled, waiting, failed, deferred, expired}`, only on a run that had a row due; `info`, `warn` when a read failed
+or a row gave up. **Capacity:** 2 rows a run × 51 runs an hour = **102 rows an hour**. A `deferred` above 0 run after
+run means more removals come due than that: tell the developer team. **After an unpause** every removal that came due
+during the pause shows as in force unrecorded, then (if the unlock floor moved) waiting again; each such row is read
+hourly, so a pause over N due removals adds about N reads an hour (at 102 an hour, up to about 100 such wallets keep
+pace; more are read over the following hours, never lost). A `failed` that keeps coming back is the RPC
+(`near_rpc_failover` lines). With
 `PASSKEYS` off nothing writes the table; the cron finds it empty (one indexed query, no outside call).
 
 **Deploy:** the API of this build **requires 0059** (`--require-migrations DB:0059_passkey_removals.sql`), applied
@@ -7557,9 +7567,13 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
 | :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
 | :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
-| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest) |
+| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest, with the 51 below) |
 | :10 | floor + late outcomes + removal cut-off + the hourly D1 jobs | 39 |
 | every other minute | floor + late outcomes + removal cut-off | 39 |
+
+So **52 of the 60 minutes are now at 39 of 40** (every late-outcome minute: :05 and the 51 removal cut-off minutes);
+only the 8 quarter-hour and billing minutes have more room (33, 32, 26). A job added to those 52 minutes must take
+from an existing cap first.
 
 Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes, 2 to the removal cut-off
 and 2 to the safety minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late

@@ -9,7 +9,8 @@
      D1 (migration 0059, `passkey_removals`, one row per wallet). A cron job (D1141's backlog, the late outcomes'
      minutes but :05, at most 2 rows a run, worst case 8 calls with four endpoints) reads `get_account` once when a
      removal comes due; in force, it ends the wallet's shares opened before the moment it took force
-     (`revokeAccountShares` with that bound), and a share opened after it (a backup's sign-in) is kept. Still waiting,
+     (`revokeAccountShares` with that bound), and a share opened after it (a backup's sign-in) is kept; one in force but
+     not yet recorded on chain keeps its row, read again hourly, as an unpause can send it back to waiting (PR 538's review). Still waiting,
      no removal (cancelled), or no answer: nothing ends; a failed read tries again a minute on. Covers the lost-passkey
      case exactly: a device signed in during the 7-day wait. **Part B** (a background check): after an unlock or wake
      has answered, the API reads `get_session` for the share's session behind the answer; a well-formed `null` ends

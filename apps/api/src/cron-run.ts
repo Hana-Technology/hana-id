@@ -148,7 +148,7 @@ export async function runScheduled(env: Env, at: number, cron: string, budget: C
     removalShare
       ? endDueRemovals(env, Date.now(), removalShare)
           .then(removalCutoffLogLine)
-          .catch(() => log({ event: 'passkey_removal_cutoff', outcome: 'error', code: 'internal' }, 'error'))
+          .catch((e: unknown) => log({ event: 'passkey_removal_cutoff', outcome: 'error', code: 'internal', what: e instanceof Error ? e.name : typeof e }, 'error'))
       : Promise.resolve()
   )
     .then(() => (hourly ? pruneRemovals(env) : undefined))

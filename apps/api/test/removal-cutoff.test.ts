@@ -19,8 +19,11 @@ import {
   REMOVALS_PER_RUN,
   REMOVAL_CUTOFF_ENDPOINT,
   REMOVAL_GIVE_UP_MS,
+  REMOVAL_FUTURE_MARGIN_MS,
   REMOVAL_KEEP_MS,
+  REMOVAL_MAX_RECHECK_MS,
   REMOVAL_RECHECK_MS,
+  REMOVAL_UNRECORDED_RECHECK_MS,
   endDueRemovals,
   pruneRemovals,
   recordRemovalDue,
@@ -113,7 +116,7 @@ describe('a removal in force ends the shares the contract cut off', () => {
     removals.set(sub, inForce(since));
 
     const r = await endDueRemovals(env);
-    expect(r).toEqual({ read: 1, ended: 1, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 });
+    expect(r).toEqual({ read: 1, ended: 1, unrecorded: 0, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 });
     expect(getAccountReads()).toBe(1);
     expect(near.viewFinalities.filter((v) => v.method === 'get_account').map((v) => v.finality)).toEqual(['final']);
     for (const s of [duringWait, justBefore]) {
@@ -143,14 +146,136 @@ describe('a removal in force ends the shares the contract cut off', () => {
     expect(await live(withinMargin)).toBe(false);
   });
 
-  it('in force but not yet recorded on chain counts as in force (the contract’s `removal_at`), from the moment it came due', async () => {
+  it('in force but not yet recorded on chain: the shares end now, and the row stays, read again hourly until the chain records it (review of PR 538, M1)', async () => {
     const sub = `w${uid()}`;
-    const since = Date.now() - 60_000;
+    const now = Date.now();
+    const since = now - 60_000;
     const s = await shareOpened(sub, since - DAY);
     await due(sub, since);
     removals.set(sub, inForce(since, false));
-    expect(await endDueRemovals(env)).toMatchObject({ ended: 1 });
+    expect(await endDueRemovals(env, now)).toMatchObject({ read: 1, unrecorded: 1, ended: 0 });
     expect(await live(s)).toBe(false);
+    expect(await rowOf(sub)).toMatchObject({ state: 'waiting', in_force_at: since, next_check_at: now + REMOVAL_UNRECORDED_RECHECK_MS, closed_at: null });
+    // Not read again before the hour.
+    expect(await endDueRemovals(env, now + REMOVAL_UNRECORDED_RECHECK_MS - 1)).toMatchObject({ read: 0 });
+    // Recorded: closed `ended`.
+    removals.set(sub, inForce(since, true));
+    expect(await endDueRemovals(env, now + REMOVAL_UNRECORDED_RECHECK_MS)).toMatchObject({ read: 1, ended: 1 });
+    expect(await rowOf(sub)).toMatchObject({ state: 'ended', in_force_at: since });
+  });
+
+  it('a pause across the due time: in force unrecorded, back to waiting after the unpause, the device signs in again, then in force for good: its new share ends too (review of PR 538, M1)', async () => {
+    const sub = `w${uid()}`;
+    const t0 = Date.now();
+    const since1 = t0 - 60_000;
+    const wait1 = await shareOpened(sub, since1 - DAY);
+    await due(sub, since1);
+    // 1. Due during a pause: in force by the block time, not recorded.
+    removals.set(sub, inForce(since1, false));
+    expect(await endDueRemovals(env, t0)).toMatchObject({ unrecorded: 1 });
+    expect(await live(wait1)).toBe(false);
+    // 2. The unpause raises the unlock floor: back to waiting, until a day on.
+    const since2 = t0 + DAY;
+    removals.set(sub, waitingUntil(since2));
+    const t1 = t0 + REMOVAL_UNRECORDED_RECHECK_MS;
+    expect(await endDueRemovals(env, t1)).toMatchObject({ waiting: 1 });
+    expect(await rowOf(sub)).toMatchObject({ state: 'waiting', due_at: since2, next_check_at: since2, in_force_at: null });
+    // 3. The lost device signs in again while it waits.
+    const again = await shareOpened(sub, t1 + 1_000);
+    const backup = await shareOpened(sub, since2 + 5_000);
+    // 4. In force again, recorded this time: the device's new share ends; a backup's sign-in after it is kept.
+    removals.set(sub, inForce(since2, true));
+    expect(await endDueRemovals(env, since2 + 60_000)).toMatchObject({ ended: 1 });
+    expect(await live(again)).toBe(false);
+    expect(await live(backup)).toBe(true);
+    expect(await rowOf(sub)).toMatchObject({ state: 'ended', in_force_at: since2 });
+  });
+
+  it('still unrecorded 14 days past its time: the row closes `ended` with a warn line (every share it could end has run out)', async () => {
+    const sub = `w${uid()}`;
+    const since = Date.now() - 60_000;
+    await due(sub, since);
+    removals.set(sub, inForce(since, false));
+    const lines: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((l: string) => void lines.push(l));
+    expect(await endDueRemovals(env, since + REMOVAL_GIVE_UP_MS)).toMatchObject({ ended: 1, unrecorded: 0 });
+    expect(await rowOf(sub)).toMatchObject({ state: 'ended', in_force_at: since });
+    expect(lines.some((l) => l.includes('passkey_removal_cutoff_unrecorded') && l.includes('gave_up'))).toBe(true);
+  });
+
+  it('a moment of taking force past the API’s clock + 2 minutes is no answer: nothing ends (review of PR 538, L3)', async () => {
+    const sub = `w${uid()}`;
+    const now = Date.now();
+    const s = await shareOpened(sub, now - DAY);
+    const later = await shareOpened(sub, now + 60_000);
+    await due(sub, now - 1_000);
+    removals.set(sub, inForce(now + REMOVAL_FUTURE_MARGIN_MS + 1));
+    expect(await endDueRemovals(env, now)).toMatchObject({ failed: 1, ended: 0 });
+    expect(await live(s)).toBe(true);
+    expect(await live(later)).toBe(true);
+    expect(await rowOf(sub)).toMatchObject({ state: 'waiting', next_check_at: now + REMOVAL_RECHECK_MS });
+    // Within the margin: taken.
+    removals.set(sub, inForce(now + REMOVAL_FUTURE_MARGIN_MS));
+    expect(await endDueRemovals(env, now + REMOVAL_RECHECK_MS)).toMatchObject({ ended: 1 });
+    expect(await live(s)).toBe(false);
+  });
+
+  it('a far-off waiting time from the chain puts the next read off a day at most (review of PR 538, L3)', async () => {
+    const sub = `w${uid()}`;
+    const now = Date.now();
+    await due(sub, now - 1_000);
+    removals.set(sub, waitingUntil(now + 400 * DAY));
+    expect(await endDueRemovals(env, now)).toMatchObject({ waiting: 1 });
+    expect(await rowOf(sub)).toMatchObject({ next_check_at: now + REMOVAL_MAX_RECHECK_MS });
+  });
+
+  it('a re-request written while the run read the chain is neither closed nor moved by that run (review of PR 538, L1)', async () => {
+    const sub = `w${uid()}`;
+    const now = Date.now();
+    await due(sub, now - 1_000);
+    const newDue = now + WEEK;
+    // The chain shows no removal (the old one was cancelled); while the read is in flight a new request is relayed.
+    near.views.get_account = (a) => {
+      void recordRemovalDue(env, { scopeId: app.scope, rootIk: rootIkOf(sub), root: { provider: 'google', sub }, dueAt: newDue }, { requestId: 'req_t2', endpoint: '/v1/link/retire' }, now + 5);
+      return { root: { provider: a.provider, sub: a.sub }, members: [], epoch: 5, unlinked: [], retirement: null };
+    };
+    await endDueRemovals(env, now);
+    // Let the write the view started land.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await rowOf(sub)).toMatchObject({ state: 'waiting', due_at: newDue, next_check_at: newDue, checks: 0, closed_at: null });
+  });
+
+  it('a row whose D1 writes throw is moved on as best it can be, so it can’t hold the queue’s head; its error’s class is logged (review of PR 538, L2, N2)', async () => {
+    const [stuck, next] = [`w0${uid()}`, `w1${uid()}`];
+    const now = Date.now();
+    await due(stuck, now - 2_000);
+    await due(next, now - 1_000);
+    removals.set(stuck, null);
+    removals.set(next, null);
+    // The first close throws once (as a D1 outage would); the best-effort move after it lands.
+    const real = env.DB;
+    let thrown = false;
+    const db = new Proxy(real, {
+      get: (t, k) =>
+        k === 'prepare'
+          ? (q: string) => {
+              if (!thrown && q.includes("SET state = ?3")) {
+                thrown = true;
+                return { bind: () => ({ run: () => Promise.reject(new Error('D1_ERROR: Network connection lost.')) }) };
+              }
+              return t.prepare(q);
+            }
+          : (Reflect.get(t, k) as { bind?: (x: unknown) => unknown }).bind?.(t) ?? Reflect.get(t, k),
+    });
+    const lines: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((l: string) => void lines.push(l));
+    expect(await endDueRemovals({ ...env, DB: db as D1Database }, now)).toMatchObject({ read: 2, failed: 1, cancelled: 1 });
+    expect(await rowOf(stuck)).toMatchObject({ state: 'waiting', next_check_at: now + REMOVAL_RECHECK_MS, checks: 1 });
+    const failed = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === 'passkey_removal_cutoff_failed');
+    expect(failed).toMatchObject({ code: 'internal', what: 'Error: D1_ERROR: Network connection lost.' });
+    // Past the give-up, the same failure closes it.
+    thrown = false;
+    expect(await endDueRemovals({ ...env, DB: db as D1Database }, now - 2_000 + REMOVAL_GIVE_UP_MS)).toMatchObject({ expired: 1 });
   });
 
   it('an already-ended share is left as it is: its revoke time is not written again', async () => {
@@ -177,7 +302,7 @@ describe('nothing ends unless the chain says the removal is in force', () => {
     const s = await shareOpened(sub, Date.now() - DAY);
     await due(sub, Date.now() + HOUR);
     removals.set(sub, inForce(Date.now()));
-    expect(await endDueRemovals(env)).toEqual({ read: 0, ended: 0, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 });
+    expect(await endDueRemovals(env)).toEqual({ read: 0, ended: 0, unrecorded: 0, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 });
     expect(getAccountReads()).toBe(0);
     expect(await live(s)).toBe(true);
     expect(await rowOf(sub)).toMatchObject({ state: 'waiting', checks: 0 });
@@ -366,7 +491,7 @@ describe('in the cron', () => {
     expect(await live(s)).toBe(true);
     await runScheduled(env, at(10), CRON_TRIGGER).catch(() => undefined);
     expect(await live(s)).toBe(false);
-    expect(lines.filter((l) => l.event === 'passkey_removal_cutoff')).toEqual([expect.objectContaining({ level: 'info', removalCutoff: { read: 1, ended: 1, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 } })]);
+    expect(lines.filter((l) => l.event === 'passkey_removal_cutoff')).toEqual([expect.objectContaining({ level: 'info', removalCutoff: { read: 1, ended: 1, unrecorded: 0, cancelled: 0, waiting: 0, failed: 0, deferred: 0, expired: 0 } })]);
     const budget = lines.filter((l) => l.event === 'api_cron_budget').at(-1) as { cronBudget: { jobs: Record<string, unknown> } };
     expect(Object.keys(budget.cronBudget.jobs).indexOf('removal_cutoff')).toBeLessThan(Object.keys(budget.cronBudget.jobs).indexOf('late_outcomes'));
     // Closed 30 days ago and more: deleted at :10; a waiting row never.

@@ -2875,7 +2875,15 @@ the browser instead is its vault share ending:
   `get_account` at `final` once it is due. In force (recorded or not, as the contract's `removal_at`): the wallet's
   shares opened before the moment it took force end, wrapped keys blanked (`revokeAccountShares` with `openedBefore`:
   `session_opened_at <` that moment, the contract's own boundary; with no open time, made before it plus 7 days 2
-  minutes, D1077's safe rule). A backup's sign-in after it keeps its share. Still waiting, no removal (cancelled,
+  minutes, D1077's safe rule). A backup's sign-in after it keeps its share. **A pause across the due time** (PR 538's
+  review, M1): a removal in force but not yet recorded on chain can go back to waiting when an unpause raises the
+  unlock floor (`retire.rs` `removal_at`, `governance.rs`), and the passkey then signs in again. So on `recorded:
+  false` the shares end but the row stays waiting, read again hourly until the chain records it, goes back to waiting
+  (read again at its new time) or 14 days pass; each later in-force read ends the shares opened before its own moment,
+  so a sign-in made after the unpause ends when the removal takes force again. A moment past the API's clock + 2
+  minutes is no answer, and no row's next read is put off more than a day (a provider's far-off time). Every row write
+  is conditional on the `recorded_at` the run read, so a re-request relayed during the read is never closed by it.
+  Still waiting, no removal (cancelled,
   voided, or an account of another root) or no answer: nothing ends, so a wallet whose removal was cancelled is never
   signed out here; a failed read tries again a minute on (14 days past due the row gives up: every share it could end
   has run out). The device's next unlock is `410 share_revoked` ("signed out"), within 3 minutes of the removal taking
@@ -2884,7 +2892,9 @@ the browser instead is its vault share ending:
 - **Not covered by part A**: an unlink or removal sent straight to the contract, and a revoke that failed after a
   change the API relayed (or a removal request whose relay outcome was unknown, so no due time was written). Those
   shares end at their own limit (23 h 50 min, or 7 days on a raised app), until part B (the background check after an
-  unlock, D1162) lands.
+  unlock, D1162) lands. Also left: a removal still unrecorded 14 days past its time, whose row then closes, and that a
+  later unpause sends back to waiting (no share it could end is left by then; a new sign-in after it is part B's). A
+  pause across the due time, followed by an unpause, is covered (above).
 
 A lying RPC provider can make the job sign one wallet's devices out once (they sign in again; D1082's class), or say
 "no removal" and leave those shares to their own end, which is how it was before. Whoever already unlocked on a

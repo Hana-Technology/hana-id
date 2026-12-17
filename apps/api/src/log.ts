@@ -125,8 +125,8 @@ export interface LogFields {
   late?: boolean;
   /** D1097, `passkey_late_outcomes`: one cron run's counts (rows read, recorded, no verdict, waiting, given up, unreadable, left for the next run). */
   lateOutcomes?: { read: number; recorded: number; noVerdict: number; waiting: number; gaveUp: number; unreadable: number; deferred: number };
-  /** D1162, `passkey_removal_cutoff`: one cron run's counts (rows read, shares ended, cancelled, still waiting, unanswered, left for a later run, given up). */
-  removalCutoff?: { read: number; ended: number; cancelled: number; waiting: number; failed: number; deferred: number; expired: number };
+  /** D1162, `passkey_removal_cutoff`: one cron run's counts (rows read, shares ended, ended with the row kept until the chain records it, cancelled, still waiting, unanswered, left for a later run, given up). */
+  removalCutoff?: { read: number; ended: number; unrecorded: number; cancelled: number; waiting: number; failed: number; deferred: number; expired: number };
   /** D1132, `usage_rollup`: one hourly run's counts (apps, ledger rows, rows written, rows made final); counts only. */
   rollup?: { apps: number; slices: number; rows: number; written: number; finalized: number };
   /** D1132, `usage_rollup_stale`: whole hours since the last good run. */

@@ -3,16 +3,19 @@
 // vault frame's and the window's are fast-forwarded together). A page whose hello names an SDK before
 // REJECT_REASON_SDK_MIN gets the 4001 it always got, with no reason. The code is 4001 every time.
 //
-// Until the packages themselves are 0.9.0, the page names 0.9.0 in its hello (instant-signin-steps.ts nameSdk): the
-// stack's own SDK code, so what the vault sends is read where the partner reads it.
+// The page that must get the reason runs the stack's own SDK (0.9.0 from the 0.9.0 release on), so what the vault
+// sends is read where the partner reads it, with the hello the partner's page sends.
 import type { Page } from '@playwright/test';
 import { REJECT_REASON_SDK_MIN, sdkAtLeast } from '@hana-id/core';
 import { VERSION } from '@hana-id/web';
 import { clickAction, clickLauncher, closeOf, errorOf, expect, login, newApp, openPartner, reject, runAction, test } from './fixtures.ts';
 import { nameSdk, namedSdk } from './instant-signin-steps.ts';
 
-/** What a page that must get the reason names: nothing once the packages carry it themselves. */
-const REASON_PAGE: string | null = sdkAtLeast(VERSION, REJECT_REASON_SDK_MIN) ? null : REJECT_REASON_SDK_MIN;
+// A page that must get the reason names nothing (signedIn(page, null)): the stack's own SDK, which must be at
+// REJECT_REASON_SDK_MIN or later.
+test.beforeAll(() => {
+  if (!sdkAtLeast(VERSION, REJECT_REASON_SDK_MIN)) throw new Error(`the stack's SDK ${VERSION} is below REJECT_REASON_SDK_MIN ${REJECT_REASON_SDK_MIN}`);
+});
 const OLD_SDK = '0.8.0';
 /** How soon after a close the partner has its 4001: the vault's 0.5 s poll, with room for a loaded machine. */
 const CLOSE_4001_MS = 3_000;
@@ -42,14 +45,14 @@ const METHODS = [
 for (const [what, action, args] of METHODS) {
   test.describe(`${what}`, () => {
     test('Reject: 4001 with data.reason rejected', async ({ page }) => {
-      await signedIn(page, REASON_PAGE);
+      await signedIn(page, null);
       const popup = await onShow(page, 'x', action, ...args);
       await reject(popup);
       expect(await errorOf(page, 'x')).toEqual({ code: 4001, reason: 'rejected' });
     });
 
     test('the window closed: 4001 with data.reason window_closed, within seconds', async ({ page }) => {
-      await signedIn(page, REASON_PAGE);
+      await signedIn(page, null);
       const popup = await onShow(page, 'x', action, ...args);
       const closed = closeOf(popup);
       await popup.close();
@@ -61,7 +64,7 @@ for (const [what, action, args] of METHODS) {
 
     test('5 minutes without an answer: 4001 with data.reason timed_out, and the window closes', async ({ page }) => {
       await page.clock.install();
-      await signedIn(page, REASON_PAGE);
+      await signedIn(page, null);
       await runAction(page, 'x', action, ...args);
       const popup = await clickLauncher(page, 'Review in Journear Passport');
       await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();

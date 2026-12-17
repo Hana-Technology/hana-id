@@ -7,7 +7,9 @@
      probe of each.
   3. **Accepted risk:** a demo build keeps one provider for Solana devnet and Sui testnet (two are required on
      mainnet). The Tech Lead accepts that a single lying test-network provider could move demo-wallet real money,
-     bounded by the $9.99 cap.
+     bounded by the $9.99 cap. *Corrected 2026-12-17 (D1170): a send that claims a test network is never valued, so
+     the bound was the wallet's mainnet balance, not the cap; D1165's mainnet check closes it, and Solana and Sui are
+     switched on in sandbox-dev only once that check is live.*
   4. Price sanity limits: SOL between $35 and $300, SUI between $0.30 and $3.00.
   5. Solana and Sui are switched on in sandbox-dev (devnet and testnet) after the Tech Lead's owed probes.
   6. Reviews and the demo widening are signed by the Tech Lead alone (the 2026-12-17 sole-signer rule, recorded in its own PR); an independent agent re-read is a check,

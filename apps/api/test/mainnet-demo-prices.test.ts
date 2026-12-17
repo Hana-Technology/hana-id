@@ -3,7 +3,7 @@
 import { env } from 'cloudflare:workers';
 import { MAINNET_DEMO_LIVE_FRESH_MS, MAINNET_DEMO_LIVE_MAX_AGE_MS, fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo-prices';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COINGECKO_ATTEMPT_TIMEOUT_MS, COINGECKO_PRO_URL, COINGECKO_PUBLIC_URL, COLD_WAIT_MS, REFRESH_GATE_MS, bookFromCoinGecko, clearMainnetDemoPrices, mainnetDemoPrices } from '../src/mainnet-demo-prices.ts';
+import { CACHE_KEY_URL, COINGECKO_ATTEMPT_TIMEOUT_MS, COINGECKO_PRO_URL, COINGECKO_PUBLIC_URL, COLD_WAIT_MS, REFRESH_GATE_MS, bookFromCoinGecko, clearMainnetDemoPrices, mainnetDemoPrices } from '../src/mainnet-demo-prices.ts';
 import { appHeaders, call, chain, seedApp, uid } from './helpers.ts';
 
 const KEY = 'CG-test-key-do-not-leak-1234567890';
@@ -16,12 +16,16 @@ const market = (ageS = 30) => ({
   stellar: { usd: 0.148, last_updated_at: nowS() - ageS },
   'usd-coin': { usd: 0.999, last_updated_at: nowS() - ageS },
   'euro-coin': { usd: 1.11, last_updated_at: nowS() - ageS },
+  solana: { usd: 53.44, last_updated_at: nowS() - ageS },
+  sui: { usd: 1.54, last_updated_at: nowS() - ageS },
 });
 const LIVE_ASSETS = {
   ETH: { usdMicros: '2251798500', source: 'live' },
   XLM: { usdMicros: '155400', source: 'live' },
   USDC: { usdMicros: '1048950', source: 'live' },
   EURC: { usdMicros: '1165500', source: 'live' },
+  SOL: { usdMicros: '56112000', source: 'live' },
+  SUI: { usdMicros: '1617000', source: 'live' },
 };
 const FIXED = fixedMainnetDemoPrices();
 
@@ -154,7 +158,7 @@ describe('the key stays in its header', () => {
     expect(body).not.toContain(KEY);
     for (const s of seen) expect(s.url).not.toContain(KEY);
     expect(getLogs()).not.toContain(KEY);
-    const cached = await caches.default.match(new Request('https://mainnet-demo-prices.hana-id.invalid/v1'));
+    const cached = await caches.default.match(new Request(CACHE_KEY_URL));
     if (cached) expect(await cached.text()).not.toContain(KEY);
   });
 
@@ -170,6 +174,23 @@ describe('the key stays in its header', () => {
 });
 
 describe('caching', () => {
+  it('an entry cached by the four-asset build (the old key) is never read', async () => {
+    expect(CACHE_KEY_URL).toBe('https://mainnet-demo-prices.hana-id.invalid/v2');
+    const old = { fetchedAtMs: Date.now(), book: { atMs: Date.now(), assets: { ETH: LIVE_ASSETS.ETH, XLM: LIVE_ASSETS.XLM, USDC: LIVE_ASSETS.USDC, EURC: LIVE_ASSETS.EURC } } };
+    await caches.default.put(new Request('https://mainnet-demo-prices.hana-id.invalid/v1'), new Response(JSON.stringify(old), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=900' } }));
+    const seen = stub(() => answer(503, { error: 'down' }));
+    expect(await run()).toEqual(FIXED);
+    expect(seen.length).toBeGreaterThan(0);
+    await caches.default.delete(new Request('https://mainnet-demo-prices.hana-id.invalid/v1'));
+  });
+
+  it('a four-asset entry under the new key is refused too (fails closed to the table)', async () => {
+    const old = { fetchedAtMs: Date.now(), book: { atMs: Date.now(), assets: { ETH: LIVE_ASSETS.ETH, XLM: LIVE_ASSETS.XLM, USDC: LIVE_ASSETS.USDC, EURC: LIVE_ASSETS.EURC } } };
+    await caches.default.put(new Request(CACHE_KEY_URL), new Response(JSON.stringify(old), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=900' } }));
+    stub(() => answer(503, { error: 'down' }));
+    expect(await run()).toEqual(FIXED);
+  });
+
   it('serves a fresh book without another call', async () => {
     const seen = stub(() => answer(200, market()));
     const first = await run();
@@ -259,7 +280,65 @@ describe('what a price becomes', () => {
       },
       Date.now(),
     );
-    expect(book?.assets).toEqual({ ETH: LIVE_ASSETS.ETH, XLM: FIXED.assets.XLM, USDC: FIXED.assets.USDC, EURC: FIXED.assets.EURC });
+    expect(book?.assets).toEqual({ ETH: LIVE_ASSETS.ETH, XLM: FIXED.assets.XLM, USDC: FIXED.assets.USDC, EURC: FIXED.assets.EURC, SOL: FIXED.assets.SOL, SUI: FIXED.assets.SUI });
+  });
+
+  it('asks for the six ids in one call, and a full answer makes six live prices', async () => {
+    const seen = stub(() => answer(200, market()));
+    const book = await run();
+    expect(seen).toHaveLength(1);
+    expect(new URL(seen[0]!.url).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui');
+    expect(new URL(COINGECKO_PUBLIC_URL).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui');
+    expect(book.assets).toEqual(LIVE_ASSETS);
+    expect(Object.values(book.assets).every((a) => a.source === 'live')).toBe(true);
+  });
+
+  const at = () => nowS() - 30;
+  it.each<[string, unknown]>([
+    ['missing', undefined],
+    ['not an object', 'x'],
+    ['a string price', { usd: '53.44', last_updated_at: 0 }],
+    ['a zero price', { usd: 0, last_updated_at: 0 }],
+    ['a negative price', { usd: -53.44, last_updated_at: 0 }],
+    ['an infinite price', { usd: Number.POSITIVE_INFINITY, last_updated_at: 0 }],
+    ['no time', { usd: 53.44 }],
+    ['16 minutes old', { usd: 53.44, last_updated_at: -16 * 60 }],
+  ])('SOL %s: SOL falls back to the fixed table alone, the other five stay live', (_name, row) => {
+    const fixRow = (r: unknown) => (r && typeof r === 'object' && 'last_updated_at' in r ? { ...r, last_updated_at: at() + (r.last_updated_at as number) } : r);
+    const m: Record<string, unknown> = { ...market(), solana: fixRow(row) };
+    if (row === undefined) delete m.solana;
+    const getLogs = logs();
+    const book = bookFromCoinGecko(m, Date.now());
+    expect(book?.assets).toEqual({ ...LIVE_ASSETS, SOL: FIXED.assets.SOL });
+    expect(getLogs()).toContain('"what":"SOL"');
+  });
+
+  it('SUI missing or 16 minutes old: SUI alone falls back', () => {
+    const m: Record<string, unknown> = market();
+    delete m.sui;
+    expect(bookFromCoinGecko(m, Date.now())?.assets).toEqual({ ...LIVE_ASSETS, SUI: FIXED.assets.SUI });
+    expect(bookFromCoinGecko({ ...market(), sui: { usd: 1.54, last_updated_at: nowS() - 16 * 60 } }, Date.now())?.assets).toEqual({ ...LIVE_ASSETS, SUI: FIXED.assets.SUI });
+  });
+
+  it('SOL at $1 or $1,000,000 and SUI at $0.001 or $1,000 are clamped to their band and logged, never outside it', () => {
+    const getLogs = logs();
+    const low = bookFromCoinGecko({ ...market(), solana: { usd: 1, last_updated_at: nowS() }, sui: { usd: 0.001, last_updated_at: nowS() } }, Date.now());
+    expect(low?.assets.SOL).toEqual({ usdMicros: '35000000', source: 'live' });
+    expect(low?.assets.SUI).toEqual({ usdMicros: '300000', source: 'live' });
+    const high = bookFromCoinGecko({ ...market(), solana: { usd: 1_000_000, last_updated_at: nowS() }, sui: { usd: 1_000, last_updated_at: nowS() } }, Date.now());
+    expect(high?.assets.SOL).toEqual({ usdMicros: '300000000', source: 'live' });
+    expect(high?.assets.SUI).toEqual({ usdMicros: '3000000', source: 'live' });
+    expect({ ...high?.assets, SOL: undefined, SUI: undefined }).toEqual({ ...LIVE_ASSETS, SOL: undefined, SUI: undefined });
+    const out = getLogs();
+    expect(out).toContain('"what":"SOL"');
+    expect(out).toContain('"what":"SUI"');
+    expect(out).toContain('"code":"floor"');
+    expect(out).toContain('"code":"ceiling"');
+  });
+
+  it('only SOL and SUI usable: a book, live in those two, fixed in the rest', () => {
+    const book = bookFromCoinGecko({ solana: { usd: 53.44, last_updated_at: nowS() }, sui: { usd: 1.54, last_updated_at: nowS() } }, Date.now());
+    expect(book?.assets).toEqual({ ...FIXED.assets, SOL: LIVE_ASSETS.SOL, SUI: LIVE_ASSETS.SUI });
   });
 
   it('a stale asset (CoinGecko’s own time is too old) is treated as missing, and the book’s time is the oldest used', () => {
@@ -302,6 +381,7 @@ describe('where it fetches at all', () => {
     const b = await body(res);
     expect(b.mainnetDemo).toBe(true);
     expect((b.mainnetDemoPrices as { assets: unknown }).assets).toEqual(LIVE_ASSETS);
+    expect(Object.keys((b.mainnetDemoPrices as { assets: object }).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
   });
 
   it('every source down: the book is the fixed table and GET /v1/app is still 200', async () => {

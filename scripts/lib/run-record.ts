@@ -339,6 +339,10 @@ function cutSpacedValues(line: string): string {
     if (m.index < at) continue;
     const n = m[0];
     if (!isSecretName(n) || notSecretName(n)) continue;
+    // The bare words `pass` and `passes` (any case) are the commands' own verdicts, not a secret's name: `contract:verify
+    // pass is noted`, `Code: PASS  <signer> runs …` (PR 530's review, L4). Only here: `pass=x`, `pass: x`, `--pass x`
+    // and every longer name (`passphrase`, `password`, `db_pass`) are still cut by the rules above and this one.
+    if (/^pass(?:es)?$/iu.test(n)) continue;
     valueRe.lastIndex = m.index + n.length;
     const v = valueRe.exec(line);
     // `Uploaded secret ADMIN_PASS` (wrangler): after `secret`, an upper-case name is a secret's name, not its value.

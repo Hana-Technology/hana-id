@@ -12,6 +12,7 @@
 // stale), the window shows "This changed since you opened it" with "This would fail if sent now" and asks again;
 // otherwise, or if it can't finish, the press goes through as pressed.
 import type { ApprovalSummary, DecodedApproval } from '@hana-id/core/decode';
+import type { SolanaCheckNetwork } from '@hana-id/core';
 import { NO_PREVIEW, type PreviewView } from '@hana-id/core/evm-preview';
 import { type SolanaTestRun, type SolanaTestRunRequest, type SolanaTestRunSource, fetchTransport, solanaTestRunSource, solanaTestRunView } from '@hana-id/core/solana-preview';
 import type { HanaEnv } from '../../hana-env.ts';
@@ -25,16 +26,53 @@ import { type PreviewFetch, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, type WindowPre
  */
 export const SOLANA_TEST_RUN_TIMEOUT_MS = 10_000;
 
-/** The build's source: the two providers of `env.solanaPreview` over `fetchImpl`, or null when the switch is off. */
-export function solanaWindowSource(env: Pick<HanaEnv, 'solanaPreview'>, fetchImpl: PreviewFetch): SolanaTestRunSource | null {
-  const p = env.solanaPreview;
+/**
+ * The build's source for `network` (M2f): devnet's from `env.solanaPreview` (manifest `solana.preview`), mainnet's from
+ * `env.solanaMainnetPreview` (manifest `solana.mainnet.preview`), each over `fetchImpl` and told the network, so each
+ * provider must prove it is on that network (its genesis hash, core solana-preview source.ts). Null when that
+ * network's providers are absent, for any other network name, or when the transport refuses a URL: then nothing runs.
+ */
+export function solanaWindowSource(env: Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'>, fetchImpl: PreviewFetch, network: SolanaCheckNetwork = 'devnet'): SolanaTestRunSource | null {
+  const p = network === 'devnet' ? env.solanaPreview : network === 'mainnet' ? env.solanaMainnetPreview : undefined;
   if (!p) return null;
   try {
     const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
-    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(p.rpcFallback, f)] });
+    return solanaTestRunSource({ endpoints: [fetchTransport(p.rpc, f), fetchTransport(p.rpcFallback, f)], network });
   } catch {
     return null;
   }
+}
+
+/** The window's Solana sources, one per network, each built once (M2f). */
+export interface SolanaWindowSources {
+  /** The source for a request's network: devnet's or mainnet's, or null (absent, or any other name: fail closed). */
+  forNetwork(network: string): SolanaTestRunSource | null;
+}
+
+/**
+ * One window's Solana sources (M2f): devnet's built at once as before (one per window, so each provider's calls stay
+ * spaced across the requests it shows), mainnet's only when a mainnet request first asks for it, then kept. A given
+ * source (tests inject scripted ones) stands in for that network's, but only where the build has that network's
+ * providers: without them the network has no source, whatever is given.
+ */
+// A null result is memoised for the window's life, on purpose, so it fails closed.
+export function solanaWindowSources(env: Pick<HanaEnv, 'solanaPreview' | 'solanaMainnetPreview'>, fetchImpl: PreviewFetch, given: { readonly devnet?: SolanaTestRunSource | null; readonly mainnet?: SolanaTestRunSource | null } = {}): SolanaWindowSources {
+  const build = (network: SolanaCheckNetwork): SolanaTestRunSource | null => {
+    const has = network === 'devnet' ? env.solanaPreview : env.solanaMainnetPreview;
+    if (!has) return null;
+    const g = given[network];
+    return g !== undefined ? g : solanaWindowSource(env, fetchImpl, network);
+  };
+  const devnet = build('devnet');
+  let mainnet: { readonly source: SolanaTestRunSource | null } | null = null;
+  return {
+    forNetwork(network: string) {
+      if (network === 'devnet') return devnet;
+      if (network !== 'mainnet') return null;
+      if (!mainnet) mainnet = { source: build('mainnet') };
+      return mainnet.source;
+    },
+  };
 }
 
 /** `f(signal)` within `ms`: the signal aborts at the limit, and an answer that ignores it can't hold the window. Never rejects. */

@@ -8791,7 +8791,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar), and on Sui (piece M5c) the reviewed
   package's version, digest, module hashes and linkage, its `UpgradeCap` (a new version fails before Sodax switches the
   Config), the Config's package, version gate and hub, the connection State's validators and threshold, the rate
-  limits' state with its SUI and USDC limits, the Config's executor (dynamic fields, ids derived offline), each admin cap's owner (any use
+  limits' state with every token's limit (all 19; fewer recorded than the table holds fails the record check unless a use of its AdminCap fails the run), the Config's executor (dynamic fields, ids derived offline), each admin cap's owner (any use
   of the asset manager's fails: it can add an executor a read by id can't see), the linked packages' UpgradeCaps, and the
   multisig's address recomputed offline from its keys (2 of 4 in form, in effect 2 of 3: the fourth key, "maven" and
   zero bytes, is not a valid Ed25519 point); object reads are not tied to the checked checkpoint, so a provider with

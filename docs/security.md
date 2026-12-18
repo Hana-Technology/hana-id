@@ -8147,7 +8147,7 @@ be a Solana message the vault signs (`SOLANA_MESSAGE_RESERVED_PREFIX`). **What t
 session controls the Solana address. The proof is not tied to the transaction or its signature, and the event's
 `usdMicros` is the vault's own word (its valuation), not something the API can check. The window names the network
 "Solana mainnet" (the Tech Lead's words, 2026-12-18; devnet stays "Solana (test network)"), beside the demo's red
-banner, which is unchanged. `demoSends` also waits for the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; still owed: the end-to-end mainnet send test through the popup).
+banner, which is unchanged. `demoSends` also waits for the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`).
 
 **Sui mainnet sends in the staff demo (M3e, built, off until the Tech Lead's switch-on).** The same design as Solana's:
 the port, the context guard and `mainnetOfRequest` take Sui `mainnet` together (gates 2 and 5, rewritten on purpose,

@@ -23,7 +23,7 @@ the glossary: every term in bold is there.
 1. Everything runs on NEAR **testnet** only, in one environment (**sandbox-dev**), on the Tech Lead's personal
    Cloudflare, Neon and Google accounts, on free tiers.
 2. **No external audit** has happened. Every security review so far is internal.
-3. Mainnet readiness: **53 of 167** checklist rows are done (22) or built (31). 76 are not built, 33 need a decision.
+3. Mainnet readiness: **53 of 168** checklist rows are done (22) or built (31). 77 are not built, 33 need a decision.
 4. Many protections are designed and built but proven only in tests, with stand-ins (a mock MPC, fake AWS KMS, a
    paging stand-in). Say "built and tested", not "proven in production".
 

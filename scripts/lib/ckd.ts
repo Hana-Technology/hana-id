@@ -11,7 +11,7 @@ import { type Manifest, ckdSourceOperatorProblems, MIN_CKD_SOURCES, manifestPath
 import { readFileSync, writeFileSync } from 'node:fs';
 import { CliError, parseCli } from './cli.ts';
 import { setManifestObject, setManifestString } from './manifest-edit.ts';
-import { NearRpc } from './near.ts';
+import { isNoAnswerError, NearRpc } from './near.ts';
 
 export interface MpcState {
   Running?: { keyset?: { domains?: { domain_id: number; key?: { Bls12381?: { public_key?: string } } }[] } };
@@ -112,7 +112,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempts: number, sleep: (ms: 
     try {
       return await fn();
     } catch (err) {
-      if (i >= attempts) throw err;
+      // NearRpc already retried a no-answer (HTTP 429/5xx, network, its time limit); this loop is for a lagging node's answer.
+      if (i >= attempts || isNoAnswerError(err)) throw err;
       await sleep(1000);
     }
   }

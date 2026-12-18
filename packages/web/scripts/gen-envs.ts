@@ -75,6 +75,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.sui?.mainnet ? { suiMainnet: { grpc: m.sui.mainnet.grpc, grpcFallback: m.sui.mainnet.grpcFallback } } : {}),
     ...(m.solana?.mainnet?.preview ? { solanaMainnetPreview: { rpc: m.solana.mainnet.preview.rpc, ...(m.solana.mainnet.preview.rpcFallback !== undefined ? { rpcFallback: m.solana.mainnet.preview.rpcFallback } : {}) } } : {}),
     ...(m.sui?.mainnet?.preview ? { suiMainnetPreview: { grpc: m.sui.mainnet.preview.grpc, grpcFallback: m.sui.mainnet.preview.grpcFallback } } : {}),
+    ...(m.solana?.mainnet?.demoSends === true ? { solanaMainnetSends: true as const } : {}),
+    ...(m.sui?.mainnet?.demoSends === true ? { suiMainnetSends: true as const } : {}),
   };
 }
 

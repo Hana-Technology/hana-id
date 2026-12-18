@@ -63,7 +63,9 @@ The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `
 2. **The app has it on, freshly confirmed.** `GET /v1/app` answered `mainnetDemo: true` within the last 10 s
    (`POLICY_FRESH_MS`, as raw signing); older, it is re-read; a re-read that fails refuses (`api_unavailable`,
    `mainnet_demo_unconfirmed`). The API serves `true` only when the D1 column is on, the scope is `test`, and the
-   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s.
+   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s. It is confirmed again
+   after Approve, before the key is used (every chain's demo request; usually free, the read still fresh): off by
+   then, `mainnet_not_allowed`; unconfirmable, `mainnet_demo_unconfirmed`. Nothing is signed or reported.
 3. **The network is one of the two.** EVM chain 8453, or Stellar's `Public Global Stellar Network ; September 2015`.
    Every other mainnet stays refused (`mainnet_not_allowed`).
 4. **The price table is in date.** `MAINNET_DEMO.validUntilMs` (45 days after its review) hasn't passed by the
@@ -74,6 +76,12 @@ The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `
    (`txCapUsdMicros`). Otherwise 4100 with `mainnet_demo_unknown_call`, `mainnet_demo_unpriced` or
    `mainnet_demo_over_cap` and a plain message ("Hana’s mainnet demo signs at most $9.99 per transaction; this one
    can move about $12.40.").
+6. **A swap's minimum is worth at least 80% of its deposit (M3f, D1174).** Only when the book's prices for both the
+   deposited asset and the output asset are live: the deposit's value rounded up, the minimum's rounded down, refused
+   when `minimum × 100 < deposit × 80` (`demoSwapFloor`), on swaps from Base, Arbitrum and Stellar to any listed
+   destination, Solana and Sui included. Otherwise 4100 `mainnet_demo_low_minimum`, with the values in `data` only
+   (`inputUsd`, `minimumUsd`, `minimumPercent`, `floorPercent`) and the user's line "This swap could return much less
+   than it takes." With either price on the fixed table there is no floor. Nothing but a swap is checked.
 
 A demo request is **never auto-approved**, whatever policy the app has: each one opens the approval popup. Typed data
 whose domain names 8453 stays refused (a `Permit` can move tokens without a transaction), as does every Stellar auth
@@ -136,7 +144,7 @@ earlier): a higher price makes the cap stricter and the balance warning earlier,
 
 **SOL and SUI (M3a of Solana and Sui mainnet, D1167):** priced in the vault's book (fixed at the ceilings above, live
 between $35 and $300 and between $0.30 and $3.00) under the table's same review date and expiry (2027-01-28). A price
-enables nothing: no Solana or Sui mainnet request is an approval subject or is valued until M3c to M3e and the Tech
+enables nothing: a Solana or Sui mainnet request is signed only under the staff demo's rule (M3d, M3e) after the Tech
 Lead's switch-on (the plan's section 4 gates). The SDK's page is still told only ETH, XLM, USDC and EURC (below).
 
 **Solana and Sui sends valued (M3c, D1172; nothing reaches it yet):** core values a request that claims Solana or Sui
@@ -147,12 +155,18 @@ refused, so no priority fee) and the SOL; a USDC send on Solana the fee, the USD
 and the SUI; a USDC send on Sui its gas budget and the USDC (the type exactly the row above). At the fixed table the
 cap lets through 0.033295 SOL, 8.930205 USDC on Solana, 3.325 SUI or 9.5 USDC on Sui with the fee. A token not in the
 table is `mainnet_demo_unpriced` ("No price for this token, so the demo won't sign it", the token in the error data's
-`token`), and a send the demo can't value "The demo can't value this, so it won't sign it" (the case in `detail`; the
-Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
+`token`), a send from another wallet "This send is from another wallet, so the demo won't sign it." (the Tech Lead's
+words, 2026-12-18; `detail` "a send from another address"), and any other send the demo can't value "The demo can't
+value this, so it won't sign it" (the case in `detail`; the Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
 `mainnet_demo_prices_stale` (a Solana USDC send's fees are in SOL). A request that claims devnet or testnet is valued
 by nothing. The two USDC ids are also on Journear's token list for mainnet now (the same unchecked source), so a
-devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). No approval
-can name either mainnet until M3d and M3e, and `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). Since M3d an
+approval can name Solana mainnet, signed only under the staff demo in a build with the env's `solana.mainnet.demoSends`
+flag, the mainnet providers and the test-send check (`docs/security.md`, "Solana mainnet sends in the staff demo"; no
+manifest sets the flag). Since M3e the same for Sui mainnet, with `sui.mainnet.demoSends` (`docs/security.md`, "Sui
+mainnet sends in the staff demo"). `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+A Solana mainnet signature's event (`chain` `solana`, `network` `mainnet`, `kind` `solana_tx`) carries a wallet proof
+made by the same key in the same derivation as the signature, not a stored one.
 
 The two Stellar asset contract ids are checked in a unit test against `Asset.contractId(pubnet passphrase)`, so they
 can't drift from the classic assets they wrap. Sodax addresses (asset managers, intents contract
@@ -313,7 +327,7 @@ place the demo exists); "fixed" means changed in this branch.
 | R2 | The early refusal check (D112) assumed the demo on, so an app without it would have got demo reasons ("over the cap") and a stale cached "off" would have refused a request the API allows, with no re-read | medium | **fixed**: in a demo build the mainnet part waits for `sign()`, which reads the setting fresh; consequence accepted: such a request may wake a dormant session before it is refused (dev envs only) |
 | R3 | `personal_sign` and `stellar_signMessage` stay allowed for a demo app (they name no network, D35). Most token-moving signatures are EIP-712 (refused on Base), but some protocols accept EIP-191 messages as orders; such a message is not valued or capped | medium | **open, to confirm** (D429): the popup shows the message in full; the option is to refuse messages for a demo app, which would break SIWE-style logins |
 | R4 | A signature approved while the demo was on is made even if staff turn it off while the popup is open (the setting is read before the popup, as for raw signing) | low | accepted: at most the one request on screen, still under the cap |
-| R5 | A deposit's recipient and a swap's destination weren't checked: a page could send them to anyone. **Now checked**: a bridge's recipient (D476); every Sodax deposit's spoke `to` (the signing address's own hub wallet; bridges D476, swaps and empty-data deposits D492, `security.md` (r)); a swap's `creator`, `srcChain`, `srcAddress`, `dstChain`, `dstAddress` (the user's own wallet), `solver` (none named), `data` (empty), `outputToken` (a listed asset), `allowPartialFill` (false) and `deadline` (non-zero, at most an hour out) (D492), on Base and Stellar, in the vault and, except the other chain's address, in the popup | low | fixed for where funds go (D492). The swap's minimum output isn't enforced, but the popup shows it: accepted by design, the cap bounds what can be lost; the hub calls are bounded to the deposit (`checkSodaxHubCalls`) |
+| R5 | A deposit's recipient and a swap's destination weren't checked: a page could send them to anyone. **Now checked**: a bridge's recipient (D476); every Sodax deposit's spoke `to` (the signing address's own hub wallet; bridges D476, swaps and empty-data deposits D492, `security.md` (r)); a swap's `creator`, `srcChain`, `srcAddress`, `dstChain`, `dstAddress` (the user's own wallet), `solver` (none named), `data` (empty), `outputToken` (a listed asset), `allowPartialFill` (false) and `deadline` (non-zero, at most an hour out) (D492), on Base and Stellar, in the vault and, except the other chain's address, in the popup | low | fixed for where funds go (D492). The swap's minimum output is enforced at 80% of the deposit's value when both prices are live (M3f, D1174); with either on the fixed table it isn't, but the popup shows it and the cap bounds what can be lost; the hub calls are bounded to the deposit (`checkSodaxHubCalls`) |
 | R6 | The price table can go stale or be wrong (a live price couldn't be confirmed on 2026-11-06) | medium | mitigated: prices ≈2–3× the market where it was last known, rounded up, a 45-day expiry that refuses everything after; open: review before each demo (security.md (q)) |
 | R7 | Usage events are the vault's word that a signature happened | low | accepted (security.md (p)): bound to a live session and the address's own proof (R18), single use, ≤ 120 per app per hour, labelled "reported by the vault", nothing acts on them |
 | R18 | (the security review of 2026-11-06, MEDIUM) The report endpoint checked only the app: anyone with an app's key and an allowed parent origin could forge `mainnet_signature` rows for any address | medium | **fixed**: the session key's signature over the event, the wallet proof of the address by its own key for that session and app (another user's address can't be named), the session live on chain in the app's scope, a single-use marker; the row stores the session's user. Tests: forged, wrong key, altered event, no session, replay, stale, another session's or app's wallet proof |

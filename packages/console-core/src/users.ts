@@ -294,7 +294,7 @@ export interface StaffUserEvent {
   appId: string | null;
   /** Which chain's key was exported, or null (an older export window); the signature's chain. */
   chain: WalletChain | null;
-  /** A mainnet signature's network: the EVM chain ID or `pubnet`. */
+  /** A mainnet signature's network: the EVM chain ID, `pubnet` (Stellar) or `mainnet` (Solana, Sui). */
   network: string | null;
   /** A mainnet signature's wallet. */
   address: string | null;

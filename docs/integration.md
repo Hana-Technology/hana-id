@@ -3257,9 +3257,15 @@ the wallet's balance. Partner apps can't get it, and in production it doesn't ex
 - A refusal is `4100` before any window: `mainnet_demo_over_cap`, `mainnet_demo_unknown_call`,
   `mainnet_demo_unpriced`, `mainnet_demo_wrong_destination` (a Sodax deposit, bridge or swap that would send funds
   anywhere but the user's own wallets: another hub wallet, recipient or destination chain),
-  `mainnet_demo_prices_stale` (only once the fixed prices a request depends on are past their date); any other mainnet
+  `mainnet_demo_prices_stale` (only once the fixed prices a request depends on are past their date),
+  `mainnet_demo_low_minimum` (a Sodax swap whose minimum output is worth less than 80% of its deposit, checked only
+  when both assets' prices are `live`; with either on the fixed table there is no such check); any other mainnet
   stays `mainnet_not_allowed`. `data.usd` and `data.capUsd` are strings such as `"$12.40"`,
-  always rounded up to the cent; compare numbers with `usdMicros`, not these. If Journear Passport can't confirm the demo is
+  always rounded up to the cent; compare numbers with `usdMicros`, not these. A `mainnet_demo_low_minimum` refusal's
+  `data` has `inputUsd` (the deposit, rounded up) and `minimumUsd` (the minimum, rounded down), exact dollars such as
+  `"1.04895"`, `minimumPercent` (rounded down, such as `"8.99"`) and `floorPercent` (`"80"`); its `userMessage` is
+  "This swap could return much less than it takes." To stay clear of it, set the swap's slippage so the minimum is
+  at least 80% of what goes in at `prices`. If Journear Passport can't confirm the demo is
   still on, the request fails with `api_unavailable` and `data.reason: 'mainnet_demo_unconfirmed'` (try again).
 - What the demo can value (everything else is `mainnet_demo_unknown_call`, or `mainnet_demo_unpriced` for an
   unlisted asset):

@@ -179,7 +179,8 @@ export { MAINNET_DEMO_EVENTS_ENDPOINT } from './demo-config.ts';
 
 /**
  * One mainnet demo signature, as the vault reports it after signing: never a key or the signed bytes. `network` is the
- * EVM chain ID in decimal or `pubnet`; `usdMicros` the value the vault assessed, in decimal. Bound to the session:
+ * EVM chain ID in decimal, `pubnet` (Stellar) or `mainnet` (Solana, Sui: the API takes these, M3b; no vault sends them
+ * yet); `usdMicros` the value the vault assessed, in decimal. Bound to the session:
  * `signature` is the session key's over identityMessage with
  * `mainnetDemoEventPayload`, `walletProof` the session's proof of the signing address (the address's own key over
  * this session and app), as the identity token's.
@@ -190,7 +191,7 @@ export interface MainnetDemoEventBody {
   nonce: number[];
   signature: number[];
   walletProof: { address: string; signature: number[] };
-  chain: 'stellar' | 'evm';
+  chain: 'stellar' | 'evm' | 'solana' | 'sui';
   network: string;
   kind: string;
   usdMicros: string;

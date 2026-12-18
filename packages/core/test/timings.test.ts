@@ -6,6 +6,7 @@ import { relayIdFor } from '../src/layouts.ts';
 import {
   LOGIN_TIMING_DETAILS,
   LOGIN_TIMING_IF_ROOM,
+  LOGIN_TIMING_LOOKUP,
   LOGIN_TIMING_NOT_PASSKEY,
   LOGIN_TIMING_PASSKEY_ONLY,
   LOGIN_TIMING_STAGES,
@@ -15,6 +16,7 @@ import {
   isServerTimings,
   isTimings,
   stageSum,
+  timingGroupIfRoom,
   timingIfRoom,
   withOther,
 } from '../src/timings.ts';
@@ -65,6 +67,46 @@ describe('stage lists', () => {
     expect(LOGIN_TIMING_DETAILS).toContain('earlyLead');
     expect(timingIfRoom({ chain: 5 }, 'earlyLead', 4)).toEqual({ chain: 5, earlyLead: 4 });
     expect(timingIfRoom(full, 'earlyLead', 4)).toBe(full);
+  });
+});
+
+describe('the lookup’s group (LOGIN_TIMING_LOOKUP)', () => {
+  const group = { lookupRtt: 500, lookupServer: 400, lookupServerGate: 10, lookupServerLimits: 1, lookupServerToken: 30, lookupServerBudgets: 120, lookupServerChain: 200, lookupServerReads: 20, lookupServerInsert: 10 };
+  const filler = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [String.fromCharCode(97 + (i % 26)).repeat(1 + Math.floor(i / 26)), 1]));
+
+  it('letters-only names of its own, none a stage or another detail', () => {
+    const every = new Set<string>([...LOGIN_TIMING_STAGES, ...LOGIN_TIMING_DETAILS, ...UNLOCK_TIMING_STAGES, ...UNLOCK_TIMING_DETAILS, 'other', 'overrun']);
+    expect(new Set(LOGIN_TIMING_LOOKUP).size).toBe(LOGIN_TIMING_LOOKUP.length);
+    for (const k of LOGIN_TIMING_LOOKUP) {
+      expect(every.has(k), k).toBe(false);
+      expect(k.startsWith('lookup')).toBe(true);
+    }
+    expect(isTimings(group)).toBe(true);
+    expect(Object.keys(group).sort()).toEqual([...LOGIN_TIMING_LOOKUP].sort());
+  });
+
+  it('added whole while the record has room for all of it, else not at all (never past the port’s limit)', () => {
+    const n = LOGIN_TIMING_LOOKUP.length;
+    const roomy = filler(TIMINGS_MAX_KEYS - n);
+    expect(timingGroupIfRoom(roomy, group)).toEqual({ ...roomy, ...group });
+    expect(isTimings(timingGroupIfRoom(roomy, group))).toBe(true);
+    // One short of room for the whole group: none of it.
+    const tight = filler(TIMINGS_MAX_KEYS - n + 1);
+    expect(timingGroupIfRoom(tight, group)).toBe(tight);
+    const full = filler(TIMINGS_MAX_KEYS);
+    expect(timingGroupIfRoom(full, group)).toBe(full);
+    // Only the round trip (an API that sent no timings) needs one place.
+    expect(timingGroupIfRoom(filler(TIMINGS_MAX_KEYS - 1), { lookupRtt: 5 })).toHaveProperty('lookupRtt', 5);
+    // Entries already there are replaced, not counted twice.
+    const has = { ...filler(TIMINGS_MAX_KEYS - 1), lookupRtt: 1 };
+    expect(timingGroupIfRoom(has, { lookupRtt: 7 }).lookupRtt).toBe(7);
+  });
+
+  it('takes only the group’s own names and real durations', () => {
+    expect(timingGroupIfRoom({ chain: 1 }, { lookupRtt: 3, early: 9 } as never)).toEqual({ chain: 1, lookupRtt: 3 });
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) expect(timingGroupIfRoom({ chain: 1 }, { lookupRtt: bad })).toEqual({ chain: 1 });
+    const r = { chain: 1 };
+    expect(timingGroupIfRoom(r, {})).toBe(r);
   });
 });
 

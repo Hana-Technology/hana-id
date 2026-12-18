@@ -1212,7 +1212,10 @@ Home has no vault.
 
 Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself. (A passkey
 sign-in since D1152: as soon as the answer reaches the vault, before the vault's own check, once per key its ES256
-signature fits; `architecture.md` and `api.md` have the current rules.)
+signature fits; `architecture.md` and `api.md` have the current rules.) *(2026-12-18: a `pk_test_` app's wallet
+answer carries the request's own timings, which the vault reports as `lookupRtt` and `lookupServer*`; every "no"
+stays exactly `{known: false}`. Measuring only: the steps, their order, the budgets and the insert are unchanged.
+`api.md` "Timings".)*
 
 Request: the token; the session's parameters (public key, expiry, salt, `key_index`, `max_uses`), as `/v1/login`
 takes them; `issuedAtMs`; and a signature by the session key over
@@ -1649,7 +1652,10 @@ change. D967 item 4 (no address on the database's word alone) stays: what is sen
    shows it but can't change it. Test apps (`pk_test_`) may be switched on by staff for testing. **The vault reads
    the setting again before each send, at most 10 seconds old** (as it re-reads `mainnetDemo` and `rawSign`,
    `api-types.ts:22-32`), so switching an app off takes effect in open pages within about 10 seconds; a failed read
-   counts as off.
+   counts as off. *(2026-12-18, `perf/early-addresses-fresh-read`: the rule is unchanged, but the read now starts when
+   the sign-in's answer reaches the vault, beside the token check and the lookup, so the send rarely waits for it.
+   Timed sign-ins on sandbox-dev that day had paid 0.4 to 0.8 s for it at the send in two of three runs, and passkey
+   sign-ins almost always did. Current state: `architecture.md`, "The page".)*
 2. **The page, by the partner's code.** A setting when the SDK is created:
    `createHana({ …, unconfirmedAddresses: 'read-only' })` (the value is a word, not `true`, so the setting itself says
    what it is for). With it, the SDK sends a new port request, `hana_unconfirmedAddresses` with `{ mode: 'read-only' }`,

@@ -30,9 +30,11 @@ import {
   discardReasonOf,
   earlyStop,
   sendableAddresses,
+  signedLookup,
   startEarlySignin,
   windowAddresses,
 } from '../../src/vault/early-signin.ts';
+import { LOOKUP_SERVER_GROUPS, lookupDetail } from '../../src/vault/login.ts';
 import type { EarlyLookupAnswer } from '../../src/vault/early-wire.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
 import { ADDR, ME, OTHER, ROOT, SCOPE, SIGNER, World, keyOf, lookupAnswer, pathOf, provider, wireOf } from './early-fixtures.ts';
@@ -1233,5 +1235,70 @@ describe('step 0: a check that ends after the key (2026-12-09)', { retry: 0 }, (
     await t.idle();
     expect(t.calls.map((c) => c.route)).toEqual([]);
     expect(t.page.stopped).toBe(false);
+  });
+});
+
+describe('the lookup’s own timings (pk_test_ diagnostics)', () => {
+  const SERVER = { totalMs: 300, phases: { app: 9, ipLimit: 1, tokenCheck: 80, budgets: 90, standing: 100, rowsRead: 15, record: 8, checks: 85 } };
+  /** One signed lookup whose request takes `ms` on a hand clock, answered `body`; signing takes 1000 ms (not counted). */
+  async function timed(body: Record<string, unknown> | Error, ms = 250) {
+    let clock = 0;
+    return signedLookup(
+      {
+        ctx: { env: 'local', signer: SIGNER, appId: 'app', scopeId: SCOPE, sessionPublicKey: new Uint8Array(32) },
+        token: 'a.b.c',
+        session: { publicKey: Array(32).fill(1), expiresAtMs: 1, salt: Array(16).fill(2), maxUses: 3 },
+        sign: async () => {
+          clock += 1_000;
+          return new Uint8Array(64);
+        },
+        now: () => 1_000,
+        perfNow: () => clock,
+        api: {
+          earlyLookup: async () => {
+            clock += ms;
+            if (body instanceof Error) throw body;
+            return body;
+          },
+        },
+      },
+      new AbortController().signal,
+    );
+  }
+
+  it('the request’s round trip alone, and the API’s timings when well formed', async () => {
+    const a = await timed({ ...wireOf(lookupAnswer(pathOf(ME))), timings: SERVER });
+    expect(a?.known).toBe(true);
+    expect(a?.timing).toEqual({ rttMs: 250, server: SERVER });
+    expect(lookupDetail(a?.timing)).toEqual({
+      lookupRtt: 250,
+      lookupServer: 300,
+      lookupServerGate: 9,
+      lookupServerLimits: 1,
+      lookupServerToken: 80,
+      lookupServerBudgets: 90,
+      lookupServerChain: 100,
+      lookupServerReads: 15,
+      lookupServerInsert: 8,
+    });
+    // Every group names phases the API's lookup records (apps/api fingerprints/lookup.ts).
+    expect(Object.keys(LOOKUP_SERVER_GROUPS)).toHaveLength(7);
+  });
+
+  it('a malformed or absent server part is dropped (the round trip stays); a "no" and a failed request have none', async () => {
+    for (const bad of [undefined, { totalMs: -1, phases: {} }, { totalMs: 1, phases: { 'a-b': 1 } }, 'x']) {
+      const a = await timed({ ...wireOf(lookupAnswer(pathOf(ME))), ...(bad === undefined ? {} : { timings: bad }) });
+      expect(a?.timing).toEqual({ rttMs: 250, server: null });
+      expect(lookupDetail(a?.timing)).toEqual({ lookupRtt: 250 });
+    }
+    // A "no" is never timed, not even its round trip, whatever the API sent.
+    for (const extra of [{}, { timings: SERVER }]) {
+      const no = await timed({ known: false, ...extra });
+      expect(no).toEqual({ known: false });
+      expect(lookupDetail(no?.timing)).toEqual({});
+    }
+    expect(await timed(new Error('down'))).toBeNull();
+    expect(await timed({ known: 'maybe' })).toBeNull();
+    expect(lookupDetail(null)).toEqual({});
   });
 });

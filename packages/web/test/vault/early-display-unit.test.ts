@@ -731,3 +731,40 @@ describe('the follow-up channel’s room for a screen and what must follow it (p
     await settle();
   });
 });
+
+describe('the answer reaching the vault starts the page’s settings read (`prime`)', { retry: 0 }, () => {
+  const port = (log: string[], prime?: () => void): EarlyPagePort => ({
+    allowed: async () => true,
+    ...(prime ? { prime } : {}),
+    send: () => void log.push('send'),
+    end: () => void log.push('end'),
+  });
+
+  it('asks the page to prime while anything may still be shown; never after the key, the outcome or the end', () => {
+    for (const after of ['none', 'key', 'outcome', 'close'] as const) {
+      const log: string[] = [];
+      const display = new EarlyDisplay(
+        port(log, () => void log.push('prime')),
+        handTimers(),
+      );
+      if (after === 'key') display.keyArrived(deriveWalletAddresses(new Uint8Array(32).fill(7)));
+      if (after === 'outcome') display.observer().onOutcome!(voided());
+      if (after === 'close') display.close('failure');
+      display.answerReached();
+      expect(log.filter((l) => l === 'prime'), after).toEqual(after === 'none' ? ['prime'] : []);
+    }
+  });
+
+  it('a page port without `prime`, a prime that throws, or no page at all: nothing breaks', () => {
+    expect(() => new EarlyDisplay(port([]), handTimers()).answerReached()).not.toThrow();
+    expect(() =>
+      new EarlyDisplay(
+        port([], () => {
+          throw new Error('boom');
+        }),
+        handTimers(),
+      ).answerReached(),
+    ).not.toThrow();
+    expect(() => new EarlyDisplay(null, handTimers()).answerReached()).not.toThrow();
+  });
+});

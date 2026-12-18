@@ -333,8 +333,10 @@ describe('SOL and SUI prices enable nothing (M3a)', () => {
     expect(assessMainnetDemo(subject, NOW, fixedMainnetDemoPrices())).toMatchObject({ ok: false, reason: 'mainnet_not_allowed', network: null });
   });
 
-  it('the same sends naming mainnet are refused by the subject check itself', () => {
-    expect(() => validateApprovalSubject(solanaSend('mainnet'))).toThrow();
+  it('the same sends naming mainnet: Solana’s is a demo network since M3d (valued, here over the cap); Sui’s is still refused by the subject check', () => {
+    expect(() => validateApprovalSubject(solanaSend('mainnet'))).not.toThrow();
+    expect(demoNetworkOf(decodeApprovalRequest(solanaSend('mainnet')))).toEqual({ chain: 'solana', network: 'mainnet' });
+    expect(assessMainnetDemo(solanaSend('mainnet'), NOW, LIVE)).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
     expect(() => validateApprovalSubject(suiSend('mainnet'))).toThrow();
   });
 });

@@ -346,8 +346,16 @@ describe('the window picks by the request’s network', () => {
     expect(fetches.filter((u) => u.includes('-main-'))).toEqual([]);
   });
 
+  it('M3d: a Solana mainnet send runs on mainnet’s source, built when it first asks; devnet’s is never asked', async () => {
+    const sources = { solanaTestRun: fakeSolana(), solanaMainnetTestRun: fakeSolana() };
+    open(sources);
+    win.message(request('solana', { solanaNetwork: 'mainnet' }), ENV.vaultOrigin, vault);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([sources.solanaTestRun.runs, sources.solanaMainnetTestRun.runs]).toEqual([0, 1]);
+    expect(seen.solana.filter((s) => s.network === 'devnet')).toEqual([]);
+  });
+
   it.each([
-    ['solana', { solanaNetwork: 'mainnet' }],
     ['solana', { solanaNetwork: 'mainnet-beta' }],
     ['sui', { suiNetwork: 'mainnet' }],
     ['sui', { suiNetwork: 'Mainnet' }],

@@ -57,6 +57,7 @@ import {
   suiTransaction,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
+import { type WalletProof, type WalletProofContext, signWalletProof, walletProofMessage } from '@hana-id/core/identity';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
 import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_SWAP_FLOOR_PERCENT, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, usdMicrosToString } from '@hana-id/core/mainnet-demo';
 import {
@@ -122,6 +123,28 @@ export interface SubjectRules {
    * 3b) in a build with `sui.preview`.
    */
   suiTokenSends?: true;
+  /**
+   * M3d: set only by a demo build (a test app in a dev testnet env) whose env has the `solana.mainnet.demoSends` flag,
+   * a working Solana mainnet view, and the test-send check (D1165) wired for Solana (vault.ts solanaMainnetRules).
+   * Absent, every Solana request naming mainnet is refused before any popup (`mainnet_not_allowed`), for every app.
+   */
+  solanaMainnet?: true;
+  /**
+   * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
+   * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana mainnet request past the any-app rule
+   * there, with `solanaMainnet` still required; sign() never sets it.
+   */
+  mainnetDeferred?: true;
+}
+
+/**
+ * M3d: whether a Solana request naming mainnet may go on to the D39 block (which values it under the demo's cap), for
+ * any app: only with the build's `solanaMainnet` rule, and either a test app under the mainnet demo (sign()) or the
+ * early check that defers the demo decision to sign(). A live app, a production build, an env without `demoSends`,
+ * without the mainnet view or without the test-send check never sets `solanaMainnet`, so the request is refused here.
+ */
+function solanaMainnetAllowed(rules: SubjectRules): boolean {
+  return rules.solanaMainnet === true && (rules.mainnetDeferred === true || (rules.testApp === true && rules.mainnetDemo != null));
 }
 
 /** Hana's own signing domains start with this; raw Stellar bytes that do are refused (D179). */
@@ -226,6 +249,11 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   // in the rule's words (solana/token.ts solanaTransaction; the window and the signer check the same rule again). A
   // token send also needs the build's check (rules.solanaTokenSends): without it, no token send.
   if (request.method === 'solana_signTransaction') {
+    // M3d, for every app, before the bytes are read: a mainnet request goes on only under the demo's rule. The D39 block
+    // below then values it (a test app's only; `mainnetDeferred` is the early check's, which sign() repeats in full).
+    if (request.params.network === 'mainnet' && !solanaMainnetAllowed(rules)) {
+      throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+    }
     const checked = solanaTransaction(decodeSolanaMessage(content.bytes), address, request.params.network);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
     if (checked.send === 'token' && rules.solanaTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
@@ -293,8 +321,8 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (rules.testApp) {
     const mainnet = mainnetOfRequest(request);
     if (mainnet) {
-      // The mainnet demo covers Base, Arbitrum and Stellar's public network only: NEAR mainnet
-      // is always refused (D726).
+      // The mainnet demo covers Base, Arbitrum, Stellar's public network and, with the build's rule (checked above),
+      // Solana mainnet: NEAR mainnet is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses });
@@ -372,10 +400,21 @@ function approvedSuiNetwork(subject: ApprovalSubject, requested: string): SuiNet
 }
 
 /**
- * Signs `request` with the key derived from `prk`. `subject` is the approved (or auto-approved) subject; the request is
- * re-checked against it, so the signature covers exactly the approved bytes and network.
+ * M3d: the mainnet demo's wallet proof of a Solana mainnet signature (the M3 plan, section 1.6): made by the same key,
+ * in the same derivation, as the signature, for `ctx` (the session's), and handed to `take` as public bytes. Only for
+ * a Solana transaction whose approved network is mainnet; nothing else asks for one.
  */
-export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject): PortResultMap[SignMethod] {
+export interface DemoProofRequest {
+  readonly ctx: WalletProofContext;
+  readonly take: (proof: WalletProof) => void;
+}
+
+/**
+ * Signs `request` with the key derived from `prk`. `subject` is the approved (or auto-approved) subject; the request is
+ * re-checked against it, so the signature covers exactly the approved bytes and network. `demoProof` (M3d): for an
+ * approved Solana mainnet transaction, the wallet proof the demo's report carries, made with the same key.
+ */
+export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest): PortResultMap[SignMethod] {
   const again = approvalContent(request);
   if (!bytesEqual(again.bytes, subject.bytes)) throw new Error('The request changed after approval');
   try {
@@ -436,7 +475,13 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // other-network refusal; the binding to a cluster was the provider check before the popup.
         const bytes = again.bytes;
         const network = approvedSolanaNetwork(subject, request.params.network);
-        return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes, network));
+        return withChainKey(prk, 'solana', ACCOUNT, (seed) => {
+          const signed = signSolanaTransfer(seed, bytes, network);
+          // The signer checked the fee payer is this key's address, the subject's: the proof is of that address. A proof
+          // starts with the identity domain, which no Solana transaction message can (its first byte is the header).
+          if (demoProof && network === 'mainnet') demoProof.take({ address: subject.address, signature: signWalletProof('solana', seed, walletProofMessage(demoProof.ctx, 'solana', subject.address)) });
+          return signed;
+        });
       }
       case 'solana_signMessage': {
         // The approved bytes, re-checked by the signer against the message rule from this key's own address.

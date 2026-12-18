@@ -88,10 +88,15 @@ export const NEAR_NETWORKS = ['testnet', 'mainnet'] as const;
 export type NearNetwork = (typeof NEAR_NETWORKS)[number];
 export const isNearNetwork = (v: unknown): v is NearNetwork => v === 'testnet' || v === 'mainnet';
 
-/** The Solana networks a request may name: devnet only (phase 1, every app). */
-export const SOLANA_NETWORKS = ['devnet'] as const;
+/**
+ * The Solana networks a request may name: devnet (every app), and mainnet (M3d), which the vault signs only under the
+ * staff mainnet demo, in a build with the env's `demoSends` flag and its mainnet providers; for every other app and
+ * build it is refused before any popup (mainnet_not_allowed). An older window's guard takes only devnet, so it never
+ * shows a mainnet send as a test one.
+ */
+export const SOLANA_NETWORKS = ['devnet', 'mainnet'] as const;
 export type SolanaNetwork = (typeof SOLANA_NETWORKS)[number];
-export const isSolanaNetwork = (v: unknown): v is SolanaNetwork => v === 'devnet';
+export const isSolanaNetwork = (v: unknown): v is SolanaNetwork => v === 'devnet' || v === 'mainnet';
 
 /** The Sui networks a request may name: testnet only (phase 1, every app). */
 export const SUI_NETWORKS = ['testnet'] as const;
@@ -205,7 +210,7 @@ export function approvalContextString(chain: ApprovalChain, context: ApprovalCon
   }
   if (chain === 'solana') {
     if (keys.length !== 1 || !('solanaNetwork' in context)) throw new Error('Solana context is {solanaNetwork}');
-    if (!isSolanaNetwork(context.solanaNetwork)) throw new Error('solanaNetwork is devnet');
+    if (!isSolanaNetwork(context.solanaNetwork)) throw new Error('solanaNetwork is devnet or mainnet');
     return `solana:${context.solanaNetwork}`;
   }
   if (chain === 'sui') {

@@ -123,7 +123,7 @@ describe('port requests', () => {
 
   it.each([
     ['hana_export', { chain: 'aptos' }],
-    ['solana_signTransaction', { network: 'mainnet', transaction: base64Encode(PLAIN_LEGACY()) }],
+    ['solana_signTransaction', { network: 'mainnet-beta', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { network: 'testnet', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { network: 'devnet', transaction: 'not base64' }],

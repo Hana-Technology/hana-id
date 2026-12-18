@@ -3,7 +3,7 @@
 // no network, no real waits.
 import { KeyPair } from '@near-js/crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NearRpc, READ_MAX_TRIES, READ_METHODS, READ_RETRY_BUDGET_MS, RETRY_AFTER_CAP_MS, retryAfterMs } from '../lib/near.ts';
+import { isRetriedRead, NearRpc, READ_MAX_TRIES, READ_METHODS, READ_RETRY_BUDGET_MS, ReadTimeLimit, RETRY_AFTER_CAP_MS, retryAfterMs } from '../lib/near.ts';
 
 type Answer = Response | Error;
 
@@ -92,15 +92,51 @@ describe('NearRpc read retries', () => {
     expect(c.logs).toEqual([]);
   });
 
-  it('send_tx failing on the network, and a raw broadcast_tx_commit answering 503, are each called once', async () => {
+  it('send_tx failing on the network is sent once, then waited for by hash (never resent); a raw broadcast_tx_commit answering 503 is called once', async () => {
     const kp = KeyPair.fromRandom('ed25519');
-    const calls = fakeRpc({ query: [ok({ nonce: 1, block_hash: '11111111111111111111111111111111', permission: 'FullAccess' })], send_tx: [new TypeError('fetch failed')], broadcast_tx_commit: [http(503)] });
+    const calls = fakeRpc({
+      query: [ok({ nonce: 1, block_hash: '11111111111111111111111111111111', permission: 'FullAccess' })],
+      send_tx: [new TypeError('fetch failed')],
+      tx: [Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' }, data: 'not found' } })],
+      broadcast_tx_commit: [http(503)],
+    });
     const c = clock();
     const rpc = new NearRpc('https://rpc.invalid', undefined, c.deps);
-    const err = await rpc.sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', []).catch((e: Error) => e);
-    expect((err as Error).message).toMatch(/: fetch failed$/u);
+    const err = await rpc.sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', [], 5_000).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/^Timed out waiting for transaction [1-9A-HJ-NP-Za-km-z]{43,44}$/u);
+    expect(calls.send_tx).toBe(1);
+    expect(calls.tx).toBeGreaterThan(1);
     await expect(rpc.call('broadcast_tx_commit', ['x'])).rejects.toThrow('NEAR RPC HTTP 503');
-    expect(calls).toMatchObject({ send_tx: 1, broadcast_tx_commit: 1 });
+    expect(calls.broadcast_tx_commit).toBe(1);
+  });
+
+  it.each([408, 502, 503, 504])('send_tx answering %i is sent once, then found by hash: the result, not "rejected"', async (status) => {
+    const kp = KeyPair.fromRandom('ed25519');
+    const final = { status: { SuccessValue: Buffer.from('"done"').toString('base64') }, receipts_outcome: [], transaction: { hash: 'h' } };
+    const calls = fakeRpc({ query: [ok({ nonce: 1, block_hash: '11111111111111111111111111111111', permission: 'FullAccess' })], send_tx: [http(status)], tx: [ok(final)] });
+    const r = await new NearRpc('https://rpc.invalid', undefined, clock().deps).sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', []);
+    expect(r.value).toBe('done');
+    expect(calls).toEqual({ query: 1, send_tx: 1, tx: 1 });
+  });
+
+  it('tx with a signed transaction in its params is not a read: tried exactly once', async () => {
+    const calls = fakeRpc({ tx: [http(503)] });
+    const c = clock();
+    const rpc = new NearRpc('https://rpc.invalid', undefined, c.deps);
+    await expect(rpc.call('tx', { signed_tx_base64: 'AAAA', wait_until: 'FINAL' })).rejects.toThrow('NEAR RPC HTTP 503');
+    await expect(rpc.call('tx', { tx_hash: 'h', signed_tx_base64: 'AAAA' })).rejects.toThrow('NEAR RPC HTTP 503');
+    await expect(rpc.call('tx', ['h', 'a.testnet'])).rejects.toThrow('NEAR RPC HTTP 503');
+    expect(calls.tx).toBe(3);
+    expect(c.waits).toEqual([]);
+    expect(isRetriedRead('tx', { tx_hash: 'h', sender_account_id: 'a.testnet' })).toBe(true);
+  });
+
+  it('a TypeError that is not fetch\'s network failure (a bad URL) is not retried', async () => {
+    const bad = new TypeError('Failed to parse URL from not a url', { cause: new TypeError('Invalid URL') });
+    const calls = fakeRpc({ status: [bad] });
+    const c = clock();
+    await expect(new NearRpc('not a url', undefined, c.deps).chainId()).rejects.toBe(bad);
+    expect(calls.status).toBe(1);
     expect(c.waits).toEqual([]);
   });
 
@@ -207,5 +243,47 @@ describe('NearRpc read retries', () => {
     const r = await new NearRpc('https://rpc.invalid', undefined, c.deps).sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', []);
     expect(r.value).toBeNull();
     expect(calls).toEqual({ query: 1, send_tx: 1, tx: 2 });
+  });
+
+  it('each try is limited to what is left of the 20 s: tries that hang end at the limit, which is not retried', async () => {
+    const c = clock();
+    // The limit's signal: aborts at once, as the clock reaches the try's end (what is left of the 20 s).
+    const limits: number[] = [];
+    const deps = {
+      ...c.deps,
+      timeoutSignal: (ms: number) => {
+        limits.push(ms);
+        const ctl = new AbortController();
+        queueMicrotask(() => {
+          void c.deps.sleep(ms).then(() => ctl.abort(new DOMException('limit', 'TimeoutError')));
+        });
+        return ctl.signal;
+      },
+    };
+    let n = 0;
+    vi.stubGlobal('fetch', (_u: string, init: { signal?: AbortSignal }) => {
+      n++;
+      return new Promise((_res, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)));
+    });
+    const err = await new NearRpc('https://rpc.invalid', undefined, deps).chainId().catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ReadTimeLimit);
+    expect((err as Error).message).toBe('NEAR RPC gave no answer to status within 20 s');
+    expect(n).toBe(1);
+    expect(limits).toEqual([READ_RETRY_BUDGET_MS]);
+  });
+
+  it('after a 429 and a wait, the next try gets only the rest of the 20 s; the caller\'s own timeout still applies', async () => {
+    const c = clock();
+    const limits: number[] = [];
+    const deps = { ...c.deps, timeoutSignal: (ms: number) => (limits.push(ms), new AbortController().signal) };
+    const signals: (AbortSignal | undefined)[] = [];
+    let n = 0;
+    vi.stubGlobal('fetch', async (_u: string, init: { signal?: AbortSignal }) => {
+      signals.push(init.signal);
+      return ++n === 1 ? http(429, { 'retry-after': '5' }) : ok({ chain_id: 'testnet' });
+    });
+    expect(await new NearRpc('https://rpc.invalid', 60_000, deps).chainId()).toBe('testnet');
+    expect(limits).toEqual([20_000, 15_000]);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 });

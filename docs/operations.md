@@ -2084,19 +2084,24 @@ env whose live code was never noted (sandbox-dev's v7 upgrade predates the recor
 | a wrong or empty answer to the question; a state that changed while it waited | ✓ | ✓ | ✓ |
 
 **A busy RPC no longer refuses a step (reads retry, sends never).** Every NEAR read the scripts make
-(`scripts/lib/near.ts`: the JSON-RPC methods `status`, `block`, `query` and `tx`, an allow-list) is tried again when the
-node gives no answer: HTTP 429, 408, 502, 503 or 504, or a network failure. Up to 4 tries, waiting about 1 s, 2 s and
-4 s (±20%), or the node's `Retry-After` capped at 10 s, and no wait that would end more than 20 s after the first try;
-then the error, as before. Each retry prints one line on stderr, `NEAR node busy (HTTP 429): trying again in 2 s (2 of
-4)`; nothing else in the output changes. So the HTTP 429 on `get_governance` that once refused a `contract:approve`
-before it voted now passes after a wait. A JSON-RPC error is an answer and is never retried (an unknown account, a
-view that panics, a node's `INTERNAL_ERROR`, any HTTP 400 or 500 with a JSON-RPC body), nor is a read stopped by the
-caller's own timeout (`deploy:all`'s live code-hash read). A **send** (`send_tx`; any method not on the list) is made
-exactly once, whatever comes back: a 429 or a network failure on it ends the step with `NEAR rejected transaction
-<hash>: …`, and the transaction may or may not have landed, so read the chain (or run the step again: its checks
-refuse a vote or proposal already made) before sending anything else. Reading the outcome of a sent transaction (`tx`)
-is a read and retries. This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console
-alike (both use this client); the API's own fallbacks (`apiRpcFallbacks`) are separate.
+(`scripts/lib/near.ts`: the JSON-RPC methods `status`, `block`, `query`, and `tx` as a status read by hash, never with
+a signed transaction; an allow-list) is tried again when the node gives no answer: HTTP 429, 408, 502, 503 or 504, or
+fetch's own network failure (`fetch failed`; not a bad URL). Up to 4 tries, waiting about 1 s, 2 s and 4 s (±20%), or
+the node's `Retry-After` capped at 10 s, all within 20 s of the first try: each try is cut off at whatever is left of
+the 20 s (with the caller's own timeout too, if it set one), and a read cut off by that limit is not tried again
+(`NEAR RPC gave no answer to <method> within 20 s`). Otherwise, after the last try, the error as before. Each retry
+prints one line on stderr, `NEAR node busy (HTTP 429): trying again in 2 s (2 of 4)`; nothing else in the output
+changes. So the HTTP 429 on `get_governance` that once refused a `contract:approve` before it voted now passes after a
+wait. A JSON-RPC error is an answer and is never retried (an unknown account, a view that panics, a node's
+`INTERNAL_ERROR`, any HTTP 400 or 500 with a JSON-RPC body), nor is a read stopped by the caller's own timeout
+(`deploy:all`'s live code-hash read). `fetch-ckd-key`'s own retry of a block read (for a node that trails) no longer
+repeats what the client already retried. A **send** (`send_tx`; any method not on the list) is made exactly once,
+whatever comes back. A 429 on it is a refusal: the step ends with `NEAR rejected transaction <hash>: NEAR RPC HTTP
+429`. A 408, 502, 503, 504 or network failure on it leaves it unknown, so the step waits for the transaction by its
+hash (up to 2 minutes, reads retried) and reports what landed, or `Timed out waiting for transaction <hash>`; then
+read the chain (or run the step again: its checks refuse a vote or proposal already made) before sending anything
+else. This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console alike (both use this
+client); the API's own fallbacks (`apiRpcFallbacks`) are separate.
 
 **Four eyes.** The council needs two approvals from two different members, and the DAO refuses a second vote by the
 same member. These commands keep it so: one vote per run, the member named each time, never a default. On sandbox-dev

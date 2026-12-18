@@ -90,9 +90,9 @@ const gateAsked = (t: Tab, p?: string) => t.browser.backend.solanaCalls.filter((
 
 /** The recorded answer with one account's base64 data changed by `f` (its bytes), or the account replaced. */
 function upgradeWith(i: number, f: (data: Uint8Array, v: Record<string, unknown>) => Record<string, unknown> | null): unknown {
-  const r = structuredClone(SODAX_SOLANA_UPGRADE_RESULT) as { context: unknown; value: Record<string, unknown>[] };
+  const r = structuredClone(SODAX_SOLANA_UPGRADE_RESULT) as { context: unknown; value: (Record<string, unknown> | null)[] };
   r.value = r.value.map((v, j) => {
-    if (j !== i) return v;
+    if (j !== i || v === null) return v;
     const data = Uint8Array.from(Buffer.from((v.data as [string, string])[0], 'base64'));
     return f(data, v);
   });

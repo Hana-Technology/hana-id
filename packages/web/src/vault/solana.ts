@@ -430,7 +430,7 @@ export class SolanaView {
 
   /**
    * The Sodax upgrade check (M6g) on the mainnet view: 'unchanged' only when every provider (one in the staff demo,
-   * D1173, else both) proved mainnet and a fresh state and read every pinned account exactly as pinned, the two within
+   * else both) proved mainnet and a fresh state and read every pinned account exactly as pinned, the two within
    * SOLANA_MAX_SLOT_GAP slots of each other; 'changed' as soon as any provider that proved mainnet read any account
    * otherwise (whatever the other answered: no answer can soften a change). Throws SolanaRpcUnavailable (fail closed)
    * otherwise: a provider that failed, timed out, answered out of shape or over the size cap, isn't on mainnet, or

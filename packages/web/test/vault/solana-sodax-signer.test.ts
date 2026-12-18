@@ -186,7 +186,7 @@ describe('signRequest (the guard replaced, not removed)', () => {
     for (const solanaSodax of [undefined, null]) expect(refusal(() => signRequest(prk(), request, subject, undefined, null, solanaSodax))).toMatchObject({ reason: 'invalid_request' });
     // Empty details (`0x`) are details: present, never read as absent.
     expect(refusal(() => signRequest(prk(), req(d.bytes, '0x'), subject))).toMatchObject({ reason: 'invalid_request' });
-    const devnet = { ...subject, context: { solanaNetwork: 'devnet' } };
+    const devnet = { ...subject, context: { solanaNetwork: 'devnet' as const } };
     expect(refusal(() => signRequest(prk(), req(d.bytes, hex(d.data), 'devnet'), devnet, undefined, null, SIGNING))).toMatchObject({ reason: 'invalid_request' });
     expect(derived()).not.toHaveBeenCalled();
   });

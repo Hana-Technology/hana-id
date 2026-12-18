@@ -1,0 +1,9 @@
+### D1176. Rust toolchain to 1.88
+- Date 2026-12-18 · Status: **decided by the Tech Lead 2026-12-18** (relayed by the hana-id-decisions session) · Branch: `docs/d1175-wording-rust`
+- **Decision.** Raise the pinned Rust toolchain from 1.85.1 to 1.88 now, on its own branch with the contract's tests,
+  to clear Dependabot alert #21.
+- **Why.** The alert's fix needs Rust 1.88. Nothing deployed changes until the next contract build, and doing it now
+  keeps the upgrade small and separate from a contract change.
+- **Rejected.** Waiting for the next contract upgrade: it would mix a toolchain change into a contract change.
+- Address impact: **none expected**. The derivation code doesn't change; the contract tests on the new toolchain
+  confirm it, and the next contract build is checked as usual.

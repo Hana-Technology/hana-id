@@ -447,6 +447,65 @@ describe('the mainnet demo in the vault', () => {
       expect(approvePopups(s.t)).toHaveLength(0);
     });
 
+    // M3f (D1174): a swap's minimum against its deposit, with both prices live. The fixture swaps 1 USDC on Base
+    // (USDC live at $1.04895: $1.04895 in) for Stellar USDC (7 decimals); its own minimum, 0.09 USDC, is about 9%.
+    describe('a swap’s minimum (M3f)', () => {
+      const swapWithMinimum = (s: { evm: string; stellar: string }, minOutput?: bigint) =>
+        send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, minOutput === undefined ? {} : { minOutput }) });
+      const LOW_FLASH = 'Refused: this swap could return much less than it takes.';
+
+      it('under 80% of the deposit at live prices: refused before any popup, the values in data only', async () => {
+        const s = await withPrices(LIVE);
+        const reply = await s.t.request('eth_signTransaction', { tx: swapWithMinimum(s) });
+        expect(reply.error).toMatchObject({
+          code: 4100,
+          data: { reason: 'mainnet_demo_low_minimum', chain: 'evm', chainId: 8453, inputUsd: '1.04895', minimumUsd: '0.094405', minimumPercent: '8.99', floorPercent: '80' },
+        });
+        expect(reply.error?.message).toBe('This swap could return much less than it takes: its minimum is worth under 80% of what goes in, so the mainnet demo won’t sign it');
+        expect(s.t.launcher.history).toContain(LOW_FLASH);
+        await sleepReal(20);
+        expect(approvePopups(s.t)).toHaveLength(0);
+        expect(demoEvents(s.t)).toHaveLength(0);
+      });
+
+      it('one unit under exactly 80% is refused; exactly 80% goes to the popup and is signed', async () => {
+        const under = await withPrices(LIVE);
+        // 0.8 USDC at $1.04895 is $0.83916, exactly 80% of $1.04895.
+        expect((await under.t.request('eth_signTransaction', { tx: swapWithMinimum(under, 7_999_999n) })).error).toMatchObject({ data: { reason: 'mainnet_demo_low_minimum', minimumPercent: '79.99' } });
+        const s = await withPrices(LIVE);
+        const tx = swapWithMinimum(s, 8_000_000n);
+        const reply = s.t.request('eth_signTransaction', { tx });
+        await waitLauncher(s.t, 'Review in Journear Passport');
+        const popup = openApproval(s.t);
+        answer(s.t, popup, await popup.next('hana:approve-request'), true);
+        expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+      });
+
+      it.each<[string, unknown]>([
+        ['no prices at all (the fixed table)', undefined],
+        ['a book past the age limit (the fixed table)', { ...LIVE, atMs: NOW - 16 * 60_000 }],
+        ['USDC’s price fixed', { atMs: NOW, assets: { ...LIVE.assets, USDC: { usdMicros: '1050000', source: 'fixed' } } }],
+      ])('no floor with %s: the 9%% minimum goes to the popup, as before', async (_name, book) => {
+        const s = await withPrices(book);
+        const reply = s.t.request('eth_signTransaction', { tx: swapWithMinimum(s) });
+        await waitLauncher(s.t, 'Review in Journear Passport');
+        const popup = openApproval(s.t);
+        answer(s.t, popup, await popup.next('hana:approve-request'), true);
+        expect((await reply).error).toBeUndefined();
+      });
+
+      it('never touches a send: a plain ETH send and a USDC transfer at live prices go to the popup', async () => {
+        for (const tx of [send(), send({ to: USDC_BASE, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) })]) {
+          const s = await withPrices(LIVE);
+          const reply = s.t.request('eth_signTransaction', { tx });
+          await waitLauncher(s.t, 'Review in Journear Passport');
+          const popup = openApproval(s.t);
+          answer(s.t, popup, await popup.next('hana:approve-request'), true);
+          expect((await reply).error).toBeUndefined();
+        }
+      });
+    });
+
     it.each<[string, unknown]>([
       ['a price under the floor', { atMs: NOW, assets: { ...LIVE.assets, ETH: { usdMicros: '999999999', source: 'live' } } }],
       ['a price over the ceiling', { atMs: NOW, assets: { ...LIVE.assets, ETH: { usdMicros: '8000000001', source: 'live' } } }],

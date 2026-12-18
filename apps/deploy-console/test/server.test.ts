@@ -242,7 +242,14 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
       const r = guard({ ...ok, ...change }, 4870);
       expect(r, what).toMatchObject({ ok: false, status });
     }
-    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop']);
+    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/contract/build', '/api/contract/check']);
+    // Build and Check pass the same guard as the deploy's start, and nothing else does.
+    for (const path of ['/api/contract/build', '/api/contract/check']) {
+      expect(guard({ ...ok, path }, 4870), path).toEqual({ ok: true });
+      for (const change of [{ origin: undefined }, { origin: 'https://evil.example' }, { origin: 'null' }, { secFetchSite: 'cross-site' }, { secFetchSite: 'same-site' }, { secFetchSite: 'none' }, { origin: 'http://localhost:4870' }]) expect(guard({ ...ok, path, ...change }, 4870), `${path} ${JSON.stringify(change)}`).toMatchObject({ ok: false, status: 403 });
+      expect(guard({ ...ok, path, host: 'evil.example:4870' }, 4870)).toMatchObject({ ok: false, status: 421 });
+    }
+    for (const path of ['/api/contract/propose', '/api/contract/approve', '/api/contract/execute', '/api/contract', '/api/contract/build/']) expect(guard({ ...ok, path }, 4870), path).toMatchObject({ ok: false, status: 405 });
   });
 
   let server: Server;
@@ -254,6 +261,9 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     start: (body, token) => (calls.push({ act: 'start', body, token }), token === 'action-token' ? { ok: true, id: 'r1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
     answer: (body, token) => (calls.push({ act: 'answer', body, token }), { ok: false, status: 409, why: 'the plan changed since you read it: read the new one' }),
     stop: (body, token) => (calls.push({ act: 'stop', body, token }), { ok: true }),
+    // As the controller's: the action token, a new one after each start (a used one is stale).
+    build: (body, token) => (calls.push({ act: 'build', body, token }), token === 'action-token' ? { ok: true, id: 'b1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    check: (body, token) => (calls.push({ act: 'check', body, token }), token === 'action-token' ? { ok: true, id: 'c1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
   };
   const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
   beforeAll(async () => {
@@ -311,6 +321,51 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     expect(calls.length).toBe(before);
   });
 
+  it('Build and Check: each path reaches its own action only, with the body and token as sent', async () => {
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    const b = await post('/api/contract/build', own(), body);
+    expect(b.status).toBe(200);
+    expect(JSON.parse(b.body)).toEqual({ ok: true, id: 'b1' });
+    expect(calls.at(-1)).toEqual({ act: 'build', body: { env: 'sandbox-dev' }, token: 'action-token' });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(b.headers[k]).toBe(v);
+    const c = await post('/api/contract/check', own(), body);
+    expect(JSON.parse(c.body)).toEqual({ ok: true, id: 'c1' });
+    expect(calls.at(-1)).toEqual({ act: 'check', body: { env: 'sandbox-dev' }, token: 'action-token' });
+  });
+
+  it('Build and Check are guarded exactly like the deploy actions: a wrong Origin, no token or a stale token is refused', async () => {
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    for (const path of ['/api/contract/build', '/api/contract/check']) {
+      const before = calls.length;
+      const refused: [string, Record<string, string>, number][] = [
+        ['another site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
+        ['another site, no Sec-Fetch-Site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': '' }, 403],
+        ['another port of 127.0.0.1', { ...own(), origin: 'http://127.0.0.1:1', 'sec-fetch-site': 'same-site' }, 403],
+        ['localhost for 127.0.0.1', { ...own(), origin: `http://localhost:${port}` }, 403],
+        ['no Origin', (({ origin: _o, ...h }) => h)(own()), 403],
+        ['a link or the address bar', { ...own(), 'sec-fetch-site': 'none' }, 403],
+        ['a form post (text/plain)', { ...own(), 'content-type': 'text/plain' }, 415],
+        ['no cookie', (({ cookie: _c, ...h }) => h)(own()), 401],
+        ['another session\'s cookie', { ...own(), cookie: `${cookieName(port)}=${'x'.repeat(43)}` }, 401],
+        ['DNS rebinding', { ...own(), host: `rebind.evil.example:${port}` }, 421],
+      ];
+      for (const [what, headers, status] of refused) {
+        const h = Object.fromEntries(Object.entries(headers).filter(([, v]) => v !== ''));
+        expect((await post(path, h, body)).status, `${path}: ${what}`).toBe(status);
+      }
+      // A body over 4 KiB or not JSON never reaches the action.
+      expect((await post(path, own(), JSON.stringify({ env: 'x'.repeat(BODY_MAX) }))).status).toBe(413);
+      expect((await post(path, own(), '{not json')).status).toBe(400);
+      expect(calls.length, path).toBe(before);
+      // No token, or a stale one (the token of a page loaded before the last start): the action refuses.
+      const noToken = (({ [TOKEN_HEADER]: _t, ...h }) => h)(own());
+      expect((await post(path, noToken, body)).status, `${path}: no token`).toBe(403);
+      expect(calls.at(-1)).toMatchObject({ token: undefined });
+      expect((await post(path, { ...own(), [TOKEN_HEADER]: 'action-token-stale' }, body)).status, `${path}: stale token`).toBe(403);
+      for (const method of ['GET', 'HEAD']) expect((await raw(port, path, { method, headers: { cookie } })).status, `${path} ${method}`).toBe(405);
+    }
+  });
+
   it("an action's refusal is its status and why", async () => {
     const r = await post('/api/deploy/answer', own(), JSON.stringify({ id: 'r1' }));
     expect(r.status).toBe(409);
@@ -323,7 +378,7 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     try {
       const c = ((await raw(s2.port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
       expect((await raw(s2.port, '/api/deploy?env=sandbox-dev', { headers: { cookie: c } })).status).toBe(404);
-      expect((await raw(s2.port, '/api/deploy/start', { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status).toBe(404);
+      for (const path of ['/api/deploy/start', '/api/contract/build', '/api/contract/check']) expect((await raw(s2.port, path, { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status, path).toBe(404);
     } finally {
       await new Promise<void>((r) => s2.server.close(() => r()));
     }
@@ -346,7 +401,7 @@ describe('a lost run\'s Resume through the server: the step is the server\'s own
     recorder: () => ({ onEvent: () => undefined, log: () => undefined, logDir: () => '/nowhere', id: () => null, finish: () => undefined }) as never,
     deployEnv: async (argv, deps) => (ran.push({ argv, expect: deps?.expect }), 0),
   });
-  const actions: ConsoleActions = { state: (env) => ({ ...c.state(env), next: publicNext(next) }), start: c.start, answer: c.answer, stop: c.stop };
+  const actions: ConsoleActions = { state: (env) => ({ ...c.state(env), next: publicNext(next) }), start: c.start, answer: c.answer, stop: c.stop, build: (b, t) => c.startContract('contract-prepare', b, t), check: (b, t) => c.startContract('contract-verify', b, t) };
   const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
   beforeAll(async () => {
     const s = await startConsoleServer({ token: TOKEN, port: 0, data, actions });

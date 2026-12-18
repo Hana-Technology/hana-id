@@ -54,7 +54,9 @@ describe('solana_signTransaction on the port', () => {
     expect(Buffer.from(s.bytes).equals(Buffer.from(messageOf(wire)))).toBe(true);
     // The digest binds the network: the same bytes under another context are another approval.
     const a = approvalDigest({ ...s, id: 'x', parentOrigin: 'https://partner.example' });
-    expect(() => approvalDigest({ ...s, context: { solanaNetwork: 'mainnet' } as never, id: 'x', parentOrigin: 'https://partner.example' })).toThrow();
+    // M3d: mainnet is a context of its own, so the same bytes approved for devnet are not approved for mainnet.
+    expect(Buffer.from(approvalDigest({ ...s, context: { solanaNetwork: 'mainnet' }, id: 'x', parentOrigin: 'https://partner.example' })).equals(Buffer.from(a))).toBe(false);
+    expect(() => approvalDigest({ ...s, context: { solanaNetwork: 'mainnet-beta' } as never, id: 'x', parentOrigin: 'https://partner.example' })).toThrow();
     expect(a).toHaveLength(32);
   });
 

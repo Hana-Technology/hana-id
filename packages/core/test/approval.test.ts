@@ -138,12 +138,14 @@ describe('approval subject validation', () => {
     ['an unknown chain', { ...base, chain: 'aptos' }],
     ['a Sui kind on Stellar', { ...base, kind: 'sui_tx', context: { suiNetwork: 'testnet' } }],
     ['a Sui transaction without its network', { ...base, kind: 'sui_tx', chain: 'sui', context: {} }],
-    ['a Sui transaction on mainnet', { ...base, kind: 'sui_tx', chain: 'sui', context: { suiNetwork: 'mainnet' } }],
+    // Sui mainnet is a valid context since M3e (the vault decides who may sign one): solsui-mainnet-pins.test.ts.
+    ['a Sui transaction on Mainnet', { ...base, kind: 'sui_tx', chain: 'sui', context: { suiNetwork: 'Mainnet' } }],
     ['a Solana network on a Sui transaction', { ...base, kind: 'sui_tx', chain: 'sui', context: { solanaNetwork: 'devnet' } }],
     ['a raw Sui request', { ...base, kind: 'raw', chain: 'sui', context: {}, bytes: new Uint8Array(32) }],
     ['a Solana kind on Stellar', { ...base, kind: 'solana_tx', context: { solanaNetwork: 'devnet' } }],
     ['a Solana transaction without its network', { ...base, kind: 'solana_tx', chain: 'solana', context: {} }],
-    ['a Solana transaction on mainnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet' } }],
+    // Solana mainnet is a valid context since M3d (the vault decides who may sign one): solsui-mainnet-pins.test.ts.
+    ['a Solana transaction on mainnet-beta', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet-beta' } }],
     ['a Solana transaction on testnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'testnet' } }],
     ['a NEAR network on a Solana transaction', { ...base, kind: 'solana_tx', chain: 'solana', context: { nearNetwork: 'testnet' } }],
     ['a raw Solana request', { ...base, kind: 'raw', chain: 'solana', context: {}, bytes: new Uint8Array(32) }],
@@ -200,7 +202,8 @@ describe('approval subject validation', () => {
     expect(approvalContextString('solana', {})).toBe('');
     expect(approvalContextString('sui', { suiNetwork: 'testnet' })).toBe('sui:testnet');
     expect(() => approvalContextString('sui', { solanaNetwork: 'devnet' } as never)).toThrow();
-    expect(() => approvalContextString('sui', { suiNetwork: 'mainnet' } as never)).toThrow();
+    expect(approvalContextString('sui', { suiNetwork: 'mainnet' })).toBe('sui:mainnet');
+    expect(() => approvalContextString('sui', { suiNetwork: 'mainnet-beta' } as never)).toThrow();
     expect(() => approvalContextString('solana', { nearNetwork: 'testnet' } as never)).toThrow();
   });
 

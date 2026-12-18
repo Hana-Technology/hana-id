@@ -1053,7 +1053,8 @@ describe("deploy:all's contract reads: the network checked, a timeout, and cargo
     try {
       await expect(new NearRpc('https://rpc.example/', 20).chainId()).rejects.toThrow('aborted by the timeout');
       expect(seen[0]).toBeInstanceOf(AbortSignal);
-      await new NearRpc('https://rpc.example/').chainId().catch(() => undefined);
+      // No timeout of its own: a send gets no signal (a read gets the client's 20 s retry limit, near.test.ts).
+      await new NearRpc('https://rpc.example/').call('send_tx', {}).catch(() => undefined);
       expect(seen[1]).toBeUndefined();
     } finally {
       globalThis.fetch = real;

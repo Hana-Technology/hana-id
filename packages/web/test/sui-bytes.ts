@@ -54,6 +54,9 @@ export interface SuiTxOver {
   budget?: bigint;
   /** A MoveCall (0x2::coin::zero) after the send. */
   moveCall?: boolean;
+  /** A ValidDuring expiration naming this chain (testnet's when true), epochs `[min, max]` (10 and 11 by default). */
+  validDuring?: boolean | string;
+  epochs?: [bigint, bigint];
 }
 
 /** A plain send of `mist` from `sender` to `to`: SplitCoins(GasCoin, [Input 0]) then TransferObjects([NestedResult(0,0)], Input 1). */
@@ -67,7 +70,10 @@ export function suiSend(sender: string, over: SuiTxOver = {}): Uint8Array {
   const commands = [...uleb(over.moveCall ? 3 : 2), ...split, ...transfer, ...call];
   const payment = [...uleb(coins.length), ...coins.flatMap((c) => [...hex32(c.objectId), ...u64(c.version), ...uleb(32), ...base58.decode(c.digest)])];
   const gas = [...payment, ...hex32(over.gasOwner ?? sender), ...u64(1000n), ...u64(over.budget ?? 5_000_000n)];
-  return Uint8Array.from([0, 0, ...uleb(2), ...inputs, ...commands, ...hex32(sender), ...gas, 0]);
+  const chain = over.validDuring === undefined || over.validDuring === false ? null : over.validDuring === true ? SUI_TESTNET_CHAIN_IDENTIFIER : over.validDuring;
+  const [min, max] = over.epochs ?? [10n, 11n];
+  const expiration = chain === null ? [0] : [2, 1, ...u64(min), 1, ...u64(max), 0, 0, ...uleb(32), ...base58.decode(chain), 7, 0, 0, 0];
+  return Uint8Array.from([0, 0, ...uleb(2), ...inputs, ...commands, ...hex32(sender), ...gas, ...expiration]);
 }
 
 /** Circle's Sui testnet USDC (core's reviewed list). */

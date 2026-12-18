@@ -186,6 +186,30 @@ describe('the Support ID lookup screen', () => {
     expect(t).toContain('Kept 24 months, then deleted by the monthly retention job (and at once by an erasure request).');
   });
 
+  it('names a Solana and a Sui mainnet demo signature (M3b) by chain and network, with the whole address', async () => {
+    const sol = '8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap';
+    const sui = `0x${'7c'.repeat(32)}`;
+    const view = unboundView();
+    const user = view.matches[0]!.user as Record<string, unknown>;
+    user.events = [
+      { kind: 'mainnet_signature', appId: 'app_1', chain: 'solana', network: 'mainnet', address: sol, usdMicros: 2_400_000, at: T - 1000 },
+      { kind: 'mainnet_signature', appId: 'app_1', chain: 'sui', network: 'mainnet', address: sui, usdMicros: 1_250_001, at: T - 2000 },
+    ];
+    const s = boot('/support', () => ({ body: view }));
+    await vi.waitFor(() => expect(s.text()).toContain('Support ID lookup'));
+    s.field('query').value = 'HANA-2750-G5HM';
+    s.field('ticket').value = 'ZD-1234';
+    s.submit();
+    await vi.waitFor(() => expect(s.text()).toContain('Key exports and mainnet demo signatures'));
+    const t = s.text();
+    expect(t).toContain(`Solana mainnet, about $2.40 from ${sol} reported by the vault`);
+    expect(t).toContain(`Sui mainnet, about $1.26 from ${sui} reported by the vault`);
+    expect(t).not.toContain('EVM chain mainnet');
+    const cells = [...s.main().querySelectorAll('td')].map((c) => c.textContent);
+    expect(cells).toContain('Solana');
+    expect(cells).toContain('Sui');
+  });
+
   it('shows a NEAR account and a NEAR key export as NEAR; a match without one says "No NEAR account yet" (D755)', async () => {
     const near = 'ab'.repeat(32);
     const view = { ...unboundView(), matches: [match(1), match(2)], activity: [null, null] };

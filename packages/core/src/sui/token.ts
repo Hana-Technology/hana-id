@@ -58,7 +58,7 @@ import {
 export const SUI_FRAMEWORK = `0x${'0'.repeat(63)}2`;
 /** SUI's own type: never a token send's (a plain SUI send exists). */
 export const SUI_COIN_TYPE = `${SUI_FRAMEWORK}::sui::SUI`;
-/** The most coins a token send may merge and spend (each is checked on testnet before any popup). */
+/** The most coins a token send may merge and spend (each is checked on the request's network before any popup). */
 export const SUI_MAX_TOKEN_COINS = 32;
 /** Addresses below this are Sui's framework and system objects (0x1, 0x2, 0x3, 0x5, 0x6, 0x8, 0x403, 0xacc, …). */
 const FIRST_ORDINARY_ADDRESS = 0x10000n;
@@ -110,9 +110,9 @@ export interface SuiTokenSend {
   /** The most the fee can be: the gas budget, in MIST. */
   readonly gasBudget: bigint;
   readonly gasPrice: bigint;
-  /** The SUI coins the fee is paid from (each checked on testnet before any popup); none when a balance pays. */
+  /** The SUI coins the fee is paid from (each checked on the request's network before any popup); none when a balance pays. */
   readonly gasCoins: readonly SuiObjectRef[];
-  /** The user's SUI address balance reserved for the fee (testnet's, checked offline), or null. */
+  /** The user's SUI address balance reserved for the fee (on the request's network, checked offline), or null. */
   readonly reservation: SuiCoinReservation | null;
   /** True when the bytes name no gas payment at all: the fee comes from the user's SUI address balance. */
   readonly feeFromBalance: boolean;

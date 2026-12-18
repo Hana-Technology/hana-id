@@ -18,19 +18,26 @@
 //     whose code is not that one (the plan changed) is refused, and deploy:all reads the plan again after the answer.
 //   - The page gets the run's own text lines (the summary, the plan, the results), each redacted, never a command's
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
+//   - Build and Check (contract:prepare, contract:verify: ./contract-run.ts) are runs of this same slot, with the same
+//     lock, token and record rules; neither uses a key. They can be stopped at any time (Stop ends the build).
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { type DeployAllDeps, codeInQuestion, deployAll } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunResult, SELECTABLE, deployEnv, spawnRunner } from '@hana-id/scripts/lib/deploy-env.ts';
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
-import { type Recorder, type RunCommand, createRecorder, redact } from '@hana-id/scripts/lib/run-record.ts';
+import { type Recorder, type RunCommand, createRecorder, isContractCommand, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
+import { type ContractKind, CONTRACT_KIND_COMMAND, CONTRACT_KINDS, isContractKind } from './contract-kinds.ts';
+import type { ContractRunDeps, runContractStep } from './contract-run.ts';
 import { processAlive } from './runs.ts';
 import { tokenMatches } from './server.ts';
 
+/** The deploy buttons' kinds (POST /api/deploy/start). */
 export const RUN_KINDS = ['deploy', 'resume', 'checks'] as const;
-export type RunKind = (typeof RUN_KINDS)[number];
+/** Every kind of run in the console's one slot: the deploy's, and Build and Check (POST /api/contract/build|check). */
+export type RunKind = (typeof RUN_KINDS)[number] | ContractKind;
+export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...CONTRACT_KINDS];
 
 /** The lock file of a console's run, in .secrets/<env>/. */
 export const LOCK_FILE = 'deploy-console.lock';
@@ -65,6 +72,8 @@ export interface RunStateView {
   error: string | null;
   /** The run record's id (.secrets/<env>/runs/<id>.jsonl), once open. */
   recordId: string | null;
+  /** Whether Stop is offered now: at a question, or any time in Build and Check (until Stop was pressed). */
+  stoppable: boolean;
 }
 
 export interface DeployStateView {
@@ -91,6 +100,10 @@ interface Run {
   recorder: Recorder | null;
   /** A lost run's resume: the commit and tree deploy:env must find (./resume.ts), or null. */
   expect: { head: string; tree: string } | null;
+  /** Stop was pressed (Build and Check). */
+  stopping: boolean;
+  /** Ends the running build now, while one runs (Build). */
+  abort: (() => void) | null;
 }
 
 export interface ControllerDeps {
@@ -117,6 +130,12 @@ export interface ControllerDeps {
   next: (env: string) => NextActions;
   /** The runner of deploy:env's steps (default pipedRun). */
   envRun?: DeployEnvDeps['run'];
+  /** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env (a terminal's). */
+  contractRunningElsewhere?: (env: string) => boolean;
+  /** Runs Build and Check (default runContractStep). */
+  contractRun?: typeof runContractStep;
+  /** Stand-ins for tests, for runContractStep. */
+  contractDeps?: ContractRunDeps;
 }
 
 /**
@@ -232,6 +251,8 @@ export function dropLock(file: string, owner: LockOwner): void {
 export interface DeployController {
   state: (env: string) => DeployStateView;
   start: (body: unknown, token: string | undefined) => ActionResult;
+  /** Build (contract-prepare) or Check (contract-verify): the body names the env only. */
+  startContract: (kind: ContractKind, body: unknown, token: string | undefined) => ActionResult;
   answer: (body: unknown, token: string | undefined) => ActionResult;
   stop: (body: unknown, token: string | undefined) => ActionResult;
   /** The console is stopping: a waiting question is answered "no", and the run stops before its next step. */
@@ -277,6 +298,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     exit: r.exit,
     error: r.error,
     recordId: r.recorder?.id() ?? null,
+    stoppable: !r.done && (isContractKind(r.kind) ? !r.stopping : r.question !== null),
   });
 
   /** Answers the waiting question (once). */
@@ -288,9 +310,29 @@ export function deployController(deps: ControllerDeps): DeployController {
     q.resolve(answer);
   };
 
+  /** Starts a run in the one slot, once nothing else runs (here, in a terminal, or in another console). */
+  function begin(kind: RunKind, env: string, from: string | null, expect: Run['expect']): ActionResult {
+    if (interrupted) return refuse(409, 'the console is stopping');
+    if (active) return refuse(409, `${isContractKind(active.kind) ? 'a contract step' : 'a deploy'} runs already (${active.env})`);
+    if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
+    // Build writes the one wasm path every env's steps read (contracts/hana-signer/target): a contract step running in a
+    // terminal on any env refuses it; Check reads only its own env's record.
+    const contractBusy = kind === 'contract-prepare' ? deps.envs().find((e) => deps.contractRunningElsewhere?.(e)) : isContractKind(kind) && deps.contractRunningElsewhere?.(env) ? env : undefined;
+    if (contractBusy !== undefined) return refuse(409, `a contract step runs in a terminal now (${contractBusy})`);
+    const file = lockFile(env);
+    if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
+    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, expect, stopping: false, abort: null };
+    active = r;
+    last.set(env, r);
+    actionToken = random();
+    void launch(r, () => dropLock(file, owner));
+    return { ok: true, id: r.id };
+  }
+
   async function launch(r: Run, release: () => void): Promise<void> {
-    const command: RunCommand = r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
-    const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c)))(command);
+    const command: RunCommand = isContractKind(r.kind) ? CONTRACT_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
+    // The contract steps' records are events only, as from the terminal (scripts/contract-upgrade.ts).
+    const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c, isContractCommand(c) ? { folder: false } : {})))(command);
     r.recorder = rec;
     const log = (line: string) => {
       echo(line);
@@ -317,7 +359,24 @@ export function deployController(deps: ControllerDeps): DeployController {
     const envRun = deps.envRun ?? pipedRun;
     let code = 1;
     try {
-      if (r.kind === 'deploy') {
+      if (isContractKind(r.kind)) {
+        // Loaded when a step runs: the console starts without the contract-upgrade library.
+        code = await (deps.contractRun ?? (await import('./contract-run.ts')).runContractStep)(
+          r.kind,
+          r.env,
+          {
+            log,
+            onEvent: rec.onEvent,
+            stopped: () => r.stopping || interrupted,
+            onAbort: (f) => {
+              r.abort = f;
+              // Stop pressed just before the build started: end it at once.
+              if (f && (r.stopping || interrupted)) f();
+            },
+          },
+          deps.contractDeps,
+        );
+      } else if (r.kind === 'deploy') {
         code = await (deps.deployAll ?? deployAll)([r.env], { ...common, strictWorkers: true, envDeps: { ...extra.envDeps, logDir: rec.logDir, run: envRun } });
       } else {
         const argv = r.kind === 'resume' ? [r.env, '--strict', '--from', r.from!] : [r.env, '--only', CHECK_STEPS.join(',')];
@@ -330,6 +389,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       code = 1;
     } finally {
       if (r.question) settle(r, '');
+      r.abort = null;
       try {
         rec.finish(code);
       } catch {
@@ -356,24 +416,25 @@ export function deployController(deps: ControllerDeps): DeployController {
       const b = obj(body);
       const env = b.env;
       if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
-      if (!RUN_KINDS.includes(b.kind as RunKind)) return refuse(400, 'unknown action');
+      if (!(RUN_KINDS as readonly unknown[]).includes(b.kind)) return refuse(400, 'unknown action');
       const kind = b.kind as RunKind;
       if (kind === 'resume' ? !isStep(b.from) : b.from !== undefined) return refuse(400, 'unknown step');
       // Resume only from the step the latest deploy offers (never after a strict stop: that is finished in a terminal).
       // The step run is the server's own; the page's only has to be the same.
       const offer = kind === 'resume' ? deps.next(env) : null;
       if (offer && (offer.resume === null || offer.resume !== b.from)) return refuse(409, 'that step is not one to resume from now: reload the page');
-      if (interrupted) return refuse(409, 'the console is stopping');
-      if (active) return refuse(409, `a deploy runs already (${active.env})`);
-      if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
-      const file = lockFile(env);
-      if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
-      const r: Run = { id: random(), token: random(), env, kind, from: offer?.resume ?? null, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, expect: offer?.expect ?? null };
-      active = r;
-      last.set(env, r);
-      actionToken = random();
-      void launch(r, () => dropLock(file, owner));
-      return { ok: true, id: r.id };
+      return begin(kind, env, offer?.resume ?? null, offer?.expect ?? null);
+    },
+
+    startContract: (kind, body, token) => {
+      if (!tokenMatches(token, actionToken)) return refuse(403, 'reload the page and try again');
+      if (!isContractKind(kind)) return refuse(400, 'unknown action');
+      const b = obj(body);
+      const env = b.env;
+      if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
+      // The env is all it takes: no flag, step or member from the page.
+      if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
+      return begin(kind, env, null, null);
     },
 
     answer: (body, token) => {
@@ -395,6 +456,16 @@ export function deployController(deps: ControllerDeps): DeployController {
       const r = active;
       if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
       if (b.id !== r.id) return refuse(409, 'that deploy is not running');
+      // Build and Check stop at any time: the reads refuse from now on, and the build's processes are ended.
+      if (isContractKind(r.kind)) {
+        if (!r.stopping) {
+          r.stopping = true;
+          r.lines.push('deploy console: Stop pressed. Stopping…');
+          echo('deploy console: Stop pressed in the page: stopping the step.');
+          r.abort?.();
+        }
+        return { ok: true };
+      }
       if (!r.question) return refuse(409, 'it can be stopped here only at a question; Ctrl-C in the console\'s terminal stops it before its next step');
       settle(r, '');
       return { ok: true };
@@ -402,7 +473,11 @@ export function deployController(deps: ControllerDeps): DeployController {
 
     interrupt: () => {
       interrupted = true;
-      if (active) settle(active, '');
+      if (active) {
+        settle(active, '');
+        // The build is in its own process group: the terminal's Ctrl-C doesn't reach it.
+        active.abort?.();
+      }
     },
 
     busy: () => active !== null,

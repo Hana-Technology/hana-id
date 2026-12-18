@@ -216,20 +216,35 @@ export function deployRunning(env: string, o: { root?: string; alive?: (pid: num
   return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
+/** Whether a contract step is recorded as running on the env (from this machine's run records). */
+const anyContractRunning = (runs: { upgrades: readonly { running: boolean }[] }): boolean => runs.upgrades.some((u) => u.running);
+
+/** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env. */
+export function contractRunning(env: string, o: { root?: string; alive?: (pid: number) => boolean } = {}): boolean {
+  return anyContractRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
+}
+
 /**
- * The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks, and
- * after a run that ended without a word the line and the terminal steps: ./resume.ts). `o` as envNext's deps.
+ * The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks, and after a
+ * run that ended without a word the line and the terminal steps: ./resume.ts). `o` as envNext's deps, and the envs
+ * whose contract steps Build waits for.
  */
-export function consoleActions(controller: DeployController, o: EnvNextDeps = {}): ConsoleActions {
+export function consoleActions(controller: DeployController, o: EnvNextDeps & { envs?: () => string[] } = {}): ConsoleActions {
+  const { envs, ...nextDeps } = o;
   return {
     state: (env) => {
-      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) });
+      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) });
+      const runs = read(env);
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: publicNext(envNext(env, o)) };
+      // A contract step in a terminal on any env: Build writes the wasm path they all share.
+      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
+    build: (body, token) => controller.startContract('contract-prepare', body, token),
+    check: (body, token) => controller.startContract('contract-verify', body, token),
   };
 }
 

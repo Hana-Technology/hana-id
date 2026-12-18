@@ -144,6 +144,27 @@ describe('the mainnet demo in the vault', () => {
     expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
   });
 
+  it('H two reads in the same millisecond, the older one ("on") landing last: the newer-sent "off" stands', async () => {
+    const s = await session();
+    const vault = s.t.vault as unknown as { readApp: () => Promise<unknown>; mainnetDemo: boolean };
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    s.t.browser.backend.overrides.set('/v1/app', async () => {
+      if (n++ === 0) await gate;
+      return undefined;
+    });
+    // No clock move between the two sends: both reads carry the same time.
+    const older = vault.readApp();
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
+    await vault.readApp();
+    expect(vault.mainnetDemo).toBe(false);
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: true };
+    release();
+    await older;
+    expect(vault.mainnetDemo).toBe(false);
+  });
+
   it('the staff switch still on after the popup: the read is fresh, nothing more is asked, and it signs', async () => {
     const s = await session();
     const reply = s.t.request('eth_signTransaction', { tx: send() });

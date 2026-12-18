@@ -849,6 +849,10 @@ export class Vault {
    */
   private mainnetDemo = false;
   private mainnetDemoCheckedAt = Number.NEGATIVE_INFINITY;
+  /** The send order (appReadSeq) of the GET /v1/app read whose staff switch `mainnetDemo` holds; -Infinity before any. */
+  private mainnetDemoSent = Number.NEGATIVE_INFINITY;
+  /** GET /v1/app reads, numbered as sent: strictly increasing, so two reads in one millisecond still have an order. */
+  private appReadSeq = 0;
   /** The prices a demo request is valued with (D436): the latest API answer the vault accepted, else the fixed table. */
   private mainnetDemoPrices: MainnetDemoPriceBook = fixedMainnetDemoPrices();
   /** The prices the SDK was last told about (JSON), so an unchanged book isn't re-sent. */
@@ -1530,6 +1534,7 @@ export class Vault {
   private readApp(): Promise<AppConfig> {
     const at = this.clock.now();
     const sent = this.perfNow();
+    const seq = ++this.appReadSeq;
     // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
     const consentId = this.session?.consent?.consentId ?? null;
     this.consentAsked = consentId;
@@ -1548,12 +1553,15 @@ export class Vault {
       this.applyServedRawSign(app, at);
       this.applyServedConsent(app, consentId, at, sent);
       if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-      // The staff switch from the newest-sent read only: a slower, older reply never undoes a newer one (an old "on"
-      // landing after a new "off" would turn the demo back on until the next read).
-      if (at >= this.mainnetDemoCheckedAt) {
-        this.mainnetDemo = app.mainnetDemo === true;
-        this.mainnetDemoCheckedAt = at;
+      // The staff switch from the newest-sent read only (by send order, never by clock: two reads can share a
+      // millisecond): a slower, older reply never undoes a newer one. On a tie, "off" wins over "on". Freshness is the
+      // newest read time seen.
+      const demoOn = app.mainnetDemo === true;
+      if (seq > this.mainnetDemoSent || (seq === this.mainnetDemoSent && !demoOn)) {
+        this.mainnetDemo = demoOn;
+        this.mainnetDemoSent = seq;
       }
+      this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
       // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
       // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
       if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };

@@ -957,6 +957,45 @@ describe('governance diff (step 6): alert only', () => {
     expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
   });
 
+  it('raises no code_hash_unread and keeps the snapshot on a wrong-network RPC whose hash read fails', async () => {
+    const w = await initialized();
+    const prevStored = await w.store.getMeta<Record<string, unknown>>('snapshot');
+    w.chain.chain = 'mainnet';
+    w.chain.failCodeHash = true;
+    await w.run();
+    expect(await alertsOf(w.store, 'code_hash_unread')).toEqual([]);
+    expect(await w.store.getMeta<Record<string, unknown>>('snapshot')).toEqual(prevStored);
+  });
+
+  it('keeps code_hash_unread open through a wrong-network run that reads a hash', async () => {
+    const w = await initialized();
+    w.chain.failCodeHash = true;
+    await w.run();
+    w.chain.failCodeHash = false;
+    w.chain.chain = 'mainnet';
+    await w.run();
+    const all = await alertsOf(w.store, 'code_hash_unread');
+    expect(all).toHaveLength(1);
+    expect(all[0]?.resolved_at).toBeNull();
+  });
+
+  it('pages once, against the old hash, when the code changed on an unread run and the views then fail', async () => {
+    const w = await initialized();
+    const before = w.chain.codeHash;
+    w.chain.failCodeHash = true;
+    w.chain.codeHash = 'Hidden111111111111111111111111111111111111111';
+    await w.run(); // the code changed, but the hash is unread
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    w.chain.failCodeHash = false;
+    w.chain.failViews = true;
+    await w.run(); // the hash reads, the views fail
+    const [g] = await alertsOf(w.store, 'governance_change');
+    expect(g?.details).toEqual({ changes: [{ field: 'code_hash', before, after: 'Hidden111111111111111111111111111111111111111' }], views: 'unread' });
+    w.chain.failViews = false;
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
+  });
+
   it('resolves code_hash_unread when the hash reads again even if the views now fail', async () => {
     const w = await initialized();
     w.chain.failCodeHash = true;

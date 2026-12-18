@@ -791,7 +791,7 @@ const codeHashBaseline: Playbook = {
       title: 'Check the baseline is the code the council deployed',
       who: 'the Tech Lead',
       detail:
-        "Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow governance-change's \"New code on the signer\".",
+        "Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow governance-change's \"New code on the signer\". If it follows a `code_hash_unread`, no earlier hash was compared, so check this one by hand before trusting it.",
       commands: [c.governanceStatus, c.watchdogStatus],
     },
   ],

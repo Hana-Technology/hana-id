@@ -977,7 +977,7 @@ The watchdog's last stored snapshot had no signer code hash, so this run's hash 
 
 **Steps**
 
-1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer".
+1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer". If it follows a `code_hash_unread`, no earlier hash was compared, so check this one by hand before trusting it.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status

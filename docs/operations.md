@@ -2080,8 +2080,9 @@ beside the lines it prints, a plan of the one transaction (`TxPlan`, `scripts/li
 public key of the key file it will load, the receiver, and each action's method, arguments as JSON, gas and deposit;
 for `execute_upgrade` the wasm by its code hash, not its bytes. The public key is the key file's `public_key` field:
 only `councilPublicKey` and `legacyCredentialPublicKey` open the file at plan time, and they return public fields only;
-the secret key is parsed only inside the send. The key in the plan is for display and early refusal; what binds the
-transaction is the signer account, the receiver and the actions. Before the question the step refuses unless that key
+the secret key is parsed only inside the send. The public key is part of the plan, so it is in the typed code and the full comparison, and a different key is
+refused at send. On chain, any full-access key of the member account would have the same effect, so the binding that
+matters is the signer account, the receiver and the actions. Before the question the step refuses unless that key
 is a full-access key of the signer on chain (`view_access_key_list`), and a key file whose `account_id` names another
 account is refused (the name is printed only when it is a NEAR account name). The send builds its transaction from that
 plan, so what is shown is what is sent. The plan's code is `<env>-<6 hex>` (as `deploy:all`'s code) of a SHA-256 of
@@ -2095,9 +2096,9 @@ not load the key"). Either way nothing is sent, and the step says so. The CLI is
 as before, and prints no code. The deploy console will ask for the code instead (the lib's `confirmWith: 'code'`).
 Then propose also refuses a council bond other than `contracts/sputnik/policy.json`'s (the CLI shows the bond and goes
 on, as before). `onPlan` gives the console a frozen copy of the plan, the code and the key file's path, never a key: a
-hook can't change what is signed (one that tries stops the step, nothing sent). The console runs the judge only on a
-person's action, in a console started with `--sign`, never on a page refresh, and ties each answer to its run token
-and question id.
+hook can't change what is signed (one that tries stops the step, nothing sent). Planned for the console's signing buttons (P3): the console runs
+the judge only on a person's action, in a console started with `--sign`, never on a page refresh, and ties each answer
+to its run token and question id.
 
 **Only sandbox envs owned by their council** (`sandbox*`, testnet, `ownerKind: "sputnik"`). Any other env is refused:
 outside dev envs new code is only a published reproducible build (D86, D457), which these commands don't make; use

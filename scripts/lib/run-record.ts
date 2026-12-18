@@ -72,6 +72,13 @@ export type RunEvent =
    * after it. Public values only: never a key, a signature or a transaction.
    */
   | { type: 'upgrade'; codeHash: string; proposal?: number; member?: string; layout?: number }
+  /**
+   * A restore point deploy:migrate took just before it changed a database (also in deploy:all's record): a D1's Time
+   * Travel bookmark (`key` its group: api, issuer, console, watchdog), or for the usage ledger (`key` ledger, no db or
+   * bookmark) the time before it, which is the event's own time. A bookmark is not a secret: it only names a moment
+   * of the database for `wrangler d1 time-travel restore`. So a crashed run's restore commands can be given exactly.
+   */
+  | { type: 'restore-point'; key: string; db?: string; bookmark?: string }
   | {
       type: 'run-ended';
       verdict: RunVerdict;
@@ -434,6 +441,15 @@ const STEP_ID = /^[a-z0-9-]{1,40}$/u;
 const LOG_NAME = /^\d{2}-[a-z0-9-]{1,40}\.log$/u;
 const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 const ENV = /^[a-z0-9-]{1,40}$/u;
+/** A database's group in deploy:migrate (deploy-prepare.ts databasesOf: ledger, api, issuer, console, watchdog). */
+const DB_KEY = /^[a-z]{2,20}$/u;
+/** A D1 database's name (Cloudflare: letters, digits, `-`, `_`). */
+export const D1_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+/**
+ * A D1 Time Travel bookmark, as `wrangler d1 time-travel info` prints it ("⚠️ The current bookmark is '…'", or the
+ * JSON's "bookmark"): four hex groups, 8-8-8-32 (docs/operations.md shows one). Matched whole: never through redact.
+ */
+export const BOOKMARK = /^[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}$/u;
 const TAG = /^[a-z0-9-]{1,60}$/u;
 /** A NEAR code hash (base58 of 32 bytes). */
 const CODE_HASH = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/u;
@@ -490,6 +506,14 @@ export function sanitizeEvent(e: unknown): RunEvent | null {
     case 'waiting': {
       const f = pick(r.for, ['confirm', 'env-name'] as const);
       return f ? { type: 'waiting', for: f } : null;
+    }
+    case 'restore-point': {
+      const key = name(r.key, DB_KEY);
+      if (!key) return null;
+      if (key === 'ledger') return r.db === undefined && r.bookmark === undefined ? { type: 'restore-point', key } : null;
+      const db = name(r.db, D1_NAME);
+      const bookmark = name(r.bookmark, BOOKMARK);
+      return db && bookmark ? { type: 'restore-point', key, db, bookmark } : null;
     }
     case 'tag':
       return { type: 'tag', tag: name(r.tag, TAG) ?? null, pushed: r.pushed === true, ...opt('why', text(r.why)) };

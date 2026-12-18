@@ -1,0 +1,3 @@
+# Verified on 2026-12-18: `feat/console-resume-lost-run`
+
+- `docs/operations.md`: "Deploying from the console" (After a crash: what a killed run leaves; Resume from the first step with no recorded pass on the same commit, newest record only, with deploy:env given that commit; each refusal line; the database steps from the last round with the recorded restore points, the ps line and the time fallback; "resumed by" in History) and "Run records" (restore-point events from deploy:migrate, passed on by deploy:all) checked against apps/deploy-console/src/resume.ts, deploy.ts, data.ts, runs.ts, public/render.js, scripts/lib/run-record.ts, deploy-prepare.ts, deploy-all.ts and their tests (not merged, not deployed)

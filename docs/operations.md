@@ -4815,18 +4815,20 @@ tag `sandbox-dev-2026-12-15`), switched off.
 
 To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
 
-## Sign-in first, email permission second (D1057; built, switched off everywhere)
+## Sign-in first, email permission second (D1057; switched on in the code 2026-12-18, not deployed yet)
 
 On a browser that has signed in here before, a Google sign-in asks Google for the sign-in first and the email
 permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). About 1.2 s off
 "wallet ready" for returning users, estimated from measured stages. The switch is a **code constant**, not a manifest
 field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`,
-`false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
-today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
+`true` since the switch-on branch (`feat/signin-first-on`, 2026-12-18; it takes effect in an env with that env's next
+page deploy, and every env's pages built from it have it on). With it off the auth pages neither read nor write the
+browser marker and every sign-in is today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
-second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
+second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off
+there until the next page deploy.
 
-### Before switching it on (the go-live steps, D1057 answer 4; step 1 done 2026-12-18)
+### Before switching it on (the go-live steps, D1057 answer 4; all four done 2026-12-18)
 
 All four, in this order, before the constant changes on a branch that real users' pages are built from:
 
@@ -4838,33 +4840,49 @@ All four, in this order, before the constant changes on a branch that real users
    `docs/context.md`. Any failure: stop, the constant stays off. **Done 2026-12-18:** every leg passed for all three
    accounts (`docs/context.md` "Sign-in first: legs B, C and D re-run").
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
-   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
+   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders"). **Done
+   2026-12-18:** an independent review, verdict safe to switch on; its findings (the four Home e2e tests, a lasting
+   Google error with no fallback, `token_has_pii` leaving the marker, the "signed in here before" shape, a wording
+   fix) are fixed or recorded on the switch-on branch (step 4).
 3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an
-   independent agent's re-read of the review is an extra check, not a person, and never confirms it).
-4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
-   (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
+   independent agent's re-read of the review is an extra check, not a person, and never confirms it). **Done
+   2026-12-18.**
+4. **The switch-on branch** (`feat/signin-first-on`, 2026-12-18: this step): one line,
+   `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
+   (`packages/web/test/auth/signin-first.test.ts` "ships off", now "ships on") changed to match, a `docs/verified` note and this
    section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
    the switch's line off or already on, so `local-e2e-signin-first` keeps building; but every other e2e spec's pages
    then run this order too, so run the whole e2e suite on that branch and adjust any spec that asserted token_first's
-   requests (`google.kinds`) on a browser's second Google sign-in. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
-   deploy:env <env>`); only the auth pages change.
+   requests (`google.kinds`) on a browser's second Google sign-in. Four Home tests also change: they checked that the
+   auth origin's `localStorage` is empty after a Home sign-in, and the marker a partner's Google sign-in set earlier
+   in the same browser is one entry (`apps/e2e/tests/home-export.spec.ts` "a wallet made by a partner login…", "D893,
+   D895: the browser's Back…", "D895, D901: leaving “Move wallet”…", and `apps/e2e/tests/home.spec.ts` "lists the app
+   the user signed in to…"): they now check that the marker (a version and a time only) is the only entry. The same
+   branch adds the review's fixes: any failed answer to the silent email request outside Google needing the user
+   puts the browser back on today's order for a day, Google's own `access_denied` there counts as Google needing the
+   user, and `token_has_pii` on the first leg clears the marker. Then `pnpm verify --full` and the usual deploy of the
+   env's page Workers (`pnpm deploy:env <env>`); only the auth pages change.
 
 ### After switching it on: measure (sandbox-dev, by a person)
 
 Four Google sign-ins of the same linked account on the demo, with its diagnostics JSON: the first on a fresh browser
-profile (token_first; it sets the marker), then three more (sign-in first). Compare token arrival (`hana-signin:token`
+profile (token_first; it sets the marker), then three more (sign-in first). Then one pair in Safari (a fresh profile
+or private window: one token_first sign-in, then one sign-in first), to see that Safari's storage keeps the marker
+between them and the order switches there too. Compare token arrival (`hana-signin:token`
 in the vault frame), the window's close and wallet ready against today's (`architecture.md` "Sign-in speed in the
 browser"). **Which order ran:** a pk_test_ app's `timings` have `firstLoad` and `firstPrep` only under token_first; a
 sign-in-first sign-in has neither, and the callback page runs twice with no tokeninfo marks. The marker is visible in
 DevTools > Application > Local storage on the auth origin: `hana.signin-first.<client id>` = `{"v":1,"at":…}`
-(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time).
+(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time: 30 days after Google needed the
+user, one day after any other failed answer).
 
 ### Switching it off again
 
 Set the constant back to `false` (a reviewed one-line change) and deploy the page Workers. Markers left in browsers
 are then never read; nothing needs clearing. A single browser can be put back on today's order by deleting its
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
-silent email request (a transient Google error leaves the marker as it is).
+silent email request or a first-leg token is stopped by the claim allow-list, and for a day after any other failed
+answer to that request.
 
 ## The shorter automatic-approvals window (D1058; built; on in sandbox-dev's manifest since D1070, off in every other env)
 

@@ -1,0 +1,10 @@
+# Verified on 2026-12-18: `feat/signin-first-on`
+
+- `docs/operations.md`: "Sign-in first, email permission second": switched on in the code (not deployed yet); go-live steps 1 to 3 done 2026-12-18, step 4 is this branch, its note naming the four Home e2e tests and the review's fixes; a Safari sign-in pair added to "After switching it on: measure"; the "not before" lengths (30 days, one day) in the marker's description and "Switching it off again", checked against `packages/web/src/auth/signin-first.ts` and `callback-page.ts` (not merged, not deployed)
+- `docs/security.md`: "The email scope: two orders": status switched on in the code; the marker's one-day "not before" after any failed silent email answer outside Google needing the user, Google's own `access_denied` taken as needing the user, `token_has_pii` on the first leg clearing the marker; the accepted point that a sign-in's shape tells a partner this browser signed in on the shared client in the last 30 days (no identity or address); Home's in-memory row qualified for the marker (a version and a time only), checked against the code and the e2e specs
+- `docs/architecture.md`: "Automatic linking" step 2's sign-in first entry (status, the one-day pause, `access_denied`, `token_has_pii`) and "Sign-in speed in the browser"'s status line, checked against `signin-first.ts` and `callback-page.ts`
+- `docs/roadmap.md`: the sign-in first row: switched on in the code, go-live steps 1 to 3 done, what is left (merge, `verify --full`, sandbox-dev deploy, measurement with a Safari pair)
+- `docs/integration.md`: the `firstLoad` and `firstPrep` timing note's status (switched on, not yet deployed)
+- `docs/quiet-signin-spec.md`: the sign-in first section's status line and the switch's "as it ships"
+- `apps/smoke/README.md`: the `firstLoad` row's status
+- `apps/e2e/README.md`: the sign-in first section: the switch on as it ships, every spec's second Google sign-in in a context taking this order, the Home specs' marker-only check (`MARKER_ONLY`, `LOCAL_KEYS`), `token_has_pii` clearing the marker

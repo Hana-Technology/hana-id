@@ -455,7 +455,7 @@ describe('the approval window (/approve)', () => {
     const summary = line()!.querySelector('summary')!;
     summary.click();
     expect(line()!.open).toBe(true);
-    expect(vault.postMessage.mock.calls.map((c) => (c[0] as { t: string }).t).filter((t) => t !== 'hana:approve-hello')).toEqual([]);
+    expect(vault.postMessage.mock.calls.map((c) => (c[0] as { t: string }).t).filter((t) => t !== 'hana:approve-hello' && t !== 'hana:approve-takes')).toEqual([]);
     expect(document.querySelector<HTMLButtonElement>('button.primary')!.disabled).toBe(true);
   });
 });

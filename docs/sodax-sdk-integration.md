@@ -416,7 +416,8 @@ a provider's `dispose()`) the wallet object refuses everything (`4900`), also a 
 signature is never returned or sent after it, a sign-out or another user's sign-in.
 
 **What is signed, and what is refused.** Each request runs core's own rule (the vault's: `solanaTransaction`,
-`suiTransaction`, `classifySolanaMessage`, `classifySuiMessage`) before it reaches `hana.solana` / `hana.sui`, where
+`suiSendTransaction`, `classifySolanaMessage`, `classifySuiMessage`). The Sui check is the default branch of
+`suiTransaction`, so the testnet add-on leaves the demo deposit reader out of its bundle. A passing request goes to `hana.solana` / `hana.sui`, where
 the vault decides again; the add-on holds no key. Signed: a plain SOL or SUI send to another address, and a token send
 (`hana.solana.tokenSend`, `hana.sui.tokenSend` build one) once Journear's token check is on for the env (until then
 `solana_token_check_off`, `sui_token_check_off`); readable messages. Refused with `4100` and the same `data.reason`

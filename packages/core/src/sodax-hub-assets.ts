@@ -80,7 +80,7 @@ export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
   // Sui (piece M5b): SUI and Circle's USDC, as @sodax/types 2.4.0 lists them and the hub's `assetInfo` names them back
   // (both Sonic providers, 2026-12-16 about 16:30 UTC, when they were payout-only); the real deposit
   // 5AUmRHrQ…moAc's hub calls approve exactly SUI's hub asset (the M5 plan). USDC's coin type is Circle's (its USDC
-  // page, row "Sui", 2026-12-17). In the reviewed listing since Sui's entries (piece M5d); not in the demo.
+  // page, row "Sui", 2026-12-17). In the reviewed listing since Sui's entries and the demo’s priced listing.
   Object.freeze({ hubAsset: '0x4676b2a551b25c04e235553c1C81019337384673', network: 'sui', spoke: 'native', symbol: 'SUI', decimals: 9 }),
   Object.freeze({ hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', network: 'sui', spoke: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', symbol: 'USDC', decimals: 6 }),
   // Solana (piece M6b; payout-only before it, as the mainnet demo lists them): SOL and Circle's USDC by mint, as

@@ -5,4 +5,5 @@ export * from './codec.ts';
 export * from './message.ts';
 export * from './sign.ts';
 export * from './token.ts';
+export { liveSuiDeposit } from './sodax.ts';
 export * from './token-build.ts';

@@ -10503,15 +10503,28 @@ the multisig: what it can change is to be read with the review; any change to th
 the code of the Squads v4 program the multisig runs on. No Solana record
 is in an entry's `code` until Sodax's Solana entries (piece M6d).
 
+### Release note: M5f and M5g ship together
+
+**M5f must never deploy without M5g.** The vault and window part of Sodax deposits from Sui (M5f) and the whole-coin
+amount (M5g) go to each environment in the same deploy. M5g's vault sends a whole coin's amount to the window as
+`suiWholeCoin`, and an M5f window's validator refuses that unknown field, dropping the request (it would wait until the
+timeout). Shipping both at once means no window says `hana:approve-takes { own: 2 }` without also taking
+`suiWholeCoin`, so there is no `own: 3` version bump.
+
 ### When Sodax upgrades its Sui package
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
-to a new version reads as not Sodax's, and the approval window refuses it, with no one acting. The watch tells a person
-first: `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+to a new version fails the core signing rule; in the staff demo (M5f) a call into another package that is given
+Sodax's pinned Config or connection State is refused with "Sodax changed this program since Journear checked it."
+(`sui_sodax_changed`). The demo and signer also need a live source review for the pinned package. Both Sui entries
+are unsigned and still wait on M5f in the build (the vault and window part, now built: the wait is lifted when an
+entry is signed). The offline check can
+only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
+old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
 
-1. Tell the Tech Lead. Nothing needs switching off for safety (the refusal is automatic), but Sui deposits stay
-   refused until a re-review is pinned and released.
+1. Tell the Tech Lead. Keep Sui deposits off until a new review is pinned and released. Never retarget a
+   deposit to an earlier package.
 2. Find the new package id: the cap's `package` in the `FAIL` line.
 3. Run the diff tool (read-only, both providers):
 
@@ -11488,8 +11501,9 @@ This table only says what each kind means:
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
 | `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| `code_hash_unread` | The signer's code hash (`view_account`) failed while its views read: every protective step still ran on the views, but new code wasn't checked this run. The stored hash is kept, so the next run that reads the hash compares with it (`governance_change`, `code_hash`, if the code changed meanwhile). Raised at the first such run, like `passkey_config_unavailable`; resolved by the next run that reads the hash. Persisting while other reads work: the RPC is failing (or refusing) that one read | [`governance-change`](playbooks.md#governance-change) |
 | info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
-| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
+| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one, or no run since it was first stored read the hash): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,
@@ -14264,6 +14278,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
   before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
   are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
+  **Dependabot alerts #68, #71 and #53, 2026-12-18** (branch `chore/deps-ws-zod-semver`): all three are dev or test
+  only (`pnpm -r why <pkg> --prod` finds no ws or semver, and only zod 4.6.7, already patched), so `pnpm deps:audit`
+  never listed them. `pnpm-workspace.yaml` now has `overrides` scoped to the vulnerable ranges: `ws@>=8.0.0 <8.23.0`
+  to `^8.23.0` (#68, GHSA-37g9-w4hg-h9qr; ws 8.21.0 came in through miniflare, wrangler, the Cloudflare Vitest pool,
+  @solana/web3.js and the e2e wallet kit; now 8.23.1) and `semver@>=7.0.0 <7.8.6` to `^7.8.6` (#71,
+  GHSA-rfgr-cjwv-66j6; 7.7.1 to 7.7.3 came in through the e2e wallet kit's freighter-api, reown and Ledger packages;
+  now 7.8.6). ws 7.5.14 (WalletConnect, jayson) is already outside the advisory. zod (#53, GHSA-mrhx-c7xc-m3w5,
+  `< 4.6.6`) stays open: the flagged copies are zod 3.22.4 and 3.25.76, pulled only into `apps/e2e` by Stellar Wallets
+  Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
+  those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
+  `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

@@ -443,6 +443,7 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   },
   'hana:auth-progress': { v: 1, t: 'hana:auth-progress', stage: 'email_code' },
   'hana:auth-progress-ack': { v: 1, t: 'hana:auth-progress-ack', stage: 'google' },
+  'hana:approve-takes': { v: 1, t: 'hana:approve-takes', own: 2 },
   'hana:approve-hello': { v: 1, t: 'hana:approve-hello' },
   'hana:approve-request': APPROVE_REQUEST,
   'hana:approve-result': { v: 1, t: 'hana:approve-result', id: newRequestId(), approved: true, digest: new Uint8Array(32) },

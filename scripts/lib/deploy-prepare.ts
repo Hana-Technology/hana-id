@@ -117,7 +117,8 @@ interface CommonDeps {
   /**
    * What the run does, as data (D1086, D1093): its start, each read or database change with its verdict, the question,
    * its end. For the deploy console; nothing else changes without it, and a hook that throws never stops the run. Never
-   * a command's output, an env value, a bookmark or a snapshot's path. deploy:all strips it: its own record has the legs.
+   * a command's output, an env value or a snapshot's path; a D1's Time Travel bookmark only as a `restore-point` event
+   * (checked whole against its format). deploy:all passes on only the restore points: its own record has the legs.
    */
   onEvent?: OnEvent;
 }
@@ -183,7 +184,8 @@ export function databasesOf(m: Manifest): DbEntry[] {
   return out;
 }
 
-const dbLabel = (e: DbEntry): string => (e.db ? `${e.title} (${e.db})` : e.title);
+/** A database as the output names it: "api D1 (hana-id-sandbox-dev)", "usage ledger (Neon)". */
+export const dbLabel = (e: Pick<DbEntry, 'title' | 'db'>): string => (e.db ? `${e.title} (${e.db})` : e.title);
 const listCmd = (m: Manifest, e: DbEntry): Cmd => (e.db ? d1ListCmd(e, accountFor(m, e.key)) : ledgerListCmd(m.name));
 
 /** A database's waiting migrations from its list command's output, or why it can't be read. */
@@ -699,9 +701,13 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
     done(bookmark ? 'pass' : 'fail', bookmark ? undefined : `no Time Travel bookmark of ${d.db} could be read (exit ${r.code})`);
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
+    // In the record too (deploy:all's as well): a run that dies mid-change can still name its exact restore.
+    ev.emit({ type: 'restore-point', key: d.key, db: d.db!, bookmark });
     log(`   ${d.db}: bookmark ${bookmark}`);
   }
   const ledgerBefore = new Date(now()).toISOString();
+  // The ledger's restore point is a time (Neon's point-in-time restore): this event's own.
+  if (todo.some((d) => d.key === 'ledger')) ev.emit({ type: 'restore-point', key: 'ledger' });
 
   const changed: string[] = [];
   /** The apply steps that finished, and the one running (the run record's, D1093). */

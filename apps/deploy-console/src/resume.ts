@@ -14,8 +14,8 @@
 //   - Really dead: the record is the env's newest deploy record, its process is gone (runs.ts: a reused pid only makes
 //     a dead run look alive, never the reverse), and no other live console holds the env's lock.
 import { join } from 'node:path';
-import { type GitRun, SELECTABLE } from '@hana-id/scripts/lib/deploy-env.ts';
-import { type DbEntry, databasesOf, restoreLine } from '@hana-id/scripts/lib/deploy-prepare.ts';
+import { CHECK_STEPS, type GitRun, SELECTABLE, UNSEEN_NOTE } from '@hana-id/scripts/lib/deploy-env.ts';
+import { type DbEntry, databasesOf, dbLabel, restoreLine } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type RecordedEvent, RUN_ID_RE, RUN_LOG, listRuns, readRunEvents, readTail, runsDir } from '@hana-id/scripts/lib/run-record.ts';
 import { secretsDir } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
@@ -27,7 +27,7 @@ import { type RunView, processAlive, readRuns } from './runs.ts';
 /** Where a lost deploy goes on from, or why it doesn't. */
 export type LostPoint =
   | { from: string }
-  | { refuse: 'databases' | 'before-confirm' | 'before-workers' | 'unreadable' | 'options' }
+  | { refuse: 'databases' | 'before-confirm' | 'before-workers' | 'unreadable' | 'options' | 'checks' }
   | { refuse: 'finished'; tagged: boolean };
 
 /** The lines the page shows for each refusal (and the one under Resume). Short, plain, shortest first. */
@@ -38,13 +38,36 @@ export const LOST_TEXT = {
   'before-workers': 'The last deploy stopped before any Worker was deployed: deploy again.',
   unreadable: "The last deploy stopped without finishing, and its record can't say where. Deploy again, or finish in your terminal.",
   options: 'The last run used options this page does not run: finish it in your terminal.',
+  checks: 'The last checks stopped without finishing: run them again.',
   finished: 'Every step of the last deploy had finished.',
   untagged: 'Every step of the last deploy had finished. Run the checks again to make its tag.',
   moved: 'The checkout moved since that run: deploy again.',
   locked: 'Another deploy console holds this env: wait for it.',
+  newer: 'Another run came after it: deploy again.',
 } as const;
 
-const isLeg = (e: RecordedEvent, type: 'leg-started' | 'leg-ended', leg: string): boolean => e.type === type && e.leg === leg;
+/** The database steps' fixed lines (./resume.ts databaseRecovery). */
+export const RECOVERY_TEXT = {
+  ps: 'First make sure no wrangler from that run is still running (`ps`).',
+  unknown: 'Which databases it changed is not in its record: see the terminal that ran it.',
+  only: 'Restore only a database that run changed, after reading docs/operations.md "Restoring a D1 database (Time Travel)".',
+  doc: 'See docs/operations.md "Restoring a D1 database (Time Travel)".',
+  waiting: 'What is still waiting (reads only):',
+} as const;
+
+/** The last start of `leg`, and whether a "pass" end came after it: null when it never started. */
+function lastLeg(events: readonly RecordedEvent[], leg: string): { at: string; passed: boolean; ended: boolean } | null {
+  let i = -1;
+  events.forEach((e, n) => {
+    if (e.type === 'leg-started' && e.leg === leg) i = n;
+  });
+  if (i < 0) return null;
+  const end = events.slice(i + 1).find((e) => e.type === 'leg-ended' && e.leg === leg);
+  return { at: events[i]!.at, passed: end?.type === 'leg-ended' && end.verdict === 'pass', ended: end !== undefined };
+}
+
+/** A step that passed although its output was not read (deploy-env.ts UNSEEN_NOTE): it may not have deployed. */
+const unseen = (why: string | undefined): boolean => why !== undefined && why.startsWith(UNSEEN_NOTE.slice(0, 36));
 
 /**
  * Where a lost deploy:all or deploy:env goes on from, from its own events (`read`: as readRunEvents gave them), or
@@ -54,21 +77,28 @@ const isLeg = (e: RecordedEvent, type: 'leg-started' | 'leg-ended', leg: string)
 export function lostPoint(read: { events: readonly RecordedEvent[]; bad: number; truncated: boolean }): LostPoint | null {
   const { events } = read;
   const start = events[0];
-  if (!start || start.type !== 'run-started' || read.bad > 0 || read.truncated) return { refuse: 'unreadable' };
+  // A start without its pid can't be told dead from alive: never resumed.
+  if (!start || start.type !== 'run-started' || start.pid === undefined || read.bad > 0 || read.truncated) return { refuse: 'unreadable' };
   if (events.slice(1).some((e) => e.type === 'run-started' || e.type === 'run-ended')) return { refuse: 'unreadable' };
   if (start.command === 'deploy:migrate') return events.some((e) => e.type === 'step-started' && e.kind === 'apply') ? { refuse: 'databases' } : null;
   if (start.command !== 'deploy:all' && start.command !== 'deploy:env') return null;
 
   let from: string = SELECTABLE[0]!;
   if (start.command === 'deploy:all') {
-    const ended = new Map<string, string>();
-    for (const e of events) if (e.type === 'leg-ended') ended.set(e.leg, e.verdict);
     // A leg that ended other than "pass" ends the run with a record of it: without that end, the record is odd.
-    if ([...ended.values()].some((v) => v !== 'pass')) return { refuse: 'unreadable' };
-    if (events.some((e) => isLeg(e, 'leg-started', 'migrate')) && ended.get('migrate') !== 'pass') return { refuse: 'databases' };
-    if (!events.some((e) => isLeg(e, 'leg-started', 'workers'))) return { refuse: ended.get('confirm') === 'pass' ? 'before-workers' : 'before-confirm' };
-    if (ended.get('confirm') !== 'pass' || ended.has('workers')) return { refuse: 'unreadable' };
+    if (events.some((e) => e.type === 'leg-ended' && e.verdict !== 'pass')) return { refuse: 'unreadable' };
+    // The last round's legs (an env with two confirmations runs confirm and migrate twice): its database leg not
+    // ended is a database stop, whatever an earlier round did.
+    const migrate = lastLeg(events, 'migrate');
+    if (migrate && !migrate.passed) return { refuse: 'databases' };
+    const workers = lastLeg(events, 'workers');
+    const confirm = lastLeg(events, 'confirm');
+    // "Nothing changed" only when no database leg ran (a second confirmation comes after the first round's).
+    if (!workers) return { refuse: confirm?.passed || migrate ? 'before-workers' : 'before-confirm' };
+    if (!confirm?.passed || workers.ended) return { refuse: 'unreadable' };
   } else {
+    const only = start.flags.find((f) => f.startsWith('--only '));
+    if (only === `--only ${CHECK_STEPS.join(',')}` && start.flags.every((f) => f === only || f === '--strict' || f === '--yes')) return { refuse: 'checks' };
     for (const f of start.flags) {
       if (f === '--strict' || f === '--yes') continue;
       const m = /^--from (\S+)$/u.exec(f);
@@ -78,8 +108,9 @@ export function lostPoint(read: { events: readonly RecordedEvent[]; bad: number;
     }
   }
 
-  // Each step: started (no end yet), or its verdict. A step skipped by the plan has only its end.
-  const state = new Map<string, 'open' | 'pass' | 'fail' | 'skip'>();
+  // Each step: started (no end yet), or its verdict. A step skipped by the plan has only its end. A pass whose output
+  // was not read counts as not passed.
+  const state = new Map<string, 'open' | 'pass' | 'fail' | 'skip' | 'unseen'>();
   for (const e of events) {
     if (e.type === 'step-started') {
       if (state.has(e.step)) return { refuse: 'unreadable' };
@@ -87,72 +118,97 @@ export function lostPoint(read: { events: readonly RecordedEvent[]; bad: number;
     } else if (e.type === 'step-ended') {
       const prev = state.get(e.step);
       if (prev === undefined ? e.verdict !== 'skip' : prev !== 'open') return { refuse: 'unreadable' };
-      state.set(e.step, e.verdict);
+      state.set(e.step, e.verdict === 'pass' && unseen(e.why) ? 'unseen' : e.verdict);
     }
   }
   // A step that failed without the run's end: it may be a strict stop (finished in a terminal), so never resumed here.
   if ([...state.values()].includes('fail')) return { refuse: 'unreadable' };
-  if ([...state.values()].filter((s) => s === 'open').length > 1) return { refuse: 'unreadable' };
+  if ([...state.values()].filter((v) => v === 'open').length > 1) return { refuse: 'unreadable' };
   const first = SELECTABLE.slice(SELECTABLE.indexOf(from)).find((s) => state.get(s) !== 'pass' && state.get(s) !== 'skip');
   if (!first) return { refuse: 'finished', tagged: events.some((e) => e.type === 'tag' && e.tag !== null) };
   return { from: first };
 }
 
-/** A time as Time Travel and Neon take it: RFC 3339 in UTC, to the second (rounded down: still before). */
-const second = (at: string): string => `${new Date(Date.parse(at)).toISOString().slice(0, 19)}Z`;
-
-const label = (d: DbEntry): string => (d.db ? `${d.title} (${d.db})` : d.title);
+/** A time as Time Travel and Neon take it: RFC 3339 in UTC, to the second, `backMs` earlier. */
+const second = (at: string, backMs = 0): string => `${new Date(Date.parse(at) - backMs).toISOString().slice(0, 19)}Z`;
+/** How far before the database leg's start a restore by time goes, when no restore point was recorded. */
+export const TIME_MARGIN_MS = 5_000;
+/** The placeholder for a bookmark the person reads (never `<…>`: a shell reads that as a redirect). */
+export const BOOKMARK_PLACEHOLDER = 'BOOKMARK';
 
 /**
  * What a run that stopped in the database leg changed, as its record says, and the commands to copy (the console runs
  * none of them). deploy:migrate's record has a step per database; deploy:all's has only the leg (by design), so its
- * run log (`runLog`: the lines the run printed, redacted) names the databases it started and finished. The bookmarks
- * are never in either (the log's are redacted), so the restore is by the time just before the run's database leg.
+ * run log (`runLog`: the lines the run printed, redacted; its last database section) names the databases it started
+ * and finished. Both have the restore points deploy:migrate took (`restore-point` events: each D1's bookmark, the
+ * ledger's time); a record from before them gets the time just before the database leg, less TIME_MARGIN_MS.
  */
 export function databaseRecovery(env: string, events: readonly RecordedEvent[], o: { runLog: string | null; dbs: readonly DbEntry[] | null }): RecoveryLine[] {
   const start = events[0];
   const migrate = start?.type === 'run-started' && start.command === 'deploy:migrate';
-  const at = migrate ? events.find((e) => e.type === 'step-started' && e.kind === 'apply')?.at : events.find((e) => isLeg(e, 'leg-started', 'migrate'))?.at;
+  // deploy:all: the last round's database leg only.
+  const leg = migrate ? null : lastLeg(events, 'migrate');
+  const from = leg ? events.findIndex((e) => e.at === leg.at && e.type === 'leg-started' && e.leg === 'migrate') : 0;
+  const mine = events.slice(Math.max(0, from));
+  const at = migrate ? mine.find((e) => e.type === 'step-started' && e.kind === 'apply')?.at : leg?.at;
+  const points = new Map<string, Extract<RecordedEvent, { type: 'restore-point' }>>();
+  for (const e of mine) if (e.type === 'restore-point') points.set(e.key, e);
   const dbs = o.dbs ?? [];
   let done: DbEntry[] = [];
   let partly: DbEntry | null = null;
   let known = o.dbs !== null;
   if (migrate) {
     for (const d of dbs) {
-      const ended = events.find((e) => e.type === 'step-ended' && e.step === `apply-${d.key}`);
-      const began = events.some((e) => e.type === 'step-started' && e.step === `apply-${d.key}`);
-      if (ended && ended.type === 'step-ended' && ended.verdict === 'pass') done.push(d);
+      const ended = mine.find((e) => e.type === 'step-ended' && e.step === `apply-${d.key}`);
+      const began = mine.some((e) => e.type === 'step-started' && e.step === `apply-${d.key}`);
+      if (ended?.type === 'step-ended' && ended.verdict === 'pass') done.push(d);
       else if (began) partly = d;
     }
-  } else if (o.runLog !== null && /^════ \d\. the database changes /mu.test(o.runLog)) {
-    const lines = o.runLog.split('\n');
-    const byLabel = new Map(dbs.map((d) => [label(d), d]));
-    const startedL = lines.flatMap((l) => /^── apply: (.+)$/u.exec(l)?.[1] ?? []);
-    const doneL = new Set(lines.flatMap((l) => /^ {3}done: (.+)$/u.exec(l)?.[1] ?? []));
-    if (startedL.some((l) => !byLabel.has(l))) known = false;
-    done = startedL.filter((l) => doneL.has(l)).flatMap((l) => byLabel.get(l) ?? []);
-    const open = startedL.filter((l) => !doneL.has(l));
-    if (open.length > 1) known = false;
-    partly = open.length === 1 ? (byLabel.get(open[0]!) ?? null) : null;
-  } else known = false;
-
-  const out: RecoveryLine[] = [];
-  if (known) {
-    out.push({ text: `Finished: ${done.length ? done.map(label).join(', ') : 'none'}.` });
-    if (partly) out.push({ text: `May be partly changed: ${label(partly)}.` });
-  } else out.push({ text: 'Which databases it changed is not in its record: see the terminal that ran it.' });
-  const changed = known ? [...done, ...(partly ? [partly] : [])] : dbs;
-  if (changed.length && at) {
-    const t = second(at);
-    out.push({ text: `To undo, after reading docs/operations.md "Restoring a D1 database (Time Travel)". The record keeps no bookmarks: use the ones the terminal printed ("<db>: bookmark …"), or the time before the change, ${t}:` });
-    for (const d of changed) {
-      if (!d.db || !d.dir) continue;
-      out.push({ text: `${label(d)}: the bookmark of that time, then the restore`, cmd: `corepack pnpm --dir ${d.dir} exec wrangler d1 time-travel info ${d.db} --timestamp=${t}` });
-      out.push({ cmd: restoreLine({ dir: d.dir, db: d.db, bookmark: '<bookmark>' }) });
+  } else {
+    const header = /^════ \d\. the database changes /u;
+    const all = (o.runLog ?? '').split('\n');
+    const last = all.findLastIndex((l) => header.test(l));
+    if (last < 0) known = false;
+    else {
+      const lines = all.slice(last);
+      const byLabel = new Map(dbs.map((d) => [dbLabel(d), d]));
+      const startedL = lines.flatMap((l) => /^── apply: (.+)$/u.exec(l)?.[1] ?? []);
+      const doneL = new Set(lines.flatMap((l) => /^ {3}done: (.+)$/u.exec(l)?.[1] ?? []));
+      const open = startedL.filter((l) => !doneL.has(l));
+      if (startedL.some((l) => !byLabel.has(l)) || open.length > 1) known = false;
+      done = startedL.filter((l) => doneL.has(l)).flatMap((l) => byLabel.get(l) ?? []);
+      partly = open.length === 1 ? (byLabel.get(open[0]!) ?? null) : null;
     }
-    if (changed.some((d) => d.key === 'ledger')) out.push({ text: `Usage ledger: restore the Neon branch to ${t} (point-in-time restore; docs/operations.md "Usage ledger").` });
-  } else if (changed.length || !at) out.push({ text: 'See docs/operations.md "Restoring a D1 database (Time Travel)".' });
-  out.push({ text: 'What is still waiting (reads only):', cmd: `corepack pnpm deploy:prepare ${env}` });
+  }
+
+  const out: RecoveryLine[] = [{ text: RECOVERY_TEXT.ps }];
+  const changed = [...done, ...(partly ? [partly] : [])];
+  if (!known) {
+    out.push({ text: RECOVERY_TEXT.unknown }, { text: RECOVERY_TEXT.only });
+    const d1 = [...points.values()].filter((p) => p.bookmark);
+    if (d1.length) out.push({ text: `Its restore points: ${d1.map((p) => `${p.db} ${p.bookmark}`).join(', ')}.` });
+  } else {
+    out.push({ text: `Finished: ${done.length ? done.map(dbLabel).join(', ') : 'none'}.` });
+    if (partly) out.push({ text: `May be partly changed: ${dbLabel(partly)}.` });
+    if (changed.length) out.push({ text: `To undo, read docs/operations.md "Restoring a D1 database (Time Travel)" first. Then:` });
+    for (const d of changed) {
+      const p = points.get(d.key);
+      if (d.key === 'ledger') {
+        const t = p ? second(p.at) : at ? second(at, TIME_MARGIN_MS) : null;
+        out.push({ text: t ? `Usage ledger: restore the Neon branch to ${t} (point-in-time restore; docs/operations.md "Usage ledger").` : 'Usage ledger: restore the Neon branch to the time before the run (point-in-time restore; docs/operations.md "Usage ledger").' });
+      } else if (d.db && d.dir && p?.bookmark && p.db === d.db) {
+        out.push({ text: `${dbLabel(d)}: its restore point`, cmd: restoreLine({ dir: d.dir, db: d.db, bookmark: p.bookmark }) });
+      } else if (d.db && d.dir && at) {
+        // A record from before the restore points: the bookmark of a time just before the leg (the terminal that
+        // ran it printed the exact one, "<db>: bookmark …").
+        const t = second(at, TIME_MARGIN_MS);
+        out.push({ text: `${dbLabel(d)}: no restore point in the record. The bookmark of ${t}, then the restore (the terminal that ran it printed a closer one):`, cmd: `corepack pnpm --dir ${d.dir} exec wrangler d1 time-travel info ${d.db} --timestamp=${t}` });
+        out.push({ cmd: restoreLine({ dir: d.dir, db: d.db, bookmark: BOOKMARK_PLACEHOLDER }) });
+      } else out.push({ text: `${dbLabel(d)}: ${RECOVERY_TEXT.doc}` });
+    }
+  }
+  if (o.dbs === null) out.push({ text: RECOVERY_TEXT.doc });
+  out.push({ text: RECOVERY_TEXT.waiting, cmd: `corepack pnpm deploy:prepare ${env}` });
   return out;
 }
 
@@ -171,7 +227,7 @@ export interface LostChecks {
 /** What the buttons offer after a lost deploy (`latest.status === 'lost'`). */
 export function lostActions(env: string, latest: RunView, read: { events: readonly RecordedEvent[]; bad: number; truncated: boolean }, c: LostChecks, o: { runLog: () => string | null; dbs: () => readonly DbEntry[] | null }): NextActions {
   const base = nextActions(latest);
-  if (latest.status !== 'lost' || !c.newest) return base;
+  if (latest.status !== 'lost') return base;
   const point = lostPoint(read);
   if (!point) return base;
   const say = (line: string, recovery: RecoveryLine[] = []): NextActions => ({ ...base, resume: null, lost: { line, recovery } });
@@ -180,6 +236,8 @@ export function lostActions(env: string, latest: RunView, read: { events: readon
     if (point.refuse === 'finished') return say(point.tagged ? LOST_TEXT.finished : LOST_TEXT.untagged);
     return say(LOST_TEXT[point.refuse]);
   }
+  // Resume only the env's newest deploy record (a newer run, even a read-only deploy:prepare, may have changed things).
+  if (!c.newest) return say(LOST_TEXT.newer);
   if (c.locked) return say(LOST_TEXT.locked);
   const head = latest.head;
   if (!head || !/^[0-9a-f]{40}$/u.test(head)) return say(LOST_TEXT.unreadable);

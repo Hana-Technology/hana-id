@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import type { DeployEnvDeps, GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import type { DbEntry } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type RecordedEvent, type RunEvent, createRecorder } from '@hana-id/scripts/lib/run-record.ts';
+import { SELECTABLE, UNSEEN_NOTE, planSteps } from '@hana-id/scripts/lib/deploy-env.ts';
+import { consoleManifest } from '../src/envs.ts';
 import { describe, expect, it } from 'vitest';
 import { renderDeploy, renderHistory } from '../public/render.js';
 import { LOCK_FILE, type NextActions, deployController } from '../src/deploy.ts';
-import { LOST_TEXT, type LostChecks, databaseRecovery, envNext, lostActions, lostPoint, publicNext } from '../src/resume.ts';
+import { LOST_TEXT, type LostChecks, RECOVERY_TEXT, databaseRecovery, envNext, lostActions, lostPoint, publicNext } from '../src/resume.ts';
 import { type RunView, history, readRuns, runView } from '../src/runs.ts';
 import { tempDir } from './temp.ts';
 
@@ -19,6 +21,7 @@ const HEAD = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
 const TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const T0 = Date.parse('2026-12-18T03:07:50.250Z');
 const DEAD = 4_000_001;
+const BM = '000026e0-0000000c-0000513b-6f2179c430d0b34503a5f651e5fbb254';
 
 function rec(events: RunEvent[]): RecordedEvent[] {
   return events.map((e, i) => ({ ...e, at: new Date(T0 + i * 1000).toISOString(), ...(e.type === 'run-started' ? { pid: DEAD } : {}) }));
@@ -98,6 +101,30 @@ describe('lostPoint: where a lost deploy goes on from', () => {
     expect(lostPoint(read([env]))).toEqual({ refuse: 'options' });
     expect(lostPoint(read([{ ...env, flags: ['--from pages', '--skip-verify-check'] }]))).toEqual({ refuse: 'options' });
     expect(lostPoint(read([{ ...env, flags: ['--from install'] }]))).toEqual({ refuse: 'unreadable' });
+    // The console's own "Run the checks again": run them again.
+    expect(lostPoint(read([{ ...env, flags: ['--yes', '--only check,check-watchdog,check-near-reviewed', '--strict'] }]))).toEqual({ refuse: 'checks' });
+  });
+  it('refused: a start without its pid (dead or alive can\'t be told)', () => {
+    const events = rec(midWorker).map((e) => (e.type === 'run-started' ? (({ pid: _p, ...rest }) => rest)(e) : e)) as RecordedEvent[];
+    expect(lostPoint({ events, bad: 0, truncated: false })).toEqual({ refuse: 'unreadable' });
+  });
+  it('a Worker that passed with its output unread (UNSEEN_NOTE) counts as not passed', () => {
+    const unseen: RunEvent = { type: 'step-ended', step: 'api', kind: 'deploy', verdict: 'pass', ms: 1, why: UNSEEN_NOTE };
+    expect(lostPoint(read([...toWorkers, ...step('files', 'deploy'), begin('api', 'deploy'), unseen, ...step('pages', 'deploy')]))).toEqual({ from: 'api' });
+  });
+  it('two database rounds (two confirmations): the last round counts', () => {
+    const round2: RunEvent[] = [...confirmed, leg('migrate'), leg('migrate', 'pass'), leg('confirm'), { type: 'waiting', for: 'confirm' }, leg('confirm', 'pass')];
+    expect(lostPoint(read([...round2, leg('migrate')]))).toEqual({ refuse: 'databases' });
+    expect(lostPoint(read([...round2, leg('migrate'), leg('migrate', 'pass'), leg('workers'), ...step('files', 'deploy')]))).toEqual({ from: 'api' });
+    expect(lostPoint(read([...round2, leg('migrate'), leg('migrate', 'pass')]))).toEqual({ refuse: 'before-workers' });
+    // Round 2's confirmation not given yet: before the Workers (round 1's databases are done; Deploy again re-plans).
+    expect(lostPoint(read([...confirmed, leg('migrate'), leg('migrate', 'pass'), leg('confirm')]))).toEqual({ refuse: 'before-workers' });
+  });
+  it("the plan's order of Worker and check steps is SELECTABLE's (the resume point relies on it)", () => {
+    const got = consoleManifest(ENV);
+    if (!('m' in got)) throw new Error(got.why);
+    expect(planSteps(got.m, { treeClean: () => true }).map((x) => x.id).filter((id) => SELECTABLE.includes(id))).toEqual([...SELECTABLE]);
+    expect(planSteps(got.m, { treeClean: () => true, strict: true }).map((x) => x.id).filter((id) => SELECTABLE.includes(id))).toEqual([...SELECTABLE]);
   });
   it('every step had finished: nothing to resume (the checks make a missing tag)', () => {
     const done = [...toWorkers, ...DEPLOYS.flatMap((d) => step(d, 'deploy')), ...['check', 'check-watchdog', 'check-near-reviewed'].flatMap((c) => step(c, 'check'))];
@@ -134,15 +161,18 @@ describe('lostActions: the buttons after a lost deploy', () => {
   it('a live process: the run is running, not lost: nothing offered', () => {
     expect(act(midWorker, {}, true)).toEqual({ resume: null, checks: false });
   });
-  it('not the newest deploy record: the plain buttons only', () => {
-    expect(act(midWorker, { newest: false })).toEqual({ resume: null, checks: true });
+  it('not the newest deploy record: no Resume, a line; a database stop still shows its steps', () => {
+    expect(act(midWorker, { newest: false })).toEqual({ resume: null, checks: true, lost: { line: LOST_TEXT.newer, recovery: [] } });
+    const db = act([...confirmed, leg('migrate')], { newest: false });
+    expect(db.lost?.line).toBe(LOST_TEXT.databases);
+    expect(db.lost?.recovery.length).toBeGreaterThan(2);
   });
   it('another live console holds the lock: no Resume', () => {
     expect(act(midWorker, { locked: true })).toEqual({ resume: null, checks: true, lost: { line: LOST_TEXT.locked, recovery: [] } });
   });
   it('refusals carry their line; the databases also what to do in the terminal', () => {
     expect(act([...confirmed, leg('migrate')]).lost?.line).toBe(LOST_TEXT.databases);
-    expect(act([...confirmed, leg('migrate')]).lost?.recovery.at(-1)).toEqual({ text: 'What is still waiting (reads only):', cmd: `corepack pnpm deploy:prepare ${ENV}` });
+    expect(act([...confirmed, leg('migrate')]).lost?.recovery.at(-1)).toEqual({ text: RECOVERY_TEXT.waiting, cmd: `corepack pnpm deploy:prepare ${ENV}` });
     expect(act([...confirmed.slice(0, 5)]).lost?.line).toBe(LOST_TEXT['before-confirm']);
     expect(act([...confirmed, leg('migrate'), leg('migrate', 'pass')]).lost?.line).toBe(LOST_TEXT['before-workers']);
     expect(act([...midWorker, end('pages', 'deploy', 'fail')]).lost?.line).toBe(LOST_TEXT.unreadable);
@@ -153,50 +183,64 @@ describe('lostActions: the buttons after a lost deploy', () => {
 });
 
 describe('databaseRecovery: what a stop in the databases leaves, and the commands to copy', () => {
-  const events = rec([...confirmed, leg('migrate')]);
-  const at = new Date(T0 + 8000).toISOString().slice(0, 19) + 'Z';
-  it("deploy:all: the run log's finished and started databases; restore by the time before the leg (no bookmark kept)", () => {
-    const log = ['════ 3. the database changes (deploy:migrate sandbox-dev) ════', '── restore point: api D1 (hana-id-sandbox-dev)', '   hana-id-sandbox-dev: bookmark [redacted]', '', '── apply: usage ledger (Neon)', '$ corepack pnpm …', '   done: usage ledger (Neon)', '', '── apply: api D1 (hana-id-sandbox-dev)', '$ corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-dev --remote'].join('\n');
-    const r = databaseRecovery(ENV, events, { runLog: log, dbs: DBS });
-    expect(r).toEqual([
+  const RESTORE_API = `corepack pnpm --dir apps/api exec wrangler d1 time-travel restore hana-id-sandbox-dev --bookmark=${BM}`;
+  const WAITING = { text: RECOVERY_TEXT.waiting, cmd: `corepack pnpm deploy:prepare ${ENV}` };
+  const SECTION = '════ 3. the database changes (deploy:migrate sandbox-dev) ════';
+  const ledgerDoneApiOpen = [SECTION, '── restore point: api D1 (hana-id-sandbox-dev)', '   hana-id-sandbox-dev: bookmark [redacted]', '', '── apply: usage ledger (Neon)', '$ corepack pnpm …', '   done: usage ledger (Neon)', '', '── apply: api D1 (hana-id-sandbox-dev)', '$ corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-dev --remote'].join('\n');
+  it("deploy:all with its restore points: the exact restore of each D1 it changed, the ledger's own time", () => {
+    const events = rec([...confirmed, leg('migrate'), { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM }, { type: 'restore-point', key: 'ledger' }]);
+    const ledgerAt = events.at(-1)!.at.slice(0, 19) + 'Z';
+    expect(databaseRecovery(ENV, events, { runLog: ledgerDoneApiOpen, dbs: DBS })).toEqual([
+      { text: RECOVERY_TEXT.ps },
       { text: 'Finished: usage ledger (Neon).' },
       { text: 'May be partly changed: api D1 (hana-id-sandbox-dev).' },
-      { text: `To undo, after reading docs/operations.md "Restoring a D1 database (Time Travel)". The record keeps no bookmarks: use the ones the terminal printed ("<db>: bookmark …"), or the time before the change, ${at}:` },
-      { text: 'api D1 (hana-id-sandbox-dev): the bookmark of that time, then the restore', cmd: `corepack pnpm --dir apps/api exec wrangler d1 time-travel info hana-id-sandbox-dev --timestamp=${at}` },
-      { cmd: 'corepack pnpm --dir apps/api exec wrangler d1 time-travel restore hana-id-sandbox-dev --bookmark=<bookmark>' },
-      { text: `Usage ledger: restore the Neon branch to ${at} (point-in-time restore; docs/operations.md "Usage ledger").` },
-      { text: 'What is still waiting (reads only):', cmd: `corepack pnpm deploy:prepare ${ENV}` },
+      { text: 'To undo, read docs/operations.md "Restoring a D1 database (Time Travel)" first. Then:' },
+      { text: `Usage ledger: restore the Neon branch to ${ledgerAt} (point-in-time restore; docs/operations.md "Usage ledger").` },
+      { text: 'api D1 (hana-id-sandbox-dev): its restore point', cmd: RESTORE_API },
+      WAITING,
     ]);
+  });
+  it('a record from before the restore points: by the time 5 s before the leg, with the BOOKMARK placeholder', () => {
+    const events = rec([...confirmed, leg('migrate')]);
+    const t = new Date(Date.parse(events.at(-1)!.at) - 5_000).toISOString().slice(0, 19) + 'Z';
+    const r = databaseRecovery(ENV, events, { runLog: ledgerDoneApiOpen, dbs: DBS });
+    expect(r).toContainEqual({ text: `api D1 (hana-id-sandbox-dev): no restore point in the record. The bookmark of ${t}, then the restore (the terminal that ran it printed a closer one):`, cmd: `corepack pnpm --dir apps/api exec wrangler d1 time-travel info hana-id-sandbox-dev --timestamp=${t}` });
+    expect(r).toContainEqual({ cmd: 'corepack pnpm --dir apps/api exec wrangler d1 time-travel restore hana-id-sandbox-dev --bookmark=BOOKMARK' });
+    expect(r).toContainEqual({ text: `Usage ledger: restore the Neon branch to ${t} (point-in-time restore; docs/operations.md "Usage ledger").` });
+    expect(JSON.stringify(r)).not.toMatch(/<bookmark>|<[a-z]+>/u);
   });
   it('deploy:all before any apply: nothing changed, no restore', () => {
-    const r = databaseRecovery(ENV, events, { runLog: '════ 3. the database changes (deploy:migrate sandbox-dev) ════\n── restore point: api D1 (hana-id-sandbox-dev)', dbs: DBS });
-    expect(r).toEqual([{ text: 'Finished: none.' }, { text: 'What is still waiting (reads only):', cmd: `corepack pnpm deploy:prepare ${ENV}` }]);
+    const r = databaseRecovery(ENV, rec([...confirmed, leg('migrate')]), { runLog: `${SECTION}\n── restore point: api D1 (hana-id-sandbox-dev)`, dbs: DBS });
+    expect(r).toEqual([{ text: RECOVERY_TEXT.ps }, { text: 'Finished: none.' }, WAITING]);
   });
-  it('no run log, or one naming a database it does not know: unknown, every D1\'s restore by time', () => {
-    for (const runLog of [null, '════ 3. the database changes\n── apply: someone else\'s D1']) {
+  it('two rounds: only the last round\'s database section and restore points count', () => {
+    const events = rec([...confirmed, leg('migrate'), { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM }, leg('migrate', 'pass'), leg('confirm'), leg('confirm', 'pass'), leg('migrate'), { type: 'restore-point', key: 'issuer', db: 'hana-id-email-issuer-sandbox-dev', bookmark: BM.replace('000026e0', '000026e1') }]);
+    const log = [SECTION, '── apply: api D1 (hana-id-sandbox-dev)', '   done: api D1 (hana-id-sandbox-dev)', 'The database changes are done.', SECTION, '── apply: issuer D1 (hana-id-email-issuer-sandbox-dev)'].join('\n');
+    const r = databaseRecovery(ENV, events, { runLog: log, dbs: DBS });
+    expect(r.slice(1, 3)).toEqual([{ text: 'Finished: none.' }, { text: 'May be partly changed: issuer D1 (hana-id-email-issuer-sandbox-dev).' }]);
+    expect(r.filter((l) => l.cmd?.includes('restore')).map((l) => l.cmd)).toEqual([`corepack pnpm --dir apps/email-issuer exec wrangler d1 time-travel restore hana-id-email-issuer-sandbox-dev --bookmark=${BM.replace('000026e0', '000026e1')}`]);
+  });
+  it("can't tell which databases changed: no restore commands, the doc pointer, the restore points as text", () => {
+    const events = rec([...confirmed, leg('migrate'), { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM }]);
+    for (const runLog of [null, `${SECTION}\n── apply: someone else's D1`, `${SECTION}\n── apply: api D1 (hana-id-sandbox-dev)\n── apply: usage ledger (Neon)`]) {
       const r = databaseRecovery(ENV, events, { runLog, dbs: DBS });
-      expect(r[0]).toEqual({ text: 'Which databases it changed is not in its record: see the terminal that ran it.' });
-      expect(r.filter((l) => l.cmd?.includes('time-travel restore')).map((l) => l.cmd)).toEqual([
-        'corepack pnpm --dir apps/api exec wrangler d1 time-travel restore hana-id-sandbox-dev --bookmark=<bookmark>',
-        'corepack pnpm --dir apps/email-issuer exec wrangler d1 time-travel restore hana-id-email-issuer-sandbox-dev --bookmark=<bookmark>',
-      ]);
+      expect(r).toEqual([{ text: RECOVERY_TEXT.ps }, { text: RECOVERY_TEXT.unknown }, { text: RECOVERY_TEXT.only }, { text: `Its restore points: hana-id-sandbox-dev ${BM}.` }, WAITING]);
     }
-    // No manifest either: the doc section, and what is waiting.
-    expect(databaseRecovery(ENV, events, { runLog: null, dbs: null })).toEqual([
-      { text: 'Which databases it changed is not in its record: see the terminal that ran it.' },
-      { text: 'What is still waiting (reads only):', cmd: `corepack pnpm deploy:prepare ${ENV}` },
-    ]);
+    // No manifest either: the doc pointer stays.
+    expect(databaseRecovery(ENV, rec([...confirmed, leg('migrate')]), { runLog: ledgerDoneApiOpen, dbs: null })).toEqual([{ text: RECOVERY_TEXT.ps }, { text: RECOVERY_TEXT.unknown }, { text: RECOVERY_TEXT.only }, { text: RECOVERY_TEXT.doc }, WAITING]);
   });
-  it("deploy:migrate: its own apply steps; the time is its first apply's", () => {
+  it("deploy:migrate: its own apply steps and restore points", () => {
     const m = rec([
       { type: 'run-started', command: 'deploy:migrate', env: ENV, head: HEAD, flags: ['--yes'] },
+      { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM },
       { type: 'step-started', step: 'apply-api', kind: 'apply', title: 'apply: api D1' },
       { type: 'step-ended', step: 'apply-api', kind: 'apply', verdict: 'pass', ms: 1 },
       { type: 'step-started', step: 'apply-issuer', kind: 'apply', title: 'apply: issuer D1' },
     ]);
     const r = databaseRecovery(ENV, m, { runLog: null, dbs: DBS });
-    expect(r.slice(0, 2)).toEqual([{ text: 'Finished: api D1 (hana-id-sandbox-dev).' }, { text: 'May be partly changed: issuer D1 (hana-id-email-issuer-sandbox-dev).' }]);
-    expect(r.find((l) => l.cmd?.includes('info hana-id-sandbox-dev'))?.cmd).toContain(`--timestamp=${m[1]!.at.slice(0, 19)}Z`);
+    expect(r.slice(1, 3)).toEqual([{ text: 'Finished: api D1 (hana-id-sandbox-dev).' }, { text: 'May be partly changed: issuer D1 (hana-id-email-issuer-sandbox-dev).' }]);
+    expect(r).toContainEqual({ text: 'api D1 (hana-id-sandbox-dev): its restore point', cmd: RESTORE_API });
+    expect(r.find((l) => l.cmd?.includes('info hana-id-email-issuer-sandbox-dev'))?.cmd).toContain('--timestamp=');
     expect(JSON.stringify(r)).not.toContain('usage ledger');
   });
 });
@@ -245,7 +289,15 @@ describe('envNext: the real records on disk', () => {
     lostRecord(root, midWorker);
     lostRecord(root, [{ type: 'run-started', command: 'deploy:prepare', env: ENV, head: HEAD, flags: [] }, { type: 'run-ended', verdict: 'pass', exit: 0 }], { command: 'deploy:prepare', at: T0 + 60_000, pid: 5, finish: 0 });
     expect(readRuns(ENV, { root, tags: [], alive: isDead }).latest?.status).toBe('lost');
-    expect(envNext(ENV, { root, git: git(), alive: isDead })).toEqual({ resume: null, checks: true });
+    expect(envNext(ENV, { root, git: git(), alive: isDead })).toEqual({ resume: null, checks: true, lost: { line: LOST_TEXT.newer, recovery: [] } });
+  });
+  it('lost in the databases, then the deploy:prepare it suggests: the steps stay on the page', () => {
+    const root = tempDir();
+    lostRecord(root, [...confirmed, leg('migrate'), { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM }]);
+    lostRecord(root, [{ type: 'run-started', command: 'deploy:prepare', env: ENV, head: HEAD, flags: [] }, { type: 'run-ended', verdict: 'pass', exit: 0 }], { command: 'deploy:prepare', at: T0 + 60_000, pid: 5, finish: 0 });
+    const n = envNext(ENV, { root, git: git(), alive: isDead });
+    expect(n.lost?.line).toBe(LOST_TEXT.databases);
+    expect(JSON.stringify(n.lost?.recovery)).toContain(BM);
   });
   it('an unparseable record: refused', () => {
     const root = tempDir();

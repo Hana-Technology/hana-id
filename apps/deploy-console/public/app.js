@@ -4,12 +4,12 @@
 // Deploy box's, the Release box's steps, the contract's Build and Check, and (a console started with --sign) its
 // Propose, Approve and Execute: a JSON POST with the console's token (start, COOP check, build, check, propose, approve,
 // execute) or the run's (answer, stop), read from /api/deploy. The page never asks the server to plan a transaction:
-// that happens on a press only.
-import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderRun, runSectionTitle } from './render.js';
+// that happens on a press only. The Release panel is a GET (/api/release), read only.
+import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderReleasePanel, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', sending: false, buildConfirm: false };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', releasePanel: null, sending: false, buildConfirm: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -85,6 +85,16 @@ async function loadLanded() {
     state.landed = { error: e.message };
   }
   keepOpen('landed', renderLanded(state.landed, state.wrangler, { busy: state.wranglerBusy, error: state.wranglerError }));
+}
+/** The Release panel: read only, refreshed with the builds (every minute). */
+async function loadReleasePanel() {
+  try {
+    state.releasePanel = await get('/api/release');
+    keepOpen('release-panel', renderReleasePanel(state.releasePanel));
+  } catch (e) {
+    state.releasePanel = { error: e.message };
+    $('release-panel').innerHTML = renderReleasePanel(state.releasePanel);
+  }
 }
 async function loadContract() {
   try {
@@ -301,8 +311,8 @@ async function start() {
     location.search = `?env=${encodeURIComponent(sel.value)}`;
   });
   paint();
-  await Promise.all([loadLanded(), loadContract(), loadRuns(), loadDeploy()]);
-  // Fresh without a button: the run every 2 s while one runs (else every 15 s), the builds every minute, the chain
+  await Promise.all([loadLanded(), loadContract(), loadRuns(), loadDeploy(), loadReleasePanel()]);
+  // Fresh without a button: the run every 2 s while one runs (else every 15 s), the builds and the Release panel every minute, the chain
   // every 30 s, the countdown every second.
   let tick = 0;
   setInterval(() => {
@@ -312,7 +322,10 @@ async function start() {
       void loadRuns();
       void loadDeploy();
     }
-    if (tick % 60 === 0) void loadLanded();
+    if (tick % 60 === 0) {
+      void loadLanded();
+      void loadReleasePanel();
+    }
     if (tick % 30 === 0) void loadContract();
     else if (state.contract?.pending) paintContract();
   }, 1000);

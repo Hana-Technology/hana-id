@@ -32,7 +32,7 @@ import {
   snapshotPathOf,
   spawnCapture,
 } from '../lib/deploy-prepare.ts';
-import { type OnEvent, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
+import { BOOKMARK as RUN_BOOKMARK, type OnEvent, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
 
@@ -1078,9 +1078,11 @@ function hook(): { onEvent: OnEvent; events: RunEvent[]; types: () => string[]; 
   };
 }
 /** Nothing a run prints of a database's state: no bookmark, no snapshot path, no command's output. */
+/** No command output in the events; a bookmark only in a restore point, whole, in its own field. */
 const noOutputIn = (events: RunEvent[]) => {
-  const all = JSON.stringify(events);
+  const all = JSON.stringify(events.filter((e) => e.type !== 'restore-point'));
   for (const x of [BOOKMARK, BOOKMARK2, SNAPSHOT, FRESH, 'ledger-snapshot-2026', 'Executed', '🌀']) expect(all).not.toContain(x);
+  for (const e of events) if (e.type === 'restore-point') expect(Object.keys(e).sort()).toEqual(e.key === 'ledger' ? ['key', 'type'] : ['bookmark', 'db', 'key', 'type']);
 };
 
 describe('deploy:prepare: its run record (D1093)', () => {
@@ -1146,7 +1148,19 @@ describe('deploy:migrate: its run record (D1093)', () => {
     expect(h.types().indexOf('waiting')).toBeLessThan(h.events.findIndex((e) => e.type === 'step-started' && e.step === 'ledger-snapshot'));
     expect(h.steps()).toEqual(['waiting-ledger:pass', 'waiting-api:pass', 'waiting-issuer:pass', 'waiting-console:pass', 'waiting-watchdog:pass', 'ledger-snapshot:pass', 'restore-api:pass', 'apply-ledger:pass', 'apply-api:pass', 'ledger-compare:pass']);
     expect(h.end()).toEqual({ type: 'run-ended', verdict: 'pass', exit: 0, deployed: ['apply-ledger', 'apply-api'], partly: null });
+    // The restore points as data: the D1's fresh bookmark (the one its restore line names), then the ledger's time.
+    const points = h.events.filter((e) => e.type === 'restore-point');
+    expect(points).toEqual([{ type: 'restore-point', key: 'api', db: D1.api, bookmark: expect.stringMatching(RUN_BOOKMARK) }, { type: 'restore-point', key: 'ledger' }]);
+    expect(h.events.indexOf(points[1]!)).toBeLessThan(h.events.findIndex((e) => e.type === 'step-started' && e.step === 'apply-ledger'));
     noOutputIn(h.events);
+  });
+
+  it('a bookmark not in its exact format: no restore point in the record, and one line says so', async () => {
+    const h = hook();
+    const a = await migrate([ENV], { onEvent: h.onEvent, override: (s) => (s.includes('time-travel info') ? { code: 0, output: "⚠️ The current bookmark is 'not-a-bookmark'\n" } : undefined) });
+    expect(h.events.filter((e) => e.type === 'restore-point')).toEqual([{ type: 'restore-point', key: 'ledger' }]);
+    expect(a.out).toContain('(the run record keeps no restore point for hana-id-sandbox-dev: its bookmark is not in the expected format; the line below has it)');
+    expect(a.out).toContain('hana-id-sandbox-dev: bookmark not-a-bookmark');
   });
 
   it('--yes: no question; a dry run writes no record', async () => {

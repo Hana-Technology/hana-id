@@ -11,5 +11,9 @@
 - **Rejected.** Approve on, as the token send does, with the amber "would fail" line: it accepts that gap for deposits
   whose code nobody read.
 - Address impact: **none**.
+- **2026-12-18, wording signed off.** The Tech Lead signed off the window's words (via the decisions session): "This
+  would fail if sent now. Check your balance, then check again.", the existing lead line and the existing "Check
+  again" button. Built in piece M6h (2026-12-19, `feat/solsui-mainnet-m6h-window`,
+  `packages/web/src/auth/preview/solana-deposit-check.ts`).
 
 Amends: D1183

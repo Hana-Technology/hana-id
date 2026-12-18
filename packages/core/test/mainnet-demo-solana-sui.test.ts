@@ -118,14 +118,14 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
       ['SOL', SOL_HUB.toLowerCase()],
       ['USDC', SOL_USDC_HUB.toLowerCase()],
     ]);
-    // Sui has its two, unsigned (piece M5d); Solana its two, unsigned and waiting on M6h (piece M6d).
+    // Sui has its two, unsigned (piece M5d); Solana its two, unsigned, the swap waiting on S1 (pieces M6d, M6h).
     expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'sui').map((e) => [e.id, e.review])).toEqual([
       ['sodax-sui-swap', null],
       ['sodax-sui-bridge', null],
     ]);
     expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'solana').map((e) => [e.id, e.review, e.waitsOn])).toEqual([
-      ['sodax-solana-swap', null, ['S1', 'M6h']],
-      ['sodax-solana-bridge', null, ['M6h']],
+      ['sodax-solana-swap', null, ['S1']],
+      ['sodax-solana-bridge', null, []],
     ]);
     // Relay ids are one network each.
     const relays = SODAX_NETWORKS.map((n) => n.relayChainId);
@@ -467,7 +467,7 @@ describe('nothing else changes', () => {
 
   it('keeps Ethereum’s S5 hold, Sui’s M5f hold and every swap’s S1 hold', () => {
     for (const e of REVIEWED_PROGRAMS) {
-      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5f'] : []), ...(e.network === 'solana' ? ['M6h'] : [])];
+      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5f'] : [])];
       expect(e.waitsOn, e.id).toEqual(want);
       expect(e.review, e.id).toBeNull();
     }

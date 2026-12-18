@@ -52,7 +52,7 @@ package id (on the verified list as "Sodax Asset Manager" on Sui mainnet, compar
 records every Sui record of the upgrade watch (the package, the caps, the Config and its executor, the State, the rate
 limits and the multisig). Since then Sui is a destination of every entry, so every entry's `code` names Sui's records
 and its two hub assets, and the reviewed listing has Sui as a source and a destination, and Solana too (its entries
-since piece M6d, below: unsigned, waiting on M6h, and matching nothing signed on Solana yet). Since M5e the reviewed reading rechecks an explicitly decoded Sui
+since piece M6d, below: unsigned, so nothing signed on Solana matches one yet). Since M5e the reviewed reading rechecks an explicitly decoded Sui
 swap or bridge from its transaction. A card needs the signing address, a checked receiver and live entries at
 both ends. The staff demo and signer independently require the live source entry for the exact route (D1169).
 Both Sui entries wait on M5f (the vault and window part) in the build. M5f is built: the Tech Lead removes that wait in the same release that signs an entry; the swap
@@ -73,11 +73,11 @@ Solana's two hub assets; the record check holds the row and gate 1's pins, `SODA
 and fails when they differ) and its two entries (`sodax-solana-swap`, `sodax-solana-bridge`, unsigned) in piece M6d.
 A Solana entry's chain is `{ kind: 'solana', genesisHash }`, its program the asset manager's program id (on the
 verified list as "Sodax Asset Manager" on Solana mainnet, compared exactly), its function `transfer(amount: u64, to:
-bytes, data: bytes)` with its eleven seats named, and its own records every Solana record of the upgrade watch. Both
-wait on `M6h` (since M6f the decoder reads a Sodax deposit signed on Solana only with an explicit option, which only the demo's
-assessment passes, with no details from any caller yet, and the vault gives the signer none,
-and the demo and the signer each require the route's own live entry; the vault and window pieces are M6g and M6h), the
-swap on S1 too. Since then Solana is a destination of every entry, so every entry's `code` names Solana's records (a
+bytes, data: bytes)` with its eleven seats named, and its own records every Solana record of the upgrade watch. The swap
+waits on S1; until piece M6h both also waited on `M6h`. Since M6h a deposit signed on Solana is read only in the staff
+demo, with its details, the vault's upgrade check before the popup and before the key, and the window's held test run
+(Approve on only when the run is exactly the deposit); the demo and the signer each require both ends' entries live, so
+signing a Solana entry is what would let the demo sign one. Since then Solana is a destination of every entry, so every entry's `code` names Solana's records (a
 swap's, Solana's two hub assets; every bridge's, Solana's USDC vault member's): an entry signed before M6d merged drops
 back to unsigned (none was signed). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS`
 in `packages/core/src/sodax-hub-assets.ts` (on; off, no entry but Solana's own delivers there or names its records,

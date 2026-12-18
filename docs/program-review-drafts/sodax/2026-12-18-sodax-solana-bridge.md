@@ -15,7 +15,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Program | asset manager `AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH`, upgradeable |
 | Function | `transfer(amount: u64, to: bytes, data: bytes)`, its eleven accounts in the token shape |
 | Reading | `bridge`: Circle's USDC on Solana (mint `EPjFWdd5…Dt1v`, 6 decimals) to another sodaUSDC vault member whose own bridge entry is live |
-| Waits on | M6h (a deposit signed on Solana read as a Sodax deposit, with both gates around it) |
+| Waits on | Nothing (it waited on M6h, a deposit signed on Solana read as a Sodax deposit with both gates around it, until piece M6h built the window's half on 2026-12-19) |
 | Upgrade-watch records (`code`) | every Solana record (`sodax-solana-*`), the hub's records, `sodax-usdc-vault`, every member's USDC hub asset, every member network's spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |

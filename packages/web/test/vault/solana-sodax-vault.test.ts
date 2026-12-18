@@ -4,8 +4,8 @@
 // window that said it takes them (`own: 3`), and the demo's whole assessment again immediately before the signer.
 //
 // Two halves, as the plan asks:
-// - production as merged: the build's own entries are unsigned and wait on M6h, so no Solana deposit is ever signed,
-//   and none is ever shown (today's window says `own: 2`);
+// - production as merged: the build's own entries are unsigned, so no Solana deposit is ever signed or shown, and an
+//   older window (one that says only `own: 2`) never gets one;
 // - entries forced live in a test list and a window that says `own: 3`: only the exact, capped, own-wallet deposit
 //   is signed; everything else is refused, and nothing reaches the key.
 // Offline: the fake providers answer from core's recorded, read-only upgrade-check answer. Nothing is sent anywhere.
@@ -110,7 +110,7 @@ async function approve(s: S, p: unknown, takes: boolean | 2 | 3 = 3) {
   return { m, reply: await reply };
 }
 
-describe('production as merged: the build’s own entries (unsigned, waiting on M6h)', () => {
+describe('production as merged: the build’s own entries (unsigned)', () => {
   it('the session’s own deposit with its own details is refused before any popup; gate 1 is never asked; nothing signed', async () => {
     const s = await session();
     const d = deposit(s);
@@ -129,7 +129,7 @@ describe('production as merged: the build’s own entries (unsigned, waiting on 
     expect(popups(s.t)).toHaveLength(0);
   });
 
-  it('even with both ends forced live, today’s window (own: 2, or no word at all) never shows it: solana_reload, nothing signed', async () => {
+  it('even with both ends forced live, an older window (own: 2, or no word at all) never shows it: solana_reload, nothing signed', async () => {
     live();
     for (const takes of [2, false] as const) {
       const s = await session();
@@ -161,6 +161,29 @@ describe('both ends forced live, and a window that takes the details (own: 3)', 
     const r = (await reply).result as { signature: string; signedTransaction: string };
     expect(ed25519.verify(base58.decode(r.signature), d.bytes, parseSolanaAddress(s.solana))).toBe(true);
     for (const p of PROVIDERS) expect(gateAsked(s.t, p)).toBe(2);
+  });
+
+  it('the window’s hello as M6h sends it ({own: 2}, then {own: 3}): the last one counts, so the details go to it and it is signed', async () => {
+    live();
+    const s = await session();
+    const d = deposit(s);
+    const reply = s.t.request('solana_signTransaction', params(d, hex(d.data)));
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t, { takes: [2, 3] });
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ kind: 'solana_tx', sodaxData: hex(d.data) });
+    answer(s.t, popup, m, true);
+    expect((await reply).result).toBeDefined();
+  });
+
+  it('the other order ({own: 3}, then {own: 2}) leaves `own: 2`: the deposit is never shown there (solana_reload), so the window must say 2 first', async () => {
+    live();
+    const s = await session();
+    const d = deposit(s);
+    const reply = s.t.request('solana_signTransaction', params(d, hex(d.data)));
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    openApproval(s.t, { takes: [3, 2] });
+    expect((await reply).error).toEqual({ code: 4100, message: RELOAD, data: { reason: 'solana_reload', chain: 'solana' } });
   });
 
   it('one provider (the staff demo’s PublicNode, D1173): asked alone, twice', async () => {

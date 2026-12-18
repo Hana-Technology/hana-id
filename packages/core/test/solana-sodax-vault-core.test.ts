@@ -16,7 +16,11 @@ import { signSolanaTransfer } from '../src/solana/sign.ts';
 import { liveSolanaDeposit, liveSolanaRoute } from '../src/solana/sodax-entry.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
-import { BUILT_DEPOSITS, NOW_MS, SOLANA_WALLETS, SOL_SWAP, USDC_BRIDGE, USDC_SWAP } from './solana-sodax-fixtures.ts';
+import { BUILT_DEPOSITS, NOW_MS, SOLANA_WALLETS, SOL_SWAP, USDC_BRIDGE, USDC_SWAP, encodeMessage, remade } from './solana-sodax-fixtures.ts';
+import { type Hex, encodeAbiParameters, encodeFunctionData, parseAbiParameters } from 'viem';
+import { SODAX } from '../src/sodax-deposit.ts';
+import { SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
+import { HUB_APPROVE_ABI, HUB_TRANSFER_ABI, HUB_VAULT_ABI } from './sodax-subjects.ts';
 import { USER_ADDRESS, USER_SEED } from './solana-fixtures.ts';
 
 vi.mock('@noble/curves/ed25519', async (importOriginal) => {
@@ -167,5 +171,54 @@ describe('sodaxOwnAddresses for a Solana deposit', () => {
     expect(sodaxOwnAddresses(subject(SOL_SWAP.bytes, 'GQfGhEZAygXHyvqKG5D8nCyJAzEcSvxezp8w8zcdBHL2'), SOLANA_WALLETS, opts(SOL_SWAP.data))).toBeNull();
     const { solana: _s, ...narrow } = SOLANA_WALLETS;
     expect(sodaxOwnAddresses(subject(SOL_SWAP.bytes), narrow, opts(SOL_SWAP.data))).toBeNull();
+  });
+});
+
+// The SDK-built Solana USDC → Sui USDC bridge (M6g's fix round found it refused with every entry forced live): the
+// bridge pays out on Sui only to a session that has a Sui address (the reader's payout rule, as for every network that
+// isn't EVM or Stellar), so a session without one reads its withdrawal as one to no listed network and refuses it. With
+// the session's own Sui address and both ends live, it reads, is valued and reaches the key.
+describe('a bridge from Solana to Sui', () => {
+  const hub = (network: string): Hex => SODAX_USDC_VAULT_MEMBERS.find((m) => m.network === network)!.hubAsset as Hex;
+  const SUI_USER = '0x6c889013fb165a3a991a62d706af2435d3145a2655347074db6fc94b0eb97ad3';
+  const amount = 1_000_000n;
+  const v = SODAX.bridge.vault as Hex;
+  const details = encodeAbiParameters(parseAbiParameters('(address,uint256,bytes)[]'), [
+    [
+      [hub('solana'), 0n, encodeFunctionData({ abi: HUB_APPROVE_ABI, functionName: 'approve', args: [v, amount] })],
+      [v, 0n, encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'deposit', args: [hub('solana'), amount] })],
+      [v, 0n, encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [hub('sui'), amount * 10n ** 12n] })],
+      [SODAX.bridge.hubAssetManager as Hex, 0n, encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [hub('sui'), SUI_USER, amount, '0x'] })],
+    ],
+  ]);
+  const message = remade('usdc', { amount, details });
+  const d = { bytes: encodeMessage(message), data: Uint8Array.from(Buffer.from(details.slice(2), 'hex')) };
+  const withSui = { wallets: { ...SOLANA_WALLETS, sui: SUI_USER } };
+  const assessFor = (r: typeof receivers) => assessMainnetDemo(subject(d.bytes), NOW_MS, fixedMainnetDemoPrices(), r, undefined, d.data);
+
+  it('the session’s own Sui address, both ends live: read as the bridge, valued, and the signer reaches the key', () => {
+    live(['sodax-solana-bridge', 'sodax-sui-bridge']);
+    const a = assessFor(withSui);
+    expect(a).toMatchObject({ ok: true, bridge: { symbol: 'USDC', amount: '1', fromChain: 'Solana', toChain: 'Sui', recipient: SUI_USER } });
+    expect(() => signSolanaTransfer(USER_SEED, d.bytes, 'mainnet', { sodax: { listing: MAINNET_DEMO, receivers: withSui, nowMs: NOW_MS, data: d.data } })).toThrow('reached signing primitive');
+  });
+
+  it('a session without a Sui address: refused (no listed network to withdraw to), never signed', () => {
+    live(['sodax-solana-bridge', 'sodax-sui-bridge']);
+    const a = assessFor(receivers);
+    expect(a).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call' });
+    expect(a.ok ? '' : a.message).toContain('a bridge withdrawal that differs from the deposit');
+    expect(sign(d)).toThrow(SOLANA_REFUSALS.solana_other_program);
+  });
+
+  it('another user’s Sui address: refused, never signed', () => {
+    live(['sodax-solana-bridge', 'sodax-sui-bridge']);
+    const other = { wallets: { ...SOLANA_WALLETS, sui: `0x${'20'.repeat(32)}` } };
+    expect(assessFor(other).ok).toBe(false);
+  });
+
+  it('the Sui end unsigned: refused even with the Sui address', () => {
+    live(['sodax-solana-bridge']);
+    expect(assessFor(withSui)).toMatchObject({ ok: false, detail: 'no live review for this Solana deposit' });
   });
 });

@@ -1,4 +1,4 @@
-// The upgrade check's rule for Sodax deposits on Solana mainnet (the first of the two gates; pure, no caller yet: the
+// The upgrade check's rule for Sodax deposits on Solana mainnet (the first of the two gates; pure: the
 // vault reads the accounts and asks this before the popup and again just before the key is used).
 //
 // Sodax's asset manager and connection are upgradeable programs: their multisig can replace the code, or the asset

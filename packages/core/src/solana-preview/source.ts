@@ -16,7 +16,7 @@
 // slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
 // the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
 //
-// A Sodax deposit's check (deposit-check.ts; no caller yet) runs the same way: genesis every time, the watched accounts,
+// A Sodax deposit's check (deposit-check.ts; the approval window's) runs the same way: genesis every time, the watched accounts,
 // then the unsigned run with its inner instructions asked for (`innerInstructions: true`), on mainnet only.
 //
 // D1173: the staff mainnet demo's test run may rest on one provider (PublicNode). Only with `oneProvider: true` and
@@ -91,7 +91,7 @@ export interface SolanaTestRunSource {
  * time, getMultipleAccounts of the watched accounts (the signer, the vault, the signer's token account for a token),
  * then simulateTransaction of the unsigned deposit with the same accounts back and its inner instructions; then
  * agreeDepositReads, with its one retry at the later slot. Approve's re-check runs it again whole (sameDepositCheck).
- * Never rejects. No caller yet: the window takes it up with the deposit (a later piece).
+ * Never rejects. The approval window's held check of a Sodax deposit (preview/solana-deposit-check.ts) asks it.
  */
 export interface SolanaDepositCheckSource {
   depositCheck(req: SolanaDepositCheckRequest, signal: AbortSignal): Promise<SolanaDepositCheck>;

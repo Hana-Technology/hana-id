@@ -106,7 +106,7 @@ function swapDetails(user: string, hubAsset: Hex, amount: bigint, outputToken: H
   });
   return encodeAbiParameters(CALLS, [[[hubAsset, 0n, approve], [SODAX.intents as Hex, 0n, intent]]]);
 }
-function bridgeDetails(amount: bigint): Hex {
+function bridgeDetails(amount: bigint, recipient: string = EVM_USER): Hex {
   const v = SODAX.bridge.vault as Hex;
   const withdrawn = amount * 10n ** 12n;
   return encodeAbiParameters(CALLS, [
@@ -114,7 +114,7 @@ function bridgeDetails(amount: bigint): Hex {
       [SOL_USDC_HUB, 0n, encodeFunctionData({ abi: HUB_APPROVE_ABI, functionName: 'approve', args: [v, amount] })],
       [v, 0n, encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'deposit', args: [SOL_USDC_HUB, amount] })],
       [v, 0n, encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [BASE_USDC_HUB, withdrawn] })],
-      [SODAX.bridge.hubAssetManager as Hex, 0n, encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [BASE_USDC_HUB, EVM_USER.toLowerCase() as Hex, amount, '0x'] })],
+      [SODAX.bridge.hubAssetManager as Hex, 0n, encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [BASE_USDC_HUB, recipient.toLowerCase() as Hex, amount, '0x'] })],
     ],
   ]);
 }
@@ -153,6 +153,12 @@ export const USDC_BRIDGE = built('USDC → Base USDC (bridge)', 'bridge', 'usdc'
 export function solSwapFor(signer: string, evm: string): { readonly message: SolanaMessage; readonly data: Uint8Array } {
   const details = swapDetails(signer, SOL_HUB, 20_000_000n, BASE_USDC_HUB, 5_000_000n, evm);
   return { message: remade('sol', { signer, amount: 20_000_000n, details }), data: fromHex(details) };
+}
+/** USDC_BRIDGE re-made for another user (`signer`), paying 1 USDC to `evm` on Base: their own bridge, with its details. */
+export function usdcBridgeFor(signer: string, evm: string): { readonly message: SolanaMessage; readonly bytes: Uint8Array; readonly data: Uint8Array } {
+  const details = bridgeDetails(1_000_000n, evm);
+  const message = remade('usdc', { signer, amount: 1_000_000n, details });
+  return { message, bytes: encodeMessage(message), data: fromHex(details) };
 }
 export const BUILT_DEPOSITS: readonly BuiltDeposit[] = [SOL_SWAP, USDC_SWAP, USDC_BRIDGE];
 /** A deposit whose details are empty (keccak256 of nothing): a deposit with no route. */

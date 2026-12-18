@@ -41,7 +41,7 @@ const notes = Object.fromEntries(reviews.REVIEWED_PROGRAMS.map((e) => [reviews.r
 function reviewed(ids: string[], waiting = false) {
   return reviews.REVIEWED_PROGRAMS.map((e) =>
     ids.includes(e.id)
-      ? { ...e, waitsOn: waiting ? e.waitsOn : [], review: { signer: reviews.PROGRAM_SIGNER, date, note: reviews.reviewNotePath(e, date), noteSha256, decision: 'D1', entry: e.id, program: e.program, code: e.code } }
+      ? { ...e, waitsOn: waiting ? (['S1'] as const) : [], review: { signer: reviews.PROGRAM_SIGNER, date, note: reviews.reviewNotePath(e, date), noteSha256, decision: 'D1', entry: e.id, program: e.program, code: e.code } }
       : e,
   );
 }
@@ -193,7 +193,7 @@ describe('the signer (signSolanaTransfer)', () => {
   it('with the option: only the route’s own live entry, the session’s own receivers and the details reach the key', () => {
     for (const d of BUILT_DEPOSITS) expect(sign(d, { sodax: sodax(d.data) }), `${d.name} unsigned`).toThrow(SOLANA_REFUSALS.solana_other_program);
     enable(['sodax-solana-swap', 'sodax-solana-bridge'], true);
-    for (const d of BUILT_DEPOSITS) expect(sign(d, { sodax: sodax(d.data) }), `${d.name} waiting on M6h`).toThrow(SOLANA_REFUSALS.solana_other_program);
+    for (const d of BUILT_DEPOSITS) expect(sign(d, { sodax: sodax(d.data) }), `${d.name} still waiting`).toThrow(SOLANA_REFUSALS.solana_other_program);
     enable(['sodax-solana-swap']);
     expect(sign(USDC_BRIDGE, { sodax: sodax(USDC_BRIDGE.data) }), 'a swap entry for a bridge').toThrow(SOLANA_REFUSALS.solana_other_program);
     expect(sign(SOL_SWAP, { sodax: sodax(SOL_SWAP.data) })).toThrow('reached signing primitive');
@@ -244,7 +244,7 @@ describe('the demo (assessMainnetDemo) and its signed-entry gate', () => {
       expect('usdMicros' in a).toBe(false);
     }
   });
-  it('waiting on M6h, or the other reading’s entry: refused', () => {
+  it('signed but still waiting, or the other reading’s entry: refused', () => {
     enable(['sodax-solana-swap', 'sodax-solana-bridge'], true);
     for (const d of BUILT_DEPOSITS) expect(assess(d.bytes, d.data).ok, d.name).toBe(false);
     enable(['sodax-solana-bridge']);

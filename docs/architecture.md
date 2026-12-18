@@ -2258,7 +2258,7 @@ refused offline: `solana_other_network` ("This token is on another Solana networ
 or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
 signer is still no Solana network gate: the same plain SOL bytes sign to the same signature under either name.
 `KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does: Solana's sourced from @sodax/types 2.4.0
-and the hub, not yet checked against Circle's page by a person; Sui's from Circle's page (M5b, read by an agent). The demo's valuation (`mainnet-demo.ts`
+and the hub; Sui's from Circle's page (M5b, read by an agent); the Tech Lead checked both against Circle's page on 2026-12-18 and both match (D1175). The demo's valuation (`mainnet-demo.ts`
 `assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget

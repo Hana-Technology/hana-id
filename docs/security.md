@@ -4600,7 +4600,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   budget or memo, is `solana_other_program`), and its two "plain SOL send" lines now read "plain SOL or token send".
   The window names a token only from Journear's list (`known-tokens.ts` `solana`, by cluster: devnet USDC and EURC
   from Circle's pages, 6 decimals; a devnet entry never answers for mainnet, whose list has USDC since M3c, D1172,
-  sourced from @sodax/types 2.4.0 and not yet checked against Circle's page by a person). Since M3c every Solana and Sui
+  sourced from @sodax/types 2.4.0; the Tech Lead checked it against Circle's page on 2026-12-18 and it matches, D1175). Since M3c every Solana and Sui
   rule and signer takes the network, required (no default), and the vault's signer takes the approved subject's,
   refusing when the request names another at signing time; a token send whose mint (or Sui coin type) only the other
   network lists is refused offline, `solana_other_network` / `sui_other_network` (defence in depth: SOL, SUI and

@@ -899,14 +899,14 @@ Branch `release/sdk-0.7.0`, not merged. The version moves in the release commit 
 - Left for the next release, as decided: the reader of a copy warning an older vault left owed.
 - The sample partner app is untouched (section 10 lists what it needs).
 
-## Sign-in first, email permission second (D1057; built, switched off)
+## Sign-in first, email permission second (D1057; switched on in the code 2026-12-18, not deployed yet)
 
 Not a piece of this spec: a later change to the sign-in window that serves the same goal (the window closes fast, the
 app feels signed in at once). Recorded here because it touches what this spec relies on: the window leaving at the
 chain step (D990) and the card staying quiet.
 
-- **What changes, with the switch on** (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, off
-  as it ships): on a browser that has signed in here before, Google is asked for the sign-in first and the email
+- **What changes, with the switch on** (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, on
+  as it ships since 2026-12-18): on a browser that has signed in here before, Google is asked for the sign-in first and the email
   permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). The token
   reaches the vault about 1.2 s sooner, and the window closes about 0.6 to 0.9 s sooner (estimates; measured after
   the switch-on, `operations.md`).

@@ -37,6 +37,8 @@ export const SUI_DYNAMIC_FIELD_MAX_PAGES = 20;
 const MAX_JSON_DEPTH = 8;
 
 export class SuiReadError extends Error {}
+/** A provider that gave no answer within a call's time limit (`suiCall`): it didn't answer, nothing it said was read. */
+export class SuiNoAnswerError extends SuiReadError {}
 
 const bad = (m: string): never => {
   throw new SuiReadError(m);
@@ -243,7 +245,7 @@ export async function suiCall(t: SuiGrpcTransport, method: string, request: Uint
   try {
     return await t.unary(method, request, ac.signal);
   } catch (e) {
-    if (ac.signal.aborted) throw new SuiReadError(`no answer in ${timeoutMs} ms`);
+    if (ac.signal.aborted) throw new SuiNoAnswerError(`no answer in ${timeoutMs} ms`);
     throw e;
   } finally {
     clearTimeout(timer);

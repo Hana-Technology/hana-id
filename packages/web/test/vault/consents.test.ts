@@ -519,6 +519,46 @@ describe('the consent status in the existing 10 s read', () => {
     expect(await status(s)).not.toBeNull();
   });
 
+  it("a read sent before a register, landing after it, never overwrites the register's answer (ordered by clock)", async () => {
+    let perf = 1_000;
+    const s = await session(new Browser(), {}, { perfNow: () => perf });
+    await grant(s);
+    const backend = s.t.browser.backend;
+    const id = consentId(s);
+    const vault = s.t.vault as unknown as {
+      consentRead: { id: string; status: string; sent: number; seq?: number } | null;
+      policy: unknown;
+      registerConsent(s: unknown, policy: unknown, consentId: string, expiresAtMs: number): Promise<void>;
+    };
+    // A read naming the consent is sent and held.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    backend.overrides.set('/v1/app', async () => {
+      await held;
+      return undefined;
+    });
+    const reads = backend.count('/v1/app');
+    s.t.browser.timers.advance(POLICY_REFRESH_MS);
+    await eventually(() => backend.count('/v1/app') === reads + 1, 'the read was sent');
+    expect(backend.calls.filter((c) => c.path === '/v1/app').at(-1)?.headers['x-hana-consent']).toBe(base64UrlEncode(fromHex(id)));
+    // Later on the clock, a register for that consent completes: 'active'.
+    perf += 1;
+    const live = internals(s).session as unknown as { consent: { expiresAtMs: number } };
+    backend.consents.delete(id);
+    await vault.registerConsent(live, vault.policy, id, live.consent.expiresAtMs);
+    expect(vault.consentRead).toEqual(expect.objectContaining({ id, status: 'active', sent: perf }));
+    expect(vault.consentRead?.seq).toBeUndefined();
+    // The held read lands saying 'unknown': it was sent before the register, so the register's answer stands.
+    const settled = () => (s.t.vault as unknown as { appSettled: { seq: number } | null }).appSettled?.seq ?? 0;
+    const before = settled();
+    backend.consentAnswer = (hex) => (hex === id ? 'unknown' : undefined);
+    backend.overrides.delete('/v1/app');
+    release();
+    await eventually(() => settled() > before, 'the held read landed');
+    expect(backend.count('/v1/app')).toBe(reads + 1);
+    expect(vault.consentRead).toEqual(expect.objectContaining({ id, status: 'active', sent: perf }));
+  });
+
   it('freshness counts from when the read was sent: an answer that took over 10 s confirms nothing', async () => {
     const s = await session();
     await grant(s);

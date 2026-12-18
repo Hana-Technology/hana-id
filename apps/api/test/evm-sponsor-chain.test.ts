@@ -2,9 +2,9 @@
 // secret, else `rpc`) with no failover, broadcasts to every configured URL with the same raw, the chain-ID check and
 // its expiry, the fetch budget, the body limit, receipt parsing (OP Stack fees) and no URL in any error or log.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EVM_RPC_CHAIN_CHECK_RETRY_MS, EVM_RPC_CHAIN_CHECK_TTL_MS, EvmRpcError, SponsorChain, evmReceiptBatch, classifyRejection, forgetVerifiedChains, receiptCostWei, sponsorRpcEndpoints } from '../src/evm/sponsor-chain.ts';
+import { EVM_RPC_CHAIN_CHECK_RETRY_MS, EVM_RPC_CHAIN_CHECK_TTL_MS, BATCH_MAX_WAIT_HOLDS, EvmRpcError, SponsorChain, evmReceiptBatch, classifyRejection, forgetVerifiedChains, receiptCostWei, sponsorRpcEndpoints } from '../src/evm/sponsor-chain.ts';
 import { EvmMock, FALLBACK_RPC, type Hex, PRIMARY_RPC } from './evm-mock.ts';
-import { CallBudget } from '../src/call-limit.ts';
+import { CallBudget, OutOfBudget } from '../src/call-limit.ts';
 
 const KEYED = 'https://keyed.test.invalid/v2/SECRET-PROVIDER-KEY';
 const ADDR = '0x1111111111111111111111111111111111111111' as Hex;
@@ -266,21 +266,113 @@ describe('receiptsBatch: one JSON-RPC batch, all or nothing (the API cron’s re
     await expect(client().receiptsBatch([H(1)])).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
-  it('waits evmReceiptBatch.gapMs between two batches to one read endpoint, from any client of the isolate, after a failed one too', { retry: 0 }, async () => {
-    vi.mocked(Date.now).mockRestore();
-    evmReceiptBatch.gapMs = 150;
-    let n = 0;
-    const at: number[] = [];
-    const e = endpoint((reqs) => {
-      at.push(performance.now());
-      // The first answer is partial (a provider's per-second limit): it throws, and the gap still holds after it.
-      return ++n === 1 ? ok(reqs).slice(1) : ok(reqs);
+  // Fake clocks (D985 rule: exact, not wall-clock slack). Each batch's time in flight comes from `took` (ms, by batch
+  // number from 0, or 'never': its request was cut off and its finally never runs); the mock ignores the abort signal, so
+  // a batch can run past its client's timeout.
+  function timedEndpoint(took: (n: number, url: string) => number | 'never', answer: (reqs: Entry[], n: number) => unknown = (reqs) => ok(reqs)) {
+    const spans: { url: string; start: number; end?: number }[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init!.body)) as Entry | Entry[];
+      if (!Array.isArray(body)) return Response.json({ jsonrpc: '2.0', id: body.id, result: '0x7a69' });
+      const url = input instanceof Request ? input.url : String(input);
+      const n = spans.length;
+      const span: { url: string; start: number; end?: number } = { url, start: Date.now() };
+      spans.push(span);
+      const ms = took(n, url);
+      if (ms === 'never') return new Promise<Response>(() => undefined);
+      await new Promise((r) => setTimeout(r, ms));
+      span.end = Date.now();
+      return Response.json(answer(body, n));
     });
-    await expect(client().receiptsBatch([H(1), H(2)])).rejects.toBeInstanceOf(EvmRpcError);
-    // A new client (the reconciler builds one per row), then two at once: each waits its turn.
-    await client().receiptsBatch([H(3)]);
-    await Promise.all([client().receiptsBatch([H(4)]), client().receiptsBatch([H(5)])]);
-    expect(e.batches).toHaveLength(4);
-    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!, `batch ${i + 1}`).toBeGreaterThanOrEqual(140);
-  });
+    return spans;
+  }
+  const withFakeClock = async (gapMs: number, body: () => Promise<void>) => {
+    vi.mocked(Date.now).mockRestore();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    evmReceiptBatch.gapMs = gapMs;
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  /** A client of the same chain whose read endpoint is `rpc`, with its own timeout. */
+  const clientAt = (rpc: string, timeoutMs = 200) => new SponsorChain(31337, sponsorRpcEndpoints({}, { chainId: 31337, rpc, rpcFallback: null }), { timeoutMs });
+
+  it('waits evmReceiptBatch.gapMs from the end of the last batch to one read endpoint before the next starts (never while one is in flight), from any client of the isolate, after a failed one too', { retry: 0 }, () =>
+    withFakeClock(150, async () => {
+      // Each batch takes 180 ms, longer than the gap: a gap counted from a start would overlap them.
+      // The first answer is partial (a provider's per-second limit): it throws, and the gap still holds after it.
+      const spans = timedEndpoint(() => 180, (reqs, n) => (n === 0 ? ok(reqs).slice(1) : ok(reqs)));
+      const run = (async () => {
+        await expect(client().receiptsBatch([H(1), H(2)])).rejects.toBeInstanceOf(EvmRpcError);
+        // A new client (the reconciler builds one per row), then two at once: each waits its turn.
+        await client().receiptsBatch([H(3)]);
+        await Promise.all([client().receiptsBatch([H(4)]), client().receiptsBatch([H(5)])]);
+      })();
+      await vi.runAllTimersAsync();
+      await run;
+      expect(spans).toHaveLength(4);
+      for (let i = 1; i < spans.length; i++) expect(spans[i]!.start - spans[i - 1]!.end!, `batch ${i + 1}`).toBe(150);
+    }));
+
+  it('batches to one endpoint never overlap, even with gapMs 0', { retry: 0 }, () =>
+    withFakeClock(0, async () => {
+      const spans = timedEndpoint(() => 60);
+      const all = Promise.all([H(1), H(2), H(3)].map((h) => client().receiptsBatch([h])));
+      await vi.runAllTimersAsync();
+      await all;
+      expect(spans).toHaveLength(3);
+      for (let i = 1; i < spans.length; i++) expect(spans[i]!.start, `batch ${i + 1}`).toBeGreaterThanOrEqual(spans[i - 1]!.end!);
+    }));
+
+  it('a batch whose end never runs holds its endpoint only until its timeout and the gap have passed', { retry: 0 }, () =>
+    withFakeClock(150, async () => {
+      const spans = timedEndpoint((n) => (n === 0 ? 'never' : 10));
+      void client().receiptsBatch([H(1)]);
+      const second = client().receiptsBatch([H(2)]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await second).toEqual([null]);
+      // The client's timeout is 200 ms.
+      expect(spans.map((x) => x.start - spans[0]!.start)).toEqual([0, 200 + 150]);
+    }));
+
+  it('a batch that runs past its hold never shortens the hold of the batch that claimed the endpoint after it', { retry: 0 }, () =>
+    withFakeClock(150, async () => {
+      // A takes 400 ms (past its hold of 200 + 150), B claims at 350 and takes 250 ms, C waits. A's end (at 400) must
+      // not set the next slot to 550 while B is still in flight (to 600): C starts 150 ms after B's end.
+      const spans = timedEndpoint((n) => [400, 250, 10][n]!);
+      // C's client has a longer timeout only so that it waits that long (BATCH_MAX_WAIT_HOLDS).
+      const all = Promise.all([client().receiptsBatch([H(1)]), client().receiptsBatch([H(2)]), clientAt(PRIMARY_RPC, 1_000).receiptsBatch([H(3)])]);
+      await vi.runAllTimersAsync();
+      await all;
+      const t0 = spans[0]!.start;
+      expect(spans.map((x) => x.start - t0)).toEqual([0, 350, 350 + 250 + 150]);
+    }));
+
+  it('a batch that waits longer than BATCH_MAX_WAIT_HOLDS of its own holds is not sent: OutOfBudget, so the row is deferred', { retry: 0 }, () =>
+    withFakeClock(150, async () => {
+      const spans = timedEndpoint(() => 'never');
+      // A client with a 2 s timeout holds the endpoint for 2.15 s; one with 200 ms gives up after 2 × 350 ms.
+      void clientAt(PRIMARY_RPC, 2_000).receiptsBatch([H(1)]);
+      const t0 = Date.now();
+      const waiter = clientAt(PRIMARY_RPC).receiptsBatch([H(2)]);
+      let gaveUpAt = 0;
+      waiter.catch(() => (gaveUpAt = Date.now()));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(waiter).rejects.toBeInstanceOf(OutOfBudget);
+      expect(gaveUpAt - t0).toBe(BATCH_MAX_WAIT_HOLDS * (200 + 150));
+      expect(spans).toHaveLength(1);
+    }));
+
+  it('two read endpoints do not wait on each other', { retry: 0 }, () =>
+    withFakeClock(150, async () => {
+      const spans = timedEndpoint((_n, url) => (url === PRIMARY_RPC ? 'never' : 10));
+      void clientAt(PRIMARY_RPC).receiptsBatch([H(1)]);
+      const t0 = Date.now();
+      const other = clientAt(FALLBACK_RPC).receiptsBatch([H(2)]);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await other).toEqual([null]);
+      expect(spans.map((x) => [x.url, x.start - t0])).toEqual([[PRIMARY_RPC, 0], [FALLBACK_RPC, 0]]);
+    }));
 });

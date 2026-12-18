@@ -16,7 +16,7 @@
 import { join } from 'node:path';
 import { CHECK_STEPS, type GitRun, SELECTABLE, UNSEEN_NOTE } from '@hana-id/scripts/lib/deploy-env.ts';
 import { type DbEntry, databasesOf, dbLabel, restoreLine } from '@hana-id/scripts/lib/deploy-prepare.ts';
-import { type RecordedEvent, RUN_ID_RE, RUN_LOG, listRuns, readRunEvents, readTail, runsDir } from '@hana-id/scripts/lib/run-record.ts';
+import { D1_NAME, type RecordedEvent, RUN_ID_RE, RUN_LOG, listRuns, readRunEvents, readTail, runsDir } from '@hana-id/scripts/lib/run-record.ts';
 import { secretsDir } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 import { repoRoot } from '@hana-id/env';
@@ -56,14 +56,14 @@ export const RECOVERY_TEXT = {
 } as const;
 
 /** The last start of `leg`, and whether a "pass" end came after it: null when it never started. */
-function lastLeg(events: readonly RecordedEvent[], leg: string): { at: string; passed: boolean; ended: boolean } | null {
+function lastLeg(events: readonly RecordedEvent[], leg: string): { index: number; at: string; passed: boolean; ended: boolean } | null {
   let i = -1;
   events.forEach((e, n) => {
     if (e.type === 'leg-started' && e.leg === leg) i = n;
   });
   if (i < 0) return null;
   const end = events.slice(i + 1).find((e) => e.type === 'leg-ended' && e.leg === leg);
-  return { at: events[i]!.at, passed: end?.type === 'leg-ended' && end.verdict === 'pass', ended: end !== undefined };
+  return { index: i, at: events[i]!.at, passed: end?.type === 'leg-ended' && end.verdict === 'pass', ended: end !== undefined };
 }
 
 /** A step that passed although its output was not read (deploy-env.ts UNSEEN_NOTE): it may not have deployed. */
@@ -148,8 +148,7 @@ export function databaseRecovery(env: string, events: readonly RecordedEvent[], 
   const migrate = start?.type === 'run-started' && start.command === 'deploy:migrate';
   // deploy:all: the last round's database leg only.
   const leg = migrate ? null : lastLeg(events, 'migrate');
-  const from = leg ? events.findIndex((e) => e.at === leg.at && e.type === 'leg-started' && e.leg === 'migrate') : 0;
-  const mine = events.slice(Math.max(0, from));
+  const mine = events.slice(leg?.index ?? 0);
   const at = migrate ? mine.find((e) => e.type === 'step-started' && e.kind === 'apply')?.at : leg?.at;
   const points = new Map<string, Extract<RecordedEvent, { type: 'restore-point' }>>();
   for (const e of mine) if (e.type === 'restore-point') points.set(e.key, e);
@@ -194,11 +193,11 @@ export function databaseRecovery(env: string, events: readonly RecordedEvent[], 
     for (const d of changed) {
       const p = points.get(d.key);
       if (d.key === 'ledger') {
-        const t = p ? second(p.at) : at ? second(at, TIME_MARGIN_MS) : null;
+        const t = p ? second(p.at, TIME_MARGIN_MS) : at ? second(at, TIME_MARGIN_MS) : null;
         out.push({ text: t ? `Usage ledger: restore the Neon branch to ${t} (point-in-time restore; docs/operations.md "Usage ledger").` : 'Usage ledger: restore the Neon branch to the time before the run (point-in-time restore; docs/operations.md "Usage ledger").' });
       } else if (d.db && d.dir && p?.bookmark && p.db === d.db) {
         out.push({ text: `${dbLabel(d)}: its restore point`, cmd: restoreLine({ dir: d.dir, db: d.db, bookmark: p.bookmark }) });
-      } else if (d.db && d.dir && at) {
+      } else if (d.db && D1_NAME.test(d.db) && d.dir && at) {
         // A record from before the restore points: the bookmark of a time just before the leg (the terminal that
         // ran it printed the exact one, "<db>: bookmark …").
         const t = second(at, TIME_MARGIN_MS);

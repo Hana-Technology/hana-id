@@ -189,7 +189,8 @@ describe('databaseRecovery: what a stop in the databases leaves, and the command
   const ledgerDoneApiOpen = [SECTION, '── restore point: api D1 (hana-id-sandbox-dev)', '   hana-id-sandbox-dev: bookmark [redacted]', '', '── apply: usage ledger (Neon)', '$ corepack pnpm …', '   done: usage ledger (Neon)', '', '── apply: api D1 (hana-id-sandbox-dev)', '$ corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-dev --remote'].join('\n');
   it("deploy:all with its restore points: the exact restore of each D1 it changed, the ledger's own time", () => {
     const events = rec([...confirmed, leg('migrate'), { type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: BM }, { type: 'restore-point', key: 'ledger' }]);
-    const ledgerAt = events.at(-1)!.at.slice(0, 19) + 'Z';
+    // The ledger's recorded time, 5 s earlier (as the fallback is).
+    const ledgerAt = new Date(Date.parse(events.at(-1)!.at) - 5_000).toISOString().slice(0, 19) + 'Z';
     expect(databaseRecovery(ENV, events, { runLog: ledgerDoneApiOpen, dbs: DBS })).toEqual([
       { text: RECOVERY_TEXT.ps },
       { text: 'Finished: usage ledger (Neon).' },
@@ -208,6 +209,12 @@ describe('databaseRecovery: what a stop in the databases leaves, and the command
     expect(r).toContainEqual({ cmd: 'corepack pnpm --dir apps/api exec wrangler d1 time-travel restore hana-id-sandbox-dev --bookmark=BOOKMARK' });
     expect(r).toContainEqual({ text: `Usage ledger: restore the Neon branch to ${t} (point-in-time restore; docs/operations.md "Usage ledger").` });
     expect(JSON.stringify(r)).not.toMatch(/<bookmark>|<[a-z]+>/u);
+  });
+  it('a database name that is not a D1 name gets no command, only the doc pointer', () => {
+    const odd: DbEntry[] = [{ key: 'api', title: 'api D1', db: 'x; rm -rf ~', dir: 'apps/api', pending: [] }];
+    const r = databaseRecovery(ENV, rec([...confirmed, leg('migrate')]), { runLog: `${SECTION}\n── apply: api D1 (x; rm -rf ~)`, dbs: odd });
+    expect(r.filter((l) => l.cmd).map((l) => l.cmd)).toEqual([`corepack pnpm deploy:prepare ${ENV}`]);
+    expect(r).toContainEqual({ text: `api D1 (x; rm -rf ~): ${RECOVERY_TEXT.doc}` });
   });
   it('deploy:all before any apply: nothing changed, no restore', () => {
     const r = databaseRecovery(ENV, rec([...confirmed, leg('migrate')]), { runLog: `${SECTION}\n── restore point: api D1 (hana-id-sandbox-dev)`, dbs: DBS });

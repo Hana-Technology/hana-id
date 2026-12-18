@@ -1355,7 +1355,8 @@ before its upload, and nothing after it runs. The box:
     may be partly changed (`deploy:all`'s record has only the leg, so these come from its run log's last database
     section, its `── apply:` and `done:` lines), and for each of those the command to copy: a D1's exact `corepack
     pnpm --dir <app> exec wrangler d1 time-travel restore <db> --bookmark=<its recorded bookmark>`, the ledger's
-    Neon point-in-time restore to its recorded time. A record from before the restore points were recorded gets
+    Neon point-in-time restore to 5 s before its recorded time. A database name that isn't a D1 name gets the
+    doc pointer, no command. A record from before the restore points were recorded gets
     `wrangler d1 time-travel info <db> --timestamp=<5 s before the leg>` and a restore with `--bookmark=BOOKMARK`
     (the terminal that ran it printed the exact one). When the record can't say which databases changed: "Which
     databases it changed is not in its record: see the terminal that ran it." and "Restore only a database that run
@@ -1413,7 +1414,7 @@ terminal path unchanged).
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command, and
 `deploy:migrate`'s restore points: each D1's Time Travel bookmark, checked whole against its 8-8-8-32 hex format and
-never through redaction, and the ledger's time before its change; `deploy:all` passes these on from its database leg).
+never through redaction (one that doesn't fit is left out, and the run prints a line saying so), and the ledger's time before its change; `deploy:all` passes these on from its database leg).
 A bookmark is not a secret: it only names a moment of the database for a restore. They
 hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
 through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `scripts/lib/run-record.ts`) cuts keys,

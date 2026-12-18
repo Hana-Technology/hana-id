@@ -37,7 +37,7 @@ import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
 import { type Cmd, type DotEnvScan, type GitRun, type Preflight, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, dotEnvScanOf, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, notedNames, shellLine, verifyLines } from './deploy-env.ts';
 import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
-import { type OnEvent, type RunEvents, type RunStepKind, runEvents } from './run-record.ts';
+import { BOOKMARK, type OnEvent, type RunEvents, type RunStepKind, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
@@ -702,7 +702,8 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
     // In the record too (deploy:all's as well): a run that dies mid-change can still name its exact restore.
-    ev.emit({ type: 'restore-point', key: d.key, db: d.db!, bookmark });
+    if (BOOKMARK.test(bookmark)) ev.emit({ type: 'restore-point', key: d.key, db: d.db!, bookmark });
+    else log(`   (the run record keeps no restore point for ${d.db}: its bookmark is not in the expected format; the line below has it)`);
     log(`   ${d.db}: bookmark ${bookmark}`);
   }
   const ledgerBefore = new Date(now()).toISOString();

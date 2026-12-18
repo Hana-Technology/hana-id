@@ -1155,6 +1155,14 @@ describe('deploy:migrate: its run record (D1093)', () => {
     noOutputIn(h.events);
   });
 
+  it('a bookmark not in its exact format: no restore point in the record, and one line says so', async () => {
+    const h = hook();
+    const a = await migrate([ENV], { onEvent: h.onEvent, override: (s) => (s.includes('time-travel info') ? { code: 0, output: "⚠️ The current bookmark is 'not-a-bookmark'\n" } : undefined) });
+    expect(h.events.filter((e) => e.type === 'restore-point')).toEqual([{ type: 'restore-point', key: 'ledger' }]);
+    expect(a.out).toContain('(the run record keeps no restore point for hana-id-sandbox-dev: its bookmark is not in the expected format; the line below has it)');
+    expect(a.out).toContain('hana-id-sandbox-dev: bookmark not-a-bookmark');
+  });
+
   it('--yes: no question; a dry run writes no record', async () => {
     const h = hook();
     await migrate([ENV, '--yes'], { onEvent: h.onEvent });

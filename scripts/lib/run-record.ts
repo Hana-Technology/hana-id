@@ -444,7 +444,7 @@ const ENV = /^[a-z0-9-]{1,40}$/u;
 /** A database's group in deploy:migrate (deploy-prepare.ts databasesOf: ledger, api, issuer, console, watchdog). */
 const DB_KEY = /^[a-z]{2,20}$/u;
 /** A D1 database's name (Cloudflare: letters, digits, `-`, `_`). */
-const D1_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+export const D1_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 /**
  * A D1 Time Travel bookmark, as `wrangler d1 time-travel info` prints it ("⚠️ The current bookmark is '…'", or the
  * JSON's "bookmark"): four hex groups, 8-8-8-32 (docs/operations.md shows one). Matched whole: never through redact.

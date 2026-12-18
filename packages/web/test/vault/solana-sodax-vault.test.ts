@@ -186,6 +186,31 @@ describe('both ends forced live, and a window that takes the details (own: 3)', 
     expect(gateAsked(s.t, SOLANA_MAINNET_RPC_FALLBACK)).toBe(2);
   });
 
+  it('H the staff switch goes off while the blockhash is asked again after the popup: refused, gate 1 not asked again (it is the last wait before the key)', async () => {
+    live();
+    const s = await session();
+    const d = deposit(s);
+    const backend = s.t.browser.backend;
+    let flipped = false;
+    // The hook: each provider's second blockhash ask (the re-ask after the popup) switches the demo off and moves the
+    // clock past the switch's 10 s freshness, so the next read of it goes to the API.
+    for (const p of PROVIDERS) {
+      backend.solanaBlockhashSlot.set(p, (n: number) => {
+        if (n >= 2 && !flipped) {
+          flipped = true;
+          backend.app = { ...backend.app, mainnetDemo: false };
+          s.t.browser.timers.advance(11_000);
+        }
+        return SOLANA_ANSWER_SLOT;
+      });
+    }
+    const { reply } = await approve(s, params(d, hex(d.data)));
+    expect(flipped).toBe(true);
+    expect(reply.result).toBeUndefined();
+    expect(reply.error).toMatchObject({ data: { reason: 'mainnet_not_allowed', chain: 'solana' } });
+    for (const p of PROVIDERS) expect(gateAsked(s.t, p)).toBe(1);
+  });
+
   it('H no details: the Tech Lead’s line, before any popup and before gate 1', async () => {
     live();
     const s = await session();
@@ -422,6 +447,22 @@ describe('gate 1 on the view itself (SolanaView.sodaxUpgradeCheck)', () => {
     const calls: Call[] = [];
     await expect(view(fake({ ...good, getSlot: ANSWER_SLOT + 2, getMultipleAccounts: answer }, calls)).sodaxUpgradeCheck()).rejects.toThrow('behind the provider’s own finalized slot');
     for (const p of PROVIDERS) expect(of(calls, p).filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(2);
+  });
+
+  it('H any other failure of the read (the provider down, not a node behind): unavailable at once, never re-asked', async () => {
+    const calls: Call[] = [];
+    const waits: number[] = [];
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body)) as { method: string };
+      if (b.method === 'getMultipleAccounts' && new URL(String(input)).origin === SOLANA_MAINNET_RPC && !calls.some((c) => c.origin === SOLANA_MAINNET_RPC && c.method === 'getMultipleAccounts')) {
+        calls.push({ origin: SOLANA_MAINNET_RPC, method: b.method, params: null });
+        return new Response('{}', { status: 503 });
+      }
+      return fake(good, calls)(input, init);
+    }) as typeof fetch;
+    await expect(view(f, PROVIDERS, waits).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(of(calls, SOLANA_MAINNET_RPC).filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(1);
+    expect(waits).toEqual([]);
   });
 
   it('H behind once, then a changed account: changed', async () => {

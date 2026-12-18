@@ -74,12 +74,33 @@ describe('hana.solana.signTransaction', () => {
     expect(s.vault.last('solana_signTransaction').params).toEqual({ network: 'devnet', transaction: 'AQID' });
   });
 
+  // The staff mainnet demo: the SDK passes mainnet on as it is and is never the gate; the vault decides, and refuses
+  // every app outside the demo (mainnet_not_allowed) before any window.
+  it('sends mainnet as it is, for any app, and passes the vault’s mainnet_not_allowed through', async () => {
+    for (const publishableKey of ['pk_test_1111111111111111111111', 'pk_live_1111111111111111111111']) {
+      s = setup({ config: { publishableKey } });
+      await s.vault.connect(SOLANA_IN);
+      s.vault.handle('solana_signTransaction', () => ({ error: { code: 4100, message: 'no', data: { reason: 'mainnet_not_allowed', chain: 'solana' } } }));
+      const e = await rejection(s.client.solana.signTransaction({ network: 'mainnet', transaction: Uint8Array.of(1, 2, 3) }));
+      expect(e.code).toBe(4100);
+      expect(e.data).toMatchObject({ reason: 'mainnet_not_allowed' });
+      expect(s.vault.last('solana_signTransaction').params).toEqual({ network: 'mainnet', transaction: 'AQID' });
+      s.client.destroy();
+    }
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const result = { signature: base58.encode(new Uint8Array(64).fill(1)), signedTransaction: base64Encode(new Uint8Array(80)) };
+    s.vault.handle('solana_signTransaction', () => ({ result }));
+    await expect(s.client.solana.signTransaction({ network: 'mainnet', transaction: 'AQID' })).resolves.toEqual(result);
+  });
+
   it('refuses bad shapes with -32602 before sending', async () => {
     s = setup();
     await s.vault.connect(SOLANA_IN);
     for (const p of [
       { network: 'mainnet-beta', transaction: 'AQID' },
       { network: 'testnet', transaction: 'AQID' },
+      { transaction: 'AQID' },
       { network: 'devnet', transaction: 'not base64!' },
       { network: 'devnet', transaction: 42 },
       { network: 'devnet', transaction: new Uint8Array(0) },
@@ -128,6 +149,50 @@ describe('hana.solana.tokenSend', () => {
     expect(e).toBeInstanceOf(HanaError);
     return e as HanaError;
   }
+
+  // D1184: an optional network, devnet by default; mainnet checks mainnet's listed tokens and rule. The SDK decides
+  // nothing about who may sign on mainnet: the vault does (a non-demo app's request is mainnet_not_allowed there).
+  describe('network', () => {
+    const MAINNET_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+    it('defaults to devnet: the same bytes as before, with or without `network: \'devnet\'`', async () => {
+      s = setup();
+      await s.vault.connect(SOLANA_IN);
+      const tx = s.client.solana.tokenSend(args());
+      const built = buildSolanaTokenSend({ from: SOLANA, to: TO, mint: USDC, amount: 25_000_000n, decimals: 6, recentBlockhash: BLOCKHASH }, 'devnet');
+      expect(built.ok && built.transaction).toEqual(tx);
+      expect(s.client.solana.tokenSend(args({ network: 'devnet' }))).toEqual(tx);
+    });
+
+    it('mainnet: mainnet’s USDC, accepted by mainnet’s rule; each network’s USDC refused on the other', async () => {
+      s = setup();
+      await s.vault.connect(SOLANA_IN);
+      const tx = s.client.solana.tokenSend(args({ mint: MAINNET_USDC, network: 'mainnet' }));
+      expect(solanaTransaction(decodeSolanaTransaction(tx).message, SOLANA, 'mainnet')).toMatchObject({ ok: true, send: 'token', tokenSend: { mint: MAINNET_USDC, amount: 25_000_000n } });
+      const built = buildSolanaTokenSend({ from: SOLANA, to: TO, mint: MAINNET_USDC, amount: 25_000_000n, decimals: 6, recentBlockhash: BLOCKHASH }, 'mainnet');
+      expect(built.ok && built.transaction).toEqual(tx);
+      expect(thrown(() => s.client.solana.tokenSend(args({ mint: MAINNET_USDC }))).data).toMatchObject({ reason: 'solana_other_network' });
+      expect(thrown(() => s.client.solana.tokenSend(args({ network: 'mainnet' }))).data).toMatchObject({ reason: 'solana_other_network' });
+    });
+
+    it('another network: -32602', async () => {
+      s = setup();
+      await s.vault.connect(SOLANA_IN);
+      for (const network of ['testnet', 'mainnet-beta', 1, null]) {
+        const e = thrown(() => s.client.solana.tokenSend(args({ network })));
+        expect([e.code, e.message]).toEqual([-32602, "network must be 'devnet' or 'mainnet'"]);
+      }
+    });
+
+    it('a mainnet token send from an app outside the demo: the vault’s mainnet_not_allowed passed through', async () => {
+      s = setup({ config: { publishableKey: 'pk_live_1111111111111111111111' } });
+      await s.vault.connect(SOLANA_IN);
+      s.vault.handle('solana_signTransaction', () => ({ error: { code: 4100, message: 'no', data: { reason: 'mainnet_not_allowed', chain: 'solana' } } }));
+      const tx = s.client.solana.tokenSend(args({ mint: MAINNET_USDC, network: 'mainnet' }));
+      const e = await rejection(s.client.solana.signTransaction({ network: 'mainnet', transaction: tx }));
+      expect(e.data).toMatchObject({ reason: 'mainnet_not_allowed' });
+    });
+  });
 
   it('returns an unsigned transaction from this user that the vault’s rule accepts as exactly that send, sending nothing', async () => {
     s = setup();

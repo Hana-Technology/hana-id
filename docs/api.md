@@ -417,8 +417,8 @@ with:
 
 Exactly these six assets (SOL and SUI since M3a, D1167; the vault refuses a book with any other set, so a four-asset
 answer from an older API is the fixed table). CoinGecko is asked for all six in one call; each asset falls back to the
-fixed table on its own. The vault tells the SDK's page only the four-asset view (ETH, XLM, USDC, EURC): a 0.9.0 SDK
-drops any other book.
+fixed table on its own. The vault tells an SDK from 0.10.0 the whole book, and an older one only the four-asset view (ETH, XLM, USDC, EURC): a
+0.9.0 SDK drops any other book.
 
 `usdMicros` is USD × 10⁶ in decimal. `source` is `live` (`src/mainnet-demo-prices.ts`: CoinGecko's price × 1.05, rounded
 up, clamped per asset to its floor and ceiling) or `fixed` (`@hana-id/core`'s table, per asset, when no live price is

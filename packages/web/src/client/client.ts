@@ -41,7 +41,7 @@ import {
   isPublishableKey,
   isTestPublishableKey,
 } from '@hana-id/core';
-import { MAINNET_DEMO_PAGE_ASSETS, type MainnetDemoPageAsset, type MainnetDemoPagePriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
+import { MAINNET_DEMO_ASSETS, type MainnetDemoPageAsset, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, type MainnetDemoPricesEvent, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
 import { VERSION } from '../version.ts';
 import { APPROVE_POPUP_FEATURES, type ApprovalTicket, ApprovalWindows, hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
@@ -223,10 +223,17 @@ export interface HanaEvents {
   destroyed: [];
 }
 
-/** The vault's price book as a page reads it (the vault sends the book's four-asset view). */
-function demoPricesForPage(book: MainnetDemoPagePriceBook): MainnetDemoPrices {
-  const assets = Object.fromEntries(MAINNET_DEMO_PAGE_ASSETS.map((a) => [a, { usd: usdMicrosToString(BigInt(book.assets[a].usdMicros)), usdMicros: book.assets[a].usdMicros, source: book.assets[a].source }])) as MainnetDemoPrices['assets'];
-  return { source: MAINNET_DEMO_PAGE_ASSETS.every((a) => book.assets[a].source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
+/** The vault's price book as a page reads it: the whole book, or its four-asset view from a vault that predates it. */
+function demoPricesForPage(book: MainnetDemoPricesEvent): MainnetDemoPrices {
+  const given = book.assets as Partial<Record<(typeof MAINNET_DEMO_ASSETS)[number], MainnetDemoPriceEntry>>;
+  const listed = MAINNET_DEMO_ASSETS.filter((a) => given[a] !== undefined);
+  const assets = Object.fromEntries(
+    listed.map((a) => {
+      const e = given[a] as MainnetDemoPriceEntry;
+      return [a, { usd: usdMicrosToString(BigInt(e.usdMicros)), usdMicros: e.usdMicros, source: e.source }];
+    }),
+  ) as MainnetDemoPrices['assets'];
+  return { source: listed.every((a) => given[a]?.source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
 }
 
 /** One asset's price as the vault values it. */
@@ -241,14 +248,18 @@ export interface MainnetDemoPrice {
 
 /** The prices the vault values requests with. */
 export interface MainnetDemoPrices {
-  /** `live` only when every asset's price is live; check each asset's `source` for the detail. */
+  /** `live` only when every asset's price here is live; check each asset's `source` for the detail. */
   source: MainnetDemoPriceSource;
   /**
    * The time (ms) of the oldest live price the vault holds, or null when every asset here is on the fixed table. It
    * can be the time of an asset the vault prices but doesn't list here, so it is never newer than the prices shown.
    */
   atMs: number | null;
-  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice>;
+  /**
+   * ETH, XLM, USDC and EURC; SOL and SUI too (since SDK 0.10.0), absent only while Journear Passport's side of your
+   * environment is older than this SDK.
+   */
+  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice> & { SOL?: MainnetDemoPrice; SUI?: MainnetDemoPrice };
 }
 
 /**

@@ -1,9 +1,10 @@
+import { sdkAtLeast } from '@hana-id/core';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, localPathProblems, manifestProblems, sampleModule, sourceMapProblems, typeCommentProblems } from '../lib/pack-check.ts';
 import { buildPackage, outDirOf, rewriteDtsSpecifiers } from '../lib/sdk-build.ts';
-import { checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
+import { UNRELEASED_SDK_MINIMUMS, checkSdkMinimums, checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
 
 const [core, web] = SDK_PACKAGES;
 
@@ -317,6 +318,20 @@ describe('sdk-version', () => {
     expect(() => withPackageVersion('{\n  "name": "x"\n}\n', '0.2.0')).toThrow(/no top-level "version"/u);
   });
 
+  // The six-asset price check ships only at or above its gate: the release step refuses a lower version from this source.
+  it('refuses a version below an unreleased SDK minimum (the SOL and SUI price gate, 0.10.0)', () => {
+    // Each entry names a real minimum (the list empties in the release PR that reaches them).
+    for (const [name, min] of Object.entries(UNRELEASED_SDK_MINIMUMS)) expect(() => checkVersion(min), name).not.toThrow();
+    const gate = { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0' };
+    for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1', '0.10.0-rc.1']) expect(() => checkSdkMinimums(v, gate), v).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
+    for (const v of ['0.10.0', '0.10.1', '0.10.1-rc.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v, gate), v).not.toThrow();
+    // The packages' own version: refused while it is below the gate (a release from this source moves it there first).
+    const own = (JSON.parse(readFileSync(new URL('../../packages/core/package.json', import.meta.url), 'utf8')) as { version: string }).version;
+    const below = Object.values(UNRELEASED_SDK_MINIMUMS).some((min) => !sdkAtLeast(own, min));
+    if (below) expect(() => checkSdkMinimums(own)).toThrow(/below/u);
+    else expect(() => checkSdkMinimums(own)).not.toThrow();
+  });
+
   it('sets the VERSION constant', () => {
     expect(withVersionConstant("/** v */\nexport const VERSION = '0.1.0';\nexport const X = 1;\n", '0.2.0')).toBe("/** v */\nexport const VERSION = '0.2.0';\nexport const X = 1;\n");
     expect(() => withVersionConstant('export const X = 1;\n', '0.2.0')).toThrow(/no `export const VERSION/u);
@@ -330,14 +345,16 @@ describe('sdk-version', () => {
         mkdirSync(join(root, p.dir, 'src'), { recursive: true });
         for (const f of ['package.json', p.versionFile]) writeFileSync(join(root, p.dir, f), readFileSync(join(real, p.dir, f)));
       }
-      const current = (JSON.parse(readFileSync(join(real, 'packages/core/package.json'), 'utf8')) as { version: string }).version;
-      expect(setSdkVersion(root, current)).toEqual([]);
       expect(setSdkVersion(root, '9.8.7')).toEqual(SDK_PACKAGES.flatMap((p) => [join(p.dir, 'package.json'), join(p.dir, p.versionFile)]));
+      expect(setSdkVersion(root, '9.8.7')).toEqual([]);
       for (const p of SDK_PACKAGES) {
         expect((JSON.parse(readFileSync(join(root, p.dir, 'package.json'), 'utf8')) as { version: string }).version).toBe('9.8.7');
         expect(readFileSync(join(root, p.dir, p.versionFile), 'utf8')).toContain("export const VERSION = '9.8.7';");
       }
       expect(() => setSdkVersion(root, 'v1')).toThrow(/is not a version/u);
+      // Below an unreleased minimum (while there is one): refused before anything is written.
+      if (Object.keys(UNRELEASED_SDK_MINIMUMS).length > 0) expect(() => setSdkVersion(root, '0.0.1')).toThrow(/is below/u);
+      expect(readFileSync(join(root, 'packages/core/src/index.ts'), 'utf8')).toContain("export const VERSION = '9.8.7';");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

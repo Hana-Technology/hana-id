@@ -5,7 +5,7 @@
 // to the window and signed. Sodax's SDK-built whole-coin deposit (core's fixture, never signed or sent) is re-pointed
 // at this session and at a test coin whose digest is its own bytes' (core test/sui-coin-object.ts).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, SUI_SDK_MIN, TEST_APP_NETWORK_RULE, base64Decode, base64Encode, decodeSuiTransactionData, parseSuiAddress, type SuiObjectRef } from '@hana-id/core';
+import { ErrorCode, SUI_MAINNET_OFF, SUI_SDK_MIN, base64Decode, base64Encode, decodeSuiTransactionData, parseSuiAddress, type SuiObjectRef } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { approvalSubject } from '../../src/vault/signing.ts';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
@@ -195,7 +195,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
     const d = deposit(s);
     holds(s, d);
     const reply = await s.t.request('sui_signTransaction', params(d.bytes));
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });

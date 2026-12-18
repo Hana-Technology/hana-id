@@ -1,4 +1,5 @@
-// @hana-id/sodax/solana (optional): Journear Passport's Solana wallet for Sodax apps, on Solana devnet only for now.
+// @hana-id/sodax/solana (optional): Journear Passport's Solana wallet for Sodax apps, on Solana devnet, or mainnet for
+// Journear's staff mainnet demo (the vault refuses every other app's mainnet request).
 // Its own entry point, so an app that doesn't use Solana with Sodax loads none of it.
 //
 //   registerSodaxSolanaWallet(hana, { network: 'devnet' })            a Wallet Standard wallet, for Sodax's wallet kit

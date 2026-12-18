@@ -15,6 +15,13 @@ export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 4
  */
 export const MAINNET_DEMO_ARBITRUM_SDK_MIN = '0.9.0';
 
+/**
+ * The first SDK version whose `mainnetDemoPrices` event check takes the whole book, SOL and SUI included (six assets).
+ * An older SDK's check takes exactly ETH, XLM, USDC and EURC and drops any other book, so the vault sends it the
+ * four-asset view instead (mainnetDemoPricesForSdk).
+ */
+export const MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN = '0.10.0';
+
 /** The mainnet demo's per-transaction cap in USD micros, fee included: $9.99 (the user: "limit funds to <$10"). */
 export const MAINNET_DEMO_TX_CAP_USD_MICROS = 9_990_000n;
 

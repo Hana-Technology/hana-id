@@ -2691,7 +2691,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`packages/core/src/solana/sodax-transaction.ts`) is `solanaTransaction` exactly unless the caller passes the `sodax`
    option (`{ listing, receivers, nowMs, data? }`, trusted build and session data only) on mainnet; then a message that
    calls the pinned asset manager is read by `readSodaxSolanaDeposit` and nothing else: a swap or bridge read whole is
-   its third result (`send: 'sodax'`); no details is `solana_sodax_needs_data` ("This swap is missing its details.",
+   its third result (`send: 'sodax'`); no details is `solana_sodax_needs_data` ("This is missing its details.",
    the Tech Lead's answer A to the plan's question 7), never a reading; a deposit with no hub calls, an unread one, and
    details beside anything that isn't a Sodax deposit (or off mainnet) are `solana_other_program`. The request decoder
    takes the same option (`sodaxSolana`) and returns the `solana_tx` variant `send: 'sodax'` with the reading, the

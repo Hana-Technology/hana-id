@@ -1609,6 +1609,19 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(a.sent).toEqual([]);
   });
 
+  it.each([['propose'], ['approve']] as const)('%s refuses, before the question, when the signer’s access keys cannot be read', async (which) => {
+    await prepare();
+    if (which === 'approve') await propose(A);
+    const member = which === 'propose' ? A : B;
+    const sim = chain.rpc();
+    const rpc = () => ({ ...sim, accessKeys: async (id: string) => (id === member ? Promise.reject(new Error('HTTP 503')) : sim.accessKeys(id)) });
+    const r = which === 'propose' ? await propose(member, { deps: { rpc } }) : await approve(0, member, { deps: { rpc } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`could not read ${member}'s access keys: HTTP 503`);
+    expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+
   it('refuses execute when the relayer’s keychain key is not a full-access key of the relayer on chain', async () => {
     await toPending();
     chain.now += DELAY + EXECUTE_MARGIN_MS;

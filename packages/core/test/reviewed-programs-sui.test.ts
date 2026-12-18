@@ -73,11 +73,9 @@ describe('Sui’s two entries (piece M5d), unsigned', () => {
       expect(isLiveReviewedCall(e)).toBe(false);
       expect(Object.isFrozen(e) && Object.isFrozen(e.chain) && Object.isFrozen(e.code)).toBe(true);
     }
-    // Both wait on piece M5e (nothing signed on Sui is read as a Sodax deposit yet), the swap on S1 too: neither can be
-    // signed early. Signed, each is still absent.
-    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1', 'M5e']);
-    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual(['M5e']);
-    for (const e of sui) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(false);
+    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1']);
+    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual([]);
+    for (const e of sui) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(e.reading === 'bridge');
     expect(liveReviewedCalls(SUI_CHAIN, SUI_PACKAGE)).toEqual([]);
   });
 
@@ -101,9 +99,8 @@ describe('Sui’s two entries (piece M5d), unsigned', () => {
     }
   });
 
-  it('read nothing signed on Sui yet: a Sui transaction matches no entry, signed or not', () => {
+  it('a plain Sui transaction matches no entry, signed or not', () => {
     for (const c of SDK_FIXTURES.solsuiSwaps) expect(c.chain).not.toBe('sui');
-    // The reviewed reading takes no Sui transaction as a program call (no decoded Sodax deposit on Sui until a later piece).
     const plainSui = { kind: 'sui_tx' } as unknown as Parameters<typeof sodaxReviewedReading>[0];
     expect(sodaxReviewedReading(plainSui, SUI_USER, { own: WITH_ALL, nowMs: NOW, list: EVERY, notes: TEST_NOTES })).toBeNull();
   });

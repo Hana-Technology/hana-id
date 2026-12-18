@@ -168,7 +168,7 @@ describe('the entries as the build pins them', () => {
   });
 
   it('keeps every swap entry waiting on S1 (what happens to a swap that expires unfilled), Ethereum’s two on S5 too (its delivery hook), the other bridges on nothing', () => {
-    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : [])]])));
+    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : [])]])));
     expect(REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!.waitsOn).toEqual(['S5']);
     // Signed, Ethereum's bridge is still absent, and so is every route to Ethereum: its entry is the destination's.
     const eth = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!;
@@ -236,6 +236,23 @@ describe('the entries as the build pins them', () => {
       'sodax-sui-rate-limits-state',
       'sodax-sui-rate-limit-sui',
       'sodax-sui-rate-limit-usdc',
+      'sodax-sui-rate-limit-balanced-dollar-0391',
+      'sodax-sui-rate-limit-wal-356a',
+      'sodax-sui-rate-limit-wbtc-0041',
+      'sodax-sui-rate-limit-soda-0a03',
+      'sodax-sui-rate-limit-soda-1713',
+      'sodax-sui-rate-limit-usdt-375f',
+      'sodax-sui-rate-limit-cert-549e',
+      'sodax-sui-rate-limit-msui-922d',
+      'sodax-sui-rate-limit-usdy-960b',
+      'sodax-sui-rate-limit-navx-a99b',
+      'sodax-sui-rate-limit-deep-deeb',
+      'sodax-sui-rate-limit-hasui-bde4',
+      'sodax-sui-rate-limit-afsui-f325',
+      'sodax-sui-rate-limit-bnusd-ff4d',
+      'sodax-sui-rate-limit-usdsui-44f8',
+      'sodax-sui-rate-limit-yap-sui-83f1',
+      'sodax-sui-rate-limit-trevin-sui-5028',
       'sodax-sui-rate-limits-admin-cap',
       'sodax-sui-rate-limits-upgrade-cap',
       'sodax-sui-dependency-upgrade-cap',

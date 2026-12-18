@@ -32,6 +32,7 @@
 // coin type that only the other network's token list names is refused offline as `sui_other_network` (the twin of
 // Solana's `solana_other_network`): a testnet request naming mainnet USDC, or the reverse. A type both list passes on
 // each. Defence in depth only: it says nothing about SUI or an unlisted type.
+import { type SodaxDepositReading, type SodaxReceivers, type SodaxSuiReadOptions, type SodaxUnread, readSodaxSuiDeposit } from '../sodax-deposit.ts';
 import { toHex } from '../bytes.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import {
@@ -120,11 +121,16 @@ export interface SuiTokenSend {
 
 type Refusal<R> = { readonly ok: false; readonly reason: R; readonly message: string };
 
-/** Every reason the vault refuses a Sui transaction (phase 1's and phase 3's). */
-export type SuiTransactionRefusalReason = SuiRefusalReason | SuiTokenRefusalReason;
+/** Every reason the vault refuses a Sui transaction. */
+export type SuiTransactionRefusalReason = SuiRefusalReason | SuiTokenRefusalReason | 'sui_sodax_changed' | 'sui_reload';
 
 /** The words of every Sui transaction refusal, by reason. */
-export const SUI_TRANSACTION_REFUSALS: Readonly<Record<SuiTransactionRefusalReason, string>> = Object.freeze({ ...SUI_REFUSALS, ...SUI_TOKEN_REFUSALS });
+export const SUI_TRANSACTION_REFUSALS: Readonly<Record<SuiTransactionRefusalReason, string>> = Object.freeze({
+  ...SUI_REFUSALS,
+  ...SUI_TOKEN_REFUSALS,
+  sui_sodax_changed: 'Sodax changed this program since Journear checked it',
+  sui_reload: 'Reload this page and try again',
+});
 
 export type SuiTokenSendResult = { readonly ok: true; readonly send: SuiTokenSend } | Refusal<SuiTransactionRefusalReason>;
 
@@ -248,18 +254,49 @@ export function suiTokenSend(tx: SuiTransactionData, me: string, network: SuiChe
   };
 }
 
-/** What the vault signs on Sui: a plain SUI send (phase 1) or a token send (phase 3), or why not. */
+export interface SuiSodaxOptions extends Omit<SodaxSuiReadOptions, 'fees' | 'receivers'> {
+  readonly chainIdentifier: string;
+  readonly receivers: SodaxReceivers;
+}
+export interface SuiTransactionOptions {
+  /** Trusted build and session data only. Omit outside the staff demo. */
+  readonly sodax?: SuiSodaxOptions;
+}
+
+export type SuiSodaxDeposit = Extract<SodaxDepositReading, { kind: 'swap' | 'bridge' }>;
 export type SuiTransactionResult =
+  | { readonly ok: true; readonly send: 'sodax'; readonly deposit: SuiSodaxDeposit }
   | { readonly ok: true; readonly send: 'sui'; readonly transfer: SuiPlainSend }
   | { readonly ok: true; readonly send: 'token'; readonly tokenSend: SuiTokenSend }
-  | Refusal<SuiTransactionRefusalReason>;
+  | (Refusal<SuiTransactionRefusalReason> & { readonly unread?: SodaxUnread });
 
 /**
- * The one entry the vault, the window and the signer use: a transaction with a Move call, a coin object or an
+ * Only an explicit option on mainnet adds the Sodax reader. The demo and signer separately require a live
+ * entry for the route it finds. Otherwise a transaction with a Move call, a coin object or an
  * address-balance withdrawal among its inputs is read by the token rule (which names what such a transaction is when
  * it isn't the one token shape); every other one by phase 1's plain-send rule, unchanged. `network` is required.
  */
-export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): SuiTransactionResult {
+export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): Exclude<SuiTransactionResult, { send: 'sodax' }>;
+export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork, options?: SuiTransactionOptions): SuiTransactionResult;
+export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork, options: SuiTransactionOptions = {}): SuiTransactionResult {
+  if (network === 'mainnet' && Object.hasOwn(options, 'sodax') && options.sodax) {
+    // Keep the ordinary gas and replay checks. Never forward a caller's fee-reading switch to the signing rule.
+    const { chainIdentifier, listing, receivers, nowMs, wholeCoinAmount } = options.sodax;
+    const deposit = readSodaxSuiDeposit(tx, chainIdentifier, me, { listing, receivers, nowMs, wholeCoinAmount });
+    if (deposit.kind !== 'not_sodax') {
+      const gas = suiGasRule(tx, me, 'coins_or_balance', network);
+      if (!gas.ok) return gas;
+      if (deposit.kind === 'swap' || deposit.kind === 'bridge') return { ok: true, send: 'sodax', deposit };
+      if (deposit.kind === 'unread') return { ...refusePhase1('sui_move_call'), unread: deposit };
+      // Neither a deposit without a route nor a whole coin without a checked amount can be signed.
+      return refusePhase1('sui_move_call');
+    }
+  }
+  return suiSendTransaction(tx, me, network);
+}
+
+/** The default rule on its own, so the testnet add-on can leave the mainnet deposit reader out of its bundle. */
+export function suiSendTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): Exclude<SuiTransactionResult, { send: 'sodax' }> {
   checkSuiNetwork(network);
   const tokenish = tx.commands.some((c) => c.kind === 'MoveCall') || tx.inputs.some((i) => i.kind === 'ImmOrOwnedObject' || i.kind === 'FundsWithdrawal');
   if (tokenish) {

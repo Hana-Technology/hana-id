@@ -10,7 +10,7 @@ import { ChainKeys, relayConfig, spokeChainConfig } from '@sodax/types';
 import { describe, expect, it } from 'vitest';
 
 type Token = { symbol: string; address: string; hubAsset: string; decimals: number };
-type Spoke = { chain: { chainId: number | string }; addresses: { assetManager: string; connection?: string }; supportedTokens: Record<string, Token> };
+type Spoke = { chain: { chainId: number | string }; addresses: { assetManager: string; connection?: string; assetManagerConfigId?: string }; supportedTokens: Record<string, Token> };
 const configOf = (key: string): Spoke => (spokeChainConfig as unknown as Record<string, Spoke>)[key]!;
 const tokensOf = (key: string) => Object.values(configOf(key).supportedTokens);
 
@@ -24,6 +24,7 @@ const SODAX_KEYS: Readonly<Record<string, string>> = {
   bnb: ChainKeys.BSC_MAINNET,
   avalanche: ChainKeys.AVALANCHE_MAINNET,
   ethereum: ChainKeys.ETHEREUM_MAINNET,
+  sui: ChainKeys.SUI_MAINNET,
 };
 const keyOf = (network: string): string => {
   const key = Object.hasOwn(SODAX_KEYS, network) ? SODAX_KEYS[network] : undefined;
@@ -35,7 +36,15 @@ describe('the Sodax network table vs @sodax/types', () => {
   it.each(SODAX_NETWORKS.map((n) => [n.id, n] as const))('%s: its chain id, asset manager and relay id', (_id, n) => {
     const key = keyOf(n.id);
     const config = configOf(key);
-    expect(config.addresses.assetManager).toBe(n.assetManager);
+    if (n.kind === 'sui') {
+      // Sui (piece M5b): Sodax names its Config and the connection State as `package::module::object`. The package in
+      // its config is version 1's (where the types live); the reviewed package (version 11) is the Config's
+      // `latest_package_id`, read from the chain: this checks the two objects, never the package.
+      expect(config.addresses.assetManagerConfigId).toBe(n.config.objectId);
+      expect(config.addresses.assetManager.split('::').slice(1)).toEqual(['asset_manager', n.config.objectId]);
+      expect(config.addresses.assetManager.split('::')[0]).not.toBe(n.assetManager.package);
+      expect(config.addresses.connection!.split('::').slice(1)).toEqual(['connectionv3', n.connection.objectId]);
+    } else expect(config.addresses.assetManager).toBe(n.assetManager);
     if (n.kind === 'evm') expect(config.chain.chainId).toBe(n.chainId);
     expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[key]).toBe(BigInt(n.relayChainId));
   });
@@ -52,7 +61,8 @@ describe('the Sodax network table vs @sodax/types', () => {
     expect(net.messageLayer ?? '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed').toBe(connection);
   });
 
-  // Stage A1: Solana and Sui, payout only (the mainnet demo's swaps and bridge to them).
+  // Stage A1: Solana and Sui (a spoke network since piece M5b, but still payout only for the demo), the mainnet demo's
+  // swaps and bridge to them.
   const PAYOUT_KEYS = { solana: ChainKeys.SOLANA_MAINNET, sui: ChainKeys.SUI_MAINNET } as const;
   it.each(SODAX_PAYOUT_NETWORKS.map((n) => [n.id, n] as const))('%s (payout only): its relay id', (_id, n) => {
     expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[PAYOUT_KEYS[n.id]]).toBe(BigInt(n.relayChainId));
@@ -89,9 +99,10 @@ describe('the Sodax network table vs @sodax/types', () => {
 describe('the Sodax hub-asset table vs @sodax/types', () => {
   it.each(SODAX_HUB_ASSETS.map((h) => [`${h.symbol} on ${h.network}`, h] as const))('%s', (_n, h) => {
     const listed = tokensOf(keyOf(h.network));
-    // Sodax names a Stellar token by its asset contract, an EVM coin by the zero address.
-    const stellar = SODAX_NETWORKS.find((n) => n.id === h.network)?.kind === 'stellar';
-    const id = stellar ? h.assetContract : h.spoke === 'native' ? '0x0000000000000000000000000000000000000000' : h.spoke;
+    // Sodax names a Stellar token by its asset contract, an EVM coin by the zero address, SUI by its long coin type.
+    const kind = SODAX_NETWORKS.find((n) => n.id === h.network)?.kind;
+    const native = kind === 'sui' ? `0x${'0'.repeat(63)}2::sui::SUI` : '0x0000000000000000000000000000000000000000';
+    const id = kind === 'stellar' ? h.assetContract : h.spoke === 'native' ? native : h.spoke;
     const t = listed.find((x) => x.address.toLowerCase() === id?.toLowerCase());
     expect(t, String(id)).toBeDefined();
     expect(t!.symbol).toBe(h.symbol);

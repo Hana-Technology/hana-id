@@ -130,6 +130,29 @@ earlier): a higher price makes the cap stricter and the balance warning earlier,
 | USDC on Stellar | `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` (Circle's page); asset contract `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75` | 7 | $1.05 |
 | EURC on Base | `0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42` (Circle's EURC contract addresses page, 2026-11-06; Sodax's `baseSupportedTokens.EURC`) | 6 | $1.35 |
 | EURC on Stellar | `EURC:GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2` (Circle's page); asset contract `CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV` | 7 | $1.35 |
+| SOL on Solana (M3a, D1137 point 4) | native | 9 | $300 |
+| SUI on Sui (M3a, D1137 point 4) | native | 9 | $3.00 |
+| USDC on Solana, on Sui | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`; `0xdba3…900e7::usdc::USDC` (from @sodax/types 2.4.0; not yet checked against Circle's page by a person) | 6 | $1.05 |
+
+**SOL and SUI (M3a of Solana and Sui mainnet, D1167):** priced in the vault's book (fixed at the ceilings above, live
+between $35 and $300 and between $0.30 and $3.00) under the table's same review date and expiry (2027-01-28). A price
+enables nothing: no Solana or Sui mainnet request is an approval subject or is valued until M3c to M3e and the Tech
+Lead's switch-on (the plan's section 4 gates). The SDK's page is still told only ETH, XLM, USDC and EURC (below).
+
+**Solana and Sui sends valued (M3c, D1172; nothing reaches it yet):** core values a request that claims Solana or Sui
+mainnet under the same $9.99 cap, each with the largest fee it can pay (`mainnet-demo.ts` `assessSolana`,
+`assessSui`). A plain SOL send counts its fee (5,000 lamports: one signature, and a compute-budget instruction is
+refused, so no priority fee) and the SOL; a USDC send on Solana the fee, the USDC and the setup fee counted at
+2,039,280 lamports always (`setup`, the recipient's token account; not in the bytes); a plain SUI send its gas budget
+and the SUI; a USDC send on Sui its gas budget and the USDC (the type exactly the row above). At the fixed table the
+cap lets through 0.033295 SOL, 8.930205 USDC on Solana, 3.325 SUI or 9.5 USDC on Sui with the fee. A token not in the
+table is `mainnet_demo_unpriced` ("No price for this token, so the demo won't sign it", the token in the error data's
+`token`), and a send the demo can't value "The demo can't value this, so it won't sign it" (the case in `detail`; the
+Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
+`mainnet_demo_prices_stale` (a Solana USDC send's fees are in SOL). A request that claims devnet or testnet is valued
+by nothing. The two USDC ids are also on Journear's token list for mainnet now (the same unchecked source), so a
+devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). No approval
+can name either mainnet until M3d and M3e, and `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
 
 The two Stellar asset contract ids are checked in a unit test against `Asset.contractId(pubnet passphrase)`, so they
 can't drift from the classic assets they wrap. Sodax addresses (asset managers, intents contract

@@ -4,7 +4,13 @@
 // D405: an error that came from a Hana API answer keeps that answer's request ID (`requestId`, the ApiError's, checked
 // against API_REQUEST_ID_RE), and the port reply adds it as `data.requestId` for an SDK of API_REQUEST_ID_SDK_MIN or
 // later. An error that never reached the API (a check in the vault, the user's cancel, a network failure) has none.
-import { ApiError, ErrorCode, type HanaErrorCode, type ProtocolError, apiRequestIdOf, sessionKeyFailure } from '@hana-id/core';
+//
+// D1156: a 4001 that ended an approval says why in `data.reason` (core USER_REJECTED_REASONS), for an SDK of
+// REJECT_REASON_SDK_MIN or later; an older SDK gets the 4001 without it, exactly as before.
+import { ApiError, ErrorCode, type HanaErrorCode, type ProtocolError, type UserRejectedReason, apiRequestIdOf, sessionKeyFailure } from '@hana-id/core';
+
+/** The generic refusal line (signing.ts's malformed request; the test-send check's refusals): the reason says why. */
+export const REQUEST_NOT_SIGNED = 'The request could not be signed';
 
 export class VaultError extends Error {
   /** The API request this failure came from (D405), or null: only ever a well-formed request ID. */
@@ -32,15 +38,25 @@ export class VaultError extends Error {
     return this;
   }
 
-  /** The port error; `withRequestId` (the SDK takes the field, D405) adds `data.requestId` when there is one. */
-  toProtocol(withRequestId = false): ProtocolError {
-    const data = withRequestId && this.apiRequestId !== null ? { ...this.data, requestId: this.apiRequestId } : this.data;
+  /**
+   * The port error; `withRequestId` (the SDK takes the field, D405) adds `data.requestId` when there is one.
+   * `withRejectReason` (the SDK takes it, D1156) keeps a 4001's `data.reason`; without it a 4001 goes without one.
+   */
+  toProtocol(withRequestId = false, withRejectReason = false): ProtocolError {
+    let own = this.data;
+    if (!withRejectReason && this.code === ErrorCode.userRejected && own !== undefined && Object.hasOwn(own, 'reason')) {
+      const { reason: _dropped, ...rest } = own;
+      own = Object.keys(rest).length === 0 ? undefined : rest;
+    }
+    const data = withRequestId && this.apiRequestId !== null ? { ...own, requestId: this.apiRequestId } : own;
     return data === undefined ? { code: this.code, message: this.message } : { code: this.code, message: this.message, data };
   }
 }
 
 export const notLoggedIn = (): VaultError => new VaultError(ErrorCode.unauthorized, 'Not logged in');
-export const userRejected = (message = 'The user rejected the request'): VaultError => new VaultError(ErrorCode.userRejected, message);
+/** 4001, with `data.reason` when why is known (D1156); the message is the same whatever the reason. */
+export const userRejected = (message = 'The user rejected the request', reason?: UserRejectedReason): VaultError =>
+  new VaultError(ErrorCode.userRejected, message, reason === undefined ? undefined : { reason });
 export const disconnected = (message = 'The vault is disconnected'): VaultError => new VaultError(ErrorCode.disconnected, message);
 
 const CONSENT_NOT_RECORDED = 'consent_not_recorded';
@@ -67,9 +83,9 @@ export function sessionKeyError(e: unknown): VaultError {
  * Any thrown value as a port error. Unknown errors get a generic message (their text may come from a dependency).
  * `withRequestId`: the SDK on the port takes `data.requestId` (D405); an API error's own request ID is then added.
  */
-export function toProtocolError(e: unknown, fallback: HanaErrorCode = 'api_unavailable', withRequestId = false): ProtocolError {
-  if (e instanceof VaultError) return e.toProtocol(withRequestId);
-  if (e instanceof ApiError) return apiErrorToVault(e).toProtocol(withRequestId);
+export function toProtocolError(e: unknown, fallback: HanaErrorCode = 'api_unavailable', withRequestId = false, withRejectReason = false): ProtocolError {
+  if (e instanceof VaultError) return e.toProtocol(withRequestId, withRejectReason);
+  if (e instanceof ApiError) return apiErrorToVault(e).toProtocol(withRequestId, withRejectReason);
   return { code: fallback, message: 'The request failed' };
 }
 

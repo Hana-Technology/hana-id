@@ -264,7 +264,10 @@ describe('env-secrets --yes', () => {
     expect(() => run(['--worker', 'api', '--yes'])).toThrow(/no apps\/api\/wrangler.jsonc: run its gen first/u);
     config('apps/api', m.cloudflare.workerName, ACCOUNT);
     // The watchdog's account in the shell while uploading the main account's Workers.
-    expect(() => run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/CLOUDFLARE_ACCOUNT_ID is fedcba.* but cloudflare.accountId/u);
+    expect(() => run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/^(?!.*fedcba)CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare\.accountId \(0123/u);
+    expect(spawned).toEqual([]);
+    // D1159: a wrangler endpoint setting in the shell: refused by name before any upload.
+    expect(() => run(['--worker', 'api', '--yes'], { CF_API_BASE_URL: 'https://sec-secret-4.example' })).toThrow(/^CF_API_BASE_URL is set \(in the shell\): it sends wrangler's API calls or login elsewhere(?!.*sec-secret-4)/u);
     expect(spawned).toEqual([]);
     expect(configProblem(workerTargets(m)[0]!, root)).toBeNull();
   });
@@ -312,7 +315,7 @@ describe("env-secrets: each Worker must be on its named account before anything 
       ...deps(),
       listSecrets: (w: string, _c: string, e: Readonly<Record<string, string>>) => {
         listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
-        // wrangler 4.151.1's own words when the Worker isn't on that account.
+        // wrangler 4.172.1's own words when the Worker isn't on that account.
         return w === who ? { status: 1, output: `✘ [ERROR] Worker "${w}" not found.\n\nIf this is a new Worker, run \`wrangler deploy\` first to create it.\n` } : { status: 0, output: '' };
       },
     });

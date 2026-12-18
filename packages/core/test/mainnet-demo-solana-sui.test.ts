@@ -8,7 +8,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
 import { SODAX, SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS, SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_PAYOUT_MEMBERS, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
@@ -109,45 +109,41 @@ const rewrite = (o: { withdraw?: Hex; withdrawn?: bigint; deliver?: Hex; deliver
 const base = (name: string, o: Parameters<typeof rewrite>[0]) => evmSubject(baseCallsWith(named(BRIDGES, name), rewrite(o)));
 
 describe('the reviewed config for Solana and Sui as payout networks', () => {
-  it('names Solana (relay 1) and Sui (relay 21), payout only: no asset manager, no chain id, no reviewed entry', () => {
-    expect(SODAX_PAYOUT_NETWORKS).toEqual([
-      { id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 },
-      { id: 'sui', name: 'Sui', kind: 'sui', relayChainId: 21 },
-    ]);
+  it('names Solana (relay 1), payout only, and Sui (relay 21), a spoke network since piece M5b: no reviewed entry for either', () => {
+    expect(SODAX_PAYOUT_NETWORKS).toEqual([{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }]);
     expect(Object.isFrozen(SODAX_PAYOUT_NETWORKS) && SODAX_PAYOUT_NETWORKS.every((n) => Object.isFrozen(n))).toBe(true);
-    // Not a spoke network: nothing signed there is read, and the reviewed program calls never see them.
-    for (const id of ['solana', 'sui']) {
-      expect(SODAX_NETWORKS.some((n) => n.id === id)).toBe(false);
-      expect(REVIEWED_PROGRAMS.some((e) => e.id.includes(id) || e.code.some((c) => c.includes(id)))).toBe(false);
-      expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === id)).toBe(false);
-    }
+    // Solana is not a spoke network: nothing signed there is read. Sui is (its reader has no caller yet: piece M5b).
+    expect(SODAX_NETWORKS.some((n) => (n.id as string) === 'solana')).toBe(false);
+    expect(SODAX_NETWORKS.find((n) => n.id === 'sui')).toMatchObject({ kind: 'sui', name: 'Sui', relayChainId: 21 });
+    expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === 'solana')).toBe(false);
+    // The reviewed program calls see neither yet (Sui's entries: piece M5d).
+    for (const id of ['solana', 'sui']) expect(REVIEWED_PROGRAMS.some((e) => e.id.includes(id) || e.code.some((c) => c.includes(id)))).toBe(false);
     // Relay ids are one network each, across both tables.
     const relays = [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS].map((n) => n.relayChainId);
     expect(new Set(relays).size).toBe(relays.length);
   });
 
-  it('lists exactly SOL and Circle’s USDC on Solana, SUI and Circle’s USDC on Sui, with the hub assets Sodax lists, and no price', () => {
+  it('lists exactly SOL and Circle’s USDC on Solana, SUI and Circle’s USDC on Sui, with the hub assets Sodax lists, each at the fixed table’s price (M3a)', () => {
     expect(MAINNET_DEMO.solana).toEqual({
-      native: { symbol: 'SOL', decimals: 9, sodaxHubAsset: SOL_HUB },
-      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6, sodaxHubAsset: SOL_USDC_HUB } },
+      native: { symbol: 'SOL', decimals: 9, priceUsdMicros: 300_000_000n, sodaxHubAsset: SOL_HUB },
+      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SOL_USDC_HUB } },
     });
     expect(MAINNET_DEMO.sui).toEqual({
-      native: { symbol: 'SUI', decimals: 9, sodaxHubAsset: SUI_HUB },
-      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', decimals: 6, sodaxHubAsset: SUI_USDC_HUB } },
+      native: { symbol: 'SUI', decimals: 9, priceUsdMicros: 3_000_000n, sodaxHubAsset: SUI_HUB },
+      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SUI_USDC_HUB } },
     });
     for (const l of [MAINNET_DEMO.solana, MAINNET_DEMO.sui]) {
       expect(Object.isFrozen(l) && Object.isFrozen(l.native) && Object.isFrozen(l.tokens) && Object.values(l.tokens).every((t) => Object.isFrozen(t))).toBe(true);
       for (const a of [l.native, ...Object.values(l.tokens)]) {
-        // Payout only: what the demo values is the deposit on the source chain.
-        expect(Object.hasOwn(a, 'priceUsdMicros'), a.symbol).toBe(false);
+        // The fixed table's price, which nothing reads yet: a payout is never valued (the deposit on the source chain is).
+        expect(String(a.priceUsdMicros), a.symbol).toBe(PRICES.assets[a.symbol as 'SOL' | 'SUI' | 'USDC'].usdMicros);
         expect(checksumEvmAddress(Buffer.from(a.sodaxHubAsset!.slice(2), 'hex')).toLowerCase()).toBe(a.sodaxHubAsset!.toLowerCase());
       }
     }
-    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's.
-    expect(SODAX_USDC_VAULT_PAYOUT_MEMBERS).toEqual([
-      { network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 },
-      { network: 'sui', hubAsset: SUI_USDC_HUB, decimals: 6 },
-    ]);
+    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's (Sui's a spoke
+    // member since piece M5b).
+    expect(SODAX_USDC_VAULT_PAYOUT_MEMBERS).toEqual([{ network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 }]);
+    expect(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network === 'sui')).toEqual([{ network: 'sui', hubAsset: SUI_USDC_HUB, decimals: 6 }]);
     for (const m of SODAX_USDC_VAULT_PAYOUT_MEMBERS) {
       expect(m.hubAsset).toBe(checksumEvmAddress(Buffer.from(m.hubAsset.slice(2), 'hex')));
       expect(SODAX_USDC_VAULT_MEMBERS.some((x) => x.hubAsset.toLowerCase() === m.hubAsset.toLowerCase())).toBe(false);
@@ -158,14 +154,15 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
     ]);
   });
 
-  it('signs on Base, Arbitrum and Stellar only: Solana and Sui are no signing network, so the demo’s rule and its SDK event are unchanged', () => {
+  it('signs on Base, Arbitrum and Stellar only: Solana and Sui are no signing network, so the demo’s rule and its SDK events are unchanged (SOL and SUI priced in the vault’s book, never the page’s)', () => {
     expect(MAINNET_DEMO_RULE).toBe('Journear’s mainnet demo signs at most $9.99 per transaction, on Base, Arbitrum and Stellar only');
     for (const sdk of [undefined, '0.8.0', '0.9.0', '1.0.0']) {
       const state = mainnetDemoState(sdk);
       expect(Object.keys(state)).toEqual(['evmChains', 'stellarNetworkPassphrase', 'txCapUsdMicros', 'pricesReviewedAt', 'pricesValidUntilMs']);
       expect(JSON.stringify(state)).not.toMatch(/solana|sui/iu);
     }
-    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'USDC', 'XLM']);
+    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'SOL', 'SUI', 'USDC', 'XLM']);
+    expect(Object.keys(mainnetDemoPagePrices(PRICES).assets).sort()).toEqual(['ETH', 'EURC', 'USDC', 'XLM']);
   });
 });
 
@@ -477,7 +474,8 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, the bridge’s sources', () => {
-    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
+  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b); the demo’s sources without Sui', () => {
+    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    expect(MAINNET_DEMO.sodaxBridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
   });
 });

@@ -16,6 +16,7 @@ import {
   decodeSuiTransactionData,
   isSuiCoinReservation,
   signSuiTransfer,
+  suiPureBytes,
   suiPlainSend,
   suiTransactionDigest,
   suiTransactionSignedBy,
@@ -30,7 +31,7 @@ const codeOf = (f: () => unknown): string => {
     return e instanceof DecodeError ? e.code : `other: ${(e as Error).message}`;
   }
 };
-const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me);
+const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me, 'testnet');
 const reason = (bytes: Uint8Array, me = USER_ADDRESS) => {
   const r = rule(bytes, me);
   return r.ok ? 'ok' : r.reason;
@@ -89,6 +90,7 @@ describe('decodeSuiTransactionData against @mysten/sui', () => {
     });
     const tx = decodeSuiTransactionData(all);
     expect(tx.inputs.map((i) => i.kind)).toEqual(['Pure', 'Pure', 'ImmOrOwnedObject', 'SharedObject', 'Receiving', 'FundsWithdrawal']);
+    expect(tx.inputs[3]).toEqual({ kind: 'SharedObject', objectId: `0x${'06'.padStart(64, '0')}`, initialSharedVersion: 1n, mutable: true });
     expect(tx.commands.map((c) => c.kind)).toEqual(['SplitCoins', 'TransferObjects', 'MoveCall', 'MergeCoins', 'Publish', 'MakeMoveVec', 'MakeMoveVec', 'Upgrade']);
     expect(tx.commands[2]).toMatchObject({ module: 'coin', function: 'join' });
     expect(tx.expiration).toEqual({ kind: 'Validity', chain: SUI_TESTNET_CHAIN_IDENTIFIER, minEpoch: null, maxEpoch: 3n });
@@ -105,6 +107,109 @@ describe('decodeSuiTransactionData against @mysten/sui', () => {
     expect(() => bcs.Command.serialize({ Unknown: true } as never)).toThrow();
     expect(bcs.TransactionExpiration.serialize({ Validity: { minEpoch: null, maxEpoch: null, minTimestamp: null, maxTimestamp: null, chain: SUI_TESTNET_CHAIN_IDENTIFIER, nonce: 0, allowedProposers: null } }).toBytes()[0]).toBe(3);
     expect(bcs.CallArg.serialize({ FundsWithdrawal: { reservation: { MaxAmountU64: '1' }, typeArg: { Balance: 'u8' }, withdrawFrom: { Sponsor: true } } }).toBytes()[0]).toBe(2);
+  });
+});
+
+/** A plain send's data with these inputs added after its own two (the rule then refuses it: `sui_other_inputs`). */
+const withInputs = (extra: unknown[]): Uint8Array => {
+  const d = plainData();
+  const pt = d.V1.kind.ProgrammableTransaction;
+  return serialize({ V1: { ...d.V1, kind: { ProgrammableTransaction: { inputs: [...pt.inputs, ...extra] as never, commands: pt.commands } } } });
+};
+const U64_MAX = 2n ** 64n - 1n;
+// Two shared objects of the size M5's reader pins: made-up ids, with the initial shared versions of Sodax's Sui Config
+// and connection State on mainnet (515,353,333 and 515,353,329, read 2026-12-17). M5b records the real ids.
+const SODAX_CONFIG = { objectId: `0x${'c1'.repeat(32)}`, initialSharedVersion: 515_353_333n };
+const SODAX_STATE = { objectId: `0x${'5e'.repeat(32)}`, initialSharedVersion: 515_353_329n };
+
+describe('decodeSuiTransactionData keeps a shared object whole (M5a)', () => {
+  it('its id, initial shared version and access, as @mysten/sui writes and reads them', () => {
+    const cases: [mutability: 'Immutable' | 'Mutable' | 'NonExclusiveWrite', version: bigint][] = [
+      ['Mutable', SODAX_CONFIG.initialSharedVersion],
+      ['Immutable', SODAX_STATE.initialSharedVersion],
+      ['NonExclusiveWrite', 1n],
+      ['Mutable', 0n],
+      ['Immutable', U64_MAX],
+    ];
+    const ids = [SODAX_CONFIG.objectId, SODAX_STATE.objectId, `0x${'06'.padStart(64, '0')}`, `0x${'0'.repeat(64)}`, `0x${'f'.repeat(64)}`];
+    const bytes = withInputs(cases.map(([mutability, version], i) => ({ Object: { SharedObject: { objectId: ids[i], initialSharedVersion: String(version), mutable: mutability === 'Mutable', mutability } } })));
+    // The bytes really carry NonExclusiveWrite: its access byte (after the id and the 8-byte version) is 2.
+    const nonExclusive = Buffer.from(bytes).indexOf(Buffer.from(ids[2]!.slice(2), 'hex')) + 32 + 8;
+    expect(bytes[nonExclusive]).toBe(2);
+    const ours = decodeSuiTransactionData(bytes).inputs.slice(2);
+    const theirs = bcs.TransactionData.parse(bytes).V1!.kind.ProgrammableTransaction!.inputs.slice(2).map((x) => x.Object!.SharedObject!);
+    expect(ours).toEqual(cases.map(([mutability, version], i) => ({ kind: 'SharedObject', objectId: ids[i], initialSharedVersion: version, mutable: mutability === 'Mutable' })));
+    // @mysten/sui's own reading: `mutable` true only for Mutable; NonExclusiveWrite reads as not mutable.
+    expect(ours.map((x) => (x.kind === 'SharedObject' ? [x.objectId, String(x.initialSharedVersion), x.mutable] : null))).toEqual(theirs.map((x) => [x.objectId, x.initialSharedVersion, x.mutable]));
+    // Still an input the plain-send rule doesn't take.
+    expect(reason(bytes)).toBe('sui_other_inputs');
+  });
+
+  it('refuses an access it doesn’t know, and a version cut short', () => {
+    const bytes = withInputs([{ Object: { SharedObject: { objectId: SODAX_CONFIG.objectId, initialSharedVersion: '7', mutable: true } } }]);
+    // The access byte (Mutable, 1) is the one after the id and the 8-byte version.
+    const id = Uint8Array.from(Buffer.from(SODAX_CONFIG.objectId.slice(2), 'hex'));
+    const at = Buffer.from(bytes).indexOf(Buffer.from(id)) + 32 + 8;
+    expect(bytes[at]).toBe(1);
+    expect(codeOf(() => decodeSuiTransactionData(Uint8Array.from([...bytes.subarray(0, at), 3, ...bytes.subarray(at + 1)])))).toBe('unsupported');
+    expect(codeOf(() => decodeSuiTransactionData(Uint8Array.from([...bytes.subarray(0, at), 0x81, 0x00, ...bytes.subarray(at + 1)])))).toBe('malformed');
+    expect(codeOf(() => decodeSuiTransactionData(bytes.subarray(0, at - 3)))).toBe('malformed');
+    expect(codeOf(() => decodeSuiTransactionData(bytes))).toBe('no error');
+  });
+});
+
+describe('suiPureBytes: a pure input as exactly one BCS vector<u8> (M5a)', () => {
+  const vec = (b: Uint8Array | number[]) => bcs.vector(bcs.u8()).serialize(Array.from(b)).toBytes();
+  const ok = (b: Uint8Array) => {
+    const r = suiPureBytes(b);
+    return r.ok ? toHex(r.bytes) : r.reason;
+  };
+
+  it('reads what @mysten/sui writes, at every length-prefix width', () => {
+    for (const n of [0, 1, 19, 20, 21, 32, 127, 128, 300, 16_383, 16_384, 70_000]) {
+      const body = Uint8Array.from({ length: n }, (_, i) => (i * 31 + 7) & 0xff);
+      expect(ok(vec(body)), `length ${n}`).toBe(toHex(body));
+    }
+    // A hub wallet as Sodax's `to` is passed: one length byte 0x14, then 20 bytes. Its length is the reader's to check.
+    const to = Uint8Array.from({ length: 20 }, (_, i) => 0xa0 + i);
+    expect(Array.from(vec(to).subarray(0, 1))).toEqual([0x14]);
+    expect(ok(Uint8Array.from([0x14, ...to]))).toBe(toHex(to));
+  });
+
+  it.each([
+    ['empty', [], 'length_past_end'],
+    ['20 as 0x94 0x00 (not the shortest form)', [0x94, 0x00, ...new Array(20).fill(1)], 'length_not_canonical'],
+    ['0 as 0x80 0x00', [0x80, 0x00], 'length_not_canonical'],
+    ['128 as 0x80 0x81 0x00', [0x80, 0x81, 0x00, ...new Array(128).fill(1)], 'length_not_canonical'],
+    ['a length over 5 bytes', [0x80, 0x80, 0x80, 0x80, 0x80, 0x00], 'length_not_canonical'],
+    ['a length over 2^31 − 1', [0xff, 0xff, 0xff, 0xff, 0x0f], 'length_not_canonical'],
+    ['a length byte that never ends', [0x80], 'length_past_end'],
+    ['0x14 then 19 bytes', [0x14, ...new Array(19).fill(1)], 'length_past_end'],
+    ['0x14 then 21 bytes', [0x14, ...new Array(21).fill(1)], 'bytes_after_end'],
+    ['a bare 32-byte address (no length)', [0x14, ...new Array(31).fill(0xee)], 'bytes_after_end'],
+    ['data with a trailing byte', [0x03, 1, 2, 3, 0], 'bytes_after_end'],
+    ['a length past the input', [0x05, 1, 2, 3], 'length_past_end'],
+    ['a two-byte length past the input', [0x80, 0x01, ...new Array(127).fill(1)], 'length_past_end'],
+  ])('refuses %s', (_name, b, why) => {
+    const bytes = Uint8Array.from(b as number[]);
+    expect(ok(bytes)).toBe(why);
+    // @mysten/sui agrees it isn't one canonical vector<u8>: it fails to read, or writes it back differently.
+    let same = false;
+    try {
+      same = toHex(vec(bcs.vector(bcs.u8()).parse(bytes))) === toHex(bytes);
+    } catch {
+      same = false;
+    }
+    expect(same).toBe(false);
+  });
+
+  it('returns a copy, and refuses what isn’t bytes as a programming error', () => {
+    const b = Uint8Array.from([2, 9, 9]);
+    const r = suiPureBytes(b);
+    if (!r.ok) throw new Error('expected ok');
+    b[1] = 0;
+    expect(Array.from(r.bytes)).toEqual([9, 9]);
+    expect(() => suiPureBytes([1, 2] as unknown as Uint8Array)).toThrow(TypeError);
   });
 });
 
@@ -225,21 +330,21 @@ describe('suiPlainSend: the one shape phase 1 signs', () => {
 describe('suiTransactionSignedBy', () => {
   it('is true for exactly those bytes, their digest, signed by that address’s key (as @mysten/sui signs)', async () => {
     const bytes = await PLAIN();
-    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, bytes), bytes, USER_ADDRESS)).toBe(true);
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, bytes, 'testnet'), bytes, USER_ADDRESS)).toBe(true);
     expect(suiTransactionSignedBy(await USER.signTransaction(bytes).then((r) => ({ ...r, digest: suiTransactionDigest(bytes) })), bytes, USER_ADDRESS)).toBe(true);
   });
 
   it('is false for other bytes, another digest, a bad signature, another key, another flag or anything malformed', async () => {
     const bytes = await PLAIN();
     const other = await build(sendShape(7n));
-    const ours = signSuiTransfer(USER_SEED, bytes);
+    const ours = signSuiTransfer(USER_SEED, bytes, 'testnet');
     const edit = (f: (b: Uint8Array) => void): string => {
       const b = base64Decode(ours.signature);
       f(b);
       return base64Encode(b);
     };
     expect(suiTransactionSignedBy(ours, other, USER_ADDRESS)).toBe(false);
-    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, other), bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, other, 'testnet'), bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, bytes: base64Encode(other) }, bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, digest: suiTransactionDigest(other) }, bytes, USER_ADDRESS)).toBe(false);
     expect(suiTransactionSignedBy({ ...ours, signature: edit((b) => (b[10]! ^= 1)) }, bytes, USER_ADDRESS)).toBe(false);
@@ -254,7 +359,7 @@ describe('suiTransactionSignedBy', () => {
 describe('signSuiTransfer', () => {
   it('signs as @mysten/sui does: the same serialized signature, verified by its verifier as the user’s', async () => {
     const bytes = await PLAIN();
-    const ours = signSuiTransfer(USER_SEED, bytes);
+    const ours = signSuiTransfer(USER_SEED, bytes, 'testnet');
     const theirs = await USER.signTransaction(bytes);
     expect(ours.signature).toBe(theirs.signature);
     expect(ours.bytes).toBe(theirs.bytes);
@@ -269,18 +374,18 @@ describe('signSuiTransfer', () => {
     const zero = await build(sendShape(0n));
     const sponsored = await PLAIN({ gasOwner: OTHER_ADDRESS });
     const plain = await PLAIN();
-    expect(() => signSuiTransfer(USER_SEED, zero)).toThrow(SUI_REFUSALS.sui_zero_amount);
-    expect(() => signSuiTransfer(USER_SEED, sponsored)).toThrow(SUI_REFUSALS.sui_sponsored);
+    expect(() => signSuiTransfer(USER_SEED, zero, 'testnet')).toThrow(SUI_REFUSALS.sui_zero_amount);
+    expect(() => signSuiTransfer(USER_SEED, sponsored, 'testnet')).toThrow(SUI_REFUSALS.sui_sponsored);
     // Another key's seed: the transaction is not from its address.
-    expect(() => signSuiTransfer(new Uint8Array(32).fill(7), plain)).toThrow(SUI_REFUSALS.sui_other_sender);
-    expect(() => signSuiTransfer(new Uint8Array(31), plain)).toThrow(/32 bytes/u);
-    expect(() => signSuiTransfer(USER_SEED, new Uint8Array([1, 2]))).toThrow(DecodeError);
+    expect(() => signSuiTransfer(new Uint8Array(32).fill(7), plain, 'testnet')).toThrow(SUI_REFUSALS.sui_other_sender);
+    expect(() => signSuiTransfer(new Uint8Array(31), plain, 'testnet')).toThrow(/32 bytes/u);
+    expect(() => signSuiTransfer(USER_SEED, new Uint8Array([1, 2]), 'testnet')).toThrow(DecodeError);
   });
 
   it('the decoded shape is what was signed (no second reading)', async () => {
     const bytes = await PLAIN();
     const tx: SuiTransactionData = decodeSuiTransactionData(bytes);
     expect(tx.sender).toBe(USER_ADDRESS);
-    expect(suiTransactionDigest(bytes)).toBe(signSuiTransfer(USER_SEED, bytes).digest);
+    expect(suiTransactionDigest(bytes)).toBe(signSuiTransfer(USER_SEED, bytes, 'testnet').digest);
   });
 });

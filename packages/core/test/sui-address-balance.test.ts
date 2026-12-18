@@ -17,7 +17,7 @@ const { createCoinReservationRef } = (await import(new URL('../node_modules/@mys
 };
 
 const MAINNET = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
-const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me);
+const rule = (bytes: Uint8Array, me = USER_ADDRESS) => suiPlainSend(decodeSuiTransactionData(bytes), me, 'testnet');
 const reason = (bytes: Uint8Array): string => {
   const r = rule(bytes);
   return r.ok ? 'ok' : r.reason;
@@ -78,7 +78,7 @@ describe('a plain send paid from the address balance', () => {
     expect(r).toMatchObject({ ok: true, send: { mist: 1_500_000_000n, to: RECIPIENT, gasBudget: BigInt(BUDGET), reservation: { amount: 2_000_000_000n, epoch: 742 } } });
     // Only the coins are left to look up on testnet.
     expect(r.ok && r.send.gasCoins.map((c) => c.objectId)).toEqual([GAS_COIN.objectId, GAS_COIN_2.objectId]);
-    const signed = signSuiTransfer(USER_SEED, bytes);
+    const signed = signSuiTransfer(USER_SEED, bytes, 'testnet');
     const pk = await verifyTransactionSignature(bytes, signed.signature, { offline: true, address: USER_ADDRESS });
     expect(pk.toSuiAddress()).toBe(USER_ADDRESS);
   });
@@ -87,7 +87,7 @@ describe('a plain send paid from the address balance', () => {
     const bytes = await resolved({ addressBalance: 3_000_000_000n, coins: [] });
     const r = rule(bytes);
     expect(r).toMatchObject({ ok: true, send: { gasCoins: [], reservation: { amount: 3_000_000_000n } } });
-    expect(signSuiTransfer(USER_SEED, bytes).digest).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u);
+    expect(signSuiTransfer(USER_SEED, bytes, 'testnet').digest).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u);
   });
 
   it('without a balance, tx.build pays from coins only, as before', async () => {
@@ -115,7 +115,7 @@ describe('a plain send paid from the address balance', () => {
     expect(SUI_REFUSALS.sui_no_gas_payment).toBe('This Sui transaction names nothing to pay its fee from');
     // The signer refuses what the rule refuses.
     const other = await PLAIN({ payment: [createCoinReservationRef(5n, OTHER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1)] });
-    expect(() => signSuiTransfer(USER_SEED, other)).toThrow(SUI_REFUSALS.sui_other_inputs);
+    expect(() => signSuiTransfer(USER_SEED, other, 'testnet')).toThrow(SUI_REFUSALS.sui_other_inputs);
   });
 });
 

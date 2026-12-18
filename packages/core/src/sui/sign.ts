@@ -8,10 +8,14 @@
 // These are the only two intents the Sui key signs under; nothing else here signs. Each takes the 32-byte seed from
 // withChainKey (the caller zeroes it), is synchronous, and returns only public values. The bytes are checked against
 // their rule again here, so nothing a rule refuses is ever signed, whatever the caller checked.
+// signSuiTransfer's network (M3c) is required, and the caller passes the approved subject's, never a constant and
+// never the page's request alone. It ties a coin reservation and an expiry that names a chain to that network, and
+// picks the token list for the offline other-network refusal (token.ts). A send paying from coin objects names no
+// network in its bytes: the vault's provider check (the coins on the named network's providers) binds it.
 import { ed25519 } from '@noble/curves/ed25519';
 import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
 import { base64Decode, base64Encode, bytesEqual, concatBytes } from '../bytes.ts';
-import { decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
+import { type SuiCheckNetwork, checkSuiNetwork, decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
 import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
 import { suiTransaction } from './token.ts';
 
@@ -25,13 +29,15 @@ export interface SuiSignedTransactionResult {
 }
 
 /**
- * Signs transaction bytes that are a plain SUI send or a token send from this seed's address (token.ts
- * suiTransaction). Throws for anything else.
+ * Signs transaction bytes that are a plain SUI send or a token send from this seed's address on `network` (token.ts
+ * suiTransaction; the approved subject's network, required). Throws for anything else, and for a missing or unknown
+ * network.
  */
-export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array): SuiSignedTransactionResult {
+export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array, network: SuiCheckNetwork): SuiSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
+  checkSuiNetwork(network);
   const pk = ed25519.getPublicKey(seed);
-  const checked = suiTransaction(decodeSuiTransactionData(txBytes), suiAddress(pk));
+  const checked = suiTransaction(decodeSuiTransactionData(txBytes), suiAddress(pk), network);
   if (!checked.ok) throw new Error(checked.message);
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };

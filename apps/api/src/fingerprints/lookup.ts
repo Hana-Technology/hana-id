@@ -11,7 +11,9 @@
 // removal is in force (or due) in the scope gets `{known: false}`. A passkey is only ever its own wallet's root, so its
 // path is `{scope}#passkey#{sub}#0`.
 //
-// Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself. The answer
+// Called by the vault beside the sign-in itself: for a token once per sign-in, the moment it has verified the token; for
+// a passkey (D1152) the moment the answer reaches the vault, before the vault's own check, once per key the answer's
+// ES256 signature verifies under (usually two; the one with no record is answered `{known: false}` at the proof check). The answer
 // goes only to the vault's origin (the vault gate's CORS), is never sent to a partner page and never logged. `salt` is
 // 64 lowercase hex characters; `state` is `on_chain` or `confirmed` (the vault sends a chain to a partner page only if
 // it is `confirmed`; the sign-in window's words take both, its shortened lines only `confirmed`).
@@ -34,7 +36,8 @@
 //   record, no wallet) is then `{known: false}`, before any chain read or budget; only then the proof verified as /v1/login
 //   verifies it (`verifyPasskeyProofAt`: the passkey settings, and an ordinary proof's record on both RPC providers
 //   agreeing), with no relay margin (nothing is relayed here). So a copied proof, which is public in its transaction,
-//   costs no chain read without the session key it names. Each "no" so far is the same answer /v1/login gives;
+//   costs no chain read without the session key it names. An ordinary proof whose key has no record on chain is the
+//   quiet `{known: false}` (D1152: the vault's wrong candidate), not /v1/login's 409. Each other "no" so far is the same answer /v1/login gives;
 //   then every "no" is the same `{known: false}`, with no reason:
 //   5b. the token's audience is a client of the app's scope (`checkClientScope`, a cached chain read) and the chain
 //       isn't paused and has the token's key (`chainGate`): read here, after the signature, so a forged request costs
@@ -400,6 +403,12 @@ async function passkeyToken(
   // Only now the chain: the proof verified as /v1/login verifies it, for this audience and this session's nonce. No
   // relay margin: nothing is relayed here, so the verifier's own `now < expires_at_ms ≤ now + 1 hour` is the rule.
   const proved = await timedPhase(ctx, 'tokenCheck', verifyPasskeyProofAt(env, req.jwt, now, { aud: passkeyAud(app.scope_id), nonce, relayMargin: false }));
+  // D1152: an ordinary proof whose key has no record on chain (`no_record`) is the quiet `{known: false}`, not
+  // /v1/login's 409. The vault sends one lookup per key its answer's signature verifies under, so every good passkey
+  // sign-in has one such candidate; a 409 would be an error in the vault frame each time. It tells the caller nothing
+  // more: past the proof's own checks and the session signature, and that (cred, key) has no record is public chain
+  // data (`get_passkey`). Before any budget, D1 write or `wallet_lookups` row. Every other refusal stays /v1/login's.
+  if (!proved.ok && proved.code === 'passkey_not_set_up') return refused(no(ctx, 'lookup_passkey_no_record'));
   if (!proved.ok) return refused(loginTokenRefusal(ctx, proved));
   return { ok: true, token: proved.token };
 }

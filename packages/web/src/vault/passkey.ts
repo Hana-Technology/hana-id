@@ -371,6 +371,35 @@ async function findRecord(views: IndependentViews, scopeId: string | null, d: De
 }
 
 /**
+ * D1152: the proofs `checkPasskeyAnswer` could build from an ORDINARY ES256 answer, before any chain read: one for each
+ * key its signature verifies under (`recoverEs256Keys`), from the same claims, so the one the check passes is, text
+ * for text, one of these. Empty for a registering answer (a sign-up has nothing to look up), an RS256 one (its key
+ * comes only from the chain), more than `max` candidates, or any doubt. Never throws; zeroes the decoded parts. Only
+ * the held early lookup uses them (early-held.ts): nothing is trusted from them.
+ */
+export function passkeyCandidateProofs(answer: RelayPasskeyAnswer, i: Pick<PasskeyCheckInput, 'scopeId' | 'expiresAtMs' | 'nonce'>, max: number): string[] {
+  if (answer.form !== 'ordinary') return [];
+  let d: Decoded;
+  try {
+    d = decodeAnswer(answer);
+  } catch {
+    return [];
+  }
+  const claims = { aud: passkeyAud(i.scopeId), expiresAtMs: i.expiresAtMs, nonce: Uint8Array.from(i.nonce) };
+  try {
+    if (d.assertion.signature.length === 256) return [];
+    const keys = recoverEs256Keys(es256DerToRaw(d.assertion.signature), passkeySignedMessage(d.assertion.authenticatorData, d.assertion.clientDataJSON));
+    if (keys.length === 0 || keys.length > max) return [];
+    return keys.map((key) => buildOrdinaryProof({ alg: PASSKEY_ALG_ES256, key, claims, assertion: d.assertion }));
+  } catch {
+    return [];
+  } finally {
+    zeroDecoded(d);
+    claims.nonce.fill(0);
+  }
+}
+
+/**
  * Checks one passkey answer and says what the sign-in does with it: `ok` (sign in with `signIn`), or why not.
  * Never throws; never logs.
  */

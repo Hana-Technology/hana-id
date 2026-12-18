@@ -236,6 +236,11 @@ describe('chains', () => {
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...book.assets, ETH: { usdMicros: '99000000000', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toHaveLength(2);
+    // So is a six-asset book (the vault's own; the page is sent the four-asset view until M4).
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toHaveLength(2);
+    expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
     // Off clears the prices; on again without any starts from null.
     s.vault.emit('mainnetDemo', null);
     await vi.waitFor(() => expect(s.client.mainnetDemo).toBeNull());

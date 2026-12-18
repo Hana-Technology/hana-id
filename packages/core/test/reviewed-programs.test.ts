@@ -133,11 +133,13 @@ describe('the entries as the build pins them', () => {
       ['sodax-ethereum-swap', 'ethereum', 'swap'],
       ['sodax-ethereum-bridge', 'ethereum', 'bridge'],
     ]);
-    // A bridge entry exactly for each network with a sodaUSDC vault member.
-    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.map((m) => m.network));
+    // A bridge entry exactly for each network with a sodaUSDC vault member, but Sui's (its entries come in piece M5d).
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network !== 'sui').map((m) => m.network));
+    expect(REVIEWED_PROGRAMS.some((e) => e.network === 'sui' || e.code.some((c) => c.includes('-sui')))).toBe(false);
     // Each entry's id, chain and program are its network's own (sodax-networks.ts).
     for (const e of REVIEWED_PROGRAMS) {
       const n = SODAX_NETWORKS.find((x) => x.id === e.network)!;
+      if (n.kind === 'sui') throw new Error('no Sui entry yet');
       expect(e.id, e.id).toBe(`sodax-${n.id}-${e.reading}`);
       expect(e.chain, e.id).toEqual(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : { kind: 'stellar', networkPassphrase: n.networkPassphrase });
       expect(e.program, e.id).toBe(n.assetManager);
@@ -225,7 +227,8 @@ describe('the entries as the build pins them', () => {
 
   it('builds each entry’s records per destination from the tables: a network added to them is in every entry that delivers to it', async () => {
     const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
-    for (const n of SODAX_NETWORKS) {
+    // Sui: no records and no entry delivers there until pieces M5c and M5d (checked in 'the entries as the build pins them').
+    for (const n of SODAX_NETWORKS.filter((x) => x.kind !== 'sui')) {
       // Every record on the network itself (its asset manager, and on EVM its message layer, validators and Safe), and
       // its hub asset tokens on Sonic, are in every entry of every other network that may deliver there.
       const own = REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.network === n.id).map((p) => p.id);
@@ -1022,7 +1025,12 @@ describe('the hub-asset table', () => {
       ['ethereum', 'native', '0xaeafa26e43f46cd83efe89b1e57c858eb5685a24'],
       ['ethereum', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', '0x46bd0ce9b2b455ac4377cd142ecb8b719715197d'],
     ];
-    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum, ...f4]);
+    // Piece M5b's: SUI and Circle's USDC on Sui, as @sodax/types 2.4.0 lists them and the hub's `assetInfo` names them.
+    const sui = [
+      ['sui', 'native', '0x4676b2a551b25c04e235553c1c81019337384673'],
+      ['sui', '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', '0x5635369c8a29a081d26c2e9e28012fca548ba0cb'],
+    ];
+    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum, ...f4, ...sui]);
     // No USDT anywhere (D1131 point 6), and BNB Chain's Binance-Peg USDC isn't listed (point 3).
     expect(SODAX_HUB_ASSETS.some((h) => h.symbol === 'USDT')).toBe(false);
     expect(SODAX_HUB_ASSETS.filter((h) => h.network === 'bnb').map((h) => h.symbol)).toEqual(['BNB']);
@@ -1052,7 +1060,7 @@ describe('the hub-asset table', () => {
     for (const h of SODAX_HUB_ASSETS) {
       const net = SODAX_HUB_ASSET_NETWORKS[h.network];
       if (h.spoke === 'native') {
-        expect([h.symbol, h.decimals]).toEqual(net.kind === 'evm' ? [evmChainInfo(net.chainId)!.nativeSymbol, 18] : ['XLM', 7]);
+        expect([h.symbol, h.decimals]).toEqual(net.kind === 'evm' ? [evmChainInfo(net.chainId)!.nativeSymbol, 18] : net.kind === 'sui' ? ['SUI', 9] : ['XLM', 7]);
         if (h.assetContract) expect(knownToken(net, h.assetContract, KNOWN_TOKENS)?.symbol).toBe('XLM');
         continue;
       }

@@ -35,6 +35,10 @@
 // tags (suiTypeText prints them as Sui does), and refuses a module, function or type name that isn't a Move identifier.
 // token.ts suiTransaction picks the rule a transaction is read by, and is what the vault, the window and the signer
 // call. The sender, sponsor, gas and network rules both shapes meet are suiGasRule.
+//
+// Groundwork for reading a Sodax deposit from Sui (M5a; nothing calls it yet, and no rule reads it): a shared-object
+// input keeps its initial shared version and whether it is passed mutable, so a reader can pin an object exactly; and
+// suiPureBytes reads a pure input as exactly one BCS `vector<u8>`, by the same strict length rule as the decoder.
 import { blake2b } from '@noble/hashes/blake2';
 import { base58 } from '@scure/base';
 import { isSuiAddress } from '../addresses.ts';
@@ -45,7 +49,7 @@ import { fail } from '../decode/errors.ts';
  * Sui testnet's chain identifier: base58 of its genesis checkpoint's digest (`4c78adac…`, whose first four bytes are
  * the `4c78adac` Sui's older JSON-RPC `sui_getChainIdentifier` answers). The vault signs only when every provider it
  * asks names exactly this, so no manifest or provider can make "testnet" another network. Mainnet's is
- * 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S (`35834a8a…`).
+ * SUI_MAINNET_CHAIN_IDENTIFIER.
  */
 export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
@@ -55,8 +59,20 @@ export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
-/** Sui mainnet's chain identifier (only to name a mainnet coin reservation as another network). */
-const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/**
+ * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
+ * Naming it lets a check ask for mainnet, names a mainnet coin reservation or expiry as another network, and is the
+ * network the Sodax Sui deposit reader (sodax-deposit.ts readSodaxSuiDeposit) pins. It doesn't let anything sign
+ * there (the port still takes only `testnet`, and a testnet request's mainnet reservation or expiry is refused; the
+ * rules take the network as an argument since M3c, and only the port can name mainnet).
+ */
+export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+/** A network a provider check can ask for: `testnet` or `mainnet`. */
+export type SuiCheckNetwork = 'testnet' | 'mainnet';
+/** Each network's chain identifier, the identity every provider must answer for it (frozen). */
+export const SUI_CHAIN_IDENTIFIER_OF: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({ testnet: SUI_TESTNET_CHAIN_IDENTIFIER, mainnet: SUI_MAINNET_CHAIN_IDENTIFIER });
+/** Whether `v` is a network a provider check can ask for (an own key of SUI_CHAIN_IDENTIFIER_OF, nothing else). */
+export const isSuiCheckNetwork = (v: unknown): v is SuiCheckNetwork => typeof v === 'string' && Object.hasOwn(SUI_CHAIN_IDENTIFIER_OF, v);
 /** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
 export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
 
@@ -82,7 +98,15 @@ export type SuiArgument =
 export type SuiCallArg =
   | { readonly kind: 'Pure'; readonly bytes: Bytes }
   | { readonly kind: 'ImmOrOwnedObject'; readonly ref: SuiObjectRef }
-  | { readonly kind: 'SharedObject'; readonly objectId: string }
+  /**
+   * A shared object: its id, the version it was first shared at (the pair names one object: an id with another initial
+   * shared version is not that object) and whether it is passed for writing. `mutable` is true only for Sui's
+   * `Mutable` access; `Immutable` and `NonExclusiveWrite` (tag 2, which only system transactions use) are not.
+   * A rule that pins a shared object a Move function takes as `&mut` (the Sodax Sui reader's `Config` and `State`)
+   * must require `mutable === true` and never accept `mutable === false`: `NonExclusiveWrite` reads as not mutable,
+   * so it is refused with `Immutable`.
+   */
+  | { readonly kind: 'SharedObject'; readonly objectId: string; readonly initialSharedVersion: bigint; readonly mutable: boolean }
   | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }
   | { readonly kind: 'FundsWithdrawal' };
 
@@ -295,9 +319,10 @@ function callArg(r: Reader): SuiCallArg {
     if (object === 0) return { kind: 'ImmOrOwnedObject', ref: r.objectRef() };
     if (object === 1) {
       const objectId = r.address();
-      r.u64(); // initial shared version
-      if (r.uleb() > 2) fail('unsupported', 'Journear doesn’t know this Sui shared object access'); // Immutable, Mutable, NonExclusiveWrite
-      return { kind: 'SharedObject', objectId };
+      const initialSharedVersion = r.u64();
+      const access = r.uleb(); // 0 Immutable, 1 Mutable, 2 NonExclusiveWrite
+      if (access > 2) fail('unsupported', 'Journear doesn’t know this Sui shared object access');
+      return { kind: 'SharedObject', objectId, initialSharedVersion, mutable: access === 1 };
     }
     if (object === 2) return { kind: 'Receiving', ref: r.objectRef() };
     return fail('unsupported', 'Journear doesn’t know this Sui object input');
@@ -401,6 +426,39 @@ export function decodeSuiTransactionData(bytes: Uint8Array): SuiTransactionData 
   // The network refuses a gas coin listed twice; so does this decoder.
   if (new Set(payment.map((p) => p.objectId)).size !== payment.length) fail('malformed', 'A Sui gas coin is listed twice');
   return { sender, gas: { payment, owner, price, budget }, expiration: exp, inputs, commands };
+}
+
+/** Why a pure input isn't one BCS `vector<u8>` (suiPureBytes). */
+export type SuiPureBytesRefusal = 'length_not_canonical' | 'length_past_end' | 'bytes_after_end';
+
+export type SuiPureBytesResult = { readonly ok: true; readonly bytes: Bytes } | { readonly ok: false; readonly reason: SuiPureBytesRefusal };
+
+/**
+ * A pure input's bytes read as exactly one BCS `vector<u8>` (what a Move `vector<u8>` argument is): a ULEB128 length in
+ * its shortest form, at most 2^31 − 1 and at most 5 bytes (the decoder's own rule), then exactly that many bytes and
+ * nothing after. Anything else is a refusal, never a guess: a length that isn't canonical (`0x94 0x00` for 20), one
+ * past the end, or a byte after the vector. Never throws for bytes; the returned bytes are a copy.
+ */
+export function suiPureBytes(bytes: Uint8Array): SuiPureBytesResult {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('suiPureBytes takes bytes');
+  let n = 0;
+  let at = 0;
+  for (;;) {
+    if (at === 5) return { ok: false, reason: 'length_not_canonical' };
+    if (at >= bytes.length) return { ok: false, reason: 'length_past_end' };
+    const byte = bytes[at] as number;
+    n += (byte & 0x7f) * 2 ** (7 * at);
+    at++;
+    if ((byte & 0x80) === 0) {
+      if (at > 1 && byte === 0) return { ok: false, reason: 'length_not_canonical' };
+      break;
+    }
+  }
+  if (n > MAX_ULEB) return { ok: false, reason: 'length_not_canonical' };
+  const left = bytes.length - at;
+  if (n > left) return { ok: false, reason: 'length_past_end' };
+  if (n < left) return { ok: false, reason: 'bytes_after_end' };
+  return { ok: true, bytes: toBytes(bytes.subarray(at)) };
 }
 
 /** The transaction's digest (its id on Sui, base58): BLAKE2b-256 of "TransactionData::" ‖ bcs. */
@@ -507,6 +565,7 @@ export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.f
   sui_sponsored: 'Journear signs only Sui transactions whose fee is paid by your own address',
   sui_no_gas_payment: 'This Sui transaction names nothing to pay its fee from',
   sui_too_many_gas_coins: `Journear signs only Sui sends that pay their fee from at most ${SUI_MAX_GAS_COINS} coins`,
+  // Testnet's words; a mainnet request's name mainnet (suiRefusal).
   sui_other_network: 'This Sui transaction is for another network than Sui testnet',
   // Reworded in phase 3: two things are signed now, a plain SUI send and a token send (token.ts).
   sui_move_call: 'Journear signs only a plain SUI or token send on Sui for now: this calls another Move function',
@@ -517,6 +576,29 @@ export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.f
 });
 
 const refuse = (reason: SuiRefusalReason): SuiRefusal => ({ ok: false, reason, message: SUI_REFUSALS[reason] });
+
+/** The other-network sentence, one per network (SUI_REFUSALS has testnet's). */
+const SUI_OTHER_NETWORK_WORDS: Readonly<Record<SuiCheckNetwork, string>> = Object.freeze({
+  testnet: SUI_REFUSALS.sui_other_network,
+  // The Tech Lead's approved words (2026-12-17, D1172).
+  mainnet: 'This is for another Sui network',
+});
+
+/**
+ * A refusal in the words for the request's network (M3c): SUI_REFUSALS are testnet's; on mainnet the one sentence that
+ * names a network is mainnet's own.
+ */
+export function suiRefusal(reason: SuiRefusalReason, network: SuiCheckNetwork): SuiRefusal {
+  return reason === 'sui_other_network' ? { ok: false, reason, message: SUI_OTHER_NETWORK_WORDS[network] } : refuse(reason);
+}
+
+/** `network` is a network these rules know, or a TypeError (a caller bug: never a refusal, never a default). */
+export function checkSuiNetwork(network: unknown): asserts network is SuiCheckNetwork {
+  if (!isSuiCheckNetwork(network)) throw new TypeError('sui: network must be testnet or mainnet');
+}
+
+/** The other network's name: whose reservation, expiry or listed coin type is `sui_other_network`. */
+export const SUI_OTHER_NETWORK: Readonly<Record<SuiCheckNetwork, SuiCheckNetwork>> = Object.freeze({ testnet: 'mainnet', mainnet: 'testnet' });
 
 function u64le(b: Uint8Array): bigint {
   let v = 0n;
@@ -544,13 +626,16 @@ export const SUI_EMPTY_PAYMENT_MAX_EPOCHS = 1n;
 /**
  * The sender, sponsor, gas and network rules every Sui transaction the vault signs meets, in this order (their reasons
  * come before any rule about the commands): sent from `me`, its fee paid by `me`, from at most SUI_MAX_GAS_COINS entries
- * of its own coins and at most one reservation of its own testnet SUI balance, and an expiration that names a chain
- * names testnet's. `payment` says whether an empty payment may stand: never for a plain SUI send (`coins`, phase 1:
- * `tx.build` never makes one), and for a token send (`coins_or_balance`, phase 3) only with a `ValidDuring` or
- * `Validity` expiration, which names its network (testnet's, checked just before) in the signed bytes: the fee then
+ * of its own coins and at most one reservation of its own SUI balance on `network`, and an expiration that names a
+ * chain names `network`'s. `payment` says whether an empty payment may stand: never for a plain SUI send (`coins`,
+ * phase 1: `tx.build` never makes one), and for a token send (`coins_or_balance`, phase 3) only with a `ValidDuring` or
+ * `Validity` expiration, which names its network (`network`'s, checked just before) in the signed bytes: the fee then
  * comes from the user's SUI address balance, as Sui's own builder does it when that balance covers the budget.
+ * `network` (M3c) is required: the approved request's, never a default. The other network's reservation or chain is
+ * `sui_other_network`.
  */
-export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' | 'coins_or_balance'): SuiGas | SuiRefusal {
+export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' | 'coins_or_balance', network: SuiCheckNetwork): SuiGas | SuiRefusal {
+  checkSuiNetwork(network);
   if (!isSuiAddress(me)) throw new Error('Malformed Sui address');
   if (tx.sender !== me) return refuse('sui_other_sender');
   if (tx.gas.owner !== me) return refuse('sui_sponsored');
@@ -568,17 +653,17 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
       gasCoins.push(ref);
       continue;
     }
-    // Not the sender's SUI balance on testnet: its SUI balance on mainnet is another network; anything else (another
-    // coin's balance of the sender, another address's, or no balance at all: the id alone can't tell which) is an
-    // input this send doesn't take.
-    if (ref.objectId !== suiCoinReservationId(me, SUI_TESTNET_CHAIN_IDENTIFIER)) return refuse(ref.objectId === suiCoinReservationId(me, SUI_MAINNET_CHAIN_IDENTIFIER) ? 'sui_other_network' : 'sui_other_inputs');
+    // Not the sender's SUI balance on `network`: its SUI balance on the other network is another network; anything
+    // else (another coin's balance of the sender, another address's, or no balance at all: the id alone can't tell
+    // which) is an input this send doesn't take.
+    if (ref.objectId !== suiCoinReservationId(me, SUI_CHAIN_IDENTIFIER_OF[network])) return suiRefusal(ref.objectId === suiCoinReservationId(me, SUI_CHAIN_IDENTIFIER_OF[SUI_OTHER_NETWORK[network]]) ? 'sui_other_network' : 'sui_other_inputs', network);
     if (r.amount === 0n) return refuse('sui_no_gas_payment');
     reservation = r;
   }
   const exp = tx.expiration;
   const namesChain = exp.kind === 'ValidDuring' || exp.kind === 'Validity';
-  if (namesChain && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
-  // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to testnet. And it
+  if (namesChain && exp.chain !== SUI_CHAIN_IDENTIFIER_OF[network]) return suiRefusal('sui_other_network', network);
+  // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to `network`. And it
   // must be bounded in time: both epochs named, in order, and at most SUI_EMPTY_PAYMENT_MAX_EPOCHS apart (as
   // `tx.build` makes it: this epoch and the next), so a signature with no gas coin to spend can't be replayed later.
   if (empty && !namesChain) return refuse('sui_no_gas_payment');
@@ -587,12 +672,12 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
 }
 
 /**
- * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address), or the reason it
- * isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the vault and
- * the approval window.
+ * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address) on `network`
+ * (required; suiGasRule), or the reason it isn't. The transaction must already have decoded (decodeSuiTransactionData).
+ * Pure: the same answer in the vault and the approval window.
  */
-export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendResult {
-  const gas = suiGasRule(tx, me, 'coins');
+export function suiPlainSend(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): SuiPlainSendResult {
+  const gas = suiGasRule(tx, me, 'coins', network);
   if (!gas.ok) return gas;
   const { gasCoins, reservation } = gas;
   if (tx.commands.some((c) => c.kind === 'MoveCall')) return refuse('sui_move_call');

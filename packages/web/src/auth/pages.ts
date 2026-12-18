@@ -62,17 +62,19 @@ export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview' | 'solanaPreview' | 'suiPreview' | 'passkey'>>;
+type PreviewFields = 'evmPreview' | 'solanaPreview' | 'suiPreview' | 'solanaMainnetPreview' | 'suiMainnetPreview';
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey'>>;
 
 /**
  * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2), of
- * `env.solanaPreview` (the Solana test run, Solana phase 2) and of `env.suiPreview` (the Sui test run, Sui phase 2),
- * sorted, each once (the same list as packages/env `evmPreviewOrigins`, `solanaPreviewOrigins` and
- * `suiPreviewOrigins` together, which apps/api's EVM_PREVIEW_ORIGINS carries). Empty with every switch off.
+ * `env.solanaPreview` (the Solana test run, Solana phase 2), of `env.suiPreview` (the Sui test run, Sui phase 2) and
+ * of the mainnet test runs' `env.solanaMainnetPreview` and `env.suiMainnetPreview` (M2b, D1164), sorted, each once (the
+ * same list as packages/env `evmPreviewOrigins`, `solanaPreviewOrigins` and `suiPreviewOrigins` together, which
+ * apps/api's EVM_PREVIEW_ORIGINS carries). Empty with every switch off.
  */
-export function previewOrigins(env: Partial<Pick<HanaEnv, 'evmPreview' | 'solanaPreview' | 'suiPreview'>>): string[] {
-  const solana = env.solanaPreview ? [originOf(env.solanaPreview.rpc), originOf(env.solanaPreview.rpcFallback)] : [];
-  const sui = env.suiPreview ? [originOf(env.suiPreview.grpc), originOf(env.suiPreview.grpcFallback)] : [];
+export function previewOrigins(env: Partial<Pick<HanaEnv, PreviewFields>>): string[] {
+  const solana = [env.solanaPreview, env.solanaMainnetPreview].flatMap((p) => (p ? [p.rpc, ...(p.rpcFallback !== undefined ? [p.rpcFallback] : [])].map(originOf) : []));
+  const sui = [env.suiPreview, env.suiMainnetPreview].flatMap((p) => (p ? [originOf(p.grpc), originOf(p.grpcFallback)] : []));
   const all = [...Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]), ...solana, ...sui];
   return [...new Set(all)].sort();
 }

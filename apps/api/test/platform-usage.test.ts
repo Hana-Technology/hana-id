@@ -6,7 +6,9 @@
 // gains never leaving); open and final rows; `asOf` and the stale notice; no usage ledger in the env; never touching
 // the usage ledger (no Neon wake-up); each route within its D1 cost; the report's own windows (10 a minute, 300 a UTC
 // day) with app operations still working past them; the refusals; paging; and the call log.
-import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, newId, newPublishableKey, platformUsageAnswer } from '@hana-id/console-core';
+import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, newId, newPublishableKey, platformUsageAnswer, utcDay } from '@hana-id/console-core';
+import { type ActivityEntry, activityMessage } from '@hana-id/core/activity';
+import { activityUpsert } from '../src/vault/activity.ts';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HotDb, PLATFORM_DB_LIMITS } from '../src/changes/db.ts';
@@ -19,6 +21,9 @@ import { reportTransport } from '../src/usage/reports.ts';
 import usageSource from '../src/platform/usage.ts?raw';
 import { type Seeded, type SendOpts, callsOf, freeze, freshNow, importProblems, seedKey, send, switchOff } from './platform-helpers.ts';
 import { adminRpc, hana, orgApp } from './rpc-helpers.ts';
+import { ORIGIN, call, chain, sessionKeyPair } from './helpers.ts';
+import { hanaHeaders } from './login-helpers.ts';
+import { spentSession } from './vault-helpers.ts';
 
 const DAY = 86_400_000;
 afterEach(() => vi.restoreAllMocks());
@@ -70,15 +75,17 @@ interface Figures {
   errors?: number;
   failures?: Record<string, number>;
   final?: 0 | 1;
+  /** `pilot_json` (migration 0058, D1158): the stored text, as the roll-up writes it. */
+  pilot?: string;
 }
 
 /** One `app_usage_days` row as the roll-up writes it. */
 async function usage(a: App, period: string, f: Figures = {}): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
+    `INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final, pilot_json)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`,
   )
-    .bind(a.id, period, a.org, a.scope, f.sign_ins ?? 4, f.wallet_opens ?? 3, f.unlocks ?? 2, f.sign_outs ?? 1, f.new_users ?? 1, f.active_users ?? 2, f.identity_tokens ?? 5, f.rejected ?? 1, f.errors ?? 0, JSON.stringify(f.failures ?? { rate_limited: 1 }), Date.now(), f.final ?? 0)
+    .bind(a.id, period, a.org, a.scope, f.sign_ins ?? 4, f.wallet_opens ?? 3, f.unlocks ?? 2, f.sign_outs ?? 1, f.new_users ?? 1, f.active_users ?? 2, f.identity_tokens ?? 5, f.rejected ?? 1, f.errors ?? 0, JSON.stringify(f.failures ?? { rate_limited: 1 }), Date.now(), f.final ?? 0, f.pilot ?? '{}')
     .run();
 }
 
@@ -95,6 +102,10 @@ const sansId = (b: Record<string, unknown>) => {
   return rest;
 };
 const appIds = (b: Record<string, unknown>) => (b.rows as { appId: string }[]).map((r) => r.appId);
+/** A row's approvals block when the vault frame reported none for its period. */
+const NO_APPROVALS = { reportedByBrowser: true, rows: [] };
+/** A row's pilot signatures block when there were none in its period (D1158). */
+const NO_PILOT = { reportedByBrowser: true, rows: [] };
 
 describe('GET /v1/platform/usage and /v1/platform/apps/:appId/usage', () => {
   it('per app and day: every figure, exact (small numbers included), test or live, open or final; failures by code', async () => {
@@ -119,8 +130,8 @@ describe('GET /v1/platform/usage and /v1/platform/apps/:appId/usage', () => {
         .sort((x, y) => (x.a.id < y.a.id ? -1 : x.a.id > y.a.id ? 1 : x.period < y.period ? -1 : 1))
         .map(({ a, period }) =>
           a === net.a1 && period === '2026-11-02'
-            ? { appId: a.id, environment: 'test', period, final: true, signIns: 1, walletOpens: 1, unlocks: 0, signOuts: 0, newUsers: 1, activeUsers: 1, identityTokens: 1, failed: { rejected: 2, error: 1, byCode: { bad_request: 2, internal: 1 } } }
-            : { appId: a.id, environment: 'test', period, final: a === net.a2, signIns: 4, walletOpens: 3, unlocks: 2, signOuts: 1, newUsers: 1, activeUsers: 2, identityTokens: 5, failed: { rejected: 1, error: 0, byCode: { rate_limited: 1 } } },
+            ? { appId: a.id, environment: 'test', period, final: true, signIns: 1, walletOpens: 1, unlocks: 0, signOuts: 0, newUsers: 1, activeUsers: 1, identityTokens: 1, failed: { rejected: 2, error: 1, byCode: { bad_request: 2, internal: 1 } }, approvals: NO_APPROVALS, pilotSignatures: NO_PILOT }
+            : { appId: a.id, environment: 'test', period, final: a === net.a2, signIns: 4, walletOpens: 3, unlocks: 2, signOuts: 1, newUsers: 1, activeUsers: 2, identityTokens: 5, failed: { rejected: 1, error: 0, byCode: { rate_limited: 1 } }, approvals: NO_APPROVALS, pilotSignatures: NO_PILOT },
         ),
     });
     // One app: only its rows, and its id recorded with the call.
@@ -266,15 +277,22 @@ describe('the allowlist', () => {
     await usage(net.a1, '2026-11-10');
     // The read's rows gaining a column (as a later migration might add one): the answer is the same.
     const plain = await get(net.k, `/v1/platform/usage${RANGE}`);
+    let widened = 0;
     const wider = new Proxy(env.DB, {
       get(t, p) {
-        if (p === 'prepare') return (sql: string) => t.prepare(sql.replace('SELECT d.app_id,', "SELECT 'u1_secret' AS secret_note, d.org_id AS org_id_copy, d.app_id,"));
+        if (p === 'prepare')
+          return (sql: string) => {
+            if (!sql.includes('SELECT k.*,')) return t.prepare(sql);
+            widened += 1;
+            return t.prepare(sql.replace('SELECT k.*,', "SELECT 'u1_secret' AS secret_note, k.app_id AS app_id_copy, k.*,"));
+          };
         const v: unknown = Reflect.get(t, p);
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
     const r = await get(net.k, `/v1/platform/usage${RANGE}`, { bindings: { DB: wider } });
     expect(r.status, r.text).toBe(200);
+    expect(widened).toBe(1);
     expect(sansId(r.body)).toEqual(sansId(plain.body));
     expect(r.text).not.toContain('u1_secret');
     expect(Object.keys(sansId(r.body)).sort()).toEqual(Object.keys(platformUsageAnswer.shape).sort());
@@ -294,6 +312,288 @@ describe('the allowlist', () => {
     const r = await get(net.k, `/v1/platform/usage${RANGE}`);
     expect(Object.keys(sansId(r.body)).sort()).toEqual(['asOf', 'available', 'by', 'from', 'nextCursor', 'rows', 'stale', 'to']);
     expect(r.text).not.toMatch(/total|distinct|overlap|share/iu);
+  });
+});
+
+/** One `app_activity_days` row as POST /v1/vault/activity leaves it (`org` defaults to the app's). */
+async function activity(a: App, day: string, rows: [string, string, string, number][], org = a.org): Promise<void> {
+  const entries = rows.map(([chainName, kind, outcome, n]) => ({ chain: chainName, kind, outcome, n }) as ActivityEntry);
+  await env.DB.batch(activityUpsert(env, { id: a.id, org_id: org }, day, entries));
+}
+/** Twelve (chain, kind) elements with every count set: a period's approvals as a busy app's might be. */
+const TWELVE = JSON.stringify(
+  Object.fromEntries([
+    ['evm', 'eip712'], ['evm', 'evm_sponsored'], ['evm', 'evm_tx'], ['evm', 'personal_sign'], ['evm', 'raw'], ['near', 'near_delegate'],
+    ['near', 'near_message'], ['near', 'near_tx'], ['solana', 'solana_message'], ['solana', 'solana_tx'], ['stellar', 'stellar_tx'], ['sui', 'sui_tx'],
+  ].map(([c, k]) => [`${c}:${k}`, [3, 2, 1, 0]])),
+);
+
+describe('phase 3 (D1144): the browser-counted approvals', () => {
+  it('a day row carries its approvals by chain and kind, marked reportedByBrowser; signatures are approved + auto; a month row sums its days', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-02');
+    await usage(net.a1, '2026-11-03');
+    await usage(net.a1, '2026-11', { active_users: 3 });
+    await activity(net.a1, '2026-11-02', [
+      ['evm', 'evm_tx', 'shown', 12],
+      ['evm', 'evm_tx', 'approved', 10],
+      ['evm', 'evm_tx', 'rejected', 2],
+      ['stellar', 'stellar_tx', 'auto', 4],
+    ]);
+    await activity(net.a1, '2026-11-03', [['evm', 'evm_tx', 'shown', 1]]);
+    const r = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`);
+    expect(r.status, r.text).toBe(200);
+    const rows = r.body.rows as { period: string; approvals: unknown }[];
+    expect(rows.map((x) => [x.period, x.approvals])).toEqual([
+      [
+        '2026-11-02',
+        {
+          reportedByBrowser: true,
+          rows: [
+            { chain: 'evm', kind: 'evm_tx', shown: 12, approved: 10, rejected: 2, auto: 0 },
+            { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4 },
+          ],
+        },
+      ],
+      ['2026-11-03', { reportedByBrowser: true, rows: [{ chain: 'evm', kind: 'evm_tx', shown: 1, approved: 0, rejected: 0, auto: 0 }] }],
+    ]);
+    const m = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage?from=2026-11-01&to=2026-11-30&by=month`);
+    expect((m.body.rows as { period: string; activeUsers: number; approvals: unknown }[]).map((x) => [x.period, x.activeUsers, x.approvals])).toEqual([
+      [
+        '2026-11',
+        3,
+        {
+          reportedByBrowser: true,
+          rows: [
+            { chain: 'evm', kind: 'evm_tx', shown: 13, approved: 10, rejected: 2, auto: 0 },
+            { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4 },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('a period with approvals and no ledger row has a row too: zeros for the ledger’s counts, final by the roll-up’s own rule', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-05');
+    await activity(net.a1, '2026-11-04', [['near', 'near_tx', 'approved', 2]]);
+    await activity(net.a2, '2026-11-06', [['sui', 'sui_message', 'rejected', 1]]);
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    const rows = r.body.rows as { appId: string; period: string; final: boolean; approvals: { rows: unknown[] } }[];
+    const byKey = new Map(rows.map((x) => [`${x.appId} ${x.period}`, x]));
+    expect([...byKey.keys()].sort()).toEqual([`${net.a1.id} 2026-11-04`, `${net.a1.id} 2026-11-05`, `${net.a2.id} 2026-11-06`].sort());
+    expect(byKey.get(`${net.a1.id} 2026-11-04`)).toEqual({
+      appId: net.a1.id,
+      environment: 'test',
+      period: '2026-11-04',
+      final: true,
+      signIns: 0,
+      walletOpens: 0,
+      unlocks: 0,
+      signOuts: 0,
+      newUsers: 0,
+      activeUsers: 0,
+      identityTokens: 0,
+      failed: { rejected: 0, error: 0, byCode: {} },
+      approvals: { reportedByBrowser: true, rows: [{ chain: 'near', kind: 'near_tx', shown: 0, approved: 2, rejected: 0, auto: 0 }] },
+      pilotSignatures: NO_PILOT,
+    });
+    // The ledger's row of its own day carries none.
+    expect(byKey.get(`${net.a1.id} 2026-11-05`)!.approvals).toEqual(NO_APPROVALS);
+    // Today and its month are open (the roll-up's 3 days); a month long past is final.
+    const now = freshNow();
+    const today = utcDay(now);
+    await activity(net.a1, today, [['evm', 'evm_tx', 'shown', 1]]);
+    await activity(net.a1, '2025-01-15', [['evm', 'evm_tx', 'shown', 1]]);
+    const d = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage?from=${today}&to=${today}`, { now });
+    expect((d.body.rows as { period: string; final: boolean }[]).map((x) => [x.period, x.final])).toEqual([[today, false]]);
+    const m = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage?from=2025-01-01&to=${today.slice(0, 7)}-01&by=month`, { now: now + 1000 });
+    expect(m.status, m.text).toBe(200);
+    const months = (m.body.rows as { period: string; final: boolean }[]).map((x) => [x.period, x.final]);
+    expect(months[0]).toEqual(['2025-01', true]);
+    expect(months.at(-1)).toEqual([today.slice(0, 7), false]);
+  });
+
+  it('the reach holds on the approvals too: another org’s, a deleted app’s, an unnamed scope’s, a staff-made app’s and a row naming another org are never read', async () => {
+    const net = await network();
+    const elsewhere = await network();
+    const deleted = await platformApp(net.org, net.a1.scope);
+    for (const a of [net.a1, net.site, net.unnamed, deleted, elsewhere.a1]) await activity(a, '2026-11-10', [['evm', 'eip712', 'shown', 31_337]]);
+    await env.DB.prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(deleted.id, Date.now()).run();
+    // A row of the key's own app filed under another org (no writer does this: the second filter holds anyway).
+    await activity(net.a2, '2026-11-11', [['evm', 'eip712', 'shown', 424_242]], elsewhere.org);
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect(appIds(r.body)).toEqual([net.a1.id]);
+    expect(r.text).not.toContain('424242');
+    for (const a of [net.site, net.unnamed, deleted, elsewhere.a1]) expect((await get(net.k, `/v1/platform/apps/${a.id}/usage${RANGE}`)).status, a.id).toBe(404);
+    const theirs = await get(elsewhere.k, `/v1/platform/usage${RANGE}`);
+    expect(appIds(theirs.body)).toEqual([elsewhere.a1.id]);
+    expect(theirs.text).not.toContain(net.a1.id);
+    expect(theirs.text).not.toContain('424242');
+  });
+
+  it('paging walks the ledger’s rows and the browser-only periods together: none twice, none missed, in order', async () => {
+    const net = await network();
+    const apps = [net.a1, net.a2];
+    for (let i = 0; i < 6; i++) apps.push(await platformApp(net.org, i % 2 ? net.a1.scope : net.a2.scope));
+    // Per app: 80 ledger days, then 12 days with approvals only, and approvals on 10 of the ledger's days. 640 ledger
+    // rows: the ledger's first page is full, so the approvals walk stops at its last key.
+    for (const a of apps) {
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 79)
+         INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+         SELECT ?1, date('2026-08-01', '+' || i || ' days'), ?2, ?3, i, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0 FROM n`,
+      )
+        .bind(a.id, a.org, a.scope)
+        .run();
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 70 UNION ALL SELECT i + 1 FROM n WHERE i < 91)
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, date('2026-08-01', '+' || i || ' days'), ?3 FROM n`,
+      )
+        .bind(a.id, a.org, JSON.stringify({ 'evm:evm_tx': [1, 0, 0, 0] }))
+        .run();
+    }
+    const seen: string[] = [];
+    const sizes: number[] = [];
+    let withApprovals = 0;
+    let cursor: string | null = null;
+    const base = freshNow();
+    for (let page = 0; page < 5; page++) {
+      const r = await get(net.k, `/v1/platform/usage?from=2026-08-01&to=2026-10-31${cursor ? `&cursor=${cursor}` : ''}`, { now: base + page * 1000 });
+      expect(r.status, r.text).toBe(200);
+      const got = r.body.rows as { appId: string; period: string; approvals: { rows: unknown[] } }[];
+      sizes.push(got.length);
+      seen.push(...got.map((x) => `${x.appId} ${x.period}`));
+      withApprovals += got.filter((x) => x.approvals.rows.length > 0).length;
+      cursor = r.body.nextCursor as string | null;
+      if (!cursor) break;
+    }
+    // 8 apps × (80 ledger days + 12 approvals-only days) = 736 rows in two pages, 8 × 22 of them with approvals.
+    expect(sizes).toEqual([500, 236]);
+    expect(seen).toHaveLength(736);
+    expect(new Set(seen).size).toBe(736);
+    expect(seen).toEqual([...seen].sort());
+    expect(withApprovals).toBe(176);
+  });
+
+  it('nothing about a person and nothing across apps in the block: counts by chain and kind only', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    await activity(net.a1, '2026-11-10', [['evm', 'personal_sign', 'approved', 1]]);
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /@/u, /session/iu, /share/iu, /scope/iu, net.org]) expect(r.text).not.toMatch(bad);
+    const block = (r.body.rows as { approvals: { rows: Record<string, unknown>[] } }[])[0]!.approvals;
+    expect(Object.keys(block).sort()).toEqual(['reportedByBrowser', 'rows']);
+    expect(Object.keys(block.rows[0]!).sort()).toEqual(['approved', 'auto', 'chain', 'kind', 'rejected', 'shown']);
+  });
+
+  it('end to end: a session’s reports through POST /v1/vault/activity show up in that app’s report and in no other’s (a shared scope)', async () => {
+    const net = await network();
+    const near = chain();
+    // net.a1 and a sibling app on the same marked (shared) scope.
+    const sibling = await platformApp(net.org, net.a1.scope);
+    // The app's key and origin in force, as a create and an origin change leave them.
+    const key = newPublishableKey('test');
+    await env.DB.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (?1, ?2, ?3, 'test', ?4)").bind(newId('key'), net.a1.id, key, Date.now()).run();
+    await env.DB.prepare('INSERT INTO app_origins (app_id, origin, active_from) VALUES (?1, ?2, 0)').bind(net.a1.id, ORIGIN).run();
+    const spk = spentSession(near, net.a1.scope);
+    const entries: ActivityEntry[] = [
+      { chain: 'evm', kind: 'evm_tx', outcome: 'shown', n: 2 },
+      { chain: 'evm', kind: 'evm_tx', outcome: 'approved', n: 2 },
+    ];
+    const nonce = crypto.getRandomValues(new Uint8Array(16));
+    const issuedAtMs = Date.now();
+    const message = activityMessage({ signer: env.SIGNER_ACCOUNT, appId: net.a1.id, sessionPublicKey: Uint8Array.from(spk), issuedAtMs, nonce, entries });
+    const body = { sessionPublicKey: spk, issuedAtMs, nonce: [...nonce], entries, signature: [...sessionKeyPair(spk).sign(message).signature] };
+    const sent = await call('/v1/vault/activity', { headers: hanaHeaders({ key }), body });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const today = utcDay(Date.now());
+    const range = `?from=${utcDay(Date.now() - 86_400_000)}&to=${utcDay(Date.now() + 86_400_000)}`;
+    const mine = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${range}`);
+    expect(mine.status, mine.text).toBe(200);
+    expect((mine.body.rows as { period: string; approvals: unknown }[]).map((x) => [x.period, x.approvals])).toEqual([
+      [today, { reportedByBrowser: true, rows: [{ chain: 'evm', kind: 'evm_tx', shown: 2, approved: 2, rejected: 0, auto: 0 }] }],
+    ]);
+    const all = await get(net.k, `/v1/platform/usage${range}`);
+    expect(appIds(all.body)).toEqual([net.a1.id]);
+    expect((await get(net.k, `/v1/platform/apps/${sibling.id}/usage${range}`)).body.rows).toEqual([]);
+  });
+});
+
+describe('phase 4 (D1158): the real-money pilot’s signatures, by chain, no amounts', () => {
+  type PilotRow = { appId: string; period: string; pilotSignatures: { reportedByBrowser: boolean; rows: Record<string, unknown>[] }; signIns: number };
+  const rowsOf = (b: Record<string, unknown>) => b.rows as PilotRow[];
+
+  it('each row carries its period’s counts by chain (every chain a signature can carry), marked reportedByBrowser; a month row its own count; none: an empty block', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-02', { pilot: '{"evm":3}' });
+    await usage(net.a1, '2026-11-03', { pilot: '{"stellar":1}' });
+    await usage(net.a1, '2026-11-04', { pilot: '{"evm":2,"stellar":5}' });
+    await usage(net.a1, '2026-11-05');
+    await usage(net.a1, '2026-11', { pilot: '{"evm":5,"stellar":6}' });
+    const r = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`);
+    expect(r.status, r.text).toBe(200);
+    expect(rowsOf(r.body).map((x) => [x.period, x.pilotSignatures])).toEqual([
+      ['2026-11-02', { reportedByBrowser: true, rows: [{ chain: 'evm', n: 3 }] }],
+      ['2026-11-03', { reportedByBrowser: true, rows: [{ chain: 'stellar', n: 1 }] }],
+      ['2026-11-04', { reportedByBrowser: true, rows: [{ chain: 'evm', n: 2 }, { chain: 'stellar', n: 5 }] }],
+      ['2026-11-05', NO_PILOT],
+    ]);
+    const m = await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${MONTHS}`);
+    expect(rowsOf(m.body).map((x) => [x.period, x.pilotSignatures.rows])).toEqual([['2026-11', [{ chain: 'evm', n: 5 }, { chain: 'stellar', n: 6 }]]]);
+    // A browser-only period (approvals, no ledger row) has no pilot signatures.
+    await activity(net.a2, '2026-11-06', [['evm', 'evm_tx', 'approved', 1]]);
+    const b = await get(net.k, `/v1/platform/apps/${net.a2.id}/usage${RANGE}`);
+    expect(rowsOf(b.body).map((x) => x.pilotSignatures)).toEqual([NO_PILOT]);
+  });
+
+  it('the reach holds: another org’s, a deleted app’s (at once), an unnamed scope’s and a staff-made app’s counts never appear; nor a row naming another org', async () => {
+    const net = await network();
+    const elsewhere = await network();
+    const deleted = await platformApp(net.org, net.a1.scope);
+    for (const a of [net.a1, net.site, net.unnamed, deleted, elsewhere.a1]) await usage(a, '2026-11-10', { pilot: a === net.a1 ? '{"evm":1}' : '{"evm":31337}' });
+    // The key's own app's row filed under another org (no writer does this: the read's second filter holds anyway).
+    await env.DB.prepare(
+      "INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final, pilot_json) VALUES (?1, '2026-11-11', ?2, ?3, 0, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0, '{\"stellar\":424242}')",
+    )
+      .bind(net.a2.id, elsewhere.org, net.a2.scope)
+      .run();
+    const before = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect(appIds(before.body).sort()).toEqual([net.a1.id, deleted.id].sort());
+    await env.DB.prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(deleted.id, Date.now()).run();
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect(appIds(r.body)).toEqual([net.a1.id]);
+    expect(r.text).not.toContain('31337');
+    expect(r.text).not.toContain('424242');
+    for (const a of [net.site, net.unnamed, deleted, elsewhere.a1]) expect((await get(net.k, `/v1/platform/apps/${a.id}/usage${RANGE}`)).status, a.id).toBe(404);
+    const theirs = await get(elsewhere.k, `/v1/platform/usage${RANGE}`);
+    expect(appIds(theirs.body)).toEqual([elsewhere.a1.id]);
+    expect(rowsOf(theirs.body)[0]!.pilotSignatures.rows).toEqual([{ chain: 'evm', n: 31337 }]);
+    expect(theirs.text).not.toContain(net.a1.id);
+    expect(theirs.text).not.toContain('424242');
+  });
+
+  it('the schema: a chain and a count, nothing else (no amount, address, user, network or hash); a stored member it doesn’t name is never sent', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10', { pilot: '{"evm":2,"stellar":1}' });
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    const block = rowsOf(r.body)[0]!.pilotSignatures;
+    expect(Object.keys(block).sort()).toEqual(['reportedByBrowser', 'rows']);
+    for (const row of block.rows) expect(Object.keys(row).sort()).toEqual(['chain', 'n']);
+    for (const bad of [/usd/iu, /amount/iu, /micros/iu, /address/iu, /network/iu, /hu_/u, /0x[0-9a-f]/iu, /pubnet|8453|42161/u, /request/iu]) expect(JSON.stringify(sansId(r.body))).not.toMatch(bad);
+    // A member the reader doesn't name (written past the migration's CHECK, as a later column might carry one): the
+    // answer is refused, never sent with it.
+    await env.DB.prepare("UPDATE app_usage_days SET pilot_json = '{}' WHERE app_id = ?1").bind(net.a1.id).run();
+    const wider = new Proxy(env.DB, {
+      get(t, p) {
+        if (p === 'prepare') return (sql: string) => t.prepare(sql.includes('d.pilot_json') ? sql.replace('d.pilot_json', `'{"evm":2,"usd_micros":4900000}' AS pilot_json`) : sql);
+        const v: unknown = Reflect.get(t, p);
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const leak = await get(net.k, `/v1/platform/usage${RANGE}`, { bindings: { DB: wider } });
+    expect([leak.status, leak.body.code]).toEqual([500, 'internal']);
+    expect(leak.text).not.toContain('4900000');
   });
 });
 
@@ -477,6 +777,20 @@ describe('cost and limits', () => {
       )
         .bind(a.id, a.org, a.scope)
         .run();
+      // Phase 3 (D1144): twelve (chain, kind) approvals on every one of those days and months (one row a period), and
+      // 20 approvals-only days after the range, which the day pages must never walk.
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 115)
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, date('2026-07-30', '+' || i || ' days'), ?3 FROM n`,
+      )
+        .bind(a.id, a.org, TWELVE)
+        .run();
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 24)
+         INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) SELECT ?1, ?2, strftime('%Y-%m', date('2024-11-01', '+' || i || ' months')), ?3 FROM n`,
+      )
+        .bind(a.id, a.org, TWELVE)
+        .run();
     }
     const counted = (acc: { statements: number; rowsRead: number }): D1Database => {
       const wrap = (st: D1PreparedStatement): D1PreparedStatement =>
@@ -531,7 +845,10 @@ describe('cost and limits', () => {
       // A few reads a row it sends (the key's entry, the row, the page's sort and copy) and the apps it walks: measured
       // 291–2 707 here, where the read that filtered every app's range before its LIMIT took 4 170–5 888 on every page
       // (4 306 for the last page's 92 rows).
-      expect(acc.rowsRead, what).toBeLessThan(6 * rows + 300);
+      // Phase 3 (D1144), with twelve (chain, kind) approvals on every period (5 640 rows of them): the approvals walk
+      // stops at the ledger page's last key, so it passes at most the ledger's page (each skipped after one look-up)
+      // and the apps it walks; each row's approvals are one row. Measured 945–6 866 (before phase 3: 293–2 700); a full page’s answer 0.63 MB.
+      expect(acc.rowsRead, what).toBeLessThan(14 * rows + 400);
     }
   });
 
@@ -595,7 +912,7 @@ describe('cost and limits', () => {
     expect(left.ok).toBe(true);
   });
 
-  it('300 a UTC day per key, then `429 platform:key:report:day`; app operations still work', async () => {
+  it('100 a UTC day per key, then `429 platform:key:report:day`; app operations still work', async () => {
     const net = await network();
     const now = freshNow();
     expect(await placedStub(env, env.RATE_LIMITER, `platform:key:${net.k.id}`).hit([PLATFORM_WINDOWS.report[1]], now, PLATFORM_USAGE_LIMITS.perKeyPerDay - 1)).toEqual({ ok: true });

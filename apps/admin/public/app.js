@@ -4014,6 +4014,8 @@ const RETENTION_LABELS = {
   userEventsDeadScopes: 'key exports and mainnet demo signatures of scopes left without apps',
   usageDaysExpired: 'usage report copy (25 months)',
   usageDaysDeletedApps: 'usage report copy of deleted apps',
+  activityDaysExpired: 'browser-counted approvals (25 months)',
+  activityDaysDeletedApps: 'browser-counted approvals of deleted apps',
   appChangesDeleted: 'app_changes (60 months)',
   guardedChangesDeleted: 'guarded_changes (60 months)',
   auditLogDeleted: 'console audit_log (60 months)',

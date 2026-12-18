@@ -1,10 +1,14 @@
-// sui-provider-probe.ts's body: checks, once and by hand, that two public Sui testnet gRPC-web endpoints answer what
-// the approval window's test run needs (Sui phase 2, D1112 point 6: Mysten and Triton One, "after a person's probe";
-// Suiscan is the spare). A person runs it before a provider goes into a manifest's `sui.preview`; nothing schedules it.
+// sui-provider-probe.ts's body: checks, once and by hand, that two public Sui gRPC-web endpoints answer what the
+// approval window's test run needs (Sui phase 2, D1112 point 6: Mysten and Triton One, "after a person's probe";
+// Suiscan is the spare). A person runs it before a provider goes into a manifest's `sui.preview` (testnet, the
+// default) or its `mainnet.preview` (`--network mainnet`, M2 of the Solana and Sui mainnet work, D1163); nothing
+// schedules it.
 //
-// Read-only: no key, no account, nothing signed, nothing sent to the network (a simulation executes nothing). What it
-// calls, per endpoint, through the window's own transport (core sui-preview: no credentials, referrer or cache):
-//   - GetServiceInfo: the chain identifier must be testnet's (core's SUI_TESTNET_CHAIN_IDENTIFIER);
+// Read-only on either network: no key, no account, nothing signed, nothing sent to the network (a simulation executes
+// nothing). Every request carries one generic client name (probe-fetch.ts) and no user data. What it calls, per
+// endpoint, through the window's own transport (core sui-preview: no credentials, referrer or cache):
+//   - GetServiceInfo: the chain identifier must be the network's (core's SUI_CHAIN_IDENTIFIER_OF); on a mismatch it
+//     stops there;
 //   - the browser's CORS preflight (`content-type, x-grpc-web`) and a POST with `Origin: --origin` (the window calls
 //     from there);
 //   - SimulateTransaction of an unsigned plain send of 1 MIST, built here, alone on each endpoint and then through the
@@ -13,17 +17,17 @@
 //     elsewhere looks like): both must say it fails;
 //   - the same send of the whole coin (more than is left once the fee is set aside): both must say it fails, for want
 //     of funds.
-// The send's sender is --from, or else the first active testnet validator's address holding a SUI coin of at least
+// The send's sender is --from, or else the first active validator's address (of the network) holding a SUI coin of at least
 // PROBE_MIN_COIN (LedgerService/GetEpoch and StateService/ListOwnedObjects on the first endpoint: public data). Its
 // recipient is --to, or else PROBE_RECIPIENT (an address nobody uses; nothing is sent to it). Its gas price is the
 // epoch's reference gas price, its budget PROBE_BUDGET. `--record <dir>` writes every request and raw answer there,
 // and `recordings.json` with them all (only public addresses and chain data), for the tests' fixtures.
 //
-// With --token-from (an address holding testnet USDC as coins and a SUI coin for the fee): the token-send check's run
+// With --token-from (testnet only: an address holding testnet USDC as coins and a SUI coin for the fee): the token-send check's run
 // too (Sui phase 3b, sui-token-probe.ts), its fee paid from --token-from's largest SUI coin.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, isSuiAddress, suiPlainSend, type SuiPlainSend } from '@hana-id/core';
+import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, decodeSuiTransactionData, isSuiAddress, isSuiCheckNetwork, suiPlainSend, type SuiPlainSend } from '@hana-id/core';
 import {
   GrpcStatusError,
   SUI_SERVICE_INFO_METHOD,
@@ -48,17 +52,22 @@ import {
   varintField,
 } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
+import { probeFetch } from './probe-fetch.ts';
 import { addr, base58Decode, base58Encode, u64, uleb } from './sui-bcs.ts';
 import { suiTokenProbe } from './sui-token-probe.ts';
+import { suiVaultProbe } from './sui-vault-probe.ts';
 
 export { base58Decode, base58Encode };
 
-export const SUI_PROVIDER_PROBE_USAGE = `Usage: sui-provider-probe.ts --grpc <url> --grpc <url> --origin <authOrigin> [--from <address>] [--to <address>] [--token-from <address> [--token-runs <n>]] [--record <dir>] [--timeout-ms <n>]
-  Checks two Sui testnet gRPC-web endpoints for the approval window's test run: testnet's chain identifier, CORS for
-  --origin, SimulateTransaction of an unsigned 1-MIST send (nothing signed or sent) alone and through the window's
-  engine, and that both say a stale coin and a send of the whole coin fail. Exits 1 when an endpoint or the pair
-  can't give the test run.
-  With --token-from (an address holding testnet USDC coins from Circle's faucet and a SUI coin): the token-send
+export const SUI_PROVIDER_PROBE_USAGE = `Usage: sui-provider-probe.ts [--network testnet|mainnet] --grpc <url> --grpc <url> --origin <authOrigin> [--from <address>] [--to <address>] [--token-from <address> [--token-runs <n>]] [--vault-origin <vaultOrigin>] [--record <dir>] [--timeout-ms <n>]
+  Checks two Sui gRPC-web endpoints for the approval window's test run on --network (testnet by default): the
+  network's chain identifier (it stops on any other), CORS for --origin, SimulateTransaction of an unsigned 1-MIST
+  send (nothing signed or sent, on either network) alone and through the window's engine, and that both say a stale
+  coin and a send of the whole coin fail. Exits 1 when an endpoint or the pair can't give the test run.
+  With --vault-origin (the env's vaultOrigin): the vault's own network check too, through its reader: CORS from
+  that origin, the send's coin (valid), the coin with its digest changed, at its version - 1 and as another
+  address's (not valid), and 10 checks in a row, each with any 429 and the two endpoints' checkpoint gap.
+  With --token-from (testnet only: an address holding testnet USDC coins from Circle's faucet and a SUI coin): the token-send
   check's run too (phase 3b): 1-unit USDC sends through the window's engine, the chain's refusals, the fee from the
   address balance, a recipient that is an object, and --token-runs checks in a row (20 by default).`;
 
@@ -94,9 +103,9 @@ export function plainSendBytes(o: { from: string; to: string; mist: bigint; coin
   return Uint8Array.from([0, /* V1 */ 0, /* ProgrammableTransaction */ ...uleb(2), ...inputs, ...commands, ...addr(o.from), ...gas, 0 /* no expiration */]);
 }
 
-/** The send as core's own rule reads it (the probe's bytes must be exactly what the vault would take). */
-export function checkedSend(bytes: Uint8Array, from: string): SuiPlainSend {
-  const r = suiPlainSend(decodeSuiTransactionData(bytes), from);
+/** The send as core's own rule reads it on `network` (the probe's bytes must be exactly what the vault would take). */
+export function checkedSend(bytes: Uint8Array, from: string, network: SuiCheckNetwork = 'testnet'): SuiPlainSend {
+  const r = suiPlainSend(decodeSuiTransactionData(bytes), from, network);
   if (!r.ok) throw new Error(`the probe's own send is not a plain send: ${r.reason}`);
   return r.send;
 }
@@ -214,6 +223,8 @@ export function describeSimulation(sim: SuiSimulation, send: SuiPlainSend): { ok
 }
 
 export interface SuiProbeOptions {
+  /** The network both endpoints must be on; default `testnet`. */
+  network?: SuiCheckNetwork;
   grpcs: [string, string];
   origin: string;
   from?: string;
@@ -223,6 +234,8 @@ export interface SuiProbeOptions {
   /** Phase 3b's token run: the sender (holds testnet USDC coins and a SUI coin), and how many checks in a row. */
   tokenFrom?: string;
   tokenRuns?: number;
+  /** M2e: the env's vaultOrigin; when set, the vault's own network check runs too (sui-vault-probe.ts). */
+  vaultOrigin?: string;
   /** Tests only: the token run's fresh recipient and ValidDuring nonce. */
   tokenFresh?: string;
   tokenNonce?: number;
@@ -236,6 +249,11 @@ const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 
 /** Runs the probe; returns the exit code. */
 export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
+  const network = o.network ?? 'testnet';
+  if (!isSuiCheckNetwork(network)) throw new CliError(`--network ${String(network)}: must be testnet or mainnet`);
+  // The token run's coin type, faucet and expiry are testnet's; mainnet's come with the mainnet token list (M3).
+  if (network !== 'testnet' && o.tokenFrom !== undefined) throw new CliError('--token-from is testnet only for now: the mainnet token run comes with the mainnet token list (M3)');
+  const chainIdentifier = SUI_CHAIN_IDENTIFIER_OF[network];
   for (const u of o.grpcs) {
     try {
       grpcWebTransport(u);
@@ -245,10 +263,11 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   }
   if (new URL(o.grpcs[0]).origin === new URL(o.grpcs[1]).origin) throw new CliError('the two --grpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
+  if (o.vaultOrigin !== undefined && !isBareOrigin(o.vaultOrigin)) throw new CliError(`--vault-origin ${o.vaultOrigin}: must be a bare origin (the env's vaultOrigin, such as https://vault.example)`);
   for (const a of [o.from, o.to, o.tokenFrom]) if (a !== undefined && !isSuiAddress(a)) throw new CliError(`${a} is not a canonical Sui address (0x and 64 lowercase hex characters)`);
   if (o.from !== undefined && o.from === (o.to ?? PROBE_RECIPIENT)) throw new CliError('--from and --to must be different addresses');
   const timeoutMs = o.timeoutMs ?? 15_000;
-  const fetchImpl = o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
+  const fetchImpl = probeFetch(o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a)), (line) => o.log(line));
   const signal = () => AbortSignal.timeout(timeoutMs);
   if (o.record) mkdirSync(o.record, { recursive: true });
   const all: { url: string; method: string; request: string; answer?: string; error?: string }[] = [];
@@ -285,10 +304,14 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   };
   const done = () => {
     if (o.record) {
-      const bundle = { _about: `REAL answers recorded by scripts/sui-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Sui testnet; only public addresses and chain data; base64 of each gRPC message)`, real: true, origin: o.origin, records: all };
+      const bundle = { _about: `REAL answers recorded by scripts/sui-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Sui ${network}; only public addresses and chain data; base64 of each gRPC message)`, real: true, network, origin: o.origin, records: all };
       writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
     }
-    o.log(failures === 0 ? `result: both endpoints support the Sui test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
+    o.log(
+      failures === 0
+        ? `result: both endpoints support the Sui ${network === 'testnet' ? '' : `${network} `}test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}${o.vaultOrigin !== undefined ? ' and the vault’s network check' : ''}`
+        : `result: ${failures} check(s) failed: see above`,
+    );
     return failures === 0 ? 0 : 1;
   };
 
@@ -297,8 +320,8 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
     try {
       const info = parseServiceInfo(await t.unary(SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal()));
       epochNow ??= info.epoch;
-      if (info.chainId === SUI_TESTNET_CHAIN_IDENTIFIER) o.log(`${t.name}: testnet (chain ${info.chainId}), checkpoint ${info.checkpoint}, epoch ${info.epoch ?? '?'}, ${info.server ?? 'server not named'}`);
-      else fail(`${t.name}: chain identifier ${info.chainId}, not testnet's ${SUI_TESTNET_CHAIN_IDENTIFIER}`);
+      if (info.chainId === chainIdentifier) o.log(`${t.name}: ${network} (chain ${info.chainId}), checkpoint ${info.checkpoint}, epoch ${info.epoch ?? '?'}, ${info.server ?? 'server not named'}`);
+      else fail(`${t.name}: chain identifier ${info.chainId}, not ${network}'s ${chainIdentifier}: stopping`);
     } catch (e) {
       fail(`${t.name}: GetServiceInfo failed (${(e as Error).message})`);
     }
@@ -331,8 +354,8 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
         break;
       }
     }
-    if (!coin || from === undefined) throw new Error(o.from !== undefined ? `--from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST` : 'no active validator holds a SUI coin of at least 0.05 SUI: give --from <a testnet address holding test SUI>');
-    o.log(`the send: ${PROBE_MIST} MIST from ${from}${o.from === undefined ? ' (an active testnet validator’s address)' : ''} to ${o.to ?? PROBE_RECIPIENT}, fee from coin ${coin.objectId} v${coin.version} (${coin.balance} MIST), gas price ${price}, budget ${PROBE_BUDGET}`);
+    if (!coin || from === undefined) throw new Error(o.from !== undefined ? `--from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST` : `no active validator holds a SUI coin of at least 0.05 SUI: give --from <a ${network} address holding ${network === 'testnet' ? 'test SUI' : 'SUI'}>`);
+    o.log(`the send: ${PROBE_MIST} MIST from ${from}${o.from === undefined ? ` (an active ${network} validator’s address)` : ''} to ${o.to ?? PROBE_RECIPIENT}, fee from coin ${coin.objectId} v${coin.version} (${coin.balance} MIST), gas price ${price}, budget ${PROBE_BUDGET}`);
   } catch (e) {
     fail(`${first.name}: finding the send's sender and coin failed (${(e as Error).message})`);
     return done();
@@ -340,7 +363,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   const to = o.to ?? PROBE_RECIPIENT;
   const bytesOf = (c: Pick<SuiCoinRef, 'objectId' | 'version' | 'digest'>, mist: bigint) => plainSendBytes({ from: from as string, to, mist, coin: c, price, budget: PROBE_BUDGET });
   const txBytes = bytesOf(coin, PROBE_MIST);
-  const send = checkedSend(txBytes, from);
+  const send = checkedSend(txBytes, from, network);
 
   // Each endpoint alone.
   for (const t of transports) {
@@ -355,7 +378,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   }
 
   // Both together, through the window's own engine.
-  const source = suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) });
+  const source = suiTestRunSource({ network, endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) });
   const req = { send, txBytes };
   const started = Date.now();
   const run = await source.run(req, signal());
@@ -371,6 +394,28 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   await expectFails('a stale coin', bytesOf({ ...coin, digest: base58Encode(digest) }, PROBE_MIST), 'other');
   // The whole coin: less is left once the budget is set aside, so the split fails for want of funds.
   await expectFails('a send of the whole coin', bytesOf(coin, coin.balance), 'funds');
+
+  if (o.vaultOrigin !== undefined) {
+    // The vault's reader asks as the vault does (its own order and re-ask), on the send's coin.
+    await suiVaultProbe({
+      grpcs: o.grpcs,
+      vaultOrigin: o.vaultOrigin,
+      network,
+      owner: from as string,
+      coin: { objectId: coin.objectId, version: coin.version, digest: coin.digest },
+      fetchImpl,
+      signal,
+      log: o.log,
+      fail,
+      corsCheck: grpcCorsCheck,
+      ...(o.sleep ? { sleep: o.sleep } : {}),
+      onRead: (r) => {
+        const rec = { url: r.provider, method: 'vault-read', request: '', answer: JSON.stringify(r, (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)) };
+        all.push(rec);
+        if (o.record) writeFileSync(join(o.record, `${String(++n).padStart(2, '0')}-${new URL(r.provider).hostname}-vault-read.json`), `${JSON.stringify(rec, null, 2)}\n`);
+      },
+    });
+  }
 
   if (o.tokenFrom !== undefined) {
     // The token run's fee: --token-from's own largest SUI coin (public data, from the first endpoint).
@@ -404,7 +449,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   return done();
 
   async function expectFails(what: string, bytes: Uint8Array, why: 'funds' | 'other') {
-    const s = checkedSend(bytes, from as string);
+    const s = checkedSend(bytes, from as string, network);
     for (const t of transports) {
       try {
         const sim = parseSimulation(await t.unary(SUI_SIMULATE_METHOD, simulateRequest(bytes), signal()));
@@ -413,7 +458,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
         o.log(`${t.name}, ${what}: ${e instanceof GrpcStatusError ? `refused before running, gRPC status ${e.code}: ${e.detail} (${suiObjectRefusal(e) ? 'a stale or missing object: the window counts it as "fails"' : 'not a refusal the window knows: it counts it as unavailable'})` : (e as Error).message}`);
       }
     }
-    const r = await suiTestRunSource({ endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) }).run({ send: s, txBytes: bytes }, signal());
+    const r = await suiTestRunSource({ network, endpoints: transports, ...(o.sleep ? { sleep: (ms: number) => (o.sleep as (ms: number) => Promise<void>)(ms) } : {}) }).run({ send: s, txBytes: bytes }, signal());
     if (r.kind === 'would_fail' && (why === 'other' || r.why === 'funds')) o.log(`both together, ${what}: would fail${r.why === 'funds' ? ', for want of funds' : ''}, as it should`);
     else fail(`both together, ${what}: ${r.kind}${'why' in r ? ` (${r.why})` : ''}, expected would fail${why === 'funds' ? ' for want of funds' : ''}`);
   }
@@ -421,7 +466,9 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
 
 /** The CLI: parses argv and runs the probe. */
 export async function suiProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'token-from', 'token-runs', 'record', 'timeout-ms'], multiple: ['grpc'] });
+  const args = parseCli(argv, { strings: ['network', 'origin', 'from', 'to', 'token-from', 'token-runs', 'vault-origin', 'record', 'timeout-ms'], multiple: ['grpc'] });
+  const network = args.str('network') ?? 'testnet';
+  if (!isSuiCheckNetwork(network)) throw new CliError(`--network ${network}: must be testnet or mainnet`);
   const grpcs = args.list('grpc');
   if (grpcs.length !== 2) throw new CliError('give exactly two --grpc endpoints, from different companies');
   const origin = args.required('origin');
@@ -430,7 +477,10 @@ export async function suiProviderProbeCli(argv: readonly string[], log: (line: s
   const record = args.str('record');
   const tokenFrom = args.str('token-from');
   if (tokenFrom === undefined && args.str('token-runs') !== undefined) throw new CliError('--token-runs needs --token-from');
+  const vaultOrigin = args.str('vault-origin');
   return suiProviderProbe({
+    network,
+    ...(vaultOrigin ? { vaultOrigin } : {}),
     grpcs: [grpcs[0] as string, grpcs[1] as string],
     origin,
     ...(from ? { from } : {}),

@@ -63,7 +63,7 @@ function devnet(name: string, o: { decimals?: number; rentMin?: number; recipien
           const opts = req.params[1] as { accounts?: { addresses: string[] } };
           if (!opts.accounts) return ok({ context: { slot: 102 }, value: { err: { InstructionError: [1, { Custom: 17 }] }, accounts: null } });
           const message = decodeSolanaMessage(Buffer.from(req.params[0] as string, 'base64').subarray(65));
-          const r = solanaTokenSend(message, FROM);
+          const r = solanaTokenSend(message, FROM, 'devnet');
           if (!r.ok) throw new Error(r.reason);
           const t = r.send;
           const keys = message.accountKeys.map((k) => Buffer.from(k));
@@ -129,14 +129,14 @@ async function runProbe(o: { decimals?: number; rentMin?: number; to?: boolean; 
 
 describe('the message it builds', () => {
   it('is the one shape 3a’s rule accepts: the amount, the decimals, both token accounts', () => {
-    const r = solanaTokenSend(decodeSolanaMessage(tokenSendMessage({ from: FROM, to: TO, mint: DEVNET_USDC_MINT, amount: PROBE_TOKEN_UNITS, decimals: 6, blockhash: BLOCKHASH })), FROM);
+    const r = solanaTokenSend(decodeSolanaMessage(tokenSendMessage({ from: FROM, to: TO, mint: DEVNET_USDC_MINT, amount: PROBE_TOKEN_UNITS, decimals: 6, blockhash: BLOCKHASH })), FROM, 'devnet');
     expect(r).toMatchObject({ ok: true, send: { to: TO, mint: DEVNET_USDC_MINT, amount: 1n, decimals: 6, open: 'create_idempotent', source: solanaTokenAccount(FROM, DEVNET_USDC_MINT), destination: solanaTokenAccount(TO, DEVNET_USDC_MINT) } });
-    expect(solanaTokenSend(decodeSolanaMessage(tokenSendMessage({ from: FROM, to: TO, mint: DEVNET_USDC_MINT, amount: 1n, decimals: 6, blockhash: BLOCKHASH, open: [] })), FROM)).toMatchObject({ ok: true, send: { open: 'create' } });
+    expect(solanaTokenSend(decodeSolanaMessage(tokenSendMessage({ from: FROM, to: TO, mint: DEVNET_USDC_MINT, amount: 1n, decimals: 6, blockhash: BLOCKHASH, open: [] })), FROM, 'devnet')).toMatchObject({ ok: true, send: { open: 'create' } });
   });
   it('to the mint itself (the frozen-destination test) each key once: it decodes, and the rule refuses it', () => {
     const m = decodeSolanaMessage(tokenSendMessage({ from: FROM, to: DEVNET_USDC_MINT, mint: DEVNET_USDC_MINT, amount: 1n, decimals: 6, blockhash: BLOCKHASH }));
     expect(m.accountKeys).toHaveLength(7);
-    expect(solanaTokenSend(m, FROM)).toMatchObject({ ok: false, reason: 'solana_token_bad_recipient' });
+    expect(solanaTokenSend(m, FROM, 'devnet')).toMatchObject({ ok: false, reason: 'solana_token_bad_recipient' });
   });
 });
 

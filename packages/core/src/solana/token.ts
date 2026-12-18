@@ -21,7 +21,15 @@
 //
 // What this rule can't see is the setup fee ("rent") opening the account locks: it isn't in the bytes. That, and
 // whether the send would do exactly what the window says, is the two-provider check of phase 3b; without it a token
-// send is refused (`solana_token_check_off`, vault/signing.ts SubjectRules.solanaTokenSends).
+// send is refused (`solana_token_check_off`, vault/signing.ts SubjectRules.solanaTokenSends). The mainnet demo counts
+// the setup fee as SOLANA_TOKEN_SETUP_MAX_LAMPORTS, always (mainnet-demo.ts).
+//
+// The network (M3c): every caller names it, there is no default, so no path falls back to devnet by leaving it out.
+// It picks the token list a listed mint's decimals are checked against, and refuses offline (`solana_other_network`)
+// a mint that only the other network lists: a devnet request naming mainnet USDC, or the reverse. A mint both list
+// (Circle's EURC has one address on both clusters) passes on each. Defence in depth only: it says nothing about SOL or
+// an unlisted mint. A Solana message names no network, so this rule does not bind a signature to a cluster: the
+// vault's provider check does.
 import { ed25519 } from '@noble/curves/ed25519';
 import { base58 } from '@scure/base';
 import { type Bytes, bytesEqual, concatBytes, sha256, toBytes, utf8 } from '../bytes.ts';
@@ -112,7 +120,8 @@ export type SolanaTokenRefusalReason =
   | 'solana_token_wrong_decimals'
   | 'solana_token_send_to_self'
   | 'solana_token_zero_amount'
-  | 'solana_token_check_off';
+  | 'solana_token_check_off'
+  | 'solana_other_network';
 
 // D1113 point 10: the approved wording.
 /** The words of each token refusal: one line, never a value. */
@@ -128,7 +137,25 @@ export const SOLANA_TOKEN_REFUSALS: Readonly<Record<SolanaTokenRefusalReason, st
   solana_token_send_to_self: 'This Solana transaction sends tokens to your own address',
   solana_token_zero_amount: 'This Solana transaction sends no tokens',
   solana_token_check_off: 'Token sends aren’t on in this Journear Passport environment',
+  // M3c: approved by the Tech Lead 2026-12-17 (D1172).
+  solana_other_network: 'This token is on another Solana network',
 });
+
+/**
+ * The most a token send's setup fee (the SOL that opening the recipient's token account locks, which is not in the
+ * bytes) is counted as by the mainnet demo, always, whether or not an account is opened: the classic Token program's
+ * 165-byte account at the old, higher rent (2,039,280 lamports). The window's two-provider check will refuse (M3g) a
+ * send whose real setup fee is above it; until then no Solana mainnet send can be approved. Strict, never short.
+ */
+export const SOLANA_TOKEN_SETUP_MAX_LAMPORTS = 2_039_280n;
+
+/** The other cluster's name: what a mint only the other network lists is refused for. */
+const OTHER_NETWORK: Readonly<Record<SolanaTokenNetwork, SolanaTokenNetwork>> = Object.freeze({ devnet: 'mainnet', mainnet: 'devnet' });
+
+/** `network` is a cluster this rule knows, or a TypeError (a caller bug: never a refusal, never a default). */
+function checkNetwork(network: unknown): asserts network is SolanaTokenNetwork {
+  if (typeof network !== 'string' || !Object.hasOwn(OTHER_NETWORK, network)) throw new TypeError('solana: network must be devnet or mainnet');
+}
 
 /** What a token send is: everything from the signed bytes, both token accounts computed by us and equal to them. */
 export interface SolanaTokenSend {
@@ -175,10 +202,12 @@ function isTokenProgram(program: Uint8Array | undefined): boolean {
 
 /**
  * Phase 3's rule: the message is exactly a token send from `me` (a canonical Solana address) in the one shape, or the
- * reason it isn't. The message must already have decoded (decodeSolanaMessage). `network` picks the token list a
- * listed mint's decimals are checked against (devnet: the only cluster signed for). Pure.
+ * reason it isn't. The message must already have decoded (decodeSolanaMessage). `network` (required) picks the token
+ * list a listed mint's decimals are checked against, and a mint only the other network lists is `solana_other_network`.
+ * Pure.
  */
-export function solanaTokenSend(message: SolanaMessage, me: string, network: SolanaTokenNetwork = 'devnet', list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendResult {
+export function solanaTokenSend(message: SolanaMessage, me: string, network: SolanaTokenNetwork, list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendResult {
+  checkNetwork(network);
   const meBytes = base58.decode(me);
   const keys = message.accountKeys;
   // Phase 1's refusals first, in its words.
@@ -217,6 +246,10 @@ export function solanaTokenSend(message: SolanaMessage, me: string, network: Sol
   const mint = keys[mintI] as Bytes;
   const wallet = keys[walletI] as Bytes;
   if (bytesEqual(mint, NATIVE_MINT)) return refuse('solana_token_wrapped_sol');
+  // The offline network check: a mint the other network lists and this one doesn't.
+  const mintText = base58.encode(mint);
+  const listed = knownToken({ kind: 'solana', network }, mintText, list);
+  if (listed === null && knownToken({ kind: 'solana', network: OTHER_NETWORK[network] }, mintText, list) !== null) return refuse('solana_other_network');
   // The source: the user's own token account for this mint, the user its authority.
   const mine = solanaTokenAccountBytes(meBytes, mint);
   if (authorityI !== 0 || mine === null || !bytesEqual(keys[sourceI] as Bytes, mine)) return refuse('solana_token_other_source');
@@ -236,8 +269,6 @@ export function solanaTokenSend(message: SolanaMessage, me: string, network: Sol
   const amount = u64le(send.data, 1);
   const decimals = send.data[9] as number;
   if (amount === 0n) return refuse('solana_token_zero_amount');
-  const mintText = base58.encode(mint);
-  const listed = knownToken({ kind: 'solana', network }, mintText, list);
   if (listed !== null && listed.kind === 'token' && listed.decimals !== decimals) return refuse('solana_token_wrong_decimals');
   return {
     ok: true,
@@ -272,9 +303,11 @@ export type SolanaTransactionResult =
 /**
  * The one entry the vault, the window and the signer use: a message any of whose instructions calls a token program
  * (Token, Token-2022, ATA) is read by the token rule; every other message by phase 1's plain-send rule. Lookup tables
- * are refused first, before an instruction's program is read (a program can't come from a table).
+ * are refused first, before an instruction's program is read (a program can't come from a table). `network` is
+ * required (solanaTokenSend); a plain SOL send reads nothing from it.
  */
-export function solanaTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork = 'devnet'): SolanaTransactionResult {
+export function solanaTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork): SolanaTransactionResult {
+  checkNetwork(network);
   if (message.lookupTables !== 0) return refusePhase1('solana_lookup_tables');
   if (message.instructions.some((ix) => isTokenProgram(message.accountKeys[ix.programIndex]))) {
     const t = solanaTokenSend(message, me, network);

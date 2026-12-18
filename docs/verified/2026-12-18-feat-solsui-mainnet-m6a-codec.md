@@ -1,0 +1,4 @@
+# Verified on 2026-12-18: `feat/solsui-mainnet-m6a-codec`
+
+- `docs/architecture.md`: the Sodax reader paragraph's new "Solana as a Sodax source" sentences (piece M6a's decoders, `solanaComputeBudget` over the whole message refusing precompiles, the fee bound, the program-data address and the hub message builder, no caller) checked against `packages/core/src/solana/sodax.ts` and `packages/core/test/solana-sodax-codec.test.ts` after the review fixes (not merged, not deployed)
+- `docs/security.md`: the "Solana deposit codec" bullet (what is strict, why the fee bound holds only over the whole message with no precompile, no mutable exported bytes, what this code does not prove, the tests including the whole recorded `send_message` frame) checked against the same code and its hostile tests and fuzz

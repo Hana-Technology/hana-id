@@ -1911,6 +1911,16 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
     }
   });
 
+  it('a Sui provider answering an HTTP error, through the real transport: unavailable', async () => {
+    const w = world();
+    const inner = w.fetch;
+    const fetchFn = ((url: string | URL, init?: RequestInit) => (host(String(url)) === SUI_HOSTS[1] ? Promise.resolve(new Response('busy', { status: 503 })) : inner(url, init))) as typeof fetch;
+    const r = await checkReviewedPrograms({ fetch: fetchFn, now: NOW, record: RECORD, pause: instant });
+    expect(r.failures[0]).toBe(`reviewed-programs Sui: ${SUI_HOSTS[1]}: HTTP 503`);
+    expect(r.verdict).toBe('unavailable');
+    expect(r.down).toEqual([`${SUI_HOSTS[1]} (Sui)`]);
+  });
+
   it('a real difference while a provider is down: exit 1 and the switch-off line; the affected lines tell the two apart', async () => {
     const NEW = '0x5555555555555555555555555555555555555555';
     const w = world((h) => {
@@ -1943,6 +1953,69 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
     const lines: string[] = [];
     const noProgram = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.down = true)).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, chainId: 1 } } } });
     expect(noProgram).toBe(1);
+  });
+
+  it('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered', async () => {
+    const rpcOk = (result: unknown) => Response.json({ jsonrpc: '2.0', id: 1, result });
+    const onCode = (answer: () => Response) => (h: Record<string, HostStub>) => (h[SONIC_B]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation ? answer() : undefined));
+    /** Sui's second provider answering `answer` through the real gRPC-web transport. */
+    const suiAnswer = (answer: () => Response) => {
+      const w = world();
+      const inner = w.fetch;
+      return ((url: string | URL, init?: RequestInit) => (host(String(url)) === SUI_HOSTS[1] ? Promise.resolve(answer()) : inner(url, init))) as typeof fetch;
+    };
+    const [sonicA] = RECORD.networks.sonic.providers;
+    const cases: [string, () => Promise<Awaited<ReturnType<typeof checkReviewedPrograms>>>][] = [
+      ['EVM: an empty body', () => check(world(onCode(() => new Response(''))))],
+      ['EVM: an empty result', () => check(world(onCode(() => rpcOk(''))))],
+      ['EVM: a null result', () => check(world(onCode(() => rpcOk(null))))],
+      ['EVM: not JSON', () => check(world(onCode(() => new Response('<html>'))))],
+      ['EVM: too large', () => check(world(onCode(() => new Response('x'.repeat(256 * 1024 + 1)))))],
+      ['EVM: a storage word not 32 bytes', () => check(world((h) => (h[SONIC_B]!.raw = (m, p) => (m === 'eth_getStorageAt' && (p as string[])[0] === INTENTS.proxy ? rpcOk('0x1234') : undefined))))],
+      ['Stellar: not healthy', () => check(world((h) => (h[XLM_A]!.stellar!.healthy = false)))],
+      ['Stellar: no ledger entry', () => check(world((h) => (h[XLM_A]!.stellar!.noInstance = true)))],
+      [
+        'Stellar: the latest ledgers too far apart',
+        () => check(world((h) => (h[XLM_B]!.raw = (m) => (m === 'getHealth' ? rpcOk({ status: 'healthy', latestLedger: STELLAR_LEDGER + 100, latestLedgerCloseTime: String(h[XLM_B]!.stellar!.closeTime) }) : undefined)))),
+      ],
+      [
+        'Stellar: the answers’ ledgers too far apart',
+        () =>
+          check(
+            world((h) => {
+              const st = h[XLM_B]!.stellar!;
+              st.ledger += 100;
+              h[XLM_B]!.raw = (m) => (m === 'getHealth' ? rpcOk({ status: 'healthy', latestLedger: STELLAR_LEDGER, latestLedgerCloseTime: String(st.closeTime) }) : undefined);
+            }),
+          ),
+      ],
+      ['Sui: a gRPC status (14, UNAVAILABLE) through the real transport', () => checkReviewedPrograms({ fetch: suiAnswer(() => new Response(new Uint8Array(0), { headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '14', 'grpc-message': 'unavailable' } })), now: NOW, record: RECORD, pause: instant })],
+      ['Sui: a gRPC-web answer out of shape through the real transport', () => checkReviewedPrograms({ fetch: suiAnswer(() => new Response('<html>', { headers: { 'content-type': 'text/html' } })), now: NOW, record: RECORD, pause: instant })],
+      ['a record problem (the same provider twice)', () => checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [sonicA!, sonicA!] } } } })],
+    ];
+    const WANT: Record<string, RegExp> = {
+      'EVM: an empty body': /eth_getCode: an empty answer$/u,
+      'EVM: an empty result': /eth_getCode: an empty answer$/u,
+      'EVM: a null result': /eth_getCode: an empty answer$/u,
+      'EVM: not JSON': /eth_getCode: an answer that is not JSON$/u,
+      'EVM: too large': /eth_getCode: answer too large$/u,
+      'EVM: a storage word not 32 bytes': /eth_getStorageAt .*: not a 32-byte word$/u,
+      'Stellar: not healthy': /getHealth: status "unhealthy", not healthy$/u,
+      'Stellar: no ledger entry': /getLedgerEntries .*: an empty answer \(no entry\)$/u,
+      'Stellar: the latest ledgers too far apart': /^reviewed-programs Stellar: the providers' latest ledgers are 100 apart .*one is behind$/u,
+      'Stellar: the answers’ ledgers too far apart': /: the providers answered from ledgers 100 apart .*one is behind$/u,
+      'Sui: a gRPC status (14, UNAVAILABLE) through the real transport': /^reviewed-programs Sui: rpc-mainnet\.suiscan\.xyz: gRPC status 14: unavailable$/u,
+      'Sui: a gRPC-web answer out of shape through the real transport': /^reviewed-programs Sui: rpc-mainnet\.suiscan\.xyz: grpc-web: content-type text\/html$/u,
+      'a record problem (the same provider twice)': /^reviewed-programs: the record must name two providers of Sonic/u,
+    };
+    for (const [what, run] of cases) {
+      const r = await run();
+      // The case's own line comes first; the rest, if any, is "only N of the 2 providers answered".
+      expect(r.failures[0], what).toMatch(WANT[what]!);
+      for (const f of r.failures.slice(1)) expect(f, what).toMatch(/: only 1 of the 2 providers (?:answered|listed its dynamic fields): the check needs both$/u);
+      expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
+      expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    }
   });
 
   describe('every caller blocks on 2', () => {

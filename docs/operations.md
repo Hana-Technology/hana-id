@@ -10227,7 +10227,9 @@ but exit 0.
 | 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
 On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
-there). Anything not in that list counts as exit 1: an unknown failure is never read as "just a provider".
+there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1. The sorting is by the error's type,
+never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
+provider".
 
 **It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
@@ -10255,11 +10257,12 @@ and both owner Safes; so every record carries at least one reading.
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
-3. **A provider down** (exit 2, `UNAVAILABLE`, the provider named; or exit 1 when it is on another chain, stuck,
-   behind, or answering empty): the check has not run, and nothing says a program changed: don't switch the
-   reviewed calls off for this alone. Run it again later (an hour, then the next day). If a provider stays broken,
-   tell the Tech Lead: replacing it in the record with another operator's public endpoint is a reviewed change in its
-   own PR. Never deploy reviewed Sodax calls on a check that didn't pass.
+3. **A provider down** (exit 2, `UNAVAILABLE`, the provider named): the check couldn't run, and nothing read
+   differs: don't switch the reviewed calls off for this alone. Run it again later (an hour, then the next day). If a
+   provider stays down, tell the Tech Lead: replacing it in the record with another operator's public endpoint is a
+   reviewed change in its own PR. A provider on another chain, stuck, behind or answering empty is exit 1, not this
+   case: its last line says to switch the reviewed calls off, so do as item 1 says (switch them off, tell the Tech
+   Lead), then run the check again. Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a

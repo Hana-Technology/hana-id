@@ -74,7 +74,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SuiDynamicFieldRead, type SuiObjectRead, SuiReadError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
+import { type SuiDynamicFieldRead, type SuiObjectRead, SuiNoAnswerError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
@@ -527,10 +527,10 @@ interface CheckState extends Omit<ReviewedProgramsResult, 'verdict' | 'down'> {
 const newState = (): CheckState => ({ lines: [], failures: [], at: {}, affects: [], notices: [], counters: [], unanswered: new Set(), down: new Set() });
 
 /**
- * Whether `e` is a provider not answering: `rpc`'s timeout, unreachable, HTTP error or refusal (after its retry), or on
- * Sui a call with no answer in time, an HTTP error, or the provider not reached (`suiFetch`).
+ * Whether `e` is a provider not answering, by its type only: `rpc`'s timeout, unreachable, HTTP error or refusal (after
+ * its retry), `suiFetch`'s unreachable or HTTP error, or `suiCall`'s no answer in time. Every other error is a failure.
  */
-const isDown = (e: unknown): boolean => e instanceof ProviderDownError || (e instanceof SuiReadError && /^no answer in \d+ ms$/u.test(e.message)) || (e instanceof Error && e.constructor === Error && /^HTTP \d{3}$/u.test(e.message));
+const isDown = (e: unknown): boolean => e instanceof ProviderDownError || e instanceof SuiNoAnswerError;
 
 /** A failure line for a read that threw `e` on `provider` of `network`; marked as unanswered when the provider is down. */
 function readFailed(out: CheckState, line: string, e: unknown, provider: string, network: string): void {
@@ -540,7 +540,10 @@ function readFailed(out: CheckState, line: string, e: unknown, provider: string,
   out.down.add(`${provider} (${network})`);
 }
 
-/** A failure line for a program that fewer than two providers answered (each failed read has its own line). */
+/**
+ * A failure line for a program that fewer than two providers answered. Marking it unanswered is safe only because every
+ * missing read has its own failure line (readFailed, or its network's head line): that line decides the verdict.
+ */
 function tooFewAnswers(out: CheckState, line: string): void {
   out.failures.push(line);
   out.unanswered.add(line);
@@ -1430,17 +1433,24 @@ export function recordNetworkProblems(
 
 /**
  * The Sui transport's fetch: a provider that can't be reached (not one aborted for its time limit, which suiCall names)
- * throws "unreachable", so it reads as a provider down.
+ * throws "unreachable", and an HTTP error status "HTTP <status>", both as ProviderDownError: a provider down. Any
+ * other answer goes to the transport, which judges it (a gRPC status or a malformed answer is a failure).
  */
 const suiFetch =
   (f: typeof fetch): typeof fetch =>
   async (input, init) => {
+    let res: Response;
     try {
-      return await f(input, init);
+      res = await f(input, init);
     } catch (e) {
       if (init?.signal?.aborted) throw e;
       throw new ProviderDownError('unreachable', false);
     }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new ProviderDownError(`HTTP ${res.status}`, false);
+    }
+    return res;
   };
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */

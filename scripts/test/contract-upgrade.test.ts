@@ -1539,8 +1539,9 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(r.sent).toEqual([]);
   });
 
-  it.each([['propose'], ['execute']] as const)('%s: a key file gone between the second reading and the send says "Nothing was sent", never "may have been sent"', async (which) => {
+  it.each([['propose'], ['approve'], ['execute']] as const)('%s: a key file gone between the second reading and the send says "Nothing was sent", never "may have been sent"', async (which) => {
     await prepare();
+    if (which === 'approve') await propose(A);
     if (which === 'execute') {
       await propose(A);
       await approve(0, A);
@@ -1549,9 +1550,14 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     }
     const before = chain.sent.length;
     const onEvent: OnEvent = (e) => {
-      if (e.type === 'step-ended' && e.step === 'check-again') rmSync(which === 'propose' ? councilFile(A) : relayerFile());
+      if (e.type === 'step-ended' && e.step === 'check-again') rmSync(which === 'propose' ? councilFile(A) : which === 'approve' ? councilFile(B) : relayerFile());
     };
-    const r = which === 'propose' ? await propose(A, { deps: { onEvent } }) : await execute({ deps: { onEvent } });
+    const r =
+      which === 'propose'
+        ? await propose(A, { deps: { onEvent } })
+        : which === 'approve'
+          ? await approve(0, B, { deps: { onEvent } })
+          : await execute({ deps: { onEvent } });
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/REFUSED: could not load the key for [a-z0-9.-]+: No /u);
     expect(r.out).toContain('Nothing was sent.');

@@ -8532,8 +8532,9 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   refused. The key loaded must be the plan's, and before the question a full-access key of the signer on chain; a key
   that can't be loaded or isn't the plan's stops the step with nothing sent. Only `councilPublicKey` and
   `legacyCredentialPublicKey` open a key file at plan time, returning public fields only (D1182); the secret key is
-  parsed only inside the send. The key in the plan is for display and early refusal: the binding is the signer account,
-  the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console runs the judge
+  parsed only inside the send. The public key is part of the plan, so it is in the typed code and the full comparison, and a different key is refused at
+  send; on chain any full-access key of the member account would have the same effect, so the binding that matters is
+  the signer account, the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console runs the judge
   only on a person's press in a console started with `--sign`, never on a page refresh (below). A lying primary RPC (the env's `rpc`, which every
   send goes through) can hold a signed transaction and land it later, within the block-hash window (about a day); it
   can't change it, since the transaction is signed. The steps' "may have been sent" check after a failed send reads that

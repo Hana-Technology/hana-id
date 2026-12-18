@@ -857,7 +857,7 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     return 1;
   }
   if (!first.tx || first.keyFile === undefined) throw new Error(`contract:${st.step}: the reading passed with no transaction plan`);
-  // The transaction as the question shows it, in full: what is compared after the answer and just before the send.
+  // The transaction as the question shows it, in full: what is compared after the answer.
   const shown = frozenPlan(first.tx);
   const canonicalAtQuestion = canonicalTx(env, m.network, shown);
   // A random value of this run goes into the code only: a code typed for an earlier run of this step is refused here.

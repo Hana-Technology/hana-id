@@ -346,6 +346,12 @@ export interface SuiDynamicFieldRecord {
   readonly name: string;
   readonly valueType: string;
   readonly childId?: string;
+  /**
+   * Why this field's value needs no record of its own. Without it, the record's own check requires one: a
+   * dynamic-field record at `fieldId` (a value field), or a record of the child (an object field), so the value is
+   * read and compared on every run, not only the field's name and type. A waiver is a reviewed sentence, never blank.
+   */
+  readonly unread?: string;
 }
 
 /**

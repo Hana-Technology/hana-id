@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { lenField, varintField } from '@hana-id/core/sui-preview';
 import { checkSuiPrograms, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
-import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
+import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiDynamicFieldRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
 import {
   SUI_DYNAMIC_FIELD_MAX_PAGES,
   SUI_DYNAMIC_FIELD_PAGE_SIZE,
@@ -353,7 +353,13 @@ describe('dynamic fields, tables and linked caps (review round)', () => {
   it('the record must hold each AdminCap, the executor, the asset manager cap failing on use, and each linked cap', () => {
     expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-rate-limits-admin-cap' ? null : p)))).toEqual([`reviewed-programs Sui: the rate limits's AdminCap (${RATE_STATE.type.split('::')[0]}::rate_limits::AdminCap) isn't recorded as an owned, watched cap`]);
     expect(recordNetworkProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, moveFails: false } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: a use of it must fail the check (moveFails): it adds executors and switches the Config's package`]);
-    expect(recordNetworkProblems(swap((p) => (p.id === EXECUTOR.id ? null : p)))).toEqual(['reviewed-programs Sui: no executor of the Config is recorded']);
+    // With the executor's record gone, the Config's listed executor field is unread too.
+    expect(recordNetworkProblems(swap((p) => (p.id === EXECUTOR.id ? null : p))).sort()).toEqual(
+      [
+        'reviewed-programs Sui: no executor of the Config is recorded',
+        `reviewed-programs ${CONFIG.id}: its dynamic field ${EXECUTOR.object} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`,
+      ].sort(),
+    );
     expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-dependency-upgrade-cap' ? null : p)))).toEqual(['reviewed-programs Sui: no UpgradeCap is recorded for the linked package 0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4']);
   });
 });
@@ -419,7 +425,7 @@ describe('every dynamic field of a shared object is listed, on both providers', 
   const SECOND = executorField(OTHER);
   const THIRD = executorField(NEW_PACKAGE);
   const recordedExecutor = recordedListing(MYSTEN, CONFIG.object)[0]!;
-  const withConfigFields = (fields: readonly SuiDynamicFieldRead[]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map((p) => (p.id === CONFIG.id ? { ...CONFIG, dynamicFields: [...fields].sort((x, y) => (x.fieldId < y.fieldId ? -1 : 1)) } : p)) });
+  const withConfigFields = (fields: readonly SuiDynamicFieldRecord[]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map((p) => (p.id === CONFIG.id ? { ...CONFIG, dynamicFields: [...fields].sort((x, y) => (x.fieldId < y.fieldId ? -1 : 1)) } : p)) });
   const token = (i: number) => new TextEncoder().encode(`page-${i}`);
   const pageOf = (hex: string) => (hex === '' ? 0 : Number(Buffer.from(hex, 'hex').toString().slice(5)));
   /** Answers ListDynamicFields about `parent` on `origins` with `pages` (each page's fields; a next token on all but the last). */
@@ -526,6 +532,7 @@ describe('every dynamic field of a shared object is listed, on both providers', 
       [listing(CONFIG.object, () => encodeDynamicFieldsPage(STATE.object, [recordedExecutor])), /a field of another parent/u],
       [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, kind: 'object' }])), /an object field without its child/u],
       [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, nameType: 'not a type' }])), /a field name or type out of shape/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, childId: OTHER }])), /a value field with a child/u],
     ];
     for (const [tweak, why] of cases) {
       const r = await run(tweak);
@@ -543,5 +550,38 @@ describe('every dynamic field of a shared object is listed, on both providers', 
     const unsorted = swap((p) => (p.id === CONFIG.id ? { ...CONFIG, dynamicFields: [recordedExecutor, SECOND, THIRD].sort((x, y) => (x.fieldId < y.fieldId ? 1 : -1)) } : p));
     expect(suiRecordProblems(unsorted)).toContain(`reviewed-programs ${CONFIG.id}: its dynamic fields aren't in field id order, or one is there twice`);
     expect(suiRecordProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, dynamicFields: [] } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: only a shared object's dynamic fields are listed`]);
+  });
+
+  it('every listed field’s value is read by a record of its own, or the entry says in words why not', () => {
+    const swap = (f: (p: (typeof R.programs)[number]) => (typeof R.programs)[number]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map(f) });
+    const noRecord = `reviewed-programs ${CONFIG.id}: its dynamic field ${SECOND.fieldId} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`;
+    // A second executor listed but no record reading it: only its name would be compared, not whether it is on.
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, SECOND]))).toEqual([noRecord]);
+    // The executor's own record at another key, or gone: its listed field is unread (and the reverse rule fails too).
+    const otherKey = swap((p) => (p.id === EXECUTOR.id ? { ...EXECUTOR, dynamicField: { ...EXECUTOR.dynamicField!, keyType: `${OTHER}::asset_manager::ExecutorKey` } } : p));
+    expect(suiRecordProblems(otherKey)).toContain(`reviewed-programs ${CONFIG.id}: its dynamic field ${EXECUTOR.object} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`);
+    // A record of the second executor: passes.
+    const secondRecord: SuiObjectRecord = { ...EXECUTOR, id: 'second-executor', object: SECOND.fieldId, fields: { ...EXECUTOR.fields, id: SECOND.fieldId, name: { executor: OTHER } }, dynamicField: { ...EXECUTOR.dynamicField!, key: OTHER.slice(2) } };
+    const withSecond = withConfigFields([recordedExecutor, SECOND]);
+    expect(suiRecordProblems({ ...withSecond, programs: [...withSecond.programs, secondRecord] })).toEqual([]);
+    // A waiver in words passes; a blank one is out of shape.
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, { ...SECOND, unread: 'a test waiver: the name alone is the setting' }]))).toEqual([]);
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, { ...SECOND, unread: '  ' }]))).toEqual([`reviewed-programs ${CONFIG.id}: its dynamic field ${SECOND.fieldId} is out of shape`]);
+  });
+
+  it('an object field needs a record of its child, owned by the field', () => {
+    const field: SuiDynamicFieldRead = { kind: 'object', fieldId: OTHER, nameType: STRING_TYPE_ID, name: suiStringKey('vault'), valueType: `${OTHER}::vault::Vault`, childId: NEW_PACKAGE };
+    const listed = withConfigFields([recordedExecutor, field]);
+    expect(suiRecordProblems(listed)).toEqual([`reviewed-programs ${CONFIG.id}: its object field ${OTHER} has no record of its child ${NEW_PACKAGE} (owned by the field), and no \`unread\` saying why none is needed`]);
+    const child: SuiObjectRecord = { kind: 'sui-object', id: 'child', name: 'child', network: 'sui', object: NEW_PACKAGE, type: field.valueType, owner: { kind: 'object', address: OTHER }, fields: { id: NEW_PACKAGE }, moving: [], objectVersion: 1, watch: false };
+    expect(suiRecordProblems({ ...listed, programs: [...listed.programs, child] })).toEqual([]);
+    // A child owned by someone else is not the field's.
+    expect(suiRecordProblems({ ...listed, programs: [...listed.programs, { ...child, owner: { kind: 'object', address: CONFIG.object } }] })).toHaveLength(1);
+  });
+
+  it('a recorded field out of shape (an id that is none, a value field with a child, an object field without one)', () => {
+    for (const bad of [{ ...recordedExecutor, fieldId: 'not an id' }, { ...recordedExecutor, childId: OTHER }, { ...recordedExecutor, kind: 'object' as const }, { ...recordedExecutor, name: 'xyz' }]) {
+      expect(suiRecordProblems(withConfigFields([bad as SuiDynamicFieldRead]))).toContain(`reviewed-programs ${CONFIG.id}: its dynamic field ${bad.fieldId} is out of shape`);
+    }
   });
 });

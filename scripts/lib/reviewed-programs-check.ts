@@ -1106,8 +1106,11 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
 
 /**
  * A shared object's recorded listing, offline: required (a shared object without one would go unlisted); each field
- * in shape, listed once, in field id order; a value field with a struct name at the id its parent and name make; and
- * every dynamic field recorded on its own (the executor) with this object as parent in the listing, by id and name.
+ * in shape, listed once, in field id order; a value field with a struct name at the id its parent and name make;
+ * every listed field's value read by a record of its own, unless the entry waives it in words (`unread`): a value
+ * field by a dynamic-field record at its id under the same name, an object field by a record of its child (owned by
+ * the field; the field object itself holds only the child's id, which the listing compares); and every dynamic field
+ * recorded on its own (the executor) with this object as parent in the listing, by id and name.
  */
 function suiListingProblems(p: SuiObjectRecord, sui: readonly SuiProgramRecord[]): string[] {
   const problems: string[] = [];
@@ -1117,7 +1120,13 @@ function suiListingProblems(p: SuiObjectRecord, sui: readonly SuiProgramRecord[]
   const ids = p.dynamicFields.map((f) => f.fieldId);
   if (ids.some((id, i) => i > 0 && id <= ids[i - 1]!)) problems.push(`${TAG} ${p.id}: its dynamic fields aren't in field id order, or one is there twice`);
   for (const f of p.dynamicFields) {
-    const shape = /^0x[0-9a-f]{64}$/u.test(f.fieldId) && /^(?:[0-9a-f]{2})+$/u.test(f.name) && f.nameType !== '' && f.valueType !== '' && (f.kind === 'object' ? /^0x[0-9a-f]{64}$/u.test(f.childId ?? '') : f.kind === 'field' && f.childId === undefined);
+    const shape =
+      /^0x[0-9a-f]{64}$/u.test(f.fieldId) &&
+      /^(?:[0-9a-f]{2})+$/u.test(f.name) &&
+      f.nameType !== '' &&
+      f.valueType !== '' &&
+      (f.kind === 'object' ? /^0x[0-9a-f]{64}$/u.test(f.childId ?? '') : f.kind === 'field' && f.childId === undefined) &&
+      (f.unread === undefined || (typeof f.unread === 'string' && f.unread.trim() !== ''));
     if (!shape) {
       problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} is out of shape`);
       continue;
@@ -1130,6 +1139,15 @@ function suiListingProblems(p: SuiObjectRecord, sui: readonly SuiProgramRecord[]
         problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId}: ${(e as Error).message}`);
       }
       if (derived !== null && derived !== f.fieldId) problems.push(`${TAG} ${p.id}: its dynamic field's name makes the id ${derived}, not ${f.fieldId}`);
+    }
+    if (f.unread !== undefined) continue; // waived in words on the entry
+    const objects = sui.filter((c): c is SuiObjectRecord => c.kind === 'sui-object' && c.network === p.network);
+    if (f.kind === 'field') {
+      if (!objects.some((c) => c.object === f.fieldId && c.dynamicField?.parent === p.object && c.dynamicField.key === f.name && c.dynamicField.keyType === f.nameType)) {
+        problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} has no record reading its value (a sui-object at that id, parent ${p.object}, the same key and key type), and no \`unread\` saying why none is needed`);
+      }
+    } else if (!objects.some((c) => c.object === f.childId && c.owner.kind === 'object' && c.owner.address === f.fieldId)) {
+      problems.push(`${TAG} ${p.id}: its object field ${f.fieldId} has no record of its child ${f.childId} (owned by the field), and no \`unread\` saying why none is needed`);
     }
   }
   for (const c of sui) {

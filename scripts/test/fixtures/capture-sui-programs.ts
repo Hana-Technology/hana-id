@@ -43,11 +43,17 @@ for (const p of net.providers) {
   // Each page as the check asks it (its page size, each next token), so the replay answers the check's own requests.
   for (const parent of listed) {
     let token: Uint8Array | undefined;
+    let whole = false;
     for (let page = 0; page < SUI_DYNAMIC_FIELD_MAX_PAGES; page++) {
       const next = parseSuiDynamicFieldsPage(await one(SUI_LIST_DYNAMIC_FIELDS, suiDynamicFieldsRequest(parent, SUI_DYNAMIC_FIELD_PAGE_SIZE, token)), parent).nextPageToken;
-      if (next === null) break;
+      if (next === null) {
+        whole = true;
+        break;
+      }
       token = next;
     }
+    // The check fails past the page limit: a recording cut there would only replay a listing the check refuses.
+    if (!whole) throw new Error(`${parent} on ${p.url}: more than ${SUI_DYNAMIC_FIELD_MAX_PAGES} pages of dynamic fields; nothing written`);
   }
 }
 const recordedAt = listingsOnly ? (JSON.parse(readFileSync(file, 'utf8')) as { recordedAt: string }).recordedAt : new Date().toISOString();

@@ -6027,9 +6027,10 @@ call, so it rests on gates that all fail closed:
   the package's `UpgradeCap` version, the Config's fields (`latest_package_id`, `version`, `hub_asset_manager`,
   `hub_nid`, `owner`), the connection State's fields (validators and threshold), the rate limits' state and each
   recorded dynamic field (the executor, each token's limit), and then a release pulls the entry (docs/operations.md
-  "When Sodax upgrades its Sui package"). The watch does not list a shared object's dynamic fields: a new one (a second
-  executor, say) is seen only because adding it moves the asset manager's `AdminCap`, which fails the check
-  (`moveFails`); a new dynamic field on the connection State is not seen directly (its `AdminCap` moving is only a notice). Not built here: a listing of each shared object's dynamic fields is a follow-up.
+  "When Sodax upgrades its Sui package"). Since PR 587 the watch also lists every dynamic field of each shared object
+  (Config, connection State, rate limits' state) on both providers and compares it with the record, so a new one (a
+  second executor, say), a removed one or a changed one fails the check; for the Config's executor, the asset
+  manager's `AdminCap` moving (`moveFails`) stays the backstop (the upgrade watch's paragraph has the details).
   Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
   with a test list making the entries live), `approvals-takes.test.ts`, `sui-sodax-gates.test.ts` (each gate on its own), `packages/web/test/auth/approve-sui-sodax.test.ts`,
   `packages/core/test/own-addresses-wide.test.ts`. Without the setting,

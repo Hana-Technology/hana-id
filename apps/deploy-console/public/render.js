@@ -320,7 +320,7 @@ export function sdkTagLine(res) {
 /** The tarballs' result line (src/sdk-release.ts TarballResult). */
 export function tarballLine(res) {
   if (!res) return { kind: 'warning', text: 'Not built.' };
-  if (res.outcome === 'built') return { kind: 'success', text: res.already ? 'Built already. The files match their sums.' : 'Built. SHA256SUMS checked.' };
+  if (res.outcome === 'built') return { kind: 'success', text: res.already ? 'Built already. A rebuild from the tag gives the same sums.' : 'Built. SHA256SUMS checked.' };
   if (res.outcome === 'stopped') return { kind: 'warning', text: 'Stopped. Nothing was written to the folder.' };
   return { kind: 'danger', text: `Not built: ${res.why ?? 'see the output'}` };
 }
@@ -364,7 +364,10 @@ export function renderRelease(d, o = {}) {
     result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>`;
   } else if (r && r.kind === 'sdk-tarballs') {
     const line = tarballLine(r.result);
-    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>${r.result?.outcome === 'built' ? tarballTable(r.result.folder, r.result.files) : ''}`;
+    const res = r.result;
+    // Sums that differ: the folder's and the rebuild's, both shown.
+    const both = res?.existing ? `<p class="sub">In the folder:</p>${tarballTable(res.folder, res.existing)}<p class="sub">From the rebuild:</p>${tarballTable(res.folder, res.files)}` : '';
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>${res?.outcome === 'built' ? tarballTable(res.folder, res.files) : both}`;
   }
   const p = d.coopPass;
   const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
@@ -377,7 +380,7 @@ export function renderRelease(d, o = {}) {
   const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
   const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
   // The tarballs already in the release folder (shown when the last run here didn't just show them).
-  const built = sdk && sdk.files && sdk.files.length && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `<p class="sub">Tarballs built:</p>${tarballTable(sdk.folder, sdk.files)}` : '';
+  const built = sdk && sdk.files && sdk.files.length && sdk.builtFrom && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `<p class="sub">Tarballs built from <code>${esc(sdk.builtFrom.tag)}</code> (<code>${esc(short(sdk.builtFrom.commit, 7))}</code>):</p>${tarballTable(sdk.folder, sdk.files)}` : '';
   return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>

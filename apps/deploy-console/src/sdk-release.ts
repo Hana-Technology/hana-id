@@ -7,19 +7,23 @@
 //     `<x>` is the one x.y.z version the four packages say at that commit; no `sdk-v<x>` exists here or on origin; the
 //     checkout is clean; origin's push URL is the GitHub repository. The person types the env name or the code bound to
 //     (tag, commit, deploy tag); every check runs again after the answer, and a changed code stops the run.
-//   - The tag is annotated (`git tag -a`) and pushed with one fixed argv: an explicit refs/tags refspec, never --force,
-//     so a tag of that name on origin is refused, never moved. A failed push removes the local tag it made.
-//   - The tarballs are built in a temporary worktree detached at the tag's commit (the person's checkout is never
-//     switched): install from the lockfile, `pack:check`, then `pnpm pack` of the four, each a child with a fixed argv,
-//     no shell, stdin closed, its own process group, a time limit and a minimal environment. They are written with
-//     SHA256SUMS to ~/Documents/hana-id-releases/sdk-<x>/ only when that folder is empty, and checked there; a folder
-//     whose files already match their sums is left as it is. The worktree is removed afterwards, whatever happened.
+//   - The tag is annotated (`git tag -a`) and pushed with one fixed argv: an explicit refs/tags refspec, never --force
+//     (a tag of that name on origin is refused, never moved), --no-follow-tags (no other local tag rides along). The
+//     reads of origin go to the push URL that was checked. A failed push removes the local tag it made.
+//   - The tarballs come from a tag whose commit is on origin/develop (or an env's deploy tag names it), built in a
+//     temporary worktree detached at it (the person's checkout is never switched): install from the lockfile,
+//     `pack:check`, then `pnpm pack` of the four, each a child with a fixed argv, no shell, stdin closed, its own
+//     process group, a time limit and a minimal environment. They go with SHA256SUMS and PROVENANCE.json (the tag, its
+//     commit and object, the sums) into a staging folder beside ~/Documents/hana-id-releases/sdk-<x>/, checked there,
+//     then renamed into place. A folder this console built from the tag as it is now is rebuilt and compared: the same
+//     sums leave it as it is, other sums are refused with both shown; any other folder is refused. The worktree is
+//     removed afterwards, whatever happened.
 import { createHash } from 'node:crypto';
-import { constants as fsConstants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants as fsConstants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
-import { type GitRun, type GitWrite, deployTagRe, gitWriteIn, remoteTags } from '@hana-id/scripts/lib/deploy-env.ts';
+import { type GitRun, type GitWrite, deployTagRe, gitWriteIn, remoteTags, tagPushArgv } from '@hana-id/scripts/lib/deploy-env.ts';
 import { type OnEvent, runEvents } from '@hana-id/scripts/lib/run-record.ts';
 import { SDK_PACKAGES } from '@hana-id/scripts/lib/pack-check.ts';
 import { readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
@@ -39,10 +43,10 @@ export const SUMS_FILE = 'SHA256SUMS';
 const HEX = /^[0-9a-f]{40,64}$/u;
 const short = (c: string): string => c.slice(0, 7);
 
-/** The push argv of an SDK tag: fixed, an explicit refs/tags refspec, never --force. */
+/** The push argv of an SDK tag: fixed, an explicit refs/tags refspec, never --force, --no-follow-tags (deploy-env.ts tagPushArgv). */
 export function sdkTagPushArgv(tag: string): string[] {
   if (!SDK_TAG_RE.test(tag)) throw new Error(`not an SDK tag: ${tag}`);
-  return ['push', 'origin', `refs/tags/${tag}:refs/tags/${tag}`];
+  return tagPushArgv(tag);
 }
 
 /** Whether a push URL is the GitHub repository (https, scp-like ssh or ssh://; `.git` optional; the owner's case free). */
@@ -52,17 +56,25 @@ export function isRepoPushUrl(url: string, repo: string = GITHUB_REPO): boolean 
 }
 
 /**
- * Why origin's push URLs aren't the repository's, or null. `git remote get-url --push --all origin` expands `pushurl`,
- * `insteadOf` and `pushInsteadOf`, so a rewrite to anywhere else shows here. `allowed`: exact URLs (tests only).
+ * origin's one push URL when it is the repository's, else why not. `git remote get-url --push --all origin` expands
+ * `pushurl`, `insteadOf` and `pushInsteadOf`, so a rewrite to anywhere else shows here; more than one push URL is
+ * refused too. The reads of origin (ls-remote) then go to this URL. `allowed`: exact URLs (tests only).
  */
-export function pushUrlProblem(git: GitRun, allowed?: readonly string[]): string | null {
+export function checkedPushUrl(git: GitRun, allowed?: readonly string[]): { url: string } | { problem: string } {
   const r = git(['remote', 'get-url', '--push', '--all', 'origin']);
   const urls = r.status === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
-  if (!urls.length) return "origin's push URL can't be read (git remote get-url --push origin)";
+  if (!urls.length) return { problem: "origin's push URL can't be read (git remote get-url --push origin)" };
   const bad = urls.filter((u) => (allowed ? !allowed.includes(u) : !isRepoPushUrl(u)));
   // The URL is shown without any password in it.
-  if (bad.length) return `origin pushes to ${bad.map((u) => u.replace(/(\/\/)[^/@\s]+@/gu, '$1')).join(', ')}, not github.com/${GITHUB_REPO}: fix the remote first`;
-  return null;
+  if (bad.length) return { problem: `origin pushes to ${bad.map((u) => u.replace(/(\/\/)[^/@\s]+@/gu, '$1')).join(', ')}, not github.com/${GITHUB_REPO}: fix the remote first` };
+  if (urls.length > 1) return { problem: `origin has ${urls.length} push URLs: keep one` };
+  return { url: urls[0]! };
+}
+
+/** Why origin's push URL isn't the repository's, or null (checkedPushUrl). */
+export function pushUrlProblem(git: GitRun, allowed?: readonly string[]): string | null {
+  const r = checkedPushUrl(git, allowed);
+  return 'problem' in r ? r.problem : null;
 }
 
 const one = (git: GitRun, args: string[]): string | null => {
@@ -76,9 +88,9 @@ const showAt = (git: GitRun, commit: string) => (path: string): string | null =>
   return r.status === 0 ? r.stdout : null;
 };
 
-/** origin's develop (`git ls-remote origin refs/heads/develop`), or null when origin can't be read. */
-function remoteDevelop(write: GitWrite): string | null | 'unreadable' {
-  const r = write(['ls-remote', 'origin', 'refs/heads/develop']);
+/** The remote's develop (`git ls-remote <push URL> refs/heads/develop`), or null; 'unreadable' when it can't be read. */
+function remoteDevelop(write: GitWrite, url: string): string | null | 'unreadable' {
+  const r = write(['ls-remote', url, 'refs/heads/develop']);
   if (r.status !== 0) return 'unreadable';
   const m = /^([0-9a-f]{40,64})\s+refs\/heads\/develop$/mu.exec(r.output);
   return m ? m[1]! : null;
@@ -126,9 +138,11 @@ export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan 
   if (status !== '') refusals.push('The checkout has changes. Commit or stash them first.');
   const develop = one(git, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop^{commit}']);
   if (!develop || !HEX.test(develop)) return { refusals: [...refusals, 'No origin/develop here. Run git fetch origin.'] };
-  const theirs = remoteDevelop(write);
-  if (theirs === 'unreadable') refusals.push("origin can't be read (git ls-remote origin).");
-  else if (theirs !== develop) refusals.push(`origin/develop here (${short(develop)}) is not origin's develop (${theirs ? short(theirs) : 'none'}). Run git fetch origin.`);
+  const push = checkedPushUrl(git, deps.pushUrls);
+  if ('problem' in push) refusals.push(`${push.problem}.`);
+  const theirs = 'url' in push ? remoteDevelop(write, push.url) : 'unchecked';
+  if (theirs === 'unreadable') refusals.push("origin can't be read (git ls-remote).");
+  else if (theirs !== 'unchecked' && theirs !== develop) refusals.push(`origin/develop here (${short(develop)}) is not origin's develop (${theirs ? short(theirs) : 'none'}). Run git fetch origin.`);
   // The deployed commit: the env's newest deploy tag, its last full deploy record, origin/develop.
   const tag0 = deployTags(git, env, 1)[0];
   if (!tag0) return { refusals: [...refusals, `Not on the deployed commit: ${env} has no deploy tag here.`] };
@@ -137,25 +151,26 @@ export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan 
   const tagOfRun = run?.tag?.name && deployTagRe(env).test(run.tag.name) ? one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${run.tag.name}^{commit}`]) : null;
   if (!run || run.status !== 'pass' || run.head !== tag0.commit || tagOfRun !== tag0.commit) {
     refusals.push(`Not on the deployed commit: ${env}'s last deploy here ${!run ? 'has no record' : run.status !== 'pass' ? `did not pass (${run.status})` : run.head !== tag0.commit ? `was on ${run.head ? short(run.head) : 'no commit'}` : 'did not check every piece'}. Deploy, or run the checks again.`);
+  } else if (run.flags.includes('--skip-verify-check')) {
+    // A deploy without a recorded verify --full pass is not one an SDK release is cut from.
+    refusals.push(`${env}'s last deploy here ran with --skip-verify-check (no recorded verify --full pass). Deploy with the check first.`);
   }
   // A COOP pass for that commit, after that deploy tag, at most 24 hours old.
   const passRaw = readCoopPass(env, deps.secretsRoot);
   const coop = coopPassProblem(passRaw, { env, commit: tag0.commit, now });
   const passedAt = coop === null ? String((passRaw as { passedAt: string }).passedAt) : '';
   if (coop !== null) refusals.push(coop === 'Run the COOP check first.' ? coop : `Run the COOP check first: ${coop}.`);
-  else if (Date.parse(passedAt) < Date.parse(tag0.at)) refusals.push(`Run the COOP check first: the last pass (${passedAt}) is from before the deploy tag ${tag0.name}.`);
+  else if (!Number.isFinite(Date.parse(passedAt)) || !Number.isFinite(Date.parse(tag0.at)) || Date.parse(passedAt) < Date.parse(tag0.at)) refusals.push(`Run the COOP check first: the last pass (${passedAt}) is from before the deploy tag ${tag0.name}.`);
   // The version at that commit.
   const v = readSdkVersion(showAt(git, tag0.commit));
   if ('problem' in v) return { refusals: [...refusals, `${v.problem}.`.replace(/\.\.$/u, '.')] };
   const tag = `sdk-v${v.version}`;
   if (one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]) !== null) refusals.push(`\`${tag}\` exists already.`);
-  else {
-    const remote = remoteTags(write);
-    if (remote === null) refusals.push("origin's tags can't be read (git ls-remote --tags origin).");
+  else if ('url' in push) {
+    const remote = remoteTags(write, push.url);
+    if (remote === null) refusals.push("origin's tags can't be read (git ls-remote --tags).");
     else if (remote.has(tag)) refusals.push(`\`${tag}\` exists already (on origin; git fetch origin --tags).`);
   }
-  const url = pushUrlProblem(git, deps.pushUrls);
-  if (url) refusals.push(`${url}.`);
   if (refusals.length) return { refusals };
   const p = { env, tag, commit: tag0.commit, deployTag: tag0.name };
   return { plan: { ...p, version: v.version, coopPassedAt: passedAt, code: sdkTagCode(p) } };
@@ -262,14 +277,31 @@ export interface TarballFile {
   sha256: string;
 }
 
+/** What a release folder was built from (PROVENANCE.json beside the tarballs, written by this console only). */
+export interface Provenance {
+  format: typeof PROVENANCE_FORMAT;
+  version: string;
+  tag: string;
+  /** The tag's commit. */
+  commit: string;
+  /** The annotated tag's own object id (a moved or re-made tag has another). */
+  tagObject: string;
+  files: TarballFile[];
+  builtAt: string;
+}
+export const PROVENANCE_FILE = 'PROVENANCE.json';
+export const PROVENANCE_FORMAT = 'hana-id/sdk-tarballs/v1';
+
 /** How a tarball build ended, as the page shows it. */
 export interface TarballResult {
   step: 'sdk-tarballs';
   outcome: 'built' | 'refused' | 'stopped' | 'failed' | 'timeout';
   folder: string | null;
   files: TarballFile[];
-  /** The folder held these files already, matching their sums: nothing was built. */
+  /** The folder held these files already, and a rebuild from the tag gave the same sums: nothing was written. */
   already: boolean;
+  /** A rebuild's sums differed from the folder's: the folder's (`files` holds the rebuild's). */
+  existing?: TarballFile[];
   why: string | null;
 }
 
@@ -300,34 +332,61 @@ const fileInfo = (dir: string, name: string): TarballFile => {
   return { name, size: statSync(f).size, sha256: createHash('sha256').update(readFileSync(f)).digest('hex') };
 };
 
+/** Whether two lists of tarballs have the same names and sums. */
+export const sameSums = (a: readonly TarballFile[], b: readonly TarballFile[]): boolean => sumsText(a) === sumsText(b);
+
+/** What a tag is now: its commit and its own object id. */
+export interface TagNow {
+  tag: string;
+  commit: string;
+  tagObject: string;
+}
+
+export type FolderState = { state: 'empty' } | { state: 'built'; files: TarballFile[]; provenance: Provenance } | { state: 'other'; why: string; foreign: boolean };
+
 /**
- * What the release folder holds: nothing (or not there), exactly the four tarballs and SHA256SUMS with every sum
- * right (`matches`), or something else (why). A link anywhere in it is refused.
+ * What the release folder holds: nothing (or not there); `built`: exactly the four tarballs, SHA256SUMS and
+ * PROVENANCE.json, every sum right, the provenance naming the same files and sums (and, given `expect`, the same tag,
+ * commit and tag object); or something else (why; `foreign`: no PROVENANCE.json, so not built by this console). A
+ * link anywhere in it is refused.
  */
-export function folderState(folder: string, version: string): { state: 'empty' } | { state: 'matches'; files: TarballFile[] } | { state: 'other'; why: string } {
+export function folderState(folder: string, version: string, expect?: TagNow): FolderState {
   let st;
   try {
     st = lstatSync(folder);
   } catch {
     return { state: 'empty' };
   }
-  if (!st.isDirectory() || st.isSymbolicLink()) return { state: 'other', why: `${folder} is not a folder` };
+  if (!st.isDirectory() || st.isSymbolicLink()) return { state: 'other', why: `${folder} is not a folder`, foreign: true };
   const names = readdirSync(folder).sort();
   if (!names.length) return { state: 'empty' };
-  const want = [...tarballNames(version), SUMS_FILE].sort();
-  if (names.join('\n') !== want.join('\n')) return { state: 'other', why: `${folder} has other files already (${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''})` };
-  for (const n of names) if (!lstatSync(join(folder, n)).isFile()) return { state: 'other', why: `${join(folder, n)} is not a plain file` };
+  if (!names.includes(PROVENANCE_FILE)) return { state: 'other', why: `A folder exists, not built by this console (${folder}, no ${PROVENANCE_FILE}): move it away`, foreign: true };
+  const want = [...tarballNames(version), SUMS_FILE, PROVENANCE_FILE].sort();
+  if (names.join('\n') !== want.join('\n')) return { state: 'other', why: `${folder} has other files already (${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''}): move it away`, foreign: false };
+  for (const n of names) if (!lstatSync(join(folder, n)).isFile()) return { state: 'other', why: `${join(folder, n)} is not a plain file: move the folder away`, foreign: false };
   const sums = parseSums(readFileSync(join(folder, SUMS_FILE), 'utf8'));
-  if (!sums || sums.size !== 4) return { state: 'other', why: `${join(folder, SUMS_FILE)} is not four sums` };
+  if (!sums || sums.size !== 4) return { state: 'other', why: `${join(folder, SUMS_FILE)} is not four sums: move the folder away`, foreign: false };
   const files = tarballNames(version).map((n) => fileInfo(folder, n));
-  for (const f of files) if (sums.get(f.name) !== f.sha256) return { state: 'other', why: `${f.name} doesn't match its sum in ${SUMS_FILE}` };
-  return { state: 'matches', files };
+  for (const f of files) if (sums.get(f.name) !== f.sha256) return { state: 'other', why: `${f.name} doesn't match its sum in ${SUMS_FILE}: move the folder away`, foreign: false };
+  let p: Provenance;
+  try {
+    p = JSON.parse(readFileSync(join(folder, PROVENANCE_FILE), 'utf8')) as Provenance;
+  } catch {
+    return { state: 'other', why: `${join(folder, PROVENANCE_FILE)} is not JSON: move the folder away`, foreign: false };
+  }
+  if (!p || p.format !== PROVENANCE_FORMAT || p.version !== version || !Array.isArray(p.files) || !sameSums(p.files, files)) return { state: 'other', why: `${PROVENANCE_FILE} doesn't name these files and sums: move the folder away`, foreign: false };
+  if (expect && (p.tag !== expect.tag || p.commit !== expect.commit || p.tagObject !== expect.tagObject)) return { state: 'other', why: `The folder was built from ${String(p.tag)} at ${String(p.commit).slice(0, 7)} (tag object ${String(p.tagObject).slice(0, 7)}), not ${expect.tag} as it is now (${short(expect.commit)}, ${short(expect.tagObject)}): move it away`, foreign: false };
+  return { state: 'built', files, provenance: p };
 }
 
 /** The variables the pack steps get from the console's environment, when set: what corepack, pnpm and npm need. */
 export const PACK_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'COREPACK_HOME', 'PNPM_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS'] as const;
 
-/** The pack steps' environment: PACK_ENV_KEYS only (no NODE_OPTIONS, no token, no cloud login), and no prompt. */
+/**
+ * The pack steps' environment: PACK_ENV_KEYS only, and no prompt. That keeps NODE_OPTIONS and the console's token and
+ * cloud variables out; the steps still run as you, with your HOME, so npm and git read your own config files there
+ * (~/.npmrc included), as in a terminal.
+ */
 export function packEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PACK_ENV_KEYS) if (typeof base[k] === 'string') out[k] = base[k];
@@ -352,14 +411,18 @@ export interface TarballDeps extends SdkDeps {
   graceMs?: number;
 }
 
-/** Builds the four tarballs from the SDK tag, with SHA256SUMS, into the release folder. Resolves with its exit code. */
+/**
+ * Builds the four tarballs from the SDK tag, with SHA256SUMS and PROVENANCE.json, into the release folder (via a staging
+ * folder beside it, renamed into place once checked). A folder this console built from the same tag is rebuilt into
+ * the temporary folder and its sums compared. Resolves with its exit code.
+ */
 export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: TarballDeps = {}): Promise<number> {
   const git = deps.git ?? gitIn(repoRoot);
   const write = deps.write ?? gitWriteIn(repoRoot);
   const ev = runEvents(ctx.onEvent, deps.now);
   ev.start({ type: 'run-started', command: 'sdk-tarballs', env, head: one(git, ['rev-parse', '--verify', 'HEAD']), flags: [] });
-  const end = (outcome: TarballResult['outcome'], o: { folder?: string; files?: TarballFile[]; already?: boolean; why?: string } = {}): number => {
-    ctx.onResult?.({ step: 'sdk-tarballs', outcome, folder: o.folder ?? null, files: o.files ?? [], already: o.already ?? false, why: o.why ?? null });
+  const end = (outcome: TarballResult['outcome'], o: { folder?: string; files?: TarballFile[]; already?: boolean; existing?: TarballFile[]; why?: string } = {}): number => {
+    ctx.onResult?.({ step: 'sdk-tarballs', outcome, folder: o.folder ?? null, files: o.files ?? [], already: o.already ?? false, ...(o.existing ? { existing: o.existing } : {}), why: o.why ?? null });
     const exit = outcome === 'built' ? SDK_EXIT.ok : SDK_EXIT[outcome];
     ev.end({ verdict: outcome === 'built' ? 'pass' : outcome === 'refused' ? 'refused' : outcome === 'stopped' ? 'stopped' : 'fail', exit, ...(o.why ? { why: o.why.slice(0, 300) } : {}) });
     return exit;
@@ -370,45 +433,35 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
   };
   if (ctx.stopped()) return end('stopped');
   const checks = ev.step('checks', 'check', 'Checks');
+  const fail = (short: string, why: string, folder?: string): number => {
+    checks('fail', short);
+    return refuse(why, folder);
+  };
   // The version origin/develop's packages say; its tag must exist here and on origin, on the same commit.
   const develop = one(git, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop^{commit}']);
-  if (!develop || !HEX.test(develop)) {
-    checks('fail', 'no origin/develop');
-    return refuse('No origin/develop here. Run git fetch origin.');
-  }
+  if (!develop || !HEX.test(develop)) return fail('no origin/develop', 'No origin/develop here. Run git fetch origin.');
   const v = readSdkVersion(showAt(git, develop));
-  if ('problem' in v) {
-    checks('fail', v.problem);
-    return refuse(`${v.problem}.`);
-  }
+  if ('problem' in v) return fail(v.problem, `${v.problem}.`);
   const tag = `sdk-v${v.version}`;
   const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
-  if (!commit || !HEX.test(commit)) {
-    checks('fail', `no ${tag}`);
-    return refuse(`No \`${tag}\` here. Tag it first.`);
-  }
-  const remote = remoteTags(write);
-  if (remote === null || remote.get(tag) !== commit) {
-    checks('fail', `${tag} not on origin`);
-    return refuse(remote === null ? "origin's tags can't be read (git ls-remote --tags origin)." : remote.has(tag) ? `\`${tag}\` on origin is on another commit than here. Check the tags first.` : `\`${tag}\` is not on origin. Push it first.`);
-  }
+  const tagObject = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
+  if (!commit || !HEX.test(commit) || !tagObject || !HEX.test(tagObject)) return fail(`no ${tag}`, `No \`${tag}\` here. Tag it first.`);
+  // Only a released commit: develop's (or before it), or one an env was deployed from.
+  const onDevelop = git(['merge-base', '--is-ancestor', commit, develop]).status === 0;
+  if (!onDevelop && !deployTags(git, env, 30).some((t) => t.commit === commit)) return fail('not a released commit', `\`${tag}\` is on ${short(commit)}, which is not on origin/develop and no ${env} deploy tag names. Check the tag first.`);
+  const push = checkedPushUrl(git, deps.pushUrls);
+  if ('problem' in push) return fail('push URL', `${push.problem}.`);
+  const remote = remoteTags(write, push.url);
+  if (remote === null || remote.get(tag) !== commit) return fail(`${tag} not on origin`, remote === null ? "origin's tags can't be read (git ls-remote --tags)." : remote.has(tag) ? `\`${tag}\` on origin is on another commit than here. Check the tags first.` : `\`${tag}\` is not on origin. Push it first.`);
   const atTag = readSdkVersion(showAt(git, commit));
-  if ('problem' in atTag || atTag.version !== v.version) {
-    checks('fail', 'version at the tag');
-    return refuse(`The packages at \`${tag}\` don't say ${v.version}.`);
-  }
-  const folder = join(deps.releasesDir ?? RELEASES_DIR, `sdk-${v.version}`);
-  const there = folderState(folder, v.version);
-  if (there.state === 'other') {
-    checks('fail', 'the folder has files');
-    return refuse(`${there.why}. Move them away first.`, folder);
-  }
+  if ('problem' in atTag || atTag.version !== v.version) return fail('version at the tag', `The packages at \`${tag}\` don't say ${v.version}.`);
+  const releases = deps.releasesDir ?? RELEASES_DIR;
+  const folder = join(releases, `sdk-${v.version}`);
+  const now: TagNow = { tag, commit, tagObject };
+  const there = folderState(folder, v.version, now);
+  if (there.state === 'other') return fail('the folder', `${there.why}.`, folder);
   checks('pass');
-  if (there.state === 'matches') {
-    ctx.log(`Built already: ${folder} (its files match ${SUMS_FILE}).`);
-    return end('built', { folder, files: there.files, already: true });
-  }
-  ctx.log(`deploy console: the ${v.version} tarballs from ${tag} (${short(commit)}), in a temporary worktree, into ${folder}.`);
+  ctx.log(`deploy console: the ${v.version} tarballs from ${tag} (${short(commit)}), in a temporary worktree${there.state === 'built' ? `, to compare with ${folder}` : `, into ${folder}`}.`);
   const tmp = mkdtempSync(join(deps.tmpRoot ?? tmpdir(), 'hana-sdk-pack-'));
   const wt = join(tmp, 'wt');
   const out = join(tmp, 'out');
@@ -416,6 +469,7 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
   const pnpm = deps.pnpm ?? ['corepack', 'pnpm'];
   const childEnv = packEnv(deps.env ?? process.env);
   const limits = { ...PACK_LIMITS_MS, ...deps.limitsMs };
+  let staging: string | null = null;
   try {
     const added = ev.step('worktree', 'prep', 'Temporary worktree');
     const add = write(['worktree', 'add', '--detach', wt, commit]);
@@ -446,7 +500,7 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
       }
       done('pass');
     }
-    // Exactly the four tarballs, then their sums; copied into the folder only when it is still empty.
+    // Exactly the four tarballs.
     const written = ev.step('write', 'build', `Write ${SUMS_FILE}`);
     const names = tarballNames(v.version);
     const got = readdirSync(out).sort();
@@ -456,21 +510,50 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
       return end('failed', { folder, why: 'pnpm pack wrote other files' });
     }
     const files = names.map((n) => fileInfo(out, n));
-    const again = folderState(folder, v.version);
-    if (again.state !== 'empty') {
-      written('fail', 'the folder changed');
-      return refuse(`${folder} changed while it ran. Nothing was written.`, folder);
+    // A folder built here before: the rebuild must give the same sums, or nothing is trusted.
+    if (there.state === 'built') {
+      if (sameSums(files, there.files)) {
+        written('pass');
+        ctx.log(`Built already: ${folder}. A rebuild from ${tag} gives the same sums.`);
+        return end('built', { folder, files: there.files, already: true });
+      }
+      written('fail', 'the sums differ');
+      ctx.log(`REFUSED: A rebuild from ${tag} gives other sums than ${folder}. Nothing was changed. The folder's:`);
+      for (const f of there.files) ctx.log(`  ${f.sha256}  ${f.name}`);
+      ctx.log('The rebuild\'s:');
+      for (const f of files) ctx.log(`  ${f.sha256}  ${f.name}`);
+      return end('refused', { folder, files, existing: there.files, why: `A rebuild from ${tag} gives other sums than the folder's. Move the folder away and build again.` });
     }
-    mkdirSync(folder, { recursive: true, mode: 0o755 });
-    for (const f of files) copyFileSync(join(out, f.name), join(folder, f.name), fsConstants.COPYFILE_EXCL);
-    writeFileSync(join(folder, SUMS_FILE), sumsText(files), { flag: 'wx', mode: 0o644 });
+    // A staging folder beside the release folder, checked, then renamed into place: never a half-filled folder.
+    mkdirSync(releases, { recursive: true, mode: 0o755 });
+    staging = mkdtempSync(join(releases, `.sdk-${v.version}-staging-`));
+    for (const f of files) copyFileSync(join(out, f.name), join(staging, f.name), fsConstants.COPYFILE_EXCL);
+    writeFileSync(join(staging, SUMS_FILE), sumsText(files), { flag: 'wx', mode: 0o644 });
+    const provenance: Provenance = { format: PROVENANCE_FORMAT, version: v.version, tag, commit, tagObject, files, builtAt: new Date((deps.now ?? Date.now)()).toISOString() };
+    writeFileSync(join(staging, PROVENANCE_FILE), `${JSON.stringify(provenance, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
     // The check a partner runs (shasum -a 256 -c SHA256SUMS), on the files where they now are.
-    const check = folderState(folder, v.version);
-    if (check.state !== 'matches') {
+    const check = folderState(staging, v.version, now);
+    if (check.state !== 'built' || !sameSums(check.files, files)) {
       written('fail', 'the sums do not match');
-      ctx.log(`FAILED: ${SUMS_FILE} doesn't match the files in ${folder}.`);
+      ctx.log(`FAILED: ${SUMS_FILE} doesn't match the files written. Nothing was put in ${folder}.`);
       return end('failed', { folder, why: `${SUMS_FILE} doesn't match` });
     }
+    chmodSync(staging, 0o755);
+    // The leaf only now: an empty one is replaced, anything else there makes the rename fail.
+    if (folderState(folder, v.version).state === 'empty') {
+      try {
+        rmdirSync(folder);
+      } catch {
+        // not there
+      }
+    }
+    try {
+      renameSync(staging, folder);
+    } catch (e) {
+      written('fail', 'the folder appeared');
+      return refuse(`${folder} appeared while it ran (${(e as NodeJS.ErrnoException).code ?? 'rename failed'}). Nothing was put there.`, folder);
+    }
+    staging = null;
     written('pass');
     ctx.log(`Built: ${folder}`);
     for (const f of check.files) ctx.log(`  ${f.sha256}  ${f.name}`);
@@ -479,6 +562,7 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
     ctx.log(`FAILED: ${(e as Error).message}`);
     return end('failed', { folder, why: (e as Error).message.slice(0, 300) });
   } finally {
+    if (staging) rmSync(staging, { recursive: true, force: true });
     removeWorktree(write, wt, tmp, ctx.log);
   }
 }
@@ -502,33 +586,47 @@ export function removeWorktree(write: GitWrite, wt: string, tmp: string, log: (l
   }
 }
 
-/** The page's view of the SDK: the packages' version here and the release folder's files (when they match). */
-export function sdkView(o: { root?: string; releasesDir?: string } = {}): { version: string | null; problem: string | null; folder: string | null; files: TarballFile[] } {
-  const root = o.root ?? repoRoot;
-  const v = readSdkVersion((p) => {
-    try {
-      return readFileSync(join(root, p), 'utf8');
-    } catch {
-      return null;
-    }
-  });
-  if ('problem' in v) return { version: null, problem: v.problem, folder: null, files: [] };
+export interface SdkView {
+  /** The version the env's deployed commit (its newest deploy tag) says, or null. */
+  version: string | null;
+  problem: string | null;
+  folder: string | null;
+  /** The release folder's tarballs, when this console built them from the tag as it is now; else none. */
+  files: TarballFile[];
+  /** What they were built from. */
+  builtFrom: { tag: string; commit: string } | null;
+}
+
+/** The page's view of the SDK: the deployed commit's version, and the release folder when this console built it from the tag. */
+export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }): SdkView {
+  const git = o.git ?? gitIn(repoRoot);
+  const tag0 = deployTags(git, o.env, 1)[0];
+  if (!tag0) return { version: null, problem: `${o.env} has no deploy tag here.`, folder: null, files: [], builtFrom: null };
+  if (versionCache?.commit !== tag0.commit) versionCache = { commit: tag0.commit, v: readSdkVersion(showAt(git, tag0.commit)) };
+  const v = versionCache.v;
+  if ('problem' in v) return { version: null, problem: `${v.problem}.`, folder: null, files: [], builtFrom: null };
   const folder = join(o.releasesDir ?? RELEASES_DIR, `sdk-${v.version}`);
+  const tag = `sdk-v${v.version}`;
+  const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
+  const tagObject = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
   let files: TarballFile[] = [];
+  let builtFrom: SdkView['builtFrom'] = null;
   try {
-    // The page asks often: the sums are read again only when the folder's files change.
-    const key = JSON.stringify([folder, readdirSync(folder).sort().map((n) => {
+    // The page asks often: the folder is read again only when its files change.
+    const key = JSON.stringify([folder, commit, tagObject, readdirSync(folder).sort().map((n) => {
       const st = lstatSync(join(folder, n));
       return [n, st.size, st.mtimeMs];
     })]);
     if (viewCache?.key !== key) {
-      const s = folderState(folder, v.version);
-      viewCache = { key, files: s.state === 'matches' ? s.files : [] };
+      const s = commit && tagObject ? folderState(folder, v.version, { tag, commit, tagObject }) : null;
+      viewCache = { key, files: s?.state === 'built' ? s.files : [], builtFrom: s?.state === 'built' ? { tag, commit: commit! } : null };
     }
     files = viewCache.files;
+    builtFrom = viewCache.builtFrom;
   } catch {
     files = [];
   }
-  return { version: v.version, problem: null, folder, files };
+  return { version: v.version, problem: null, folder, files, builtFrom };
 }
-let viewCache: { key: string; files: TarballFile[] } | undefined;
+let viewCache: { key: string; files: TarballFile[]; builtFrom: SdkView['builtFrom'] } | undefined;
+let versionCache: { commit: string; v: ReturnType<typeof readSdkVersion> } | undefined;

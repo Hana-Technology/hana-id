@@ -423,7 +423,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(r.out).not.toContain('Next: add any secret');
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
     expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
-    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', 'origin', `refs/tags/sandbox-dev-${TODAY}:refs/tags/sandbox-dev-${TODAY}`]]);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', '--no-follow-tags', 'origin']]);
     expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
   });
 

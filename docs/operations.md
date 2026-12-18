@@ -1244,8 +1244,9 @@ as the section says.
 **After `deploy:env` passes** (its check of every piece included) it makes the deploy tag and pushes it (D1051; before,
 it printed the commands): `git tag -a <env>-<yyyy-mm-dd> <commit>`, or the day's next free `…b`, `…c` (an existing tag
 is never moved), with a message drafted from git: the pull requests merged since the env's last deploy tag and their
-titles, and the D numbers they name; then `git push origin refs/tags/<tag>:refs/tags/<tag>`, never `--force`, never
-waiting at a login prompt, with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
+titles, and the D numbers they name; then `git push --no-follow-tags origin refs/tags/<tag>:refs/tags/<tag>`, never
+`--force`, never another local tag along (`--no-follow-tags`, even with `push.followTags=true`), never waiting at a
+login prompt (`GIT_TERMINAL_PROMPT=0`; ssh in batch mode unless you set `GIT_SSH_COMMAND`), with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
 name taken there is skipped, so a push is not refused over it with a stray tag left here; origin unreadable makes no
 tag (said loudly). A commit already tagged, here or on origin, gets no new tag. When the tag or its push
 fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
@@ -1428,7 +1429,8 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
   - **the deployed commit** ("Not on the deployed commit: …"): `origin/develop` here equals origin's develop
     (`git ls-remote origin refs/heads/develop`; otherwise "Run git fetch origin."), the env's newest deploy tag is on
     that commit, and the env's newest `deploy:all`/`deploy:env` record here passed on it with its deploy tag (a run
-    that checked every piece: one without its tag event "did not check every piece"). Run the checks again to make one;
+    that checked every piece: one without its tag event "did not check every piece"). Run the checks again to make one.
+    A deploy that ran with `--skip-verify-check` is refused;
   - **a COOP pass** for that commit (`coopPassProblem`: at most 24 hours old, not in the future), made after that deploy
     tag ("Run the COOP check first." / "Run the COOP check first: …");
   - **one version**: the four packages' `package.json` versions and `VERSION` constants **at that commit** (`git show`)
@@ -1437,25 +1439,35 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
   - **no `sdk-v<x>`** here (`git rev-parse refs/tags/…`) or on origin (`git ls-remote --tags origin`):
     "`sdk-v0.9.0` exists already.";
   - **a clean checkout** ("The checkout has changes. Commit or stash them first.");
-  - **origin pushes to GitHub**: every `git remote get-url --push --all origin` (which expands `pushurl`, `insteadOf`
-    and `pushInsteadOf`) is `https://github.com/Hana-Technology/hana-id(.git)`, `git@github.com:…` or
-    `ssh://git@github.com/…`; anything else is refused (a password in it is not shown).
+  - **origin pushes to GitHub**: `git remote get-url --push --all origin` (which expands `pushurl`, `insteadOf` and
+    `pushInsteadOf`) gives one URL, `https://github.com/Hana-Technology/hana-id(.git)`, `git@github.com:…` or
+    `ssh://git@github.com/…`; anything else, or more than one, is refused (a password in it is not shown). The reads
+    of origin above (`ls-remote` of develop and the tags) go to that checked URL, not to the remote's fetch URL.
 
   Then the box asks: "Pushes `sdk-v0.9.0` on `3ab7bed`. Type `sdk-v0.9.0-4be210` or `sandbox-dev` to push." The code
   is `sdk-v<x>-` and 6 hex of a SHA-256 of the env, the tag, the commit and the deploy tag; the answer is sent with the
   code the page saw (another code is refused, as for a deploy), and it waits at most 30 minutes. **Push** runs every
   check again; a refusal or a changed code ("The plan changed. Read it again.") stops it with nothing tagged. Then
   `git tag -a sdk-v<x> <commit> -m "SDK <x>…"` (the message names the deploy tag and the COOP pass) and
-  `git push origin refs/tags/sdk-v<x>:refs/tags/sdk-v<x>`: fixed argv arrays, never `--force` (a tag of that name on
-  origin is refused, never moved), `GIT_TERMINAL_PROMPT=0` (a push that needs a login fails instead of waiting), with
+  `git push --no-follow-tags origin refs/tags/sdk-v<x>:refs/tags/sdk-v<x>`: fixed argv arrays, never `--force` (a tag
+  of that name on origin is refused, never moved), `--no-follow-tags` (with `push.followTags=true` another local
+  annotated tag would ride along), `GIT_TERMINAL_PROMPT=0` and, unless you set `GIT_SSH_COMMAND`, `ssh -o
+  BatchMode=yes` (a push that needs a login or a passphrase fails instead of waiting; the same for the deploy tag), with
   your own git login, which the console never reads. A failed push removes the local tag it just made (so the next try
   isn't refused by it) and shows git's last lines. Result: "Pushed sdk-v0.9.0 on 3ab7bed." or "Not pushed: <why>".
   Stop, at the question or before, is a "no": nothing is tagged. A re-tag or a moved tag is never done from the page.
 - **Build tarballs** builds the version `origin/develop`'s packages say from its tag. It refuses without `sdk-v<x>`
-  here ("No `sdk-v0.9.0` here. Tag it first.") or on origin at the same commit ("… is not on origin. Push it first."),
-  and when `~/Documents/hana-id-releases/sdk-<x>/` holds anything but the four tarballs and a `SHA256SUMS` they
-  match ("… has other files already (…). Move them away first."). A folder whose files all match their sums is left
-  as it is ("Built already."). Otherwise, in a **temporary worktree** (`git worktree add --detach <tmp>/wt <the tag's
+  here ("No `sdk-v0.9.0` here. Tag it first.") or on origin at the same commit (read at the checked push URL; "… is
+  not on origin. Push it first."), and a tag whose commit is neither on `origin/develop` nor named by one of the env's
+  deploy tags. The folder `~/Documents/hana-id-releases/sdk-<x>/` must be absent or empty, or one this console built
+  from the tag as it is now: the four tarballs, `SHA256SUMS` and `PROVENANCE.json` (`{format:
+  "hana-id/sdk-tarballs/v1", version, tag, commit, tagObject, files: [{name, size, sha256}], builtAt}`), every sum
+  right and the tag, its commit and its object id unchanged. A folder without `PROVENANCE.json` is refused ("A folder
+  exists, not built by this console …: move it away", its sums not shown), as is one with other files or a re-made
+  tag. For a folder built here, the build runs again into the temporary folder and its sums are compared: the same
+  sums leave the folder as it is ("Built already. A rebuild from the tag gives the same sums."); other sums are
+  refused loudly with both lists shown, the folder unchanged (pnpm's packing is expected to be byte-for-byte
+  repeatable; if it ever isn't, move the folder away and build again). Otherwise, in a **temporary worktree** (`git worktree add --detach <tmp>/wt <the tag's
   commit>` under the system temp folder; your checkout is never switched): `corepack pnpm install --frozen-lockfile`
   (10 min), `corepack pnpm run pack:check` (15 min), then `corepack pnpm pack --pack-destination <tmp>/out` in each of
   `packages/core`, `web`, `react`, `sodax` (5 min each; `prepack` builds each from the tag's code, as in a terminal).
@@ -1463,8 +1475,11 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
   (SIGTERM, then SIGKILL 5 s later), with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
   `COREPACK_HOME`, `PNPM_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, the proxy variables and
   `NODE_EXTRA_CA_CERTS` from the console's environment (never `NODE_OPTIONS` or a token). Exactly the four
-  `hana-id-{core,web,react,sodax}-<x>.tgz` must come out; they are copied into the folder (never over a file), with
-  `SHA256SUMS` (`<sha256>  <file>`, what `shasum -a 256` writes), and the sums are checked again on the files there.
+  `hana-id-{core,web,react,sodax}-<x>.tgz` must come out; they are copied with `SHA256SUMS` (`<sha256>  <file>`, what
+  `shasum -a 256` writes) and `PROVENANCE.json` into a staging folder beside the release folder
+  (`.sdk-<x>-staging-…`), checked there, then renamed into place: a folder that appeared meanwhile with anything in
+  it makes the rename fail ("… appeared while it ran"), and no half-filled folder is ever left. The steps get your
+  `HOME`, so npm and git still read your own config files there (`~/.npmrc` included), as in a terminal.
   The temporary worktree is removed afterwards whatever happened (`git worktree remove --force`, the folder deleted,
   `git worktree prune`), so a failure or Stop leaves nothing there and nothing in the release folder. The box shows
   the folder (with **Copy**) and each file's name, size and SHA-256; when idle it shows the folder's files if they
@@ -1756,7 +1771,7 @@ the same way.
 | before the pages (a read; also with `--only pages` or `--from pages`, skipped when the pages aren't deployed) | `OPTIONS {apiUrl}/v1/login-relay` from the vault's origin, as a browser asks before a sign-in (D984) | the live API answers anything but 204 with `x-hana-relay-id` in `access-control-allow-headers` (an API from before D984 answers 404), after three tries over about 30 s for a network error or a 404: the pages of this checkout would break every sign-in against it, so they aren't deployed; with the API deployed in this run, wait a minute and resume with `--from pages`, otherwise deploy the API from this checkout first (`--only api,pages`) |
 | deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console, console-auth, admin, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
 | checks | `deploy-check <env> --d1`, `--only watchdog --d1`, `--only near-reviewed` | one fails or prints a `FAIL:` line |
-| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
+| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push --no-follow-tags origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
 command's output is shown as it runs and kept, one log per step, in the run's folder

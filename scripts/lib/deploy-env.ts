@@ -1542,13 +1542,27 @@ export const localDay = (ms: number): string => {
 /** The git commands that write (the tag and its push): exit status, and stdout and stderr together. */
 export type GitWrite = (args: string[]) => { status: number; output: string };
 
-/** The real one: no shell, never a prompt (GIT_TERMINAL_PROMPT=0: a push that needs a login fails instead of waiting). */
+/**
+ * The real one: no shell, never a prompt (GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless GIT_SSH_COMMAND is set:
+ * a push that needs a login or a passphrase fails instead of waiting).
+ */
 export function gitWriteIn(cwd: string): GitWrite {
   return (args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 });
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitWriteEnv(process.env), timeout: 120_000 });
     return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `${r.error.message}\n` : ''}` };
   };
 }
+
+/** The environment of a git write: the caller's, with no terminal prompt and ssh in batch mode (unless GIT_SSH_COMMAND is set). */
+export function gitWriteEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' };
+}
+
+/**
+ * A tag's push: an explicit refs/tags refspec, never --force (a tag of that name on the remote is refused, not moved),
+ * and --no-follow-tags (push.followTags=true would carry every other local annotated tag reachable from it along).
+ */
+export const tagPushArgv = (name: string, remote = 'origin'): string[] => ['push', '--no-follow-tags', remote, `refs/tags/${name}:refs/tags/${name}`];
 
 /** The deploy tags on a commit. */
 const deployTagsOn = (git: GitRun, env: string, head: string): string[] => (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
@@ -1624,8 +1638,8 @@ const shownGitOutput = (output: string): string[] =>
  * origin's tags (`git ls-remote --tags origin`, through the runner that never prompts): each name, and the commit each
  * points at (the peeled `^{}` line of an annotated tag); null when origin can't be read.
  */
-export function remoteTags(write: GitWrite): Map<string, string> | null {
-  const r = write(['ls-remote', '--tags', 'origin']);
+export function remoteTags(write: GitWrite, remote = 'origin'): Map<string, string> | null {
+  const r = write(['ls-remote', '--tags', remote]);
   if (r.status !== 0) return null;
   const out = new Map<string, string>();
   for (const line of r.output.split('\n')) {
@@ -1661,7 +1675,7 @@ export function deployTag(o: { git: GitRun; write: GitWrite; env: string; head: 
     ];
   }
   const out = [`Deploy tag: made ${name} on ${head.slice(0, 12)}: "${message.split('\n')[0]}"`];
-  const pushed = write(['push', 'origin', `refs/tags/${name}:refs/tags/${name}`]);
+  const pushed = write(tagPushArgv(name));
   if (pushed.status === 0) out.push(`Deploy tag: pushed to origin (git push origin ${name}):`, ...shownGitOutput(pushed.output));
   else out.push(`!!! Deploy tag: made here, but the push to origin failed (exit ${pushed.status}). The deploy itself passed. git said:`, ...shownGitOutput(pushed.output), `  Push it yourself (never --force): git push origin ${name}`);
   return out;

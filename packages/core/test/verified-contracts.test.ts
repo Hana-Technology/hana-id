@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { STRKEY_VERSION, decodeStrKey } from '../src/addresses.ts';
 import { checksumAddress, parseHex0x } from '../src/decode/hex.ts';
 import { STELLAR_MAINNET_PASSPHRASE, TEST_EVM_CHAINS } from '../src/networks.ts';
+import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
 import { POLICY_NAME_MAX } from '../src/policy/validate.ts';
 import {
   type ContractChain,
@@ -70,9 +71,13 @@ describe('VERIFIED_CONTRACTS entries', () => {
       // Stored EIP-55, so a mistyped mixed-case address fails its checksum here.
       expect(e.address).toBe(checksumAddress(parseHex0x(e.address, 20)));
       expect(e.address.toLowerCase()).not.toBe(`0x${'0'.repeat(40)}`);
-    } else {
+    } else if (e.chain.kind === 'stellar') {
       expect([STELLAR_MAINNET_PASSPHRASE, STELLAR_TESTNET_PASSPHRASE]).toContain(e.chain.networkPassphrase);
       expect(() => decodeStrKey(STRKEY_VERSION.contract, e.address)).not.toThrow();
+    } else {
+      // Sui: a package id in its one spelling, on Sui mainnet.
+      expect(e.chain.chainIdentifier).toBe(SUI_MAINNET_CHAIN_IDENTIFIER);
+      expect(e.address).toMatch(/^0x[0-9a-f]{64}$/u);
     }
   });
 
@@ -84,7 +89,8 @@ describe('VERIFIED_CONTRACTS entries', () => {
   it('Sodax entries are mainnet only (Sodax has no testnet deployments)', () => {
     for (const e of VERIFIED_CONTRACTS.filter((x) => x.protocol === 'Sodax')) {
       if (e.chain.kind === 'evm') expect(Object.hasOwn(TEST_EVM_CHAINS, e.chain.chainId)).toBe(false);
-      else expect(e.chain.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
+      else if (e.chain.kind === 'stellar') expect(e.chain.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
+      else expect(e.chain.chainIdentifier).toBe(SUI_MAINNET_CHAIN_IDENTIFIER);
     }
   });
 });
@@ -174,6 +180,19 @@ describe('explorers', () => {
   it('links Stellar contracts per network', () => {
     expect(explorerContractUrl(STELLAR, STELLAR_ASSET_MANAGER)).toBe(`https://stellar.expert/explorer/public/contract/${STELLAR_ASSET_MANAGER}`);
     expect(explorerContractUrl(STELLAR_TEST, STELLAR_ASSET_MANAGER)).toBe(`https://stellar.expert/explorer/testnet/contract/${STELLAR_ASSET_MANAGER}`);
+  });
+
+  it('links Sui packages on mainnet only, and finds a Sui package only in its exact spelling on that chain', () => {
+    const SUI: ContractChain = { kind: 'sui', chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER };
+    const pkg = '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72';
+    expect(explorerContractUrl(SUI, pkg)).toBe(`https://suivision.xyz/package/${pkg}`);
+    expect(explorerContractUrl({ kind: 'sui', chainIdentifier: '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD' }, pkg)).toBeNull();
+    expect(verifiedContract(SUI, pkg)?.name).toBe('Sodax Asset Manager');
+    // Another spelling, another network, the package where the types live (version 1), or the same id as an EVM or Stellar key: nothing.
+    expect(verifiedContract(SUI, pkg.toUpperCase().replace('0X', '0x'))).toBeNull();
+    expect(verifiedContract({ kind: 'sui', chainIdentifier: '4c78adac' }, pkg)).toBeNull();
+    expect(verifiedContract(SUI, '0xa17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922')).toBeNull();
+    expect(verifiedContract({ kind: 'stellar', networkPassphrase: SUI_MAINNET_CHAIN_IDENTIFIER }, pkg)).toBeNull();
   });
 
   it('has no link for an unknown chain or network', () => {

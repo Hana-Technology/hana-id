@@ -10396,11 +10396,16 @@ it, the Config's `latest_package_id`). Then:
 id, which the shared object's listing doesn't reach. Their ids are compared and their sizes move with every deposit or
 delivery. That is accepted: only the pinned package's code writes them, and a new package fails the check first.
 
+**On Sonic, for Sui (piece M5d):** the hub's words for relay id 21 (`relayMode[21]`, `spokeAssetManager[21]`, which
+holds the UTF-8 text `0xa17a…f922::asset_manager::0xcb73…8b61`, `assets[21][…]` for SUI and USDC, keyed by the full
+coin type's UTF-8 text, and `perChain[21]`, the same three validators, three of three) and Sui's two hub assets are
+recorded like every other network's (`spokeAssetManager[21]`'s length and five data words are held, slot and value, to
+the text derived from the recorded Config: its type's package, which must be its publisher's, and its id), read 2026-12-18 at Sonic block 84,264,068 from both providers. A guard keeps
+them: once any reviewed entry is on Sui or names a Sui record (every entry since Sui's two), the record check fails
+without them. Every Sui record carries every entry: Sui's own two, and every other, which may deliver on Sui.
+
 **Not watched on Sui yet:** the code of the connection and rate-limit packages the
-reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched), and the hub's words
-for relay id 21 on Sonic (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`):
-they need a Sonic read. A guard makes them due: once any reviewed entry is on Sui or names a Sui record (piece M5d),
-the record check fails until they are recorded.
+reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched).
 
 **Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
 it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D; on the hub asset manager, the

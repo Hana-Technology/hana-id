@@ -1346,15 +1346,46 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  */
 /**
  * A network the watch records: every Sodax network (EVM, Stellar and, since piece M5c, Sui). For Sui the record holds
- * the package, the Config and State, the rate limits' state, the caps and the multisig; the hub's words for relay id 21
- * on Sonic (relayMode, spokeAssetManager, assets, the validator set) are not recorded yet (they need a Sonic read), so
- * the hub checks below cover the EVM and Stellar networks only (docs/operations.md "Sodax upgrade watch", "Not watched").
+ * the package, the Config and State, the rate limits' state, the caps and the multisig, and since piece M5d (Sui's
+ * entries) the hub's words for relay id 21 on Sonic (relayMode, spokeAssetManager, assets for SUI and USDC, the
+ * validator set) and Sui's two hub assets, held below like every other network's.
  */
 export type WatchedSodaxNetwork = SodaxNetwork;
 /** The Sodax networks the watch records today (all of them). */
 export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS;
-/** The hub assets whose hub words the record holds: those of the EVM and Stellar networks. */
-export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => SODAX_NETWORKS.some((n) => n.id === h.network && n.kind !== 'sui'));
+/** The hub assets whose hub words the record holds: every one of the table. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS;
+
+/**
+ * Sui's `spokeAssetManager[relay]` on the hub: a long Solidity `bytes` holding the UTF-8 text
+ * "{the Config's type origin}::asset_manager::{the Config's id}" (as @sodax/types names the asset manager). The text is
+ * derived from the record's own Config (its type's package, which must equal its `publisher.package`), never from the
+ * word itself, and the length word (2 × length + 1) and every data word (at keccak256(slot) + i) are held to it, slot
+ * and value, so a word re-pointed to another package or Config, or one missing, fails.
+ */
+function suiSpokeWordProblems(record: ReviewedProgramRecord, settings: EvmStorageRecord, relay: number, n: SodaxSuiNetwork): string[] {
+  const where = `${TAG} ${settings.id}: spokeAssetManager[${relay}]`;
+  const config = record.programs.find((p): p is SuiObjectRecord => p.kind === 'sui-object' && p.network === n.id && p.object === n.config.objectId);
+  const origin = config?.type.split('::')[0];
+  const publisher = (config?.fields as { publisher?: { package?: unknown } } | undefined)?.publisher?.package;
+  if (!config || !origin || !/^0x[0-9a-f]{64}$/u.test(origin) || publisher !== origin.slice(2)) return [`${where}: no recorded Config of ${n.name} ${n.config.objectId} whose type's package is its publisher's, to derive the word from`];
+  const text = Array.from(new TextEncoder().encode(`${origin}::asset_manager::${n.config.objectId}`), (b) => b.toString(16).padStart(2, '0')).join('');
+  const length = text.length / 2;
+  const base = mappingSlot(`0x${relay.toString(16)}`, 3);
+  const dataAt = BigInt(`0x${bytesToHex(keccak_256(hexToBytes(base.slice(2))))}`);
+  const want = [
+    { label: `spokeAssetManager[${relay}]`, slot: BigInt(base), value: `0x${(length * 2 + 1).toString(16).padStart(64, '0')}` },
+    ...Array.from({ length: Math.ceil(length / 32) }, (_, i) => ({ label: `spokeAssetManager[${relay}] data ${i}`, slot: dataAt + BigInt(i), value: `0x${text.slice(i * 64, i * 64 + 64).padEnd(64, '0')}` })),
+  ];
+  const problems: string[] = [];
+  for (const w of want) {
+    const got = settings.words.find((x) => x.label === w.label);
+    if (!got || BigInt(got.slot) !== w.slot || got.value.toLowerCase() !== w.value) problems.push(`${where}: ${w.label} isn't recorded as the text ${origin}::asset_manager::${n.config.objectId} (${length} bytes) at its own slot`);
+  }
+  const extra = settings.words.filter((x) => x.label.startsWith(`spokeAssetManager[${relay}] data `) && !want.some((w) => w.label === x.label));
+  if (extra.length > 0) problems.push(`${where}: data words past the text's end are recorded (${extra.map((x) => x.label).join(', ')})`);
+  return problems;
+}
 
 export function recordNetworkProblems(
   record: ReviewedProgramRecord,
@@ -1363,9 +1394,9 @@ export function recordNetworkProblems(
   entries: readonly { readonly id: string; readonly network: string; readonly code: readonly string[] }[] = REVIEWED_PROGRAMS,
 ): string[] {
   const problems: string[] = [];
-  // The guard for piece M5d: once any entry is on Sui or names a Sui record, the hub's words for a Sui network (relay
-  // id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held like any
-  // other network's, so a Sui entry can't land without them.
+  // The guard for Sui's entries (piece M5d): once any entry is on Sui or names a Sui record, the hub's words for a Sui
+  // network (relay id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held
+  // like any other network's, so a Sui entry can't stand without them.
   const suiRecords = new Set(record.programs.filter((p) => p.kind.startsWith('sui-')).map((p) => p.id));
   const suiHub = entries.some((e) => networks.some((n) => n.kind === 'sui' && n.id === e.network) || e.code.some((c) => suiRecords.has(c)));
   const skipHub = (n: WatchedSodaxNetwork): boolean => n.kind === 'sui' && !suiHub;
@@ -1414,11 +1445,12 @@ export function recordNetworkProblems(
   if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
   else {
     for (const n of networks) {
-      if (skipHub(n)) continue; // not recorded yet (WatchedSodaxNetwork); required once a Sui entry exists
+      if (skipHub(n)) continue; // a Sui network with no entry and no record naming it: its hub words aren't required
       const relay = n.relayChainId;
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
       if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.assetManager}`);
+      else if (n.kind === 'sui') problems.push(...suiSpokeWordProblems(record, settings, relay, n));
       for (const h of assetsOf(n)) {
         if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
           problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);

@@ -6014,8 +6014,17 @@ call, so it rests on gates that all fail closed:
   M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
   deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
-  (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
-  watch leave Sui out until pieces M5c and M5d.
+  (`packages/core/test/sodax-m5b-differential.test.ts`). The upgrade watch reads Sui since piece M5c, and Sui has its
+  two reviewed entries since piece M5d, unsigned, so nothing new reads as a card and nothing new can be signed. What
+  M5d changes in the reviewed reading (`packages/core/test/reviewed-programs-sui.test.ts`): Sui is a destination of
+  every entry (so every entry's upgrade records name Sui's, and the record holds the hub's words for relay id 21, a
+  guard failing the check without them), and a swap paying out on Sui or Solana whose receiver can't be bound to the
+  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. Today the
+  window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so every payout
+  there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
+  explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
+  one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
+  user's own Sui address, and Solana, with no entry, never has a card.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

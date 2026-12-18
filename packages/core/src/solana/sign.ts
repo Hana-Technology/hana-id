@@ -1,5 +1,5 @@
-// The Solana signers: Ed25519 over the bytes as they are, for a plain SOL send (phase 1) or a token send (phase 3),
-// and for a message the message rule accepts (phase 2a, message.ts). Each takes the 32-byte seed from withChainKey (the
+// The Solana signers: Ed25519 over the bytes as they are, for a plain SOL send (phase 1), a token send (phase 3), or an
+// explicitly enabled Sodax deposit with a live review (the staff demo's option only), and for a message the message rule accepts (phase 2a, message.ts). Each takes the 32-byte seed from withChainKey (the
 // caller zeroes it), is synchronous, and returns only public values. The bytes are decoded and checked against their
 // rule again here, from the key's own address, so nothing a rule refuses is ever signed, whatever the caller checked.
 //
@@ -12,8 +12,9 @@ import { ed25519 } from '@noble/curves/ed25519';
 import { base58 } from '@scure/base';
 import { parseSolanaAddress, solanaAddress } from '../addresses.ts';
 import { base64Encode, bytesEqual, toBytes } from '../bytes.ts';
-import { type SolanaCheckNetwork, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, isSolanaCheckNetwork } from './codec.ts';
-import { solanaTransaction } from './token.ts';
+import { SOLANA_REFUSALS, type SolanaCheckNetwork, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, isSolanaCheckNetwork } from './codec.ts';
+import { liveSolanaDeposit } from './sodax-entry.ts';
+import { type SolanaTransactionOptions, solanaSodaxTransaction } from './sodax-transaction.ts';
 import { classifySolanaMessage } from './message.ts';
 
 export interface SolanaSignedTransactionResult {
@@ -25,15 +26,23 @@ export interface SolanaSignedTransactionResult {
 
 /**
  * Signs a message that is a plain SOL send or a token send from this seed's address (token.ts solanaTransaction, on
- * `network`'s token list: the approved subject's network, required). Throws for anything else, and for a missing or
- * unknown network.
+ * `network`'s token list: the approved subject's network, required), or, only with `options.sodax`, a Sodax swap or
+ * bridge on mainnet read whole from the session's own receivers and the details, whose entry is live. A build that
+ * doesn't pass the option can't sign that shape, whatever the vault decided. Throws for anything else, and for a
+ * missing or unknown network. The vault separately enforces the cap.
  */
-export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array, network: SolanaCheckNetwork): SolanaSignedTransactionResult {
+export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array, network: SolanaCheckNetwork, options: SolanaTransactionOptions = {}): SolanaSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
   if (!isSolanaCheckNetwork(network)) throw new TypeError('solana: network must be devnet or mainnet');
   const me = solanaAddress(ed25519.getPublicKey(seed));
-  const checked = solanaTransaction(decodeSolanaMessage(messageBytes), me, network);
+  // The deposit is read again here from the key's own address, the details hashed again: never the vault's reading.
+  const checked = solanaSodaxTransaction(decodeSolanaMessage(messageBytes), me, network, options);
   if (!checked.ok) throw new Error(checked.message);
+  if (checked.send === 'sodax') {
+    // Only the session's own receivers (never the window's display-only mode) and the route's own live review.
+    const receivers = options.sodax?.receivers;
+    if (!receivers || receivers === 'shown' || !liveSolanaDeposit(checked.deposit.kind)) throw new Error(SOLANA_REFUSALS.solana_other_program);
+  }
   const sig = toBytes(ed25519.sign(messageBytes, seed));
   return { signature: base58.encode(sig), signedTransaction: base64Encode(encodeSolanaTransaction([sig], messageBytes)) };
 }

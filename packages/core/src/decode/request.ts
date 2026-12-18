@@ -4,7 +4,8 @@
 import { isNearImplicitAccountId, isSolanaAddress, isSuiAddress, nearImplicitPublicKey } from '../addresses.ts';
 import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, type SuiNetwork, validateApprovalSubject } from '../approval.ts';
 import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage } from '../solana/codec.ts';
-import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
+import type { SolanaTokenSend } from '../solana/token.ts';
+import { SOLANA_SODAX_NEEDS_DATA, type SolanaSodaxDeposit, type SolanaSodaxOptions, solanaSodaxTransaction } from '../solana/sodax-transaction.ts';
 import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
 import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiTransactionDigest } from '../sui/codec.ts';
 import { type SuiSodaxOptions, type SuiSodaxDeposit, type SuiTokenSend, suiTransaction } from '../sui/token.ts';
@@ -53,8 +54,10 @@ export type DecodedApproval =
   /**
    * The two Solana transactions the popup shows, told apart by `send`: a plain SOL send from the user's address
    * (phase 1, `transfer`), or a token send in the one shape (phase 3, `tokenSend`: solana/token.ts). A reader of one
-   * must never read the other (a plain send's test run does not check a token send).
+   * must never read the other (a plain send's test run does not check a token send). A third, `sodax`, only with the
+   * `sodaxSolana` option on mainnet: a Sodax swap or bridge read whole, with the details it was read from.
    */
+  | { readonly kind: 'solana_tx'; readonly send: 'sodax'; readonly network: 'mainnet'; readonly deposit: SolanaSodaxDeposit; readonly sodaxData: Uint8Array; readonly message: SolanaMessage }
   | { readonly kind: 'solana_tx'; readonly send: 'sol'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
   | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage }
   /**
@@ -90,9 +93,18 @@ export class UnreadSuiDeposit extends DecodeError {
   }
 }
 
+// The same for a Solana deposit; `needsData` when only the details were missing (the Tech Lead's words, not a reading).
+export class UnreadSolanaDeposit extends DecodeError {
+  constructor(readonly unread: SodaxUnread | null, message: string) {
+    super('unsupported', message);
+  }
+}
+
 /** What the popup knows besides the request: the build's own settings. */
 export interface DecodeOptions {
   readonly sodaxSui?: SuiSodaxOptions;
+  /** Trusted build and session data only (the staff demo's): reads a Sodax deposit on Solana mainnet. */
+  readonly sodaxSolana?: SolanaSodaxOptions;
   /**
    * The chains this build sponsors (HanaEnv.evmSponsor): an `evm_sponsored` request is refused unless its chain is
    * here and its delegate and relayer are these (and the delegate the pinned one). Absent: every one is refused.
@@ -198,8 +210,17 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
       const message = decodeSolanaMessage(s.bytes);
       const network = ctx.solanaNetwork as SolanaNetwork;
-      const checked = solanaTransaction(message, s.address, network);
-      if (!checked.ok) fail('unsupported', checked.message);
+      const checked = solanaSodaxTransaction(message, s.address, network, Object.hasOwn(options, 'sodaxSolana') ? { sodax: options.sodaxSolana } : {});
+      if (!checked.ok) {
+        if (checked.unread || checked.reason === 'solana_sodax_needs_data') throw new UnreadSolanaDeposit(checked.unread ?? null, checked.message);
+        fail('unsupported', checked.message);
+      }
+      if (checked.send === 'sodax') {
+        // The decoder hands the details on only beside the reading they were checked for.
+        const data = options.sodaxSolana?.data;
+        if (network !== 'mainnet' || data === undefined) fail('unsupported', SOLANA_SODAX_NEEDS_DATA);
+        return { kind: s.kind, send: 'sodax', network: 'mainnet', deposit: checked.deposit, sodaxData: Uint8Array.from(data as Uint8Array), message };
+      }
       return checked.send === 'sol' ? { kind: s.kind, send: 'sol', network, transfer: checked.transfer, message } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, message };
     }
     case 'solana_message': {

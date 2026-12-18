@@ -222,8 +222,8 @@ const depositFunction = (id: SodaxNetworkId): string => {
 /**
  * Sui's own records (scripts/lib/reviewed-programs-record.ts, piece M5c): the multisig that holds every cap, the
  * package, its UpgradeCap and AdminCap, the `Config` (the package the SDK calls, the hub it sends to, the version gate)
- * and its one executor, the connection's `State` (who signs deliveries) and its AdminCap, the rate limits' state, its
- * SUI and USDC limits and its AdminCap, and the UpgradeCaps of the packages the reviewed package links to. The core
+ * and its one executor, the connection's `State` (who signs deliveries) and its AdminCap, the rate limits' state, every
+ * token's limit (SUI and USDC first) and its AdminCap, and the UpgradeCaps of the packages the reviewed package links to. The core
  * test holds this list equal to the record's Sui records.
  */
 const SUI_SPOKE_CODE = [
@@ -238,6 +238,23 @@ const SUI_SPOKE_CODE = [
   'sodax-sui-rate-limits-state',
   'sodax-sui-rate-limit-sui',
   'sodax-sui-rate-limit-usdc',
+  'sodax-sui-rate-limit-balanced-dollar-0391',
+  'sodax-sui-rate-limit-wal-356a',
+  'sodax-sui-rate-limit-wbtc-0041',
+  'sodax-sui-rate-limit-soda-0a03',
+  'sodax-sui-rate-limit-soda-1713',
+  'sodax-sui-rate-limit-usdt-375f',
+  'sodax-sui-rate-limit-cert-549e',
+  'sodax-sui-rate-limit-msui-922d',
+  'sodax-sui-rate-limit-usdy-960b',
+  'sodax-sui-rate-limit-navx-a99b',
+  'sodax-sui-rate-limit-deep-deeb',
+  'sodax-sui-rate-limit-hasui-bde4',
+  'sodax-sui-rate-limit-afsui-f325',
+  'sodax-sui-rate-limit-bnusd-ff4d',
+  'sodax-sui-rate-limit-usdsui-44f8',
+  'sodax-sui-rate-limit-yap-sui-83f1',
+  'sodax-sui-rate-limit-trevin-sui-5028',
   'sodax-sui-rate-limits-admin-cap',
   'sodax-sui-rate-limits-upgrade-cap',
   'sodax-sui-dependency-upgrade-cap',

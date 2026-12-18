@@ -100,14 +100,20 @@ describe('the opt-in Sui rule', () => {
     const s = built(name);
     const tx = decodeSuiTransactionData(s.bytes);
     expect(assess(s)).toMatchObject(refused);
-    for (const wholeCoinAmount of [undefined, 0n, -1n, 1n, 1n << 64n]) {
-      expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax: { ...sodax, wholeCoinAmount } })).toMatchObject({ ok: false, reason: 'sui_move_call' });
+    const coins = tx.inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
+    for (const amount of [0n, -1n, 1n, 1n << 64n]) {
+      expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax: { ...sodax, wholeCoin: { coins, amount } } })).toMatchObject({ ok: false, reason: 'sui_move_call' });
     }
-    const d = decodeApprovalRequest(s, { sodaxSui: { ...sodax, wholeCoinAmount: 1_000_000n } });
+    expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax })).toMatchObject({ ok: false, reason: 'sui_move_call' });
+    const d = decodeApprovalRequest(s, { sodaxSui: { ...sodax, wholeCoin: { coins, amount: 1_000_000n } } });
     expect(d).toMatchObject({ send: 'sodax', deposit: { kind: 'bridge', amount: 1_000_000n } });
-    // There is no provider path in the demo yet. It must never reuse the decoded amount.
+    // The demo never reuses the decoded amount: it reads the deposit again, and only with the amount passed to it.
     expect(assessMainnetDemoDecoded(d, s.address, nowMs, fixed, receivers)).toMatchObject(refused);
-    expect(readSodaxDeposit(d, s.address, sodax)).toMatchObject({ kind: 'unread' });
+    // The whole-request reader reads it alike, with the amount the decoder was given (bound to its coins), never a
+    // caller's own: without the decoder's, it is unread.
+    expect(readSodaxDeposit(d, s.address, sodax)).toMatchObject({ kind: 'bridge', amount: 1_000_000n });
+    const { wholeCoin: _w, ...bare } = d as typeof d & { wholeCoin?: unknown };
+    expect(readSodaxDeposit(bare as typeof d, s.address, { ...sodax, wholeCoin: { coins, amount: 1_000_000n } } as typeof sodax)).toMatchObject({ kind: 'unread' });
   });
 });
 
@@ -159,7 +165,8 @@ describe('demo gate and value', () => {
   it('a bare deposit has no matching reading, and a supplied amount cannot replace a split', () => {
     enable(['sodax-sui-swap', 'sodax-sui-bridge']);
     const tx = decodeSuiTransactionData(bridge.bytes);
-    expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax: { ...sodax, wholeCoinAmount: 1n } })).toMatchObject({ ok: true, deposit: { amount: 1_000_000n } });
+    const coins = tx.inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
+    expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax: { ...sodax, wholeCoin: { coins, amount: 1n } } })).toMatchObject({ ok: true, deposit: { amount: 1_000_000n } });
     const inputs = tx.inputs.map((i) => i.kind === 'Pure' && i.bytes.length > 21 ? { ...i, bytes: Uint8Array.of(0) } : i);
     expect(suiTransaction({ ...tx, inputs }, BUILT.user, 'mainnet', { sodax })).toMatchObject({ ok: false, reason: 'sui_move_call' });
   });

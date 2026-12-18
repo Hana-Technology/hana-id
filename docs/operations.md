@@ -2763,7 +2763,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0060** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0061** now, which comes after it: next
 section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2783,6 +2783,42 @@ never happens for an honest vault. A derivation change before the address freeze
 --remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
 needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
 the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
+
+## Solana and Sui mainnet demo signatures (hot-DB migration 0061, M3b)
+
+**Built 2026-12-17 (`feat/solsui-mainnet-m3b-event`); deployed nowhere yet.** `POST /v1/mainnet-demo/events` takes a
+Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with the demo on and only where the env's
+`solana` / `sui` wallet switch is on (off in every checked-in manifest). Nothing sends one yet: the vault's Solana and
+Sui mainnet sends are later pieces (M3d, M3e), off until the Tech Lead's switch-on. Migration
+`apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
+ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
+differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
+is checked by chain (Solana 32 to 44 characters, Sui exactly 66, the others 42 to 56 as before). Expand-only for every
+row an API writes: the one shape the old table took and the new one refuses is a `key_exported` row naming `solana` or
+`sui` with an address, and the API always writes an export's address as NULL; were such a row there, the copy would
+fail and the whole file roll back with the old table untouched. An API from before it runs on top unchanged.
+
+**If it fails.** `deploy:migrate` applies the file as one transaction, so a failure (the copy check refusing a copy
+that differs, or a row the new CHECKs refuse) leaves the old `user_events` and nothing else; fix the cause and apply
+again. Only a run outside a transaction (statements pasted one by one into `wrangler d1 execute`) can stop part way:
+then, if `user_events` still exists, drop what the run made by hand, `DROP TABLE IF EXISTS events_copy_check;` and
+`DROP TABLE IF EXISTS user_events_new;` (a Time Travel bookmark first), and apply the file again. If `user_events` is
+already gone, don't drop `user_events_new`: it holds the rows; restore from the bookmark.
+
+**Deploy**: `pnpm deploy:prepare <env>` lists it, `pnpm deploy:migrate <env>` applies it (with `ledger-check`'s
+snapshot before and comparison after) before the API: the API of this build **requires 0061**
+(`--require-migrations DB:0061_solana_sui_mainnet_signatures.sql`; since M3b a test reads the newest file in
+`apps/api/migrations/` and fails if the deploy requires any other, so a merge can't keep an older name). It applies after whichever of 0057 to 0060 the env
+has (the open PRs 515, 529, 538 and 539); none of them changes `user_events`. An API ahead of the migration answers
+`503 event_unavailable` for a Solana or Sui report only (the report is best effort, so the signature is untouched);
+every other event is recorded as before.
+
+**Not counted yet**: PR 529's pilot roll-up counts `mainnet_signature` rows for `evm` and `stellar` only, and
+`app_usage_days.pilot_json`'s CHECK takes only those two; a Solana or Sui row is left out of that count (nothing
+breaks). Widening it is a follow-up after both merge.
+
+**Checking it** (after the switch-on only): one demo send of each kind, then the admin app's Users detail (or a
+Support ID lookup) for that user lists each signature as `Solana mainnet` or `Sui mainnet`, with its address and value.
 
 ## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
 
@@ -2813,7 +2849,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
   0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
-  since D1162 part B it requires 0060 ("A share follows its session on the chain").
+  since M3b it requires 0061 ("Solana and Sui mainnet demo signatures"; before it, D1162 part B's 0060, "A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write
@@ -7964,7 +8000,7 @@ open, and an hourly `evm_relay_stuck` row of their own, beside any other for tha
 playbook's EVM relayer step 5 says to ask an engineer, who checks the provider and the share). Such a row can still settle from the relayer's `mined` verdict or
 inline; it is only never given up as `lost`. Migration 0056's `evm_sponsor_polls` (a row's reads carried over between runs, by
 the first build of phase 2) is no longer written; `pruneEvmSponsorSends` deletes any row left in it (hourly). A receipt found with no read left for its block's time leaves the row open for the next run (never billed
-without the time). 0056 is applied after 0055, and the API's deploy now requires 0060 (D1162 part B; it was 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
+without the time). 0056 is applied after 0055, and the API's deploy now requires 0061 (M3b; it was 0060 for D1162 part B, 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.

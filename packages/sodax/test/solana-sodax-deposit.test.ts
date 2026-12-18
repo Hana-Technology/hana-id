@@ -6,6 +6,11 @@
 // details beside anything but a call to Sodax's asset manager are refused, then the plain and token rule refuses the
 // deposit itself) and one for after the vault piece, which reads the deposit whole with core's own reader against the
 // details before signing. Each refusal before the window: its reason, no window, no vault request, no RPC call.
+//
+// The rebuild test needs @sodax/sdk installed: SODAX_SDK_DIR, else ~/Documents/hana-id-sample-partner. Where it isn't,
+// that one test is skipped, unless REQUIRE_SODAX_SDK=1 is set, which makes it fail instead:
+//
+//   REQUIRE_SODAX_SDK=1 pnpm --filter @hana-id/sodax exec vitest run test/solana-sodax-deposit.test.ts
 import { readFileSync, existsSync } from 'node:fs';
 import { createPrivateKey, sign as edSign } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -18,8 +23,8 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'v
 import { MAINNET_DEMO } from '../../core/src/mainnet-demo.ts';
 import { solanaSodaxTransaction } from '../../core/src/solana/sodax-transaction.ts';
 import { sodaxHubWallet } from '../../core/src/sodax-deposit.ts';
-import { SODAX_DEPOSIT_NEEDS_RAW_MODE, type SodaxSolanaDepositSent, type SodaxSolanaProvider, type SodaxSolanaRawDeposit, createSodaxSolanaProvider, registerSodaxSolanaWallet } from '../src/solana.ts';
-import { SODAX_PAYLOAD_SHAPE, sodaxDepositNetwork } from '../src/solana-provider.ts';
+import { SODAX_DEPOSIT_NEEDS_RAW_MODE, SODAX_DEPOSIT_NOT_ON_DEVNET, type SodaxSolanaDepositSent, type SodaxSolanaProvider, type SodaxSolanaRawDeposit, createSodaxSolanaProvider, registerSodaxSolanaWallet } from '../src/solana.ts';
+import { SODAX_PAYLOAD_SHAPE, SODAX_RELAY_NOT_OURS, sodaxDepositNetwork } from '../src/solana-provider.ts';
 import { checkSodaxSolanaDeposit } from '../src/solana-sign.ts';
 import { FakeNetwork, rejection } from './helpers.ts';
 import { BLOCKHASH, FakeHana, FakeSolanaVault, KEY, OTHER_SOLANA, SEED, SIGNED_IN_OTHER, SOLANA, SOLANA_OFF, sodaxDepositIxs, sodaxSendMessageIxs, transfer, v0, windowGate } from './solana-helpers.ts';
@@ -69,6 +74,8 @@ const USDC_BRIDGE = BUILT.deposits[2]!;
 /** The SDK's installed copy: SODAX_SDK_DIR, else the sample partner's checkout beside this one. */
 const SDK_DIR = process.env.SODAX_SDK_DIR ?? `${homedir()}/Documents/hana-id-sample-partner`;
 const SDK_FOUND = existsSync(`${SDK_DIR}/node_modules/@sodax/sdk/dist/index.mjs`);
+/** REQUIRE_SODAX_SDK=1: the rebuild must run (it fails, rather than skips, when the SDK isn't there). */
+const SDK_REQUIRED = process.env.REQUIRE_SODAX_SDK === '1';
 
 describe('the SDK-built deposits (sodax-solana-sdk-built.json)', () => {
   it('are @sodax/sdk 2.4.0’s, for packages/sodax’s test key, to its own hub wallet, unsigned, with mixed-case details', () => {
@@ -94,7 +101,8 @@ describe('the SDK-built deposits (sodax-solana-sdk-built.json)', () => {
     }
   });
 
-  it.skipIf(!SDK_FOUND)('the installed SDK builds them again, byte for byte (offline, from the recorded node answers)', async () => {
+  it.skipIf(!SDK_FOUND && !SDK_REQUIRED)('the installed SDK builds them again, byte for byte (offline, from the recorded node answers)', async () => {
+    expect(SDK_FOUND, `REQUIRE_SODAX_SDK=1 but no @sodax/sdk in ${SDK_DIR}/node_modules (set SODAX_SDK_DIR)`).toBe(true);
     const capture = (await import(`${FIXTURES}capture-sodax-solana-sdk.mjs`)) as { buildSodaxSolanaDeposits: (dir: string, read: (m: string, p: unknown) => Promise<unknown>) => Promise<BuiltFile> };
     const replay = async (method: string, params: unknown) => {
       const k = `${method} ${JSON.stringify(params)}`;
@@ -317,6 +325,25 @@ describe('signAndSendSodaxDeposit: refused before the window', () => {
     expect(isSodaxDataHex(signRequests(vault)[0]!.sodaxData)).toBe(true);
   });
 
+  it('relay data naming another hub wallet: -32602 before the window, nothing asked', async () => {
+    for (const address of ['0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B', sodaxHubWallet(1, Uint8Array.from(base58.decode(OTHER_SOLANA))), sodaxHubWallet(21, KEY.publicKey.toBytes()), '0x', 'not an address']) {
+      net.calls.length = 0;
+      const { provider, vault, hana } = setup();
+      const e = await refusal(provider.signAndSendSodaxDeposit({ ...raw(SOL_SWAP), relayData: { address, payload: SOL_SWAP.relayData.payload } }));
+      expect([e.code, e.message], address).toEqual([-32602, SODAX_RELAY_NOT_OURS]);
+      expectNothingAsked(hana, vault);
+    }
+    expect(SODAX_RELAY_NOT_OURS).toBe("relayData.address is not this account's Sodax hub wallet");
+  });
+
+  it('the user’s own hub wallet in any case is taken (the SDK gives it checksummed)', async () => {
+    for (const address of [BUILT.hubWallet, BUILT.hubWallet.toLowerCase(), `0x${BUILT.hubWallet.slice(2).toUpperCase()}`]) {
+      const { provider, vault } = setup();
+      await refusal(provider.signAndSendSodaxDeposit({ ...raw(SOL_SWAP), relayData: { address, payload: SOL_SWAP.relayData.payload } }));
+      expect(signRequests(vault), address).toHaveLength(1);
+    }
+  });
+
   it('a devnet provider: -32602 naming mainnet, nothing asked', async () => {
     const { provider, vault, hana } = setup('devnet');
     const e = await refusal(provider.signAndSendSodaxDeposit(raw(SOL_SWAP)));
@@ -473,11 +500,17 @@ describe('the kit path (buildV0Txn, a wallet’s signTransaction): a deposit is 
     );
   });
 
-  it('buildV0Txn on either network, before the network and the window', async () => {
+  it('on devnet the words say deposits are mainnet’s only, without pointing at mainnet', () => {
+    expect(SODAX_DEPOSIT_NOT_ON_DEVNET).toBe("Sodax deposits aren't signed on Solana devnet: Sodax isn't on devnet, and Journear signs its deposits only on Solana mainnet, through Sodax's raw mode");
+    expect(SODAX_DEPOSIT_NOT_ON_DEVNET).not.toMatch(/network: 'mainnet'|createSodaxSolanaProvider/u);
+  });
+
+  it('buildV0Txn on either network (mainnet’s words name the member, devnet’s don’t), before the network and the window', async () => {
     for (const network of ['mainnet', 'devnet'] as const) {
       const { provider, vault, hana } = setup(network);
       const e = await refusal(provider.buildV0Txn(instructions()));
-      expect([e.code, e.message, (e.data as { reason: string }).reason], network).toEqual([4100, SODAX_DEPOSIT_NEEDS_RAW_MODE, 'solana_not_one_instruction']);
+      const words = network === 'mainnet' ? SODAX_DEPOSIT_NEEDS_RAW_MODE : SODAX_DEPOSIT_NOT_ON_DEVNET;
+      expect([e.code, e.message, (e.data as { reason: string }).reason], network).toEqual([4100, words, 'solana_not_one_instruction']);
       expect([hana.prepareApproval.mock.calls.length, vault.calls.length], network).toEqual([0, 0]);
     }
     expect(net.calls).toEqual([]);

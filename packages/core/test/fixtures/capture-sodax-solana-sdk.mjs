@@ -13,7 +13,7 @@
 //
 //   node packages/core/test/fixtures/capture-sodax-solana-sdk.mjs ~/Documents/hana-id-sample-partner > packages/core/test/fixtures/sodax-solana-sdk-built.json
 //
-// packages/sodax/test/solana-sdk-built.test.ts rebuilds the file offline from the recorded answers with the same
+// packages/sodax/test/solana-sodax-deposit.test.ts rebuilds the file offline from the recorded answers with the same
 // installed SDK (buildSodaxSolanaDeposits below) and expects it byte for byte, so an SDK change to the shape fails.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

@@ -65,6 +65,12 @@ export function solanaAddress(hana: Pick<SodaxSolanaHana, 'solana'>): string {
 export const SODAX_DEPOSIT_NEEDS_RAW_MODE =
   "A Sodax deposit on Solana needs its details (relayData.payload), which this path can't carry: build it with Sodax's raw mode (raw: true) and sign it with createSodaxSolanaProvider(hana, { network: 'mainnet', rpcUrl }).signAndSendSodaxDeposit({ tx, relayData })";
 
+/**
+ * Developer-facing: a Sodax deposit given to a devnet entry or provider. Sodax isn't on devnet, and Journear signs
+ * Sodax deposits only on Solana mainnet, through Sodax's raw mode.
+ */
+export const SODAX_DEPOSIT_NOT_ON_DEVNET = "Sodax deposits aren't signed on Solana devnet: Sodax isn't on devnet, and Journear signs its deposits only on Solana mainnet, through Sodax's raw mode";
+
 /** The message of a wire transaction, or null when it doesn't decode (the vault then refuses it in its own words). */
 function decodedMessage(bytes: Uint8Array): ReturnType<typeof decodeSolanaTransaction>['message'] | null {
   try {
@@ -76,14 +82,16 @@ function decodedMessage(bytes: Uint8Array): ReturnType<typeof decodeSolanaTransa
 
 /**
  * Step 2 for a transaction: throws the vault's refusal (4100, its reason and words) for what the vault would refuse.
- * A call to Sodax's asset manager is refused with the same reason, in words that name the path that carries details.
+ * A call to Sodax's asset manager is refused with the same reason, in developer words: on mainnet they name the path
+ * that carries its details, on devnet they say Sodax deposits are mainnet's only.
  */
 export function checkSolanaTransaction(bytes: Uint8Array, address: string, network: SodaxSolanaNetwork): void {
   const message = decodedMessage(bytes);
   if (message === null) return; // Malformed: the vault refuses it in its own words.
   const checked = solanaTransaction(message, address, network);
   if (checked.ok) return;
-  const words = solanaSodaxDataAllowed(message, 'mainnet') ? SODAX_DEPOSIT_NEEDS_RAW_MODE : checked.message;
+  // A call to Sodax's asset manager is a deposit on any network; only mainnet's words point at the raw-mode path.
+  const words = !solanaSodaxDataAllowed(message, 'mainnet') ? checked.message : network === 'mainnet' ? SODAX_DEPOSIT_NEEDS_RAW_MODE : SODAX_DEPOSIT_NOT_ON_DEVNET;
   throw new HanaError(ErrorCode.unauthorized, words, { reason: checked.reason, chain: 'solana' });
 }
 

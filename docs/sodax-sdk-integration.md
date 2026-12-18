@@ -430,7 +430,9 @@ and words as `hana.solana` / `hana.sui`, nothing new in our windows:
   name the raw-mode path, "A Sodax deposit on Solana needs its details (relayData.payload), which this path can't
   carry: build it with Sodax's raw mode (raw: true) and sign it with createSodaxSolanaProvider(hana, { network:
   'mainnet', rpcUrl }).signAndSendSodaxDeposit({ tx, relayData })" (developer-facing; the same reason), since Sodax's
-  kit path (`buildV0Txn`, a wallet's `signTransaction`) never hands the wallet the details;
+  kit path (`buildV0Txn`, a wallet's `signTransaction`) never hands the wallet the details; on a devnet entry or
+  provider instead "Sodax deposits aren't signed on Solana devnet: Sodax isn't on devnet, and Journear signs its
+  deposits only on Solana mainnet, through Sodax's raw mode";
   on Sui its Move calls (`asset_manager::transfer`, `connection::send_message_ua`) give `sui_move_call`, before the
   vault, and the window opened in the click closes at once;
 - any other program or Move call, lookup tables, another fee payer, signer or sender, a sponsored Sui fee, a send to
@@ -458,6 +460,8 @@ const { signature, relayData } = await solana.signAndSendSodaxDeposit(built.valu
 ```
 
 Before any window: mainnet only (`-32602` on a devnet provider); `tx.from` must be the user's (`4100`);
+`relayData.address` must be that user's Sodax hub wallet (relay id 1, any letter case; `-32602` "relayData.address is
+not this account's Sodax hub wallet"; the vault's own check of the deposit's `to` stays the real one);
 `relayData.payload` must be `0x` and whole bytes of hex, at most 8 KiB (`-32602`), and is passed lowercased as
 `sodaxData` (the SDK's details carry checksummed EVM addresses; the port takes one spelling); details beside anything
 but a call to Sodax's asset manager are refused (`4100` `solana_other_program`, as the vault). Then, as
@@ -468,7 +472,8 @@ vault refuses every Solana deposit** (`4100` `solana_not_one_instruction`), so t
 piece (M6g) reads deposits; the add-on needs no change then. Tested against the deposits `@sodax/sdk` 2.4.0 builds in
 raw mode (`packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by
 `capture-sodax-solana-sdk.mjs`; `packages/sodax/test/solana-sodax-deposit.test.ts` builds them again, byte for byte,
-when the SDK is installed in the sample partner checkout or `SODAX_SDK_DIR`), with stand-ins for the vault's answers
+when the SDK is installed in the sample partner checkout or `SODAX_SDK_DIR`; skipped otherwise, failed instead with
+`REQUIRE_SODAX_SDK=1`), with stand-ins for the vault's answers
 today and after M6g. Sui deposits through the add-on stay refused (`sui_move_call`, the send-only rule) before the
 vault.
 

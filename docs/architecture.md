@@ -2709,11 +2709,14 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    M6h and the port's `sodaxData`); the window shows the variant as today's red. `assessMainnetDemo` already passes the decoder's `sodaxSolana` option for a Solana request whenever it is given receivers, so the reader runs on the app's bytes today, but no caller passes details and the vault gives the signer no option. The only effect: a Sodax-shaped message now gets the missing-details refusal instead of "can't read this request", and in the vault even that is unreachable, because the pre-popup Solana rule refuses it first. Tests: `packages/core/test/solana-sodax-demo.test.ts`.
    Piece M6i is the add-on's side: `createSodaxSolanaProvider(…).signAndSendSodaxDeposit({ tx, relayData })`
    (`packages/sodax/src/solana-provider.ts`, mainnet only) takes Sodax's raw-mode result, checks the shape, the user's
-   `from`, the details' spelling (`0x` hex, at most 8 KiB, sent lowercased as `sodaxData`) and that the message calls
+   `from`, that `relayData.address` is the user's hub wallet (core's `sodaxHubWallet`, relay id 1; the vault's check of
+   the deposit's `to` stays the real one), the details' spelling (`0x` hex, at most 8 KiB, sent lowercased as
+   `sodaxData`) and that the message calls
    Sodax's asset manager (`solanaSodaxDataAllowed`), then asks `hana.solana.signTransaction` with the details, checks
    the signed bytes and broadcasts; it returns the signature and the relay data and never calls Sodax's relay. Until
    M6g the vault refuses the deposit (`solana_not_one_instruction`). The kit path (`buildV0Txn`, a wallet's
-   `signTransaction`) still refuses a deposit with the rule's reason, in words that name that member. Positive fixtures:
+   `signTransaction`) still refuses a deposit with the rule's reason, in developer words that name that member on
+   mainnet and say deposits are mainnet's only on devnet. Positive fixtures:
    `packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by `@sodax/sdk` 2.4.0 in raw mode. Tests:
    `packages/sodax/test/solana-sodax-deposit.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out

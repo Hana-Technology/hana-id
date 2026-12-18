@@ -14,7 +14,7 @@
 // Plain SOL sends and token sends go through either; a Sodax deposit only through signAndSendSodaxDeposit (the wallet
 // and the provider's other members refuse it, naming that member), and the vault reads it whole before signing. It imports no Solana library: transactions
 // go through @hana-id/core's own codec, and the provider's RPC calls through plain JSON-RPC.
-export { SODAX_DEPOSIT_NEEDS_RAW_MODE, SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork } from './solana-sign.ts';
+export { SODAX_DEPOSIT_NEEDS_RAW_MODE, SODAX_DEPOSIT_NOT_ON_DEVNET, SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork } from './solana-sign.ts';
 export {
   type SodaxSolanaSignMessageInput,
   type SodaxSolanaSignMessageOutput,

@@ -619,3 +619,60 @@ export function renderHistory(r) {
     ${r.unreadable ? `<p class="muted">${esc(r.unreadable)} record(s) could not be read.</p>` : ''}
     <p class="muted">Runs and contract steps from this machine (.secrets/&lt;env&gt;/runs/); tags from git.</p>`;
 }
+
+const PR_STATE = { OPEN: ['info', 'open'], MERGED: ['success', 'merged'], CLOSED: ['neutral', 'closed'] };
+const PR_MERGEABLE = { MERGEABLE: 'can merge', CONFLICTING: 'has conflicts', UNKNOWN: 'merge state unknown' };
+const count = (l) => (Array.isArray(l) ? l.length : 0);
+/** What a pass carries besides the pass, as deploy:env lists it: skipped steps, retried tests, earlier failures. */
+function stampExtras(s) {
+  const parts = [];
+  if (count(s.skipped)) parts.push(`${count(s.skipped)} skipped`);
+  if (count(s.flaky)) parts.push(`${count(s.flaky)} passed only on a retry`);
+  if (count(s.earlierFailures)) parts.push(`${count(s.earlierFailures)} failed in an earlier run`);
+  if (!parts.length) return { text: '', details: '' };
+  const items = [...(s.skipped ?? []).map((x) => `Skipped: ${x}`), ...(s.flaky ?? []).map((x) => `Retry: ${x}`), ...(s.earlierFailures ?? []).map((x) => `Earlier failure: ${x}`)];
+  return { text: `, with ${parts.join(', ')}`, details: `<details><summary>Details</summary><ul class="held">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` };
+}
+/** A recorded full check: passed (and what it carries), too old, dated ahead, or none. */
+const stampLine = (s) => {
+  if (!s) return 'Full check: commit not fetched here.';
+  if (s.status === 'none') return 'No full check yet.';
+  if (s.status === 'future') return `Full check dated in the future${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}: run it again.`;
+  if (s.status === 'old') return 'Full check too old: run it again.';
+  const x = stampExtras(s);
+  return `Full check passed${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}${esc(x.text)}.${x.details}`;
+};
+
+/**
+ * The Release panel (read only): next against develop, the held PRs, the release PR and the full checks.
+ * @param {any} p the /api/release answer
+ */
+export function renderReleasePanel(p) {
+  if (!p) return '<p class="muted">Reading…</p>';
+  if (p.error) return `<div class="jp-alert jp-alert-danger">${esc(p.error)}</div>`;
+  const n = p.next ?? {};
+  const ahead = Number.isSafeInteger(n.ahead) ? n.ahead : null;
+  const nextLine =
+    ahead === null ? 'next or develop not fetched here.' : ahead === 0 ? 'next has nothing new for develop.' : `next is ${esc(ahead)} commit${ahead === 1 ? '' : 's'} ahead of develop.`;
+  const fetched = p.fetchedAt ? `<p class="sub">Last fetched ${esc(when(p.fetchedAt))}. The console doesn't fetch.</p>` : '<p class="sub">Never fetched here.</p>';
+  const nextStamp = n.commit ? `<div class="sub">next <code title="${esc(n.commit)}">${esc(short(n.commit, 7))}</code>: ${stampLine(n.stamp)}</div>` : '';
+  const h = p.held ?? {};
+  const held = h.error
+    ? `<p class="sub">Held: ${esc(h.error)}</p>`
+    : Array.isArray(h.prs) && h.prs.length
+      ? `<p class="sub">Held (not in the release):</p><ul class="held">${h.prs.map((x) => `<li>#${esc(x.number)} ${esc(x.title)}</li>`).join('')}</ul>${Number(h.more) > 0 ? `<p class="sub">and ${esc(Number(h.more))} more</p>` : ''}`
+      : '<p class="sub">Held: none.</p>';
+  const r = p.release;
+  let rel = '<p class="sub">No release branch.</p>';
+  if (r) {
+    const pr = r.pr;
+    if (pr) {
+      const base = pr.intoDevelop ? `Into <code>${esc(pr.base)}</code>` : `${badge('warning', 'not into develop')} (base <code>${esc(pr.base)}</code>)`;
+      const mismatch = r.headMatches === false ? `<p class="jp-alert jp-alert-warning">GitHub's head <code>${esc(short(pr.head, 7))}</code> differs from the fetched branch${r.local ? ` (<code>${esc(short(r.local, 7))}</code>)` : ''}. Fetch, or check the PR.</p>` : '';
+      const check = pr.intoDevelop ? `: ${stampLine(r.stamp)}` : '';
+      rel = `<p>Release PR #${esc(pr.number)} <code>${esc(r.branch)}</code> ${badge(...(PR_STATE[pr.state] ?? ['neutral', pr.state]))}</p>
+        <div class="sub">${base}${pr.state === 'OPEN' ? ` · ${esc(PR_MERGEABLE[pr.mergeable] ?? PR_MERGEABLE.UNKNOWN)}` : ''} · head <code title="${esc(pr.head)}">${esc(short(pr.head, 7))}</code>${check}</div>${mismatch}`;
+    } else rel = `<p><code>${esc(r.branch)}</code></p><p class="sub">${esc(r.error ?? 'No PR for this branch.')}</p>`;
+  }
+  return `<p>${nextLine}</p>${fetched}${nextStamp}${rel}${held}<p class="muted">To hold a PR out of a release, add the <code>hold</code> label on GitHub. Read only: merge on GitHub.</p>`;
+}

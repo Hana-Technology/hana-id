@@ -52,6 +52,8 @@ export interface ConsoleData {
   contract: (env: string) => Promise<unknown>;
   runs: (env: string) => Promise<unknown>;
   log: (env: string, run: string, log: string) => Promise<string[]>;
+  /** The Release panel (read only; not per env). It runs gh, so a GET only. */
+  release?: () => Promise<unknown>;
 }
 
 /** The actions: the only POSTs, each with a JSON body and a token. The release steps, Build and Check, and the signing steps are runs of the deploy's one slot. */
@@ -273,6 +275,17 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
     if (!url.pathname.startsWith('/api/')) return send(res, 404, 'text/plain; charset=utf-8', 'not found\n', {}, head);
 
     if (url.pathname === '/api/envs') return json(res, 200, { envs: o.data.envs() }, head);
+    if (url.pathname === '/api/release') {
+      const read = o.data.release;
+      if (!read) return json(res, 404, { error: 'not found' }, head);
+      // It runs gh: only on a GET, the page's own read, never on a HEAD.
+      if (head) return send(res, 405, 'text/plain; charset=utf-8', '', { allow: 'GET' }, true);
+      try {
+        return json(res, 200, await read(), head);
+      } catch (e) {
+        return json(res, 500, { error: redact((e as Error).message ?? 'failed').slice(0, 300) }, head);
+      }
+    }
     const env = url.searchParams.get('env') ?? '';
     if (!o.data.envs().includes(env)) return json(res, 400, { error: 'unknown env' }, head);
     try {

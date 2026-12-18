@@ -22,6 +22,7 @@ import {
   assessSolana,
   assessSui,
   DEMO_CANT_VALUE_WORDS,
+  DEMO_OTHER_WALLET_WORDS,
   DEMO_NO_PRICE_WORDS,
   demoNetworkOf,
   usdOf,
@@ -398,19 +399,21 @@ describe('only the signer’s own send is valued (a direct caller can’t value 
     const s = decoded(sui(suiSend(1n)));
     const st = decoded(sui(suiUsdc(1n)));
     for (const d of [sol, tok]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'solana', network: 'mainnet' } });
-      expect(thrown(() => assessSolana(d, OTHER_SOLANA, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
+      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, detail: 'a send from another address', network: { chain: 'solana', network: 'mainnet' } });
+      expect(thrown(() => assessSolana(d, OTHER_SOLANA, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSolana(d, SOLANA_USER, value)).not.toThrow();
     }
     for (const d of [s, st]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'sui', network: 'mainnet' } });
-      expect(thrown(() => assessSui(d, OTHER_ADDRESS, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
+      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, detail: 'a send from another address', network: { chain: 'sui', network: 'mainnet' } });
+      expect(thrown(() => assessSui(d, OTHER_ADDRESS, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSui(d, SUI_USER, value)).not.toThrow();
     }
   });
 
   it('the approved short lines; each case stays in `detail` (and the token in `token`) for developers', () => {
     expect(DEMO_CANT_VALUE_WORDS).toBe('The demo can’t value this, so it won’t sign it');
+    // The Tech Lead's 2026-12-18 wording for a send from another wallet; its case stays in `detail`.
+    expect(DEMO_OTHER_WALLET_WORDS).toBe('This send is from another wallet, so the demo won’t sign it.');
     expect(DEMO_NO_PRICE_WORDS).toBe('No price for this token, so the demo won’t sign it');
     // Another network, reached only by a direct caller (the entry point refuses a test network first).
     const devnet = decoded(solana(solSend(1n), 'devnet'));

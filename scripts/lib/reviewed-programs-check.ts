@@ -959,7 +959,7 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         const v = await readSuiProgram(l.t, p);
         if (v.version < floor) throw new ProgramReadError(`object version ${v.version} on ${l.label} is below the record's ${floor}: a stale or replayed answer`);
         if (moveFails && v.version > floor) {
-          out.failures.push(`${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable (the executor set), so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
+          out.failures.push(`${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable, so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
         }
         out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: version ${v.version}, digest ${v.read.digest}, last transaction ${v.read.previousTransaction}, ${JSON.stringify(v.view)}`);
         reads.push({ label: l.label, read: v.view });
@@ -1030,6 +1030,14 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
     const cap = objects.find((o) => o.type === type);
     if (!cap || cap.owner.kind !== 'address' || !cap.watch) problems.push(`${TAG} ${sodax.name}: ${what}'s AdminCap (${type}) isn't recorded as an owned, watched cap`);
     else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`);
+    else if (module === 'rate_limits' && cap.moveFails !== true) {
+      // The rate limits' AdminCap may stay a notice only while every token's limit is recorded: the table's recorded
+      // size, each entry a dynamic field of the table. With fewer, a raised limit on an unread token would pass.
+      const table = holder.fields.token_configs as { id?: unknown; size?: unknown } | undefined;
+      const size = typeof table?.size === 'string' && /^\d+$/u.test(table.size) ? Number(table.size) : null;
+      const limits = typeof table?.id === 'string' ? new Set(objects.filter((o) => o.dynamicField?.parent === table.id).map((o) => o.object)).size : 0;
+      if (size === null || limits < size) problems.push(`${TAG} ${cap.id}: ${limits} of the ${size ?? 'unknown number of'} token limits are recorded: record them all, or make a use of this cap fail the check (moveFails)`);
+    }
   }
   if (config && !objects.some((o) => o.dynamicField?.parent === config.object && o.dynamicField.keyType.endsWith('::asset_manager::ExecutorKey'))) problems.push(`${TAG} ${sodax.name}: no executor of the Config is recorded`);
   // The UpgradeCap of each package version 11 links to (the framework's 0x1 and 0x2 aside), at the linked version.

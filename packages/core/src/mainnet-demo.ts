@@ -77,6 +77,7 @@ export {
   mainnetDemoPagePrices,
   parseMainnetDemoPagePrices,
   parseMainnetDemoPrices,
+  usdMicrosToString,
 } from './mainnet-demo-prices.ts';
 export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
@@ -128,9 +129,10 @@ export interface DemoStellar {
 
 /**
  * What a swap may pay out on Solana or Sui (a SodaxPayoutListing, with the fixed table's price on each asset). A payout
- * is never valued, since nothing is deposited there; the prices are for Solana and Sui sends a later release values,
- * and nothing here reads them yet. Each asset's hub asset is the one @sodax/types 2.4.0 lists for that token,
- * which the hub's `assetInfo` names back.
+ * isn't counted toward the cap, since nothing is deposited there. Its asset is valued only by a swap's minimum-output
+ * floor (demoSwapFloor), at the book's live price by symbol, never at the `priceUsdMicros` here; Solana and Sui sends
+ * are valued by a later release. Each asset's hub asset is the one @sodax/types 2.4.0 lists for that token, which the
+ * hub's `assetInfo` names back.
  */
 type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros };
 export interface DemoPayoutListing extends SodaxPayoutListing {
@@ -224,8 +226,8 @@ export const MAINNET_DEMO = Object.freeze({
   }) as DemoStellar,
   // Payout only (stage A1): SOL and USDC (by mint) on Solana; SUI and USDC (by coin type) on Sui. The USDC identifiers
   // are from @sodax/types 2.4.0 and the hub's assetInfo, not yet checked against Circle's page by a person. Each has
-  // the fixed table's price (M3a), which nothing reads yet: what the demo values is the deposit on the source chain,
-  // and nothing is signed on Solana or Sui mainnet.
+  // the fixed table's price (M3a). The cap values the deposit on the source chain; a swap's minimum-output floor values
+  // the payout at the book's live price (by symbol, never this field). Nothing is signed on Solana or Sui mainnet.
   solana: Object.freeze({
     native: Object.freeze({ symbol: 'SOL', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SOL.ceilingUsdMicros, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
     tokens: Object.freeze({
@@ -263,7 +265,10 @@ export interface DemoSwap {
   readonly toChain: SodaxDestinationName;
   /** On the destination chain: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
-  /** The intent's minimum output as a decimal number ("1.234"), for the popup to show. Never checked against a value. */
+  /**
+   * The intent's minimum output as a decimal number ("1.234"), for the popup to show. With both prices live, the vault
+   * has refused a minimum worth under MAINNET_DEMO_SWAP_FLOOR_PERCENT of the deposit (demoSwapFloor).
+   */
   readonly minimumOutput: string;
   /** The symbol `minimumOutput` is in. */
   readonly outputSymbol: string;
@@ -282,7 +287,34 @@ export interface DemoMovement {
   readonly usdMicros: UsdMicros;
 }
 
-export type DemoRefusalReason = 'mainnet_not_allowed' | 'mainnet_demo_unknown_call' | 'mainnet_demo_unpriced' | 'mainnet_demo_wrong_destination' | 'mainnet_demo_over_cap' | 'mainnet_demo_prices_stale';
+export type DemoRefusalReason =
+  | 'mainnet_not_allowed'
+  | 'mainnet_demo_unknown_call'
+  | 'mainnet_demo_unpriced'
+  | 'mainnet_demo_wrong_destination'
+  | 'mainnet_demo_over_cap'
+  | 'mainnet_demo_prices_stale'
+  | 'mainnet_demo_low_minimum';
+
+/** A swap's minimum against what it takes (demoSwapFloor). */
+export interface DemoSwapFloor {
+  /** The deposit, rounded up to the micro. */
+  readonly inputUsdMicros: UsdMicros;
+  /** The intent's minimum output, rounded down to the micro. */
+  readonly minimumUsdMicros: UsdMicros;
+  /** Whether the minimum is worth less than MAINNET_DEMO_SWAP_FLOOR_PERCENT of the input: the swap is refused. */
+  readonly below: boolean;
+}
+
+/**
+ * What a `mainnet_demo_low_minimum` refusal carries, for a developer (never the user's line): the two values and the
+ * minimum as `floor(minimum × 10,000 / input)` basis points. A refused swap's input is always worth more than 0.
+ */
+export interface DemoLowMinimum {
+  readonly inputUsdMicros: UsdMicros;
+  readonly minimumUsdMicros: UsdMicros;
+  readonly ratioBps: bigint;
+}
 
 export type DemoAssessment =
   | { readonly ok: true; readonly network: DemoNetwork; readonly usdMicros: UsdMicros; readonly capUsdMicros: UsdMicros; readonly movements: readonly DemoMovement[]; readonly bridge?: DemoBridge; readonly swap?: DemoSwap }
@@ -296,6 +328,8 @@ export type DemoAssessment =
       readonly detail?: string;
       /** The token a `mainnet_demo_unpriced` refusal has no price for (a Solana mint, a Sui coin type), with `detail`. */
       readonly token?: string;
+      /** A `mainnet_demo_low_minimum` refusal's values, for developers. */
+      readonly swapFloor?: DemoLowMinimum;
     };
 
 /**
@@ -338,6 +372,37 @@ export function usdOf(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'price
   return (amount * asset.priceUsdMicros + scale - 1n) / scale;
 }
 
+/** `floor(amount × price / 10^decimals)`: an asset amount in USD micros, rounded down (never over). */
+export function usdOfDown(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'>): UsdMicros {
+  if (amount <= 0n) return 0n;
+  return (amount * asset.priceUsdMicros) / 10n ** BigInt(asset.decimals);
+}
+
+/**
+ * The least a swap's minimum output may be worth, as a percentage of what it takes: checked only when both
+ * the deposited and the output asset have live prices. On the fixed table a price is up to five times the market, so
+ * the ratio means nothing there and there is no floor.
+ */
+export const MAINNET_DEMO_SWAP_FLOOR_PERCENT = 80n;
+
+/**
+ * A swap's minimum output against its deposit, in exact integer maths and against the user: the deposit's value
+ * rounded up, the minimum's rounded down. `below` when `minimum × 100 < input × MAINNET_DEMO_SWAP_FLOOR_PERCENT`, so
+ * exactly 80% passes. Each side's asset carries the price to value it with.
+ */
+export function demoSwapFloor(
+  input: { readonly amount: bigint; readonly asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'> },
+  minimum: { readonly amount: bigint; readonly asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'> },
+): DemoSwapFloor {
+  const inputUsdMicros = usdOf(input.amount, input.asset);
+  const minimumUsdMicros = usdOfDown(minimum.amount, minimum.asset);
+  return {
+    inputUsdMicros,
+    minimumUsdMicros,
+    below: minimumUsdMicros * 100n < inputUsdMicros * MAINNET_DEMO_SWAP_FLOOR_PERCENT,
+  };
+}
+
 const isDemoSymbol = (s: string): s is MainnetDemoAsset => (MAINNET_DEMO_ASSETS as readonly string[]).includes(s);
 
 /** `asset` at the price the book gives it. An asset the book doesn't price is refused, not valued at the table's. */
@@ -374,6 +439,11 @@ class Refusal extends Error {
 export const DEMO_CANT_VALUE_WORDS = 'The demo can’t value this, so it won’t sign it';
 /** A Solana or Sui token the demo has no price for. */
 export const DEMO_NO_PRICE_WORDS = 'No price for this token, so the demo won’t sign it';
+/** A Solana or Sui send from another wallet than the signing one (the Tech Lead's 2026-12-18 wording). */
+export const DEMO_OTHER_WALLET_WORDS = 'This send is from another wallet, so the demo won’t sign it.';
+const otherWallet = (): never => {
+  throw new Refusal('mainnet_demo_unknown_call', DEMO_OTHER_WALLET_WORDS, { detail: 'a send from another address' });
+};
 const cantValue = (detail: string): never => {
   throw new Refusal('mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS, { detail });
 };
@@ -418,6 +488,14 @@ function demoRoute(route: SodaxRoute): DemoRoute {
 /** A deposit's spoke side, for the hub wallet and intent checks (sodax-deposit.ts). */
 export type DemoSpokeDeposit = SodaxSpokeDeposit;
 
+/** A read swap's terms, for the minimum's floor: the deposit (its listed asset and amount) and the intent's output. */
+interface SwapTerms {
+  readonly input: DemoAsset;
+  readonly amount: bigint;
+  readonly outputHubAsset: string;
+  readonly minOutputAmount: bigint;
+}
+
 /** What an assessment knows about a bridge or swap: who may receive one, and the one it found. */
 interface BridgeContext {
   readonly recipients: DemoBridgeRecipients | undefined;
@@ -426,6 +504,8 @@ interface BridgeContext {
   /** The server-corrected time. */
   readonly nowMs: number;
   found: DemoRoute | null;
+  /** The swap `found` is, if it is one. */
+  swap: SwapTerms | null;
 }
 
 /** A read deposit, or the demo's refusal; at most one bridge or swap per request, so the popup can describe all of it. */
@@ -435,6 +515,7 @@ function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepo
   if (reading.kind !== 'deposit') {
     if (ctx.found) unknownCall('more than one bridge or swap in a request');
     ctx.found = demoRoute(reading.kind === 'bridge' ? { bridge: reading.bridge } : { swap: reading.swap });
+    if (reading.kind === 'swap') ctx.swap = { input: reading.asset, amount: reading.amount, outputHubAsset: reading.swap.outputHubAsset, minOutputAmount: reading.swap.minOutputAmount };
   }
   return reading;
 }
@@ -564,7 +645,7 @@ const solanaSetup = (value: Valuer): DemoMovement => {
  */
 export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoValuer): DemoMovement[] {
   if (decoded.network !== 'mainnet') return cantValue('a Solana request for another network');
-  if (demoSender(decoded) !== signer) return cantValue('a send from another address');
+  if (demoSender(decoded) !== signer) return otherWallet();
   const sol = MAINNET_DEMO.solana.native;
   if (decoded.send === 'sol') {
     const t = decoded.transfer;
@@ -591,7 +672,7 @@ export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoV
  */
 export function assessSui(decoded: DemoSuiTx, signer: string, value: DemoValuer): DemoMovement[] {
   if (decoded.network !== 'mainnet') return cantValue('a Sui request for another network');
-  if (demoSender(decoded) !== signer) return cantValue('a send from another address');
+  if (demoSender(decoded) !== signer) return otherWallet();
   const sui = MAINNET_DEMO.sui.native;
   if (decoded.send === 'sui') {
     const t = decoded.transfer;
@@ -662,7 +743,7 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
   // With the whole table in use nothing is asked of the request first, as before live prices.
   if (expired && MAINNET_DEMO_ASSETS.every((a) => prices.assets[a].source === 'fixed')) return stale;
   const value: Valuer = (amount, asset) => usdOf(amount, pricedDemoAsset(asset, prices));
-  const ctx: BridgeContext = { recipients, signer, nowMs, found: null };
+  const ctx: BridgeContext = { recipients, signer, nowMs, found: null, swap: null };
   let movements: DemoMovement[];
   try {
     if (decoded.kind === 'evm_tx') movements = assessEvm(decoded.tx, MAINNET_DEMO.evm[decoded.chainId] as DemoEvmChain, value, ctx);
@@ -671,7 +752,7 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, signer, value, ctx);
     } else if (decoded.kind === 'solana_tx' || decoded.kind === 'sui_tx') {
       // The send must be the signer's own (the decoder checked it against the subject; a direct caller may not have).
-      if (demoSender(decoded) !== signer) cantValue('a send from another address');
+      if (demoSender(decoded) !== signer) otherWallet();
       movements = decoded.kind === 'solana_tx' ? assessSolana(decoded, signer, value) : assessSui(decoded, signer, value);
     }
     else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
@@ -693,5 +774,37 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       message: `Journear’s mainnet demo signs at most ${formatUsd(cap)} per transaction; this one can move about ${formatUsd(usdMicros)}`,
     };
   }
+  const swapFloor = ctx.swap ? liveSwapFloor(ctx.swap, prices) : null;
+  if (swapFloor === 'unlisted') return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell what this swap returns, so the mainnet demo won’t sign it' };
+  if (swapFloor?.below) {
+    // `below` means minimum × 100 < input × 80, so the input is worth more than 0.
+    const { inputUsdMicros, minimumUsdMicros } = swapFloor;
+    return {
+      ok: false,
+      reason: 'mainnet_demo_low_minimum',
+      network,
+      swapFloor: { inputUsdMicros, minimumUsdMicros, ratioBps: (minimumUsdMicros * 10_000n) / inputUsdMicros },
+      message: `This swap could return much less than it takes: its minimum is worth under ${MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString()}% of what goes in, so the mainnet demo won’t sign it`,
+    };
+  }
   return { ok: true, network, usdMicros, capUsdMicros: cap, movements, ...ctx.found };
+}
+
+/** Every asset the demo lists, deposited or paid out, with the hub asset that names it. */
+function listedDemoAssets(): DemoAsset[] {
+  const evm = Object.values(MAINNET_DEMO.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]);
+  const payout = [MAINNET_DEMO.solana, MAINNET_DEMO.sui].flatMap((p) => [p.native, ...Object.values(p.tokens)]);
+  return [...evm, MAINNET_DEMO.stellar.native, ...Object.values(MAINNET_DEMO.stellar.assets), ...payout];
+}
+
+/**
+ * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price on the fixed
+ * table. The output asset is the listed one the intent's hub asset names; `unlisted` (unreachable: the reader returns
+ * only a listed output, from the same listing) is refused, as nothing could value it.
+ */
+function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook): DemoSwapFloor | null | 'unlisted' {
+  const output = listedDemoAssets().find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
+  if (!output || !isDemoSymbol(output.symbol) || !isDemoSymbol(terms.input.symbol)) return 'unlisted';
+  if (prices.assets[terms.input.symbol].source !== 'live' || prices.assets[output.symbol].source !== 'live') return null;
+  return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }

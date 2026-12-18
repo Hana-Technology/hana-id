@@ -98,7 +98,7 @@ describe('readDemoBalance on Solana mainnet', () => {
     expect(await readDemoBalance(SOLANA, ME, fetchFn, undefined, undefined, { solana: [A, B] })).toEqual({ kind: 'unknown' });
   });
 
-  it('a read that ignores the abort: still unknown at the limit (the timer races it)', async () => {
+  it('a read that ignores the abort: still unknown at the limit (the timer races it)', { retry: 0 }, async () => {
     const fetchFn = () => new Promise<Response>(() => undefined);
     expect(await readDemoBalance(SOLANA, ME, fetchFn, undefined, 20, { solana: [A, B] })).toEqual({ kind: 'unknown' });
   });

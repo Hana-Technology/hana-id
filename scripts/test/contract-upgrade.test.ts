@@ -1537,11 +1537,7 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(proposals()).toEqual([]);
   });
 
-  it.each([
-    ['propose', 0],
-    ['approve', 1],
-    ['execute', 2],
-  ] as const)('%s: onPlan cannot change what is signed: a hook that mutates its argument stops the step, and nothing is sent', async (which) => {
+  it.each([['propose'], ['approve'], ['execute']] as const)('%s: onPlan cannot change what is signed: a hook that mutates its argument stops the step, and nothing is sent', async (which) => {
     await prepare();
     if (which !== 'propose') await propose(A);
     if (which === 'execute') {

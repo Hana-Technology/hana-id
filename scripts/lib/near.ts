@@ -113,6 +113,15 @@ export interface TxSigner {
   keyPair: KeyPair;
 }
 
+/** What a caller of `sendTx` may learn as it happens (public values only). */
+export interface SendTxOptions {
+  /**
+   * Called once the transaction is signed and before it is sent, with its hash, nonce and public key: from then on
+   * it may reach the chain. An error before this call means nothing was signed or sent.
+   */
+  onSigned?: (t: { hash: string; nonce: string; publicKey: string }) => void;
+}
+
 /**
  * The JSON-RPC methods that only read, and so are retried when the node gives no answer (an allow-list: any method not
  * here, `send_tx` and `broadcast_tx_*` first, is sent exactly once). The Tech Lead's 2026-12-18 choice: reads retry
@@ -331,38 +340,47 @@ export class NearRpc {
    * `receiptLogs`: each receipt's executor and logs, in the order the RPC lists them (a DAO vote's executed call logs
    * its events there; a reader trusts an event only from the contract it expects, never any receipt's).
    */
-  async sendTx(signer: TxSigner, receiverId: string, actions: Action[], timeoutMs = 120_000): Promise<{ hash: string; value: unknown; receiptLogs?: ReceiptLogs[] }> {
+  async sendTx(signer: TxSigner, receiverId: string, actions: Action[], timeoutMs = 120_000, o: SendTxOptions = {}): Promise<{ hash: string; value: unknown; receiptLogs?: ReceiptLogs[] }> {
     const publicKey: PublicKey = signer.keyPair.getPublicKey();
     const key = await this.accessKey(signer.accountId, publicKey.toString());
     if (!key) throw new Error(`Key ${publicKey.toString()} is not an access key of ${signer.accountId}`);
-    const tx = createTransaction(signer.accountId, publicKey, receiverId, BigInt(key.nonce) + 1n, actions, baseDecode(key.block_hash));
+    const nonce = BigInt(key.nonce) + 1n;
+    const tx = createTransaction(signer.accountId, publicKey, receiverId, nonce, actions, baseDecode(key.block_hash));
     const digest = new Uint8Array(createHash('sha256').update(encodeTransaction(tx)).digest());
     const signed = new SignedTransaction({ transaction: tx, signature: new Signature({ keyType: publicKey.keyType, data: signer.keyPair.sign(digest).signature }) });
     const hash = baseEncode(digest);
-
-    let outcome: FinalOutcome | null = null;
+    // Signed: from here on the transaction may reach the chain, and every error names it.
+    o.onSigned?.({ hash, nonce: nonce.toString(), publicKey: publicKey.toString() });
     try {
-      // Sent exactly once, never again (not through `call`'s retries).
-      outcome = await this.once<FinalOutcome>('send_tx', { signed_tx_base64: Buffer.from(signed.encode()).toString('base64'), wait_until: 'FINAL' });
-    } catch (err) {
-      // No answer but a 429 (a refusal before it was taken): it may have landed, so wait for it by hash below.
-      const unknown = err instanceof NoAnswer && err.status !== 429;
-      if (!unknown && !isTimeout(err)) throw new Error(`NEAR rejected transaction ${hash}: ${(unwrap(err) as Error).message}`);
-    }
-    const deadline = this.now() + timeoutMs;
-    const settled = (o: FinalOutcome | null): o is FinalOutcome => !!o && ('SuccessValue' in o.status || 'Failure' in o.status);
-    while (!settled(outcome)) {
-      if (this.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}: it may or may not have landed: read the chain before sending again`);
-      await this.sleep(1000);
+      let outcome: FinalOutcome | null = null;
       try {
-        outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
+        // Sent exactly once, never again (not through `call`'s retries).
+        outcome = await this.once<FinalOutcome>('send_tx', { signed_tx_base64: Buffer.from(signed.encode()).toString('base64'), wait_until: 'FINAL' });
       } catch (err) {
-        if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
+        // No answer but a 429 (a refusal before it was taken): it may have landed, so wait for it by hash below.
+        const unknown = err instanceof NoAnswer && err.status !== 429;
+        if (!unknown && !isTimeout(err)) throw new Error(`NEAR rejected transaction ${hash}: ${(unwrap(err) as Error).message}`);
       }
+      const deadline = this.now() + timeoutMs;
+      const settled = (out: FinalOutcome | null): out is FinalOutcome => !!out && ('SuccessValue' in out.status || 'Failure' in out.status);
+      while (!settled(outcome)) {
+        if (this.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}: it may or may not have landed: read the chain before sending again`);
+        await this.sleep(1000);
+        try {
+          outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
+        } catch (err) {
+          if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
+        }
+      }
+      const failure = failureText(outcome);
+      if (failure) throw new Error(`Transaction ${hash} failed: ${failure}`);
+      return { hash, value: successValue(outcome), receiptLogs: outcome.receipts_outcome.map((r) => ({ executor: r.outcome.executor_id ?? '', logs: r.outcome.logs ?? [] })) };
+    } catch (err) {
+      // An answer that can't be read (a malformed outcome) still names the transaction: it may have landed.
+      const text = err instanceof Error ? err.message : String(err);
+      if (text.includes(hash)) throw err;
+      throw new Error(`The answer about transaction ${hash} could not be read (it may have landed: read the chain before sending again): ${text.slice(0, 300)}`);
     }
-    const failure = failureText(outcome);
-    if (failure) throw new Error(`Transaction ${hash} failed: ${failure}`);
-    return { hash, value: successValue(outcome), receiptLogs: outcome.receipts_outcome.map((r) => ({ executor: r.outcome.executor_id ?? '', logs: r.outcome.logs ?? [] })) };
   }
 }
 

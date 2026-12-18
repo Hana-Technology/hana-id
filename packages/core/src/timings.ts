@@ -241,6 +241,42 @@ export const TIMINGS_MAX_KEYS = 48;
  * than make it one a released SDK refuses (its `isTimings` has the same limit, and a refused record fails the reply).
  */
 export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading', 'early', 'earlyLead'];
+/**
+ * Instant sign-in's lookup (POST /v1/wallets/lookup), a pk_test_ app's sign-in only, when the early check's lookup
+ * answered with a wallet: `lookupRtt` its round trip on the vault's clock (the request alone, not its signing), and the
+ * API's own total and phases: `Gate` (the app and its origins), `Limits` (the per-IP limit), `Token` (the token's or
+ * the passkey proof's check), `Budgets` (5b's chain reads and the lookup's budgets), `Chain` (NEAR `get_identity`),
+ * `Reads` (D1's wallet rows), `Insert` (the `wallet_lookups` row). Overlapped with `verify` and `chain` (the lookup runs
+ * beside the sign-in), so never added to the total; absent for a lookup that answered `{known: false}`. The port's
+ * record had no room left for them (TIMINGS_MAX_KEYS): the entries supplied are added as one group, all of them or
+ * none, only while the record has room for every one (`timingGroupIfRoom`).
+ */
+export const LOGIN_TIMING_LOOKUP = [
+  'lookupRtt',
+  'lookupServer',
+  'lookupServerGate',
+  'lookupServerLimits',
+  'lookupServerToken',
+  'lookupServerBudgets',
+  'lookupServerChain',
+  'lookupServerReads',
+  'lookupServerInsert',
+] as const;
+export type LookupTimingName = (typeof LOGIN_TIMING_LOOKUP)[number];
+
+/**
+ * `record` with every entry of `group` (of the entries supplied) added if the record has room for all of the new ones
+ * (entries it has already are replaced, not counted twice); else `record` as it is. The entries supplied are never
+ * added in part: a part would be misread.
+ */
+export function timingGroupIfRoom(record: Record<string, number>, group: Partial<Record<LookupTimingName, number>>): Record<string, number> {
+  const entries = Object.entries(group).filter(([k, ms]) => (LOGIN_TIMING_LOOKUP as readonly string[]).includes(k) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
+  if (entries.length === 0) return record;
+  const added = entries.filter(([k]) => !(k in record)).length;
+  if (Object.keys(record).length + added > TIMINGS_MAX_KEYS) return record;
+  return { ...record, ...Object.fromEntries(entries) };
+}
+
 /** `record` with `name: ms` added if it has room for one more entry (or has the entry already); else `record` as it is. */
 export function timingIfRoom(record: Record<string, number>, name: (typeof LOGIN_TIMING_IF_ROOM)[number], ms: number): Record<string, number> {
   if (!(name in record) && Object.keys(record).length >= TIMINGS_MAX_KEYS) return record;

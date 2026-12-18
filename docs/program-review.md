@@ -55,6 +55,23 @@ and its two hub assets, and the reviewed listing has Sui as a source and a desti
 (no entry: a payout there is never a card). Nothing signed on Sui is read by the reviewed reading yet: that comes with
 the decoded Sodax deposit on Sui (piece M5e). The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
+A Solana network (piece M6b, stage A3 of D1137) is a row of its own kind (`SodaxSolanaNetwork`): Solana mainnet's
+genesis hash, relay id 1, the asset manager and the connection programs with their program-data accounts, and every
+account a deposit's `transfer` names in its eleven seats: the asset manager's config (seed `config-seed`), the SOL vault
+(`vault_native`), the authority (`dapp_authority`), each listed mint's token vault (`vault_seed` and the mint), the
+connection's config (`config`), and the hub chain and hub asset manager the asset manager hands deposits to. Each was
+read from two providers and is derived again offline by `packages/core/test/sodax-solana-deposit.test.ts`; a token is
+listed on Solana only with its pinned vault (a test holds the reviewed listing and the demo's to that). Solana's row,
+its USDC vault member and its hub assets (SOL and Circle's USDC) went in with the reader in piece M6b; its upgrade
+records come in piece M6c (until then the watch's `WATCHED_SODAX_NETWORKS` and `WATCHED_SODAX_HUB_ASSETS` leave Solana
+and its two hub assets out, as they did Sui's until M5c) and its two entries (`sodax-solana-swap`,
+`sodax-solana-bridge`) in piece M6d. Until then no
+entry is on Solana and no entry's `code` names a Solana record, not even its USDC member's hub asset: M6d adds Solana's
+records to every entry it is a destination of, every bridge entry included, so an entry signed before M6d merges drops
+back to unsigned then (none is signed today). Recording real deposits: `node
+packages/core/test/fixtures/capture-sodax-solana-deposits.mjs <signature>=<label> … >
+packages/core/test/fixtures/sodax-solana-deposits.json` (read-only; the built-in set plus the signatures given).
+
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
   derives from: the hub asset manager on Sonic must answer `spokeAssetManager(relayChainId)` with the row's asset

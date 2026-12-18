@@ -171,10 +171,11 @@ export const MAINNET_DEMO = Object.freeze({
     hubAssetManager: SODAX.bridge.hubAssetManager,
     /** Sodax's hub wallet factory on Sonic, which a user's hub wallet derives from (sodaxHubWallet). */
     hubWalletFactory: SODAX.hubWalletFactory,
-    // Sui's member is a spoke member of the reader's since piece M5b (its deposit reader), but the demo reads nothing
-    // signed on Sui yet (piece M5e): for the demo it stays a member it may deliver to only, as in stage A1.
-    usdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain !== 'sui')),
-    payoutUsdc: Object.freeze([...SODAX.bridge.payoutUsdc, ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')]) as readonly SodaxBridgeAsset<'solana' | 'sui'>[],
+    // Sui's and Solana's members are spoke members of the reader's since pieces M5b and M6b (their deposit readers), but
+    // the demo reads nothing signed on Sui or Solana yet: for the demo they stay members it may deliver to only, as in
+    // stage A1 (Solana's first, as then).
+    usdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain !== 'sui' && m.chain !== 'solana')),
+    payoutUsdc: Object.freeze([...SODAX.bridge.usdc.filter((m) => m.chain === 'solana'), ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')]) as readonly SodaxBridgeAsset<'solana' | 'sui'>[],
   }),
   evm: Object.freeze({
     8453: Object.freeze({

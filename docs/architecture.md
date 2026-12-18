@@ -2528,8 +2528,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
    network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
    Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
-   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1) are destinations only: no asset manager, no
-   reviewed entry, and nothing signed on them is read. Sui (relay id 21) is a Sodax spoke network since piece M5b
+   (stage A1, D1137).** Both were destinations only at first (no asset manager, no reviewed entry, nothing signed on
+   them read); Solana (relay id 1) became a Sodax spoke network in piece M6b (below). Sui (relay id 21) is a Sodax spoke network since piece M5b
    (stage A2, D1137): its `SODAX_NETWORKS` row pins Sui mainnet's chain identifier, the one reviewed asset manager package
    (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
    id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
@@ -2547,14 +2547,14 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `readSodaxDeposit` still reads a Sui request as `not_sodax`. Since piece M5d Sui has its two reviewed entries
    (`sodax-sui-swap`, `sodax-sui-bridge`, unsigned, both waiting on piece M5e; `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
-   a destination and Solana as a payout network. In the reviewed reading a swap paying out on Sui or Solana the user's
+   a destination, and Solana (from the hub-asset table since piece M6b) as a destination only while it has no entry. In the reviewed reading a swap paying out on Sui or Solana the user's
    own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
    the generic red (no Sui or Solana address reaches it until piece M5f); a card on Sui needs Sui's
    entry of the reading live and the user's own Sui address; Solana never has a card. The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
    `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
    multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
-   (`capture-sodax-sui-sdk.mjs`). **Solana as a Sodax source (M6, in pieces; still a payout network only).** Piece M6a
+   (`capture-sodax-sui-sdk.mjs`). **Solana as a Sodax source (M6, in pieces; nothing calls its reader yet).** Piece M6a
    adds the pure pieces a Solana deposit will be read with, in `packages/core/src/solana/sodax.ts`, and nothing calls
    them: `decodeSolanaComputeBudgetData` (`SetComputeUnitLimit`, 5 bytes, at most 1,400,000; `SetComputeUnitPrice`, 9
    bytes; any other Compute Budget instruction refused), `solanaComputeBudget(message)` (over the whole message: its
@@ -2568,11 +2568,40 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    manager hands the connection). Each refusal has a reason (`SodaxSolanaCodecReason`), nothing throws on hostile
    bytes. `packages/core/test/solana-sodax-codec.test.ts` checks them against three real deposits whose recorded
    signatures verify (`fixtures/sodax-solana-m6a-samples.json`: the fee each paid, and the `send_message` bytes the
-   chain recorded), against `@solana/web3.js`, and with the hostile cases and a seeded fuzz.
+   chain recorded), against `@solana/web3.js`, and with the hostile cases and a seeded fuzz. Piece M6b makes Solana a
+   `SODAX_NETWORKS` row of its own kind (`SodaxSolanaNetwork`; `SODAX_PAYOUT_NETWORKS`, the payout members and
+   `SODAX.bridge.payoutUsdc` are gone): Solana mainnet's genesis hash, relay id 1, the asset manager
+   (`AnCCJjhe…V8qKH`) and the connection (`GxS8i6D9…MUXB`) with their program-data accounts, the asset manager's config
+   (seed `config-seed`), the SOL vault (`vault_native`), the authority (`dapp_authority`), USDC's token vault
+   (`vault_seed` and the mint), the connection's config (`config`), and the hub it hands deposits to (chain 146, the hub
+   asset manager), read from two providers 2026-12-18 and each derived again offline by a test. Its USDC member joins
+   `SODAX_USDC_VAULT_MEMBERS`, and SOL and Circle's USDC join `SODAX_HUB_ASSETS`, so the reviewed listing's Solana
+   comes from the table. As a destination nothing changes (only where the receivers can receive on Solana), and the
+   demo's bridge still names Solana's and Sui's members delivery-only (`MAINNET_DEMO.sodaxBridge.payoutUsdc`). No entry
+   is on Solana or names a Solana record (not even its USDC member's hub asset) until pieces M6c and M6d, so no entry's
+   `code` changes here. `readSodaxSolanaDeposit(message, genesisHash, signer, { listing, receivers, nowMs, fees, data })`
+   reads a Solana mainnet deposit from the signed message and the details the app hands over: `not_sodax` unless the
+   genesis hash is mainnet's and an instruction calls the pinned asset manager; then no lookup table; one signer, not
+   read-only, the session's own address (key 0, so it pays); exactly three instructions, the compute-unit limit, the
+   price and `transfer`; each of the eleven accounts against its seat's pin, compared per seat (SOL's shape: the SOL
+   vault and the asset manager's id as "none" in the three token seats; a token's: the mint listed, else
+   `unlisted_asset`, its pinned vault, and the signer's own classic-Token account for it); the message's keys exactly
+   those, the asset manager and the Compute Budget program, each once, with exactly the SDK's writable set (4 of 10 keys
+   for SOL, 5 of 12 for a token); `to` the signer's own hub wallet for relay id 1, before the details; then the details:
+   none is `needs_data` (everything else checked, a refusal for every caller), and given ones must hash (keccak256) to
+   the signed 32 bytes, else `unknown_call`, and are read by the same hub-call rules as EVM, Stellar and Sui. A read
+   deposit's `maxFee` is the bigint fee bound, and `solana` holds what the test run must see (piece M6e): the vault, the
+   token account and mint, the connection, hub chain 146, the hub asset manager, and the `send_message` RLP built from
+   the checked seats and the signer's key. Nothing calls it, and `readSodaxDeposit` still reads a Solana request as
+   `not_sodax`. Fixtures: real deposits by other users (public chain data) from two Solana providers, with their
+   details read back from the hub transaction Sodax's relay API names, on two Sonic providers
+   (`packages/core/test/fixtures/capture-sodax-solana-deposits.mjs`, which takes further signatures on its command line
+   for the Tech Lead's own deposits; `sodax-solana-deposits.json`); `packages/core/test/sodax-solana-deposit.test.ts`
+   and `sodax-m6b-differential.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
-   the payout at the book's live price by symbol, M3f), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   the payout at the book's live price by symbol, M3f), and the demo's `sodaxBridge.payoutUsdc` (Solana's and Sui's vault members) lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others

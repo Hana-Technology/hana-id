@@ -7,4 +7,4 @@
 - `docs/integration.md`: the `firstLoad` and `firstPrep` timing note's status (switched on, not yet deployed)
 - `docs/quiet-signin-spec.md`: the sign-in first section's status line and the switch's "as it ships"
 - `apps/smoke/README.md`: the `firstLoad` row's status
-- `apps/e2e/README.md`: the sign-in first section: the switch on as it ships, every spec's second Google sign-in in a context taking this order, the Home specs' marker-only check (`MARKER_ONLY`, `LOCAL_KEYS`), `token_has_pii` clearing the marker
+- `apps/e2e/README.md`: the sign-in first section: the switch on as it ships, every spec's second Google sign-in in a context taking this order, the Home specs' marker-only check (`MARKER_ONLY`, `LOCAL_KEYS`), `token_has_pii` clearing the marker, a lasting `server_error` giving a one-day "not before"; checked against a run of the whole e2e suite in chromium, firefox and webkit with the switch on

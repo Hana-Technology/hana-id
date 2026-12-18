@@ -5,8 +5,8 @@
 // never does.
 //
 // The entries are Sodax's deposit into its spoke asset manager, one per source network and reading (Base, 8453,
-// Stellar's public network, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56 (a swap only), Avalanche 43114 and
-// Ethereum 1 today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
+// Stellar's public network, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56 (a swap only), Avalanche 43114,
+// Ethereum 1 and Sui mainnet today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
 // (sodax-deposit.ts readSodaxDeposit). An entry covers what its network sends to any other network whose own entry of
 // the same reading is live too (destinationCovered), so both ends of a route are reviewed. Pinned data built into the
 // popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
@@ -153,30 +153,39 @@ export interface ReviewedProgramCall {
   readonly review: ProgramReview | null;
 }
 
-/**
- * A network that has entries: EVM and Stellar. Sui became a Sodax network in piece M5b (its deposit reader), with no
- * entry, no records and no place in any entry's destinations: those come with piece M5d (its entries, `ContractChain`
- * and records) after M5c (the upgrade watch's Sui records). Until then an entry on Sui is a build that doesn't load.
- */
-type EntryNetwork = Exclude<SodaxNetwork, { readonly kind: 'sui' }>;
-const entryNetwork = (id: SodaxNetworkId): EntryNetwork => {
-  const n = sodaxNetworkById(id) as SodaxNetwork;
-  if (n.kind === 'sui') throw new Error('Sodax entries: Sui has none yet (piece M5d)');
-  return n;
-};
-/** Whether a network may be an entry's destination: not Sui until its records and entries exist (piece M5d). */
-const hasEntries = (n: SodaxNetwork): n is EntryNetwork => n.kind !== 'sui';
+const networkOf = (id: SodaxNetworkId): SodaxNetwork => sodaxNetworkById(id) as SodaxNetwork;
 
 /** A network's chain as the verified list keys it. */
 const chainOfNetwork = (id: SodaxNetworkId): ContractChain => {
-  const n = entryNetwork(id);
-  return Object.freeze(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : { kind: 'stellar', networkPassphrase: n.networkPassphrase });
+  const n = networkOf(id);
+  switch (n.kind) {
+    case 'evm':
+      return Object.freeze({ kind: 'evm', chainId: n.chainId });
+    case 'stellar':
+      return Object.freeze({ kind: 'stellar', networkPassphrase: n.networkPassphrase });
+    case 'sui':
+      return Object.freeze({ kind: 'sui', chainIdentifier: n.chainIdentifier });
+  }
 };
-const programOf = (id: SodaxNetworkId): string => entryNetwork(id).assetManager;
+/** The program a deposit on the network goes to: its asset manager (on Sui, the one reviewed package). */
+const programOf = (id: SodaxNetworkId): string => {
+  const n = networkOf(id);
+  return n.kind === 'sui' ? n.assetManager.package : n.assetManager;
+};
 const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
 const SODAX_SDK = 'https://unpkg.com/@sodax/sdk@2.2.0/dist';
 const SODAX_DEPLOYMENTS = 'https://docs.sodax.com/developers/deployments/mainnet';
 const SODAX_INTENTS_DOC = 'https://docs.sodax.com/developers/technical-overview/intents';
+/**
+ * A Sui entry's own sources, beside the shared ones: the SDK version whose Sui deposit (SuiSpokeService) the reader
+ * follows, the config naming the `Config` and connection `State`, and the chain reads of the package and the `Config`.
+ */
+const SUI_SOURCES = [
+  'https://unpkg.com/@sodax/sdk@2.4.0/dist',
+  'https://unpkg.com/@sodax/types@2.4.0/dist',
+  'https://suivision.xyz/package/0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72',
+  'https://suivision.xyz/object/0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61',
+] as const;
 // Every upgrade-watch record a reading relies on (scripts/lib/reviewed-programs-record.ts), so a change in any of them
 // names the entry as affected: the asset manager the user's transaction goes to, the hub programs and the hub wallet's
 // own code (which the factory names; added 2026-12-16 after a draft review), the hub asset tokens it may
@@ -196,47 +205,88 @@ const HUB = [
 ] as const;
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
+/** As the package's own bytecode declares it (Sodax hasn't published the Move source). */
+const SUI_DEPOSIT = 'asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)';
+const depositFunction = (id: SodaxNetworkId): string => {
+  switch (networkOf(id).kind) {
+    case 'evm':
+      return EVM_DEPOSIT;
+    case 'stellar':
+      return STELLAR_DEPOSIT;
+    case 'sui':
+      return SUI_DEPOSIT;
+  }
+};
+/**
+ * Sui's own records (scripts/lib/reviewed-programs-record.ts, piece M5c): the multisig that holds every cap, the
+ * package, its UpgradeCap and AdminCap, the `Config` (the package the SDK calls, the hub it sends to, the version gate)
+ * and its one executor, the connection's `State` (who signs deliveries) and its AdminCap, the rate limits' state, its
+ * SUI and USDC limits and its AdminCap, and the UpgradeCaps of the packages the reviewed package links to. The core
+ * test holds this list equal to the record's Sui records.
+ */
+const SUI_SPOKE_CODE = [
+  'sodax-sui-asset-manager-package',
+  'sodax-sui-asset-manager-upgrade-cap',
+  'sodax-sui-asset-manager-admin-cap',
+  'sodax-sui-asset-manager-config',
+  'sodax-sui-asset-manager-executor',
+  'sodax-sui-connection-state',
+  'sodax-sui-connection-admin-cap',
+  'sodax-sui-connection-upgrade-cap',
+  'sodax-sui-rate-limits-state',
+  'sodax-sui-rate-limit-sui',
+  'sodax-sui-rate-limit-usdc',
+  'sodax-sui-rate-limits-admin-cap',
+  'sodax-sui-rate-limits-upgrade-cap',
+  'sodax-sui-dependency-upgrade-cap',
+  'sodax-sui-admin',
+] as const;
 
 /**
  * A network's own records: its asset manager, and on an EVM network the asset manager's own settings (its message
  * layer and rate limit, which the Safe re-points with no upgrade; PR 509's review), its rate-limit contract, its message
- * layer, its validators and its owner Safe.
+ * layer, its validators and its owner Safe; on Sui, SUI_SPOKE_CODE.
  */
-const spokeCode = (id: SodaxNetworkId): readonly string[] =>
-  entryNetwork(id).kind === 'evm'
-    ? [`sodax-asset-manager-${id}`, `sodax-asset-manager-settings-${id}`, `sodax-rate-limit-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`]
-    : [`sodax-asset-manager-${id}`];
+const spokeCode = (id: SodaxNetworkId): readonly string[] => {
+  switch (networkOf(id).kind) {
+    case 'evm':
+      return [`sodax-asset-manager-${id}`, `sodax-asset-manager-settings-${id}`, `sodax-rate-limit-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`];
+    case 'stellar':
+      return [`sodax-asset-manager-${id}`];
+    case 'sui':
+      return SUI_SPOKE_CODE;
+  }
+};
 /** A hub asset token's record: `sodax-hub-asset-{network}-{symbol}`. */
 const hubAssetCode = (h: SodaxHubAsset): string => `sodax-hub-asset-${h.network}-${h.symbol.toLowerCase()}`;
 const hubAssetsOn = (id: SodaxNetworkId): readonly string[] => SODAX_HUB_ASSETS.filter((h) => h.network === id).map(hubAssetCode);
 /**
  * The networks a reading from `from` may deliver to, in the table's order: for a swap every other network the
  * hub-asset table has a token on (the reviewed listing's), for the bridge every other network with a vault member.
- * Sui is left out until its entries exist (hasEntries; the reviewed listing doesn't have it either).
+ * Payout-only networks (Solana) have no entries, so no card ever delivers there and no record of theirs is needed.
  */
 const destinationsOf = (from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly SodaxNetworkId[] =>
-  SODAX_NETWORKS.filter(hasEntries)
-    .filter((n) => n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)))
+  SODAX_NETWORKS.filter((n) => n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)))
     .map((n) => n.id);
 /** An entry's upgrade-watch records: its own network's, the hub's, what it may spend or pay out, and each destination's. */
 function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] {
   const to = destinationsOf(from, reading);
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
-  const members = SODAX_USDC_VAULT_MEMBERS.filter((m) => hasEntries(sodaxNetworkById(m.network) as SodaxNetwork)).map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
+  const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
   return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5 too. */
 function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge'): ReviewedProgramCall {
-  const evm = entryNetwork(network).kind === 'evm';
+  const sui = networkOf(network).kind === 'sui';
   return Object.freeze({
     id: `sodax-${network}-${reading}` as const,
     partner: 'Sodax' as const,
     network,
     chain: chainOfNetwork(network),
     program: programOf(network),
-    function: evm ? EVM_DEPOSIT : STELLAR_DEPOSIT,
+    function: depositFunction(network),
     reading,
-    sources: Object.freeze(reading === 'swap' ? [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC] : [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
+    sources: Object.freeze([...(reading === 'swap' ? [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC] : [SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]), ...(sui ? SUI_SOURCES : [])]),
     code: Object.freeze([...codeOf(network, reading)]),
     waitsOn: Object.freeze([...(reading === 'swap' ? (['S1'] as const) : []), ...(NETWORK_WAITS[network] ?? [])]),
     review: null,
@@ -264,6 +314,10 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   entryOf('avalanche', 'bridge'),
   entryOf('ethereum', 'swap'),
   entryOf('ethereum', 'bridge'),
+  // Piece M5d: Sui's two, as unsigned as every other. A deposit signed on Sui is not read by the reviewed reading yet
+  // (the decoded request has no Sodax deposit on Sui until a later piece), so these name Sui only as a destination.
+  entryOf('sui', 'swap'),
+  entryOf('sui', 'bridge'),
 ]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -312,7 +366,17 @@ export function isSignedReview(review: ProgramReview | null | undefined, entry: 
 /** An entry counts only when signed by the Tech Lead and waiting on nothing (SECURITY above). */
 export const isLiveReviewedCall = (e: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): boolean => isSignedReview(e.review, e, notes) && e.waitsOn.length === 0;
 
-const sameChain = (a: ContractChain, b: ContractChain): boolean => (a.kind === 'evm' && b.kind === 'evm' ? a.chainId === b.chainId : a.kind === 'stellar' && b.kind === 'stellar' ? a.networkPassphrase === b.networkPassphrase : false);
+const sameChain = (a: ContractChain, b: ContractChain): boolean => {
+  switch (a.kind) {
+    case 'evm':
+      return b.kind === 'evm' && a.chainId === b.chainId;
+    case 'stellar':
+      return b.kind === 'stellar' && a.networkPassphrase === b.networkPassphrase;
+    case 'sui':
+      return b.kind === 'sui' && a.chainIdentifier === b.chainIdentifier;
+  }
+};
+/** EVM addresses compared lowercase; a Stellar contract and a Sui package id exactly (each has one spelling). */
 const sameProgram = (chain: ContractChain, a: string, b: string): boolean => (chain.kind === 'evm' ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 /** The live entries for one network and program (unsigned or waiting ones are absent). */
@@ -380,9 +444,16 @@ export interface SodaxReviewedRed {
 
 export type SodaxReviewedReading = SodaxReviewedCard | SodaxReviewedRed;
 
+/**
+ * The user's own addresses as the reviewed reading takes them: piece B's `ownAddresses`, and the session's Sui and
+ * Solana addresses when the window was given them (absent today: the approve request carries `{evm, stellar}` only).
+ * Without a Sui address no card delivers on Sui, and a payout on Sui or Solana reads as today's window.
+ */
+export type SodaxReviewedOwn = OwnAddresses & { readonly sui?: string; readonly solana?: string };
+
 export interface SodaxReviewedOptions {
   /** The user's own addresses (piece B's `ownAddresses`, as the window took them), or null: no card. */
-  readonly own: OwnAddresses | null;
+  readonly own: SodaxReviewedOwn | null;
   /**
    * The window's clock (the device's): a swap's deadline is also held to at most an hour from it. The check that
    * counts is the vault's, on its server-corrected clock: it sends `own` only for a swap whose deadline is at most an
@@ -401,6 +472,11 @@ const UNCHECKED_CHAIN_WHY = 'a swap to a chain the demo doesn’t list';
 /** The reader's `why` for a receiver that is canonical but not the user's (sodax-deposit.ts ownRecipient). */
 const NOT_YOURS_WHY = 'a recipient that isn’t yours';
 
+/**
+ * The chain and program a decoded request calls, for the entries' lookup: an EVM transaction's `to`, a Stellar
+ * transaction's one contract call. A Sui transaction is none yet: the decoded request carries no Sodax deposit on Sui
+ * until a later piece, and the shared reader reads none from it, so Sui's entries match nothing as a source today.
+ */
 const chainOf = (decoded: DecodedApproval): { chain: ContractChain; program: string | null } | null => {
   if (decoded.kind === 'evm_tx') return { chain: { kind: 'evm', chainId: decoded.chainId }, program: decoded.tx.to };
   if (decoded.kind === 'stellar_tx') {
@@ -455,16 +531,24 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   if (entries.length === 0) return null;
   const signingFamily = at.chain.kind;
   // Piece B: the signing chain's own address must be the one the request (and its digest) names.
-  const own = options.own && (signingFamily === 'evm' ? options.own.evm : options.own.stellar) === signer ? options.own : null;
+  const ownOnChain = options.own && (signingFamily === 'evm' ? options.own.evm : signingFamily === 'stellar' ? options.own.stellar : options.own.sui);
+  const own = options.own && ownOnChain === signer ? options.own : null;
   // A partner fee is read (one fee entry, whole); whether it may show is the entry's review's (swapCard).
   const reading = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: own ? { wallets: own } : 'shown', nowMs: options.nowMs, fees: 'read' });
   const anyEntry = entries[0] as ReviewedProgramCall;
   if (reading.kind === 'unread' && reading.reason === 'wrong_destination') {
-    if (reading.why === UNCHECKED_CHAIN_WHY) return { kind: 'red', entry: anyEntry, line: 'unchecked_chain' };
+    // The receiver is canonical (the reader checked its form before its owner), and a network the listing has but the
+    // user's addresses can't receive on (Sui or Solana, with no address of the user's there) reads as a swap to a chain
+    // it doesn't list: read it again with the receiver only shown, to tell the two apart and to show the receiver whole.
+    const shown = reading.why === UNCHECKED_CHAIN_WHY || reading.why === NOT_YOURS_WHY ? readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: 'shown', nowMs: options.nowMs, fees: 'read' }) : null;
+    if (reading.why === UNCHECKED_CHAIN_WHY) {
+      // A payout on a network the reviewed listing has (Sui, Solana) whose receiver can't be bound to the user: no card
+      // and no red line, today's window (a card needs the destination's entry and the user's own address there).
+      if (shown && (shown.kind === 'swap' || shown.kind === 'bridge')) return null;
+      return { kind: 'red', entry: anyEntry, line: 'unchecked_chain' };
+    }
     if (reading.why === NOT_YOURS_WHY) {
-      // The receiver is canonical (the reader checked its form before its owner): read it again only to show it whole.
-      const shown = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: 'shown', nowMs: options.nowMs, fees: 'read' });
-      const address = shown.kind === 'swap' ? shown.swap.recipient : shown.kind === 'bridge' ? shown.bridge.recipient : undefined;
+      const address = shown?.kind === 'swap' ? shown.swap.recipient : shown?.kind === 'bridge' ? shown.bridge.recipient : undefined;
       return { kind: 'red', entry: anyEntry, line: 'someone_else', ...(address !== undefined ? { address } : {}) };
     }
     return { kind: 'red', entry: anyEntry, line: 'someone_else' };

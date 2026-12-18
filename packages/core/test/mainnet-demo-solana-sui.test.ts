@@ -109,15 +109,19 @@ const rewrite = (o: { withdraw?: Hex; withdrawn?: bigint; deliver?: Hex; deliver
 const base = (name: string, o: Parameters<typeof rewrite>[0]) => evmSubject(baseCallsWith(named(BRIDGES, name), rewrite(o)));
 
 describe('the reviewed config for Solana and Sui as payout networks', () => {
-  it('names Solana (relay 1), payout only, and Sui (relay 21), a spoke network since piece M5b: no reviewed entry for either', () => {
+  it('names Solana (relay 1), payout only, and Sui (relay 21), a spoke network since piece M5b: Sui has its two unsigned entries (piece M5d), Solana none', () => {
     expect(SODAX_PAYOUT_NETWORKS).toEqual([{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }]);
     expect(Object.isFrozen(SODAX_PAYOUT_NETWORKS) && SODAX_PAYOUT_NETWORKS.every((n) => Object.isFrozen(n))).toBe(true);
     // Solana is not a spoke network: nothing signed there is read. Sui is (its reader has no caller yet: piece M5b).
     expect(SODAX_NETWORKS.some((n) => (n.id as string) === 'solana')).toBe(false);
     expect(SODAX_NETWORKS.find((n) => n.id === 'sui')).toMatchObject({ kind: 'sui', name: 'Sui', relayChainId: 21 });
     expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === 'solana')).toBe(false);
-    // The reviewed program calls see neither yet (Sui's entries: piece M5d).
-    for (const id of ['solana', 'sui']) expect(REVIEWED_PROGRAMS.some((e) => e.id.includes(id) || e.code.some((c) => c.includes(id)))).toBe(false);
+    // No entry names Solana; Sui has its two, unsigned (piece M5d).
+    expect(REVIEWED_PROGRAMS.some((e) => e.id.includes('solana') || e.code.some((c) => c.includes('solana')))).toBe(false);
+    expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'sui').map((e) => [e.id, e.review])).toEqual([
+      ['sodax-sui-swap', null],
+      ['sodax-sui-bridge', null],
+    ]);
     // Relay ids are one network each, across both tables.
     const relays = [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS].map((n) => n.relayChainId);
     expect(new Set(relays).size).toBe(relays.length);
@@ -445,12 +449,14 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('a partner app’s reviewed listing has no Solana or Sui: its reader and the vault’s own-address list don’t read these', () => {
-    expect(Object.hasOwn(REVIEWED_SODAX_LISTING, 'solana') || Object.hasOwn(REVIEWED_SODAX_LISTING, 'sui')).toBe(false);
+  it('a partner app’s reviewed listing has Solana (payout only) and Sui since piece M5d: its reader reads these only with the user’s address there, and the vault’s own-address list (EVM and Stellar only) still doesn’t', () => {
+    expect(Object.hasOwn(REVIEWED_SODAX_LISTING, 'solana') && Object.hasOwn(REVIEWED_SODAX_LISTING, 'sui')).toBe(true);
     for (const c of [...SWAPS, ...BRIDGES]) {
       const s = subjectOf(c);
-      const reading = readSodaxDeposit(decodeApprovalRequest(s), s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets: ALL_WALLETS }, nowMs: NOW, fees: 'read' });
-      expect(reading.kind, c.name).toBe('unread');
+      const read = (wallets: typeof WALLETS | typeof ALL_WALLETS) => readSodaxDeposit(decodeApprovalRequest(s), s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets }, nowMs: NOW, fees: 'read' });
+      expect(read(ALL_WALLETS).kind, c.name).toBe(BRIDGES.includes(c) ? 'bridge' : 'swap');
+      // With no Solana or Sui address, as before: not read.
+      expect(read(WALLETS).kind, c.name).toBe('unread');
       expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW }), c.name).toBeNull();
     }
   });

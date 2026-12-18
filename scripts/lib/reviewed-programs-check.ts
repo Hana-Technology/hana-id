@@ -1108,15 +1108,15 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  */
 /**
  * A network the watch records: every Sodax network (EVM, Stellar and, since piece M5c, Sui). For Sui the record holds
- * the package, the Config and State, the rate limits' state, the caps and the multisig; the hub's words for relay id 21
- * on Sonic (relayMode, spokeAssetManager, assets, the validator set) are not recorded yet (they need a Sonic read), so
- * the hub checks below cover the EVM and Stellar networks only (docs/operations.md "Sodax upgrade watch", "Not watched").
+ * the package, the Config and State, the rate limits' state, the caps and the multisig, and since piece M5d (Sui's
+ * entries) the hub's words for relay id 21 on Sonic (relayMode, spokeAssetManager, assets for SUI and USDC, the
+ * validator set) and Sui's two hub assets, held below like every other network's.
  */
 export type WatchedSodaxNetwork = SodaxNetwork;
 /** The Sodax networks the watch records today (all of them). */
 export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS;
-/** The hub assets whose hub words the record holds: those of the EVM and Stellar networks. */
-export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => SODAX_NETWORKS.some((n) => n.id === h.network && n.kind !== 'sui'));
+/** The hub assets whose hub words the record holds: every one of the table. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS;
 
 export function recordNetworkProblems(
   record: ReviewedProgramRecord,
@@ -1125,9 +1125,9 @@ export function recordNetworkProblems(
   entries: readonly { readonly id: string; readonly network: string; readonly code: readonly string[] }[] = REVIEWED_PROGRAMS,
 ): string[] {
   const problems: string[] = [];
-  // The guard for piece M5d: once any entry is on Sui or names a Sui record, the hub's words for a Sui network (relay
-  // id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held like any
-  // other network's, so a Sui entry can't land without them.
+  // The guard for Sui's entries (piece M5d): once any entry is on Sui or names a Sui record, the hub's words for a Sui
+  // network (relay id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held
+  // like any other network's, so a Sui entry can't stand without them.
   const suiRecords = new Set(record.programs.filter((p) => p.kind.startsWith('sui-')).map((p) => p.id));
   const suiHub = entries.some((e) => networks.some((n) => n.kind === 'sui' && n.id === e.network) || e.code.some((c) => suiRecords.has(c)));
   const skipHub = (n: WatchedSodaxNetwork): boolean => n.kind === 'sui' && !suiHub;
@@ -1176,7 +1176,7 @@ export function recordNetworkProblems(
   if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
   else {
     for (const n of networks) {
-      if (skipHub(n)) continue; // not recorded yet (WatchedSodaxNetwork); required once a Sui entry exists
+      if (skipHub(n)) continue; // a Sui network with no entry and no record naming it: its hub words aren't required
       const relay = n.relayChainId;
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);

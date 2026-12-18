@@ -45,8 +45,15 @@ A Sui network (piece M5b, stage A2 of D1137) is a row of its own kind: Sui's cha
 manager package with its module and function, and the `Config` and connection `State` by id and initial shared
 version (read from two providers; Sodax's SDK config names the objects with version 1's package id, which no deposit
 calls, so the package is read from the Config's `latest_package_id`). Sui's row, its USDC vault member and its hub
-assets went in with the reader in piece M5b; its entries, its records and its place in other entries' destinations
-come in pieces M5c (the upgrade record) and M5d (the entries), so until then no entry's `code` names a Sui record.
+assets went in with the reader in piece M5b, its upgrade records in piece M5c, and its two entries (`sodax-sui-swap`,
+`sodax-sui-bridge`, unsigned) in piece M5d. A Sui entry's chain is `{ kind: 'sui', chainIdentifier }`, its program the
+package id (on the verified list as "Sodax Asset Manager" on Sui mainnet, compared exactly), its function
+`asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)`, and its own
+records every Sui record of the upgrade watch (the package, the caps, the Config and its executor, the State, the rate
+limits and the multisig). Since then Sui is a destination of every entry, so every entry's `code` names Sui's records
+and its two hub assets, and the reviewed listing has Sui as a source and a destination and Solana as a payout network
+(no entry: a payout there is never a card). Nothing signed on Sui is read by the reviewed reading yet: that comes with
+the decoded Sodax deposit on Sui (piece M5e). The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
@@ -219,7 +226,9 @@ The record watches each of them:
   admin caps' owners, the Config's executor and the SUI and USDC rate limits (dynamic fields, their ids derived
   offline from parent and key), the linked packages' UpgradeCaps, and the 2-of-4 multisig (`sui-multisig`, its address
   recomputed offline from its keys; in effect 2 of 3: the fourth key, "maven" and zero bytes, is not a valid Ed25519
-  point). Any use of the asset manager's AdminCap fails (it can add an executor a read by id can't see). Each
+  point). Since Sui's entries (piece M5d) the record also holds the hub's words for relay id 21 on Sonic
+  (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`) and Sui's two hub
+  assets, which a guard requires once any entry is on Sui or names a Sui record. Any use of the asset manager's AdminCap fails (it can add an executor a read by id can't see). Each
   cap's object version is watched like the Safe's counter: higher is a notice, lower fails (a stale or replayed
   answer). When the check fails on a new Sui version, `scripts/sui-package-diff.ts` compares the two packages and
   prints the disassembly commands; docs/operations.md "When Sodax upgrades its Sui package" says which size of
@@ -241,8 +250,8 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
   message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
   Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
-  the message layer's executors, Stellar's message layer, and on Sui the other tokens' rate limits and the hub's
-  words for relay id 21 (required once a Sui entry exists). The Tech Lead weighs these in question 7.
+  the message layer's executors, Stellar's message layer, and on Sui the other tokens' rate limits. The Tech Lead
+  weighs these in question 7.
 
 ## Removal
 

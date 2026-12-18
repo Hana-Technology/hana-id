@@ -11,7 +11,7 @@
 // asset against the installed @sodax/types.
 // docs/program-review.md: a token a partner's Sodax call uses is listed here and on the token list together, never
 // alone.
-import type { SodaxAssetListing, SodaxListedAsset } from './sodax-deposit.ts';
+import type { SodaxAssetListing, SodaxListedAsset, SodaxPayoutListing } from './sodax-deposit.ts';
 import type { SuiTokenNetwork } from './known-tokens.ts';
 import { SODAX_NETWORKS, type SodaxEvmNetwork, type SodaxNetworkId } from './sodax-networks.ts';
 
@@ -79,7 +79,7 @@ export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
   // Sui (piece M5b): SUI and Circle's USDC, as @sodax/types 2.4.0 lists them and the hub's `assetInfo` names them back
   // (both Sonic providers, 2026-12-16 about 16:30 UTC, when they were payout-only); the real deposit
   // 5AUmRHrQ…moAc's hub calls approve exactly SUI's hub asset (the M5 plan). USDC's coin type is Circle's (its USDC
-  // page, row "Sui", 2026-12-17). Not in the reviewed listing until Sui's entries exist (piece M5d), nor in the demo.
+  // page, row "Sui", 2026-12-17). In the reviewed listing since Sui's entries (piece M5d); not in the demo.
   Object.freeze({ hubAsset: '0x4676b2a551b25c04e235553c1C81019337384673', network: 'sui', spoke: 'native', symbol: 'SUI', decimals: 9 }),
   Object.freeze({ hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', network: 'sui', spoke: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', symbol: 'USDC', decimals: 6 }),
 ] as const);
@@ -94,14 +94,30 @@ export interface ReviewedSodaxAsset extends SodaxListedAsset {
 const asset = (h: SodaxHubAsset): ReviewedSodaxAsset => Object.freeze({ symbol: h.symbol, decimals: h.decimals, sodaxHubAsset: h.hubAsset, network: h.network, token: h.spoke });
 
 /**
- * `table` as the shared reader's listing (sodax-deposit.ts SodaxAssetListing): for each EVM network the table has a
- * token on, and Stellar, its coin and its tokens, keyed as the reader keys them (an EVM network by its chain id, Stellar
- * as `stellar`). Sui's rows are not listed here: the reviewed listing gains Sui with Sui's entries (piece M5d), so
- * until then no reviewed reading has Sui as a source or a destination. A network with tokens but no coin, a token on a network Sodax doesn't have, no Stellar coin, or a hub
- * asset or token listed twice, throws (two tokens may share a symbol: nothing looks a token up by it):
- * the table is pinned data, so that is a build that doesn't load.
+ * What a swap or bridge may pay out on Solana, a payout-only network (sodax-networks.ts SODAX_PAYOUT_NETWORKS): SOL and
+ * Circle's USDC by mint, with their hub assets, as the mainnet demo lists them (@sodax/types 2.4.0, the hub's
+ * `assetInfo` on both Sonic providers; test/reviewed-programs.test.ts holds the two equal). Solana has no entry (none
+ * until a later stage), so a reviewed reading that pays out there is never a card: it is read only so that it is no
+ * longer "a chain Journear has no reading for".
  */
-export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListing<ReviewedSodaxAsset> {
+export const SODAX_SOLANA_PAYOUT_LISTING: SodaxPayoutListing = Object.freeze({
+  native: Object.freeze({ symbol: 'SOL', decimals: 9, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
+  tokens: Object.freeze({
+    EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', decimals: 6, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
+  }),
+});
+
+/**
+ * `table` as the shared reader's listing (sodax-deposit.ts SodaxAssetListing): for each EVM network the table has a
+ * token on, Stellar and Sui, its coin and its tokens, keyed as the reader keys them (an EVM network by its chain id,
+ * Stellar as `stellar`, Sui as `sui` with its coins by full coin type), and Solana as a payout network
+ * (SODAX_SOLANA_PAYOUT_LISTING). The reader pays out on Sui and Solana only where the receivers can receive there
+ * (sodax-deposit.ts listedNetworks), so a caller whose receivers name neither reads every request as before. A network
+ * with tokens but no coin, a token on a network Sodax doesn't have, no Stellar coin, or a hub asset or token listed
+ * twice, throws (two tokens may share a symbol: nothing looks a token up by it): the table is pinned data, so that is a
+ * build that doesn't load. A table with no Sui row has no `sui`.
+ */
+export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListing<ReviewedSodaxAsset, ReviewedSodaxAsset> {
   const stellar = SODAX_NETWORKS.find((n) => n.kind === 'stellar');
   if (!stellar) throw new Error('no Stellar network');
   for (const h of table) if (!SODAX_NETWORKS.some((n) => n.id === h.network)) throw new Error(`no Sodax network ${h.network}`);
@@ -116,6 +132,7 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
   };
   const evm = SODAX_NETWORKS.filter((n): n is SodaxEvmNetwork => n.kind === 'evm' && on(n.id).length > 0);
   const stellarNative = nativeOn(stellar.id);
+  const sui = SODAX_NETWORKS.find((n) => n.kind === 'sui' && on(n.id).length > 0);
   return Object.freeze({
     evm: Object.freeze(
       Object.fromEntries(
@@ -132,15 +149,25 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
       native: Object.freeze({ ...asset(stellarNative), assetContract: stellarNative.assetContract as string }),
       assets: Object.freeze(Object.fromEntries(on(stellar.id).filter((h) => h.spoke !== 'native').map((h) => [h.spoke, Object.freeze({ ...asset(h), assetContract: h.assetContract as string })]))),
     }),
+    ...(sui
+      ? {
+          sui: Object.freeze({
+            native: asset(nativeOn(sui.id)),
+            tokens: Object.freeze(Object.fromEntries(on(sui.id).filter((h) => h.spoke !== 'native').map((h) => [h.spoke, asset(h)]))),
+          }),
+        }
+      : {}),
+    solana: SODAX_SOLANA_PAYOUT_LISTING,
   });
 }
 
 /**
  * The table as the shared reader's listing: what a reviewed Sodax call may deposit and pay out, on every Sodax network
  * the table has a token on (Base 8453, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56, Avalanche 43114,
- * Ethereum 1, and Stellar's public network today; the reader itself also pins each network's chain id or passphrase).
+ * Ethereum 1, Stellar's public network and Sui mainnet today; the reader itself also pins each network's chain id,
+ * passphrase or chain identifier), and Solana as a payout network.
  */
-export const REVIEWED_SODAX_LISTING: SodaxAssetListing<ReviewedSodaxAsset> = sodaxListingOf(SODAX_HUB_ASSETS);
+export const REVIEWED_SODAX_LISTING: SodaxAssetListing<ReviewedSodaxAsset, ReviewedSodaxAsset> = sodaxListingOf(SODAX_HUB_ASSETS);
 
 /** A hub asset token's network, as known-tokens.ts keys it. */
 export type SodaxHubAssetNetwork = { readonly kind: 'evm'; readonly chainId: number } | { readonly kind: 'stellar'; readonly networkPassphrase: string } | { readonly kind: 'sui'; readonly network: SuiTokenNetwork };

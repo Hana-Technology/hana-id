@@ -3,7 +3,7 @@
 // provider: a new package version, the UpgradeCap changed, a provider disagreeing, a malformed answer, a replayed old
 // answer. A missing or unreadable answer is never "unchanged". Plus the record's own Sui rules, offline.
 import { describe, expect, it } from 'vitest';
-import { SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { lenField, varintField } from '@hana-id/core/sui-preview';
 import { checkSuiPrograms, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
@@ -91,7 +91,8 @@ describe('a new package version fails, before and after Sodax switches the Confi
       `reviewed-programs ${CAP.id}: package is ${NEW_PACKAGE} on ${HOST(SUISCAN)}, the record says ${PKG.package}`,
       `reviewed-programs ${CAP.id}: version is 12 on ${HOST(SUISCAN)}, the record says 11`,
     ]);
-    expect(r.affects).toEqual([`${CAP.id} differs or wasn’t read: no reviewed reading names it`]);
+    // Every entry: Sui's own two, and every other network's, which may deliver on Sui (piece M5d).
+    expect(r.affects).toEqual([`${CAP.id} differs or wasn’t read: it carries ${REVIEWED_PROGRAMS.map((e) => e.id).join(', ')}`]);
     expect(r.notices).toHaveLength(1);
     expect(r.notices[0]).toMatch(/object version of Sodax Sui asset manager UpgradeCap .* has moved since the record: it was 1144922992, it is 1144922997/u);
     expect(r.notices[0]).toMatch(/The check fails on this program/u);
@@ -336,24 +337,36 @@ describe('dynamic fields, tables and linked caps (review round)', () => {
   });
 });
 
-describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 21 must be recorded first', () => {
+describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 21 must be recorded', () => {
   const entry = (network: string, code: readonly string[] = []) => ({ id: `sodax-${network}-swap`, network, code });
+  const HUB_WORDS = /^(relayMode|spokeAssetManager|assets|perChain)\[21\]/u;
+  /** The record without the hub's words for relay id 21 (as it was before piece M5d). */
+  const withoutSuiHub: ReviewedProgramRecord = {
+    ...R,
+    programs: R.programs.map((p) => (p.kind === 'evm-storage' ? { ...p, words: p.words.filter((w) => !HUB_WORDS.test(w.label)) } : p)),
+  };
 
-  it('no Sui entry today: nothing is asked of the hub for Sui', () => {
+  it('the build’s record holds them, with Sui’s two entries and every entry naming Sui’s records', () => {
+    expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'sui').map((e) => e.id)).toEqual(['sodax-sui-swap', 'sodax-sui-bridge']);
     expect(recordNetworkProblems(R)).toEqual([]);
-    expect(recordNetworkProblems(R, undefined, undefined, [entry('base', ['sodax-asset-manager-base'])])).toEqual([]);
   });
 
-  it('a Sui entry, or any entry naming a Sui record, fails until relayMode[21], spokeAssetManager[21], assets[21][…] and perChain[21] are recorded', () => {
+  it('with no Sui entry and no record of Sui named, nothing is asked of the hub for Sui', () => {
+    expect(recordNetworkProblems(withoutSuiHub, undefined, undefined, [entry('base', ['sodax-asset-manager-base'])])).toEqual([]);
+  });
+
+  it('a Sui entry, or any entry naming a Sui record, fails without relayMode[21], spokeAssetManager[21], assets[21][…] and perChain[21]', () => {
     const want = [
       "reviewed-programs sodax-hub-asset-manager-settings: no relayMode[21] word for Sodax's Sui",
       `reviewed-programs sodax-hub-asset-manager-settings: spokeAssetManager[21] isn't recorded as Sodax's Sui asset manager ${ROW.assetManager.package}`,
     ];
     for (const e of [entry('sui'), entry('base', [CAP.id])]) {
-      const p = recordNetworkProblems(R, undefined, undefined, [e]);
+      const p = recordNetworkProblems(withoutSuiHub, undefined, undefined, [e]);
       expect(p.slice(0, 2)).toEqual(want);
-      expect(p.some((x) => /no assets\[21\]\[…\] word names the hub asset 0x[0-9a-fA-F]{40} \(Sui /u.test(x))).toBe(true);
+      expect(p.filter((x) => /no assets\[21\]\[…\] word names the hub asset 0x[0-9a-fA-F]{40} \(Sui /u.test(x))).toHaveLength(2);
       expect(p.at(-1)).toBe("reviewed-programs sodax-message-validators-sonic: no validator set for Sodax's Sui (perChain[21])");
     }
+    // The build's own entries, on the record without them: the same.
+    expect(recordNetworkProblems(withoutSuiHub)).toContain("reviewed-programs sodax-hub-asset-manager-settings: no relayMode[21] word for Sodax's Sui");
   });
 });

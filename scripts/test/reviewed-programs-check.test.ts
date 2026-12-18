@@ -765,9 +765,10 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
       for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL);
     }
     for (const id of ['sodax-asset-manager-bnb', 'sodax-owner-safe-bnb', 'sodax-message-layer-bnb', 'sodax-message-validators-bnb', 'sodax-hub-asset-bnb-bnb', 'sodax-hub-asset-optimism-eth', 'sodax-hub-asset-polygon-pol', 'sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-ethereum-eth']) expect(readingsOn(id), id).toEqual(SWAP_IDS);
-    // Every record carries at least one reading: none is watched for nothing. Sui's records carry none until its two
-    // entries come (piece M5d names them in their `code`).
-    for (const p of REVIEWED_PROGRAM_RECORD.programs) if (!p.kind.startsWith('sui-')) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    // Every record carries at least one reading: none is watched for nothing (Sui's, since its entries: piece M5d).
+    for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    // Sui's records are in Sui's own two entries and in every entry that may deliver on Sui: all of them.
+    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-'))) expect(readingsOn(p.id), p.id).toEqual(ALL);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
     expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
   });
@@ -1571,13 +1572,16 @@ describe('the record', () => {
     const inner = (p: (typeof R.programs)[number]) =>
       p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
     for (const p of R.programs) {
-      // Sui's records join the verified list with its entries (piece M5d).
+      // Sui's package is on the verified list (below); its objects, caps and multisig are no program a user calls.
       if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
       expect(on?.name, p.id).toBe(p.name);
     }
+    // Sui's package (piece M5d): on the verified list as Sodax's asset manager on Sui mainnet, exactly its id.
+    const suiPackage = R.programs.find((p) => p.kind === 'sui-package')!;
+    expect(VERIFIED_CONTRACTS.find((v) => v.chain.kind === 'sui' && v.address === (suiPackage as { package: string }).package)?.name).toBe('Sodax Asset Manager');
     // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
     // the recorded wallet factory.
     const recordedHubAssets = R.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && hubAssets.has(p.proxy));
@@ -1620,8 +1624,8 @@ describe('the record', () => {
     expect(slot(ham, 'connection')).toBe(0n);
     expect(slot(ham, 'walletFactory')).toBe(1n);
     expect(value(ham, 'walletFactory')).toBe(addrWord(MAINNET_DEMO.sodaxBridge.hubWalletFactory));
-    // Sui's hub words (relay id 21) are not recorded yet (WATCHED_SODAX_NETWORKS).
-    for (const n of SODAX_NETWORKS.filter((x) => x.kind !== 'sui')) expect(slot(ham, `relayMode[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 8)));
+    // Every network's, Sui's (relay id 21) since piece M5d.
+    for (const n of SODAX_NETWORKS) expect(slot(ham, `relayMode[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 8)));
     expect(slot(ham, 'spokeAssetManager[30]')).toBe(BigInt(map(30, 3)));
     expect(value(ham, 'spokeAssetManager[30]')).toBe(`${MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase()}${'0'.repeat(22)}28`);
     // Every other EVM network's (20 bytes, short): Arbitrum's 23.
@@ -1635,12 +1639,23 @@ describe('the record', () => {
     expect(slot(ham, 'spokeAssetManager[27] data 1')).toBe(BigInt(at(k(map(27, 3)), 1)));
     expect(value(ham, 'spokeAssetManager[27]')).toBe(`0x${pad(stellarAm.length + 1)}`);
     expect(value(ham, 'spokeAssetManager[27] data 0').slice(2) + value(ham, 'spokeAssetManager[27] data 1').slice(2)).toBe(stellarAm.padEnd(128, '0'));
+    // Sui's (piece M5d): the UTF-8 text "{the package its types were first published in}::asset_manager::{the Config}",
+    // as @sodax/types names the asset manager, 149 bytes long, so five data words from keccak256(slot).
+    const sui = SODAX_NETWORKS.find((n) => n.kind === 'sui')!;
+    if (sui.kind !== 'sui') throw new Error('no Sui network');
+    const suiAm = Buffer.from(`0xa17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922::asset_manager::${sui.config.objectId}`, 'utf8').toString('hex');
+    expect(suiAm.length / 2).toBe(149);
+    expect(slot(ham, 'spokeAssetManager[21]')).toBe(BigInt(map(21, 3)));
+    expect(value(ham, 'spokeAssetManager[21]')).toBe(`0x${pad((suiAm.length / 2) * 2 + 1)}`);
+    for (let i = 0; i < 5; i++) expect(slot(ham, `spokeAssetManager[21] data ${i}`), `data ${i}`).toBe(BigInt(at(k(map(21, 3)), i)));
+    expect([0, 1, 2, 3, 4].map((i) => value(ham, `spokeAssetManager[21] data ${i}`).slice(2)).join('')).toBe(suiAm.padEnd(320, '0'));
     // The token map: every hub asset of core's table, from its token's own key (an EVM token's 20 bytes, the zero
-    // address for the chain's coin, a Stellar asset contract's ScVal XDR).
+    // address for the chain's coin, a Stellar asset contract's ScVal XDR, a Sui coin type's UTF-8 text in full).
+    const suiKey = (spoke: string) => `0x${Buffer.from(spoke === 'native' ? `0x${'0'.repeat(63)}2::sui::SUI` : spoke, 'utf8').toString('hex')}`;
     for (const h of SODAX_HUB_ASSETS) {
       const net = SODAX_NETWORKS.find((n) => n.id === h.network)!;
       const relay = net.relayChainId;
-      const key = net.kind === 'evm' ? (h.spoke === 'native' ? ZERO_ADDRESS : h.spoke.toLowerCase()) : xdr(h.assetContract!);
+      const key = net.kind === 'evm' ? (h.spoke === 'native' ? ZERO_ADDRESS : h.spoke.toLowerCase()) : net.kind === 'sui' ? suiKey(h.spoke) : xdr(h.assetContract!);
       const label = `assets[${relay}][${h.symbol}]`;
       expect(slot(ham, label), label).toBe(BigInt(bytesKey(key, map(relay, 4))));
       expect(value(ham, label), label).toBe(addrWord(h.hubAsset));
@@ -1670,7 +1685,7 @@ describe('the record', () => {
       expect(Number(BigInt(value(v, 'validatorsThreshold')))).toBeLessThanOrEqual(n);
       if (v.network === 'sonic') {
         expect(value(v, 'chainId')).toBe(`0x${pad(146)}`);
-        for (const c of SODAX_NETWORKS.filter((n) => n.kind !== 'sui').map((n) => n.relayChainId)) {
+        for (const c of SODAX_NETWORKS.map((n) => n.relayChainId)) {
           const m = arr(`perChain[${c}] `, map(c, 5));
           expect(slot(v, `perChain[${c}] threshold`)).toBe(BigInt(at(map(c, 5), 1)));
           expect(Number(BigInt(value(v, `perChain[${c}] threshold`)))).toBeLessThanOrEqual(m);

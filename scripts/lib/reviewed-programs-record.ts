@@ -54,7 +54,7 @@ export type ProgramNetwork = string;
 export interface ProgramProvider {
   /** A public RPC endpoint with no key in it (https, no path beyond what the provider needs). */
   readonly url: string;
-  /** Who runs it: the two providers of a network must be different operators. */
+  /** Who runs it: the providers of a network must be different operators. */
   readonly operator: string;
 }
 
@@ -64,8 +64,11 @@ export interface EvmNetworkRecord {
   readonly chainId: number;
   /** The most the two providers' latest blocks may differ by (about two minutes of blocks): more, and one is behind. */
   readonly maxHeightGap: number;
-  /** Exactly two, each run by a different operator; both must answer, and agree, for the check to pass. */
-  readonly providers: readonly [ProgramProvider, ProgramProvider];
+  /**
+   * Two providers or three, each run by a different operator. With two, both must answer and agree; with three, at
+   * least two must answer, every one that answers must agree, and a provider that doesn't answer is left out.
+   */
+  readonly providers: readonly [ProgramProvider, ProgramProvider] | readonly [ProgramProvider, ProgramProvider, ProgramProvider];
   /**
    * Sodax's message layer on this network (its asset manager's `connection()`, lowercase) when it is not at the hub's
    * address: BNB Chain's. Absent, the network's message layer is at the address the hub asset manager's `connection`

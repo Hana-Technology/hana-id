@@ -8914,6 +8914,21 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   account's own transactions. It detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
   window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
+- Who the check trusts (D1188, D1189): each network's two public providers, from different operators, both answering
+  and agreeing. Sonic may record a third: then any two answering, and every one that answers agreeing, is a pass, so a
+  Sonic pass no longer needs Sonic Labs' own node (`rpc.soniclabs.com`). Residual: two third-party providers agreeing
+  is enough, so two operators serving the same wrong answer, or one operator behind both, would pass; the record only
+  checks that the hosts and the named operators differ. With dRPC as Sonic's third (`sonic.drpc.org`, its own
+  change), when Sonic Labs' own RPC doesn't answer the pass rests on dRPC and PublicNode, and dRPC is a gateway that may
+  route to PublicNode, so PublicNode alone could make that pass; Polygon and Ethereum already have the same pairing.
+  Kept as decided (D1188); later the watch also runs from a second network where Sonic's own RPC answers, which covers
+  Polygon and Ethereum too (its runner is a decision of its own: CI is off, the personal accounts stay on free tiers).
+  A network with no full pass for more than 2 days gets a
+  `SWITCH OFF NOW` line. Residual: the switch (`approvalWindow.reviewedPrograms`) is global (it turns off every
+  network's reviewed calls, not that network's; a per-network switch comes when more than one network's reviewed
+  calls are live, D1189), a person's step and a pages deploy; the record of last passes is local
+  to the checkout that runs the check (another checkout starts with no record, and deleting the file restarts the
+  count), and nothing runs the check on a schedule, so the limit holds only as often as someone runs it.
 
 **(r) The mainnet demo's USDC bridge didn't bind the spoke `to` (the hub wallet). Fixed, live on sandbox-dev (D476; security review of 2026-11-09, High).** A compromised page on the allowed app could build a correct bridge with the user's own recipient and set `to` to another hub wallet: the funds are delivered there first, and the popup still showed the user's own recipient. `checkBridgeCalls` now requires `to` to be exactly the signing address's own hub wallet, computed offline (`sodaxHubWallet`, the same maths in the vault and the popup, no network read at signing), so the vault refuses before any popup and the popup names a recipient only once the hub wallet is verified. Tests: `packages/core/test/mainnet-demo.test.ts` (the factory's own answers as vectors; empty, wrong length, another user's, the wrong chain's relay id, both directions and both modes), `packages/web/test/vault/mainnet-demo.test.ts`, `packages/web/test/auth/approve-page.test.ts`. Residual: the formula is what the factory's UUPS implementation `0x0b45be992010f95d428c03cc67751827ed65cf9a` computes on 2026-11-09; the owner can upgrade it, and a change that alters the derivation makes bridges refused until the formula is reviewed and rebuilt (fail closed). The check proves the address, not the wallet's code. Extended to swaps and plain deposits (from `fix/demo-swap-hub-wallet`, live on sandbox-dev, D492): the check now sits in `checkSodaxHubCalls` and covers every Sodax deposit, so a factory upgrade that changes the derivation refuses them all. A swap's intent is bound with it: creator, source, destination, solver, data and output asset (D492), closing the spec's R5 for where a swap's output goes. Still open: the intent's minimum output isn't enforced, so a compromised page can set it to almost nothing and a filler could take the deposit for dust, bounded by the $9.99 cap. The popup shows the minimum, so the user can see it before approving. Narrowed by M3f (D1174, not deployed): with both prices live a minimum under 80% of the deposit's value is refused; with either price fixed this residual stands.
 

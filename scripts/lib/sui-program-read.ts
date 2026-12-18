@@ -4,6 +4,8 @@
 //   - LedgerService/GetServiceInfo: the chain identifier, the latest checkpoint and its time;
 //   - LedgerService/GetObject: an object at its latest version (its id, version, digest, owner, type, last
 //     transaction, and either its Move value as JSON or, for a package, its modules and linkage table);
+//   - StateService/ListDynamicFields: every dynamic field of a shared object, page by page (each field's kind, id,
+//     name's type and BCS bytes, value's type and, for an object field, the child's id);
 //   - nothing else (the multisig's address is recomputed offline from its keys: suiMultisigAddress).
 //
 // Every parser is strict, as a check that fails closed must be: an answer about another object, a field missing, a
@@ -13,15 +15,23 @@
 import { blake2b } from '@noble/hashes/blake2b';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
-import { ProtobufError, type SuiGrpcTransport, all, canonicalSuiAddress, lenField, one, readFields, readMessage } from '@hana-id/core/sui-preview';
+import { ProtobufError, type SuiGrpcTransport, all, canonicalSuiAddress, lenField, one, readFields, readMessage, varintField } from '@hana-id/core/sui-preview';
 
 export const SUI_SERVICE_INFO = 'sui.rpc.v2.LedgerService/GetServiceInfo';
 export const SUI_GET_OBJECT = 'sui.rpc.v2.LedgerService/GetObject';
+export const SUI_LIST_DYNAMIC_FIELDS = 'sui.rpc.v2.StateService/ListDynamicFields';
 
 /** What GetObject is asked for: an object's Move value as JSON. */
 export const SUI_OBJECT_MASK: readonly string[] = Object.freeze(['object_id', 'version', 'digest', 'owner', 'object_type', 'previous_transaction', 'json']);
 /** What GetObject is asked for: a package's modules and linkage table. */
 export const SUI_PACKAGE_MASK: readonly string[] = Object.freeze(['object_id', 'version', 'digest', 'owner', 'object_type', 'previous_transaction', 'package']);
+
+/** What ListDynamicFields is asked for: each field's kind, parent, id, name (type and BCS), value type and child id. */
+export const SUI_DYNAMIC_FIELD_MASK: readonly string[] = Object.freeze(['kind', 'parent', 'field_id', 'name', 'value_type', 'child_id']);
+/** Fields asked per ListDynamicFields page. */
+export const SUI_DYNAMIC_FIELD_PAGE_SIZE = 50;
+/** The most pages one listing may take (1,000 fields at 50 a page): more fails, never a partial list. */
+export const SUI_DYNAMIC_FIELD_MAX_PAGES = 20;
 
 /** The most a JSON value may nest (Sodax's objects nest three deep): deeper is out of shape. */
 const MAX_JSON_DEPTH = 8;
@@ -309,4 +319,88 @@ export function suiDynamicFieldId(parent: string, keyType: string, keyBcsHex: st
   const len = new Uint8Array(8);
   new DataView(len.buffer).setBigUint64(0, BigInt(key.length), true);
   return `0x${bytesToHex(blake2b(concatBytes(Uint8Array.of(0xf0), Uint8Array.from(Buffer.from(parent.slice(2), 'hex')), len, key, tag), { dkLen: 32 }))}`;
+}
+
+/**
+ * One dynamic field of an object, as ListDynamicFields lists it: `field` (`dynamic_field`, the value stored in the
+ * field) or `object` (`dynamic_object_field`, the value an object of its own, `childId`); its object id; its name's
+ * Move type and BCS bytes (hex); its value's Move type.
+ */
+export interface SuiDynamicFieldRead {
+  readonly kind: 'field' | 'object';
+  readonly fieldId: string;
+  readonly nameType: string;
+  readonly name: string;
+  readonly valueType: string;
+  readonly childId?: string;
+}
+
+/** ListDynamicFields' request for the page of `parent`'s fields after `pageToken` (none: the first page). */
+export function suiDynamicFieldsRequest(parent: string, pageSize: number, pageToken?: Uint8Array): Uint8Array {
+  if (canonicalSuiAddress(parent) !== parent) throw new TypeError('sui-program-read: ListDynamicFields takes a canonical parent');
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) throw new TypeError('sui-program-read: a page size out of range');
+  return concatBytes(lenField(1, parent), varintField(2, pageSize), ...(pageToken ? [lenField(3, pageToken)] : []), lenField(4, concatBytes(...SUI_DYNAMIC_FIELD_MASK.map((p) => lenField(1, p)))));
+}
+
+const FIELD_KINDS: Readonly<Record<number, SuiDynamicFieldRead['kind']>> = Object.freeze({ 1: 'field', 2: 'object' });
+/** A Move type as a provider names it: an address, module and name, type parameters allowed; or a primitive. */
+const MOVE_TYPE = /^(?:0x[0-9a-f]{64}::[A-Za-z_]\w*::[A-Za-z_]\w*(?:<.+>)?|bool|u8|u16|u32|u64|u128|u256|address|vector<.+>)$/u;
+
+/**
+ * One page of ListDynamicFields' answer about `parent`: its fields (each naming `parent`, with every field asked) and
+ * the next page's token (null on the last page). Anything else is a SuiReadError.
+ */
+export function parseSuiDynamicFieldsPage(b: Uint8Array, parent: string): { fields: SuiDynamicFieldRead[]; nextPageToken: Uint8Array | null } {
+  const m = read(b, { 1: { kind: 'message', repeated: true }, 2: { kind: 'bytes' } }, 'ListDynamicFieldsResponse');
+  const fields = all<Uint8Array>(m, 1).map((fb): SuiDynamicFieldRead => {
+    const f = read(fb, { 1: { kind: 'varint' }, 2: { kind: 'string' }, 3: { kind: 'string' }, 5: { kind: 'message' }, 7: { kind: 'string' }, 8: { kind: 'string' } }, 'DynamicField');
+    const kind = FIELD_KINDS[Number(one<bigint>(f, 1) ?? 0n)];
+    if (kind === undefined) return bad('ListDynamicFields: a field of no known kind');
+    const p = one<string>(f, 2);
+    if (p === undefined || canonicalSuiAddress(p) !== parent) return bad('ListDynamicFields: a field of another parent');
+    const fieldId = canonicalSuiAddress(one<string>(f, 3) ?? '');
+    const nb = one<Uint8Array>(f, 5);
+    const valueType = one<string>(f, 7);
+    if (fieldId === null || nb === undefined || valueType === undefined) return bad('ListDynamicFields: a field without its id, name or value type');
+    const n = read(nb, { 1: { kind: 'string' }, 2: { kind: 'bytes' } }, 'Bcs');
+    const nameType = one<string>(n, 1);
+    const name = one<Uint8Array>(n, 2);
+    if (nameType === undefined || name === undefined || name.length === 0 || !MOVE_TYPE.test(nameType) || !MOVE_TYPE.test(valueType)) return bad('ListDynamicFields: a field name or type out of shape');
+    const child = one<string>(f, 8);
+    if (kind === 'object') {
+      const childId = canonicalSuiAddress(child ?? '');
+      return childId === null ? bad('ListDynamicFields: an object field without its child') : { kind, fieldId, nameType, name: bytesToHex(name), valueType, childId };
+    }
+    if (child !== undefined && child !== '') return bad('ListDynamicFields: a value field with a child');
+    return { kind, fieldId, nameType, name: bytesToHex(name), valueType };
+  });
+  const token = one<Uint8Array>(m, 2);
+  return { fields, nextPageToken: token === undefined || token.length === 0 ? null : token };
+}
+
+/**
+ * Every dynamic field of `parent`, page by page, sorted by field id. Fails (SuiReadError) on a field listed twice, a
+ * page token given again, or more than `maxPages` pages: a listing is whole or it is an error, never a partial list.
+ */
+export async function readSuiDynamicFields(t: SuiGrpcTransport, parent: string, timeoutMs: number, opts: { pageSize?: number; maxPages?: number } = {}): Promise<SuiDynamicFieldRead[]> {
+  const pageSize = opts.pageSize ?? SUI_DYNAMIC_FIELD_PAGE_SIZE;
+  const maxPages = opts.maxPages ?? SUI_DYNAMIC_FIELD_MAX_PAGES;
+  const out = new Map<string, SuiDynamicFieldRead>();
+  const tokens = new Set<string>();
+  let token: Uint8Array | undefined;
+  for (let page = 0; ; page++) {
+    if (page >= maxPages) return bad(`ListDynamicFields: more than ${maxPages} pages of ${pageSize}`);
+    const r = parseSuiDynamicFieldsPage(await suiCall(t, SUI_LIST_DYNAMIC_FIELDS, suiDynamicFieldsRequest(parent, pageSize, token), timeoutMs), parent);
+    if (r.fields.length > pageSize) return bad(`ListDynamicFields: a page of ${r.fields.length}, more than the ${pageSize} asked`);
+    for (const f of r.fields) {
+      if (out.has(f.fieldId)) return bad(`ListDynamicFields: the field ${f.fieldId} listed twice`);
+      out.set(f.fieldId, f);
+    }
+    if (r.nextPageToken === null) break;
+    const key = bytesToHex(r.nextPageToken);
+    if (tokens.has(key)) return bad('ListDynamicFields: a page token given twice');
+    tokens.add(key);
+    token = r.nextPageToken;
+  }
+  return [...out.values()].sort((x, y) => (x.fieldId < y.fieldId ? -1 : x.fieldId > y.fieldId ? 1 : 0));
 }

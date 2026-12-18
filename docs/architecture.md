@@ -61,7 +61,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-contract-build-check` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "Build and Check from the console") |
+| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent; its Propose, Approve and Execute (`runSigningStep`, on only with `--sign`, sandbox envs only through the console's own gate `src/sign-gate.ts`) run `contractPropose`, `contractApprove` and `contractExecute` asked for the transaction's code, one send per code, an unclear send checked by hash on both providers | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-contract-build-check`, `feat/console-council-signing` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "Build and Check from the console", "Propose, Approve and Execute from the console") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -5062,7 +5062,24 @@ newest-sent `GET /v1/app` said `instantSignin: true` and `earlyAddresses: true` 
 the larger of two clocks (the server-corrected clock and the monotonic one, as `consentConfirmed`); only `true` counts.
 Answers apply in the order their reads were sent, so an older `true` never overwrites a newer `false`. An answer older
 than 10 s is read again before the send, at most once per 2 s (`EARLY_REREAD_MS`; a failed read is off until then),
-and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. The
+and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. So
+that the send rarely waits for that read (0.4 to 0.8 s on sandbox-dev, paid by almost every passkey sign-in), it is
+started early: when the sign-in's answer (the Google token, or the passkey's answer) reaches the vault and the
+sign-in's own `GET /v1/app` lets the page have early addresses, the display asks the page's side to prime
+(`EarlyDisplay.answerReached` → `EarlyPagePort.prime` → `vault.ts` `primeEarlyAddresses`). The vault then reads
+`GET /v1/app` once, in the background, unless the port never asked (or its SDK is too old), a read is already on its
+way, or the answer in hand stays fresh for `EARLY_PRIME_LEFT_MS` (5 s) more; a read of its own, as the sign-in's start re-read
+(`reReadForSignin`: the saved answer stays what a sign-in runs on while it runs, and it is saved only on the same terms;
+the two never run side by side: a sign-in starting while the early read is on its way takes that read as its fresh
+one; which answer is newest is decided by send order, never by clock). It counts as the release's re-read for
+`EARLY_REREAD_MS`, so a failed early read leaves nothing sent unless 2 s have passed by the release. That read runs beside the token
+check and the lookup, so by the release (about 2 s after the answer) it has landed. The rule at the send is unchanged:
+the answer must be under 10 s old at that moment; a read still on its way is waited for (not sent again), and if what
+it brought is 10 s old or more, or it failed, the send reads again as above (within `EARLY_REREAD_MS`'s limit) and
+fails closed. The answer's arrival, not the
+chain step, was chosen as the start: it is the earliest moment a release can follow, so the read is hidden behind the
+token check and the lookup, and it stays fresh until 10 s after it, which covers the release unless the lookup or the
+chain step takes longer than that. The
 send also needs the key not yet arrived, no outcome yet and the sign-in still open: the read of the setting races
 them and loses. Then exactly one `unconfirmedAddressesEnd {attempt, outcome}`: `confirmed` only at the sign-in's
 success, just before `loginProgress: done` (then `accountsChanged` and the result, as before), only after the early
@@ -5288,6 +5305,18 @@ Google token, or the passkey's answer) to the early part letting a returning wal
 Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
 end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
 part took the held lookup.
+The lookup itself is measured too (core `LOGIN_TIMING_LOOKUP`, `pk_test_` apps only, and only for a wallet answer: a
+`{known: false}` is never timed, not even its round trip): `lookupRtt`, the
+`POST /v1/wallets/lookup` request's round trip on the vault's clock (not its signing), and, from the API's own
+`timings` on a wallet answer, `lookupServer` (its total) and its phases grouped as `lookupServerGate` (`app`),
+`lookupServerLimits` (`ipLimit`), `lookupServerToken` (`tokenCheck`), `lookupServerBudgets` (the `budgets` lap: 5b's
+chain reads and the budgets), `lookupServerChain` (`standing`: NEAR `get_identity`), `lookupServerReads` (`rowsRead`:
+D1's wallet rows, both reads when there are two) and `lookupServerInsert` (`record`: the `wallet_lookups` row)
+(`login.ts` `LOOKUP_SERVER_GROUPS`). The port's record has no room left for them, so they follow the if-room rule as a
+group: added after `loading`, `early` and `earlyLead`, the entries supplied all or none, only while the record has room for every one
+(`timingGroupIfRoom`); a record that would pass 48 keys gets none. The API adds `timings` only to a `pk_test_` app's
+wallet answer: every "no" stays the same `{known: false}` body, so its phases never tell which step said no. Measuring
+changes nothing in the lookup: its steps, their order, its budgets and its insert are as before.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 

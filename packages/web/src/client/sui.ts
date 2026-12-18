@@ -24,8 +24,10 @@
 //   transaction's bytes to pass to signTransaction. Pure and synchronous: it sends no request, reads no network and
 //   signs nothing. The built bytes are run through the vault's own rule first, so what the vault would refuse throws
 //   here with the vault's reason and words (4100). Nothing trusts it: the vault, the window and the signer check the
-//   bytes again. Testnet only: the fee from the address balance (`gasPayment: []`) names testnet in its bytes and is
-//   refused on mainnet (`sui_other_network`); with gas coins the bytes name no network.
+//   bytes again. An optional `network`, `'testnet'` (the default) or `'mainnet'`, picks the network whose rule it
+//   checks against. On mainnet only the gas-coin form is built: the fee from the address balance (`gasPayment: []`)
+//   names testnet in its bytes, so asking for it on mainnet throws -32602. It decides nothing about who may sign on
+//   mainnet: the vault does.
 // - signPersonalMessage({ message }): bytes, or a string taken as text (its UTF-8; unlike signTransaction, a string
 //   here is never base64). Signed as every Sui wallet signs a personal message (Sui's personal-message intent, which
 //   can never be a transaction signature). Journear signs readable text only; anything else is refused before any
@@ -121,6 +123,11 @@ export interface SuiTokenSendParams {
   gasPayment: SuiObjectRefParams[];
   /** The current epoch (`getCurrentSystemState`), when `gasPayment` is empty: the transaction is valid in it and the next. */
   epoch?: SuiInteger;
+  /**
+   * The network the send is for: `'testnet'` (the default) or `'mainnet'` (signed only in Journear's staff mainnet demo:
+   * any other app gets 4100 `mainnet_not_allowed` from signTransaction). On mainnet `gasPayment` must list SUI coins.
+   */
+  network?: 'testnet' | 'mainnet';
 }
 
 export interface SuiSignPersonalMessageParams {
@@ -247,7 +254,9 @@ export class HanaSui {
     const E = SUI_TOKEN_SEND_ERRORS;
     if (typeof p !== 'object' || p === null) throw invalid(E.shape);
     // Every field is read once, here (a getter can't show the checks one value and the builder another).
-    const { coinType, to, amount: amountIn, coins: coinsIn, gasPrice: priceIn, gasBudget: budgetIn, gasPayment: paymentIn, epoch: epochIn } = p;
+    const { coinType, to, amount: amountIn, coins: coinsIn, gasPrice: priceIn, gasBudget: budgetIn, gasPayment: paymentIn, epoch: epochIn, network: networkIn } = p;
+    const network = networkIn === undefined ? 'testnet' : networkIn;
+    if (network !== 'testnet' && network !== 'mainnet') throw invalid(SUI_NETWORK_MESSAGE);
     if (typeof coinType !== 'string' || typeof to !== 'string') throw invalid(E.shape);
     const amount = units(amountIn);
     if (amount === null || amount < 1n || amount > SUI_MAX_U64) throw invalid(E.amount);
@@ -260,6 +269,7 @@ export class HanaSui {
     if (gasPrice === null || gasBudget === null || paymentList === null) throw invalid(E.shape);
     const gasPayment = paymentList.map((c) => objectRef(c, E.shape));
     let epoch: bigint | null = null;
+    if (gasPayment.length === 0 && network === 'mainnet') throw invalid(E.mainnetBalanceFee);
     if (gasPayment.length === 0) {
       if (epochIn === undefined || epochIn === null) throw invalid(E.epoch);
       epoch = units(epochIn);
@@ -268,7 +278,7 @@ export class HanaSui {
     const from = this.#host.suiAddress() as string;
     let built: ReturnType<typeof buildSuiTokenSend>;
     try {
-      built = buildSuiTokenSend({ from, coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch });
+      built = buildSuiTokenSend({ from, coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }, network);
     } catch (e) {
       // What is left to the builder's own checks (an address, a type, a digest, a range) throws in the approved words.
       throw invalid(e instanceof Error && TOKEN_SEND_ERRORS.includes(e.message) ? e.message : E.shape);

@@ -444,9 +444,10 @@ the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` t
 mainnet on, and the vault signs it only for Journear's staff mainnet demo (a test app with the staff switch on, in a
 dev testnet build with that chain's demo rule; D1170, D1177, D1179). Every other app, a live app included, gets
 `4100` `mainnet_not_allowed` before any window, so in a partner's mainnet Sodax app the wallet is listed and every send
-is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` still build test-network sends only (a mainnet mint is
-`solana_other_network`; a Sui send paying its fee from the address balance names testnet and is `sui_other_network` on
-mainnet, D1181); a mainnet token send is built with the app's own library. On devnet and testnet a partner's app gets the address, balances, messages and its own
+is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network` (D1184): devnet and testnet by default,
+or `'mainnet'`, which checks mainnet's listed tokens (Circle's mainnet USDC) and rule; on Sui mainnet only the
+gas-coin form is built (the fee from the address balance names testnet, so it is refused, `-32602`). As for
+`signTransaction`, the vault alone decides who may sign it. On devnet and testnet a partner's app gets the address, balances, messages and its own
 plain and token sends; Sodax's kit on Solana takes its RPC from the one mainnet key (`chains[ChainKeys.SOLANA_MAINNET]
 .rpcUrl`, a devnet URL there), and the wallet adapter's `sendTransaction` picks the chain from that URL (`devnet` must appear in it); on
 Sui from `SUI: { network: 'testnet' }`.

@@ -397,6 +397,10 @@ or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`.
   mainnet demo ([section 12](#12-test-and-live-keys)): **for your app a mainnet request is still refused**, with
   `4100` and `data.reason: 'mainnet_not_allowed'`, before any window. Another network's name is `-32602`, "network
   must be 'devnet' or 'mainnet'" (Solana) or "network must be 'testnet' or 'mainnet'" (Sui).
+- `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network`: `'devnet'` / `'testnet'` (the
+  default, so your calls don't change) or `'mainnet'`, for Journear's own demo; your app's mainnet token send is
+  refused as above. On Sui mainnet `gasPayment` must list SUI coins: the fee from the address balance is testnet only
+  (`-32602`). Another network's name is `-32602`, as for `signTransaction`.
 - `hana.mainnetDemo.prices.assets` (Journear's own demo only) gains `SOL` and `SUI` once Journear Passport's side of
   your environment is current.
 
@@ -2515,14 +2519,15 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet (`'mainnet'` is refused for your app, below) | yes | `{ signature, signedTransaction }` |
-| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash })` | builds a token send for `signTransaction` (sends nothing) | no | the unsigned transaction (`Uint8Array`), synchronously |
+| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash, network? })` | builds a token send for `signTransaction` (sends nothing; `network` `'devnet'` by default) | no | the unsigned transaction (`Uint8Array`), synchronously |
 | `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
 | `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |
 
 **Mainnet (SDK releases after 0.9.0).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
 demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
-and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` builds devnet sends only (a mainnet token is
-`solana_other_network`).
+and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` takes the same optional `network` (`'devnet'` by
+default): on `'mainnet'` it checks mainnet's tokens (Circle's mainnet USDC), and a token of the other network is
+`solana_other_network`.
 
 For now Journear signs **two kinds of Solana transaction on devnet: a plain SOL send, and a token send** (below). A
 plain SOL send is one System Program
@@ -2684,13 +2689,15 @@ hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet (`'mainnet'` is refused for your app, below) | yes | `{ bytes, signature, digest }` |
-| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch })` | builds a token send for `signTransaction` (sends nothing) | no | the transaction's bytes (`Uint8Array`), synchronously |
+| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch, network? })` | builds a token send for `signTransaction` (sends nothing; `network` `'testnet'` by default) | no | the transaction's bytes (`Uint8Array`), synchronously |
 | `hana.sui.signPersonalMessage({ message })` | signs readable text as a Sui personal message | yes | `{ bytes, signature }` (base64) |
 
 **Mainnet (SDK releases after 0.9.0).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
 demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
-and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` builds testnet sends: one that pays its fee
-from the address balance (`gasPayment: []`) names testnet and is refused on mainnet (`sui_other_network`).
+and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` takes the same optional `network` (`'testnet'` by
+default): on `'mainnet'` `gasPayment` must list SUI coins, as a send paying its fee from the address balance
+(`gasPayment: []`) names testnet (`-32602`, "gasPayment must list SUI coins on mainnet: the fee from the address
+balance is for testnet only"); a token of the other network is `sui_other_network`.
 
 For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
 coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then

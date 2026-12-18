@@ -5,7 +5,7 @@
 // the request to the providers, the window and the signer. The event's proof is made with the signature.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_SDK_MIN, TEST_APP_NETWORK_RULE, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_SDK_MIN, buildSolanaTokenSend, TEST_APP_NETWORK_RULE, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { IDENTITY_WALLET_DOMAIN, verifyWalletProof } from '@hana-id/core/identity';
 import { base58 } from '@scure/base';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -310,6 +310,21 @@ describe('a page on SDK 0.10.0 asking for Solana mainnet: the SDK version opens 
     ['a test app in a production build, every flag forged on', { env: Object.freeze({ ...ON, devEnv: false }) }],
   ])('%s: refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
     await refused(await session({ ...o, sdk: SDK }));
+  });
+
+  // D1184: the SDK's own mainnet token send (hana.solana.tokenSend with network 'mainnet') is refused the same way for
+  // every app outside the demo.
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY, env: { ...ON, solanaMainnetPreview: PAIR } as HanaEnv }],
+    ['a test app with the staff switch off', { demo: false, env: { ...ON, solanaMainnetPreview: PAIR } as HanaEnv }],
+  ])('%s: the SDK’s mainnet USDC send is refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    const s = await session({ ...o, sdk: SDK });
+    const built = buildSolanaTokenSend({ from: s.solana, to: base58.encode(RECIPIENT), mint: MAINNET_USDC, amount: 1_000_000n, decimals: 6, recentBlockhash: base58.encode(MAINNET_HASH) }, 'mainnet');
+    if (!built.ok) throw new Error(built.reason);
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: base64Encode(built.transaction) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'solana' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(mainnetCalls(s.t)).toEqual([]);
   });
 
   it('the staff demo, everything on: the same popup and signature as before', async () => {

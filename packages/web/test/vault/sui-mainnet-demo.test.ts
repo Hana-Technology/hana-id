@@ -15,6 +15,7 @@ import {
   SUI_TESTNET_CHAIN_IDENTIFIER,
   TEST_APP_NETWORK_RULE,
   base64Decode,
+  buildSuiTokenSend,
   base64Encode,
   classifySuiMessage,
   identityMessage,
@@ -414,6 +415,21 @@ describe('a page on SDK 0.10.0 asking for Sui mainnet: the SDK version opens not
     ['a test app in a production build, every flag forged on', { env: Object.freeze({ ...ON, devEnv: false }) }],
   ])('%s: refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
     await refused(await session({ ...o, sdk: SDK }));
+  });
+
+  // D1184: the SDK's own mainnet token send (hana.sui.tokenSend with network 'mainnet', the gas-coin form) is refused
+  // the same way for every app outside the demo.
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY, env: ON_TOKENS }],
+    ['a test app with the staff switch off', { demo: false, env: ON_TOKENS }],
+  ])('%s: the SDK’s mainnet USDC send is refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    const s = await session({ ...o, sdk: SDK });
+    const built = buildSuiTokenSend({ from: s.sui, coinType: MAINNET_USDC, to: `0x${'09'.repeat(32)}`, amount: 1_000_000n, coins: [TOKEN], gasPrice: 1000n, gasBudget: 5_000_000n, gasPayment: [GAS], epoch: null }, 'mainnet');
+    if (!built.ok) throw new Error(built.reason);
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(built.transaction) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });
 
   it('the staff demo, everything on: the same popup and signature as before', async () => {

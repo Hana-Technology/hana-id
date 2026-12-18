@@ -207,6 +207,59 @@ describe('hana.sui.tokenSend', () => {
     return e as HanaError;
   }
 
+  // D1184: an optional network, testnet by default; mainnet builds the gas-coin form only. The SDK decides nothing
+  // about who may sign on mainnet: the vault does (a non-demo app's request is mainnet_not_allowed there).
+  describe('network', () => {
+    const MAINNET_USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+
+    it('defaults to testnet: the same bytes as before, with or without `network: \'testnet\'`', async () => {
+      s = setup();
+      await s.vault.connect(SUI_IN);
+      const tx = s.client.sui.tokenSend(args());
+      expect(tx).toEqual(encodeSuiTokenSend(core()));
+      expect(s.client.sui.tokenSend(args({ network: 'testnet' }))).toEqual(tx);
+    });
+
+    it('mainnet: the gas-coin form, the same bytes (gas coins name no network), accepted by mainnet’s rule', async () => {
+      s = setup();
+      await s.vault.connect(SUI_IN);
+      const tx = s.client.sui.tokenSend(args({ coinType: MAINNET_USDC, network: 'mainnet' }));
+      expect(tx).toEqual(encodeSuiTokenSend(core({ coinType: MAINNET_USDC })));
+      expect(suiTransaction(decodeSuiTransactionData(tx), SUI, 'mainnet')).toMatchObject({ ok: true, send: 'token', tokenSend: { coinType: MAINNET_USDC, feeFromBalance: false } });
+      // Each network's listed USDC on the other network: refused as the vault would.
+      expect(thrown(() => s.client.sui.tokenSend(args({ network: 'mainnet' }))).data).toMatchObject({ reason: 'sui_other_network' });
+      expect(thrown(() => s.client.sui.tokenSend(args({ coinType: MAINNET_USDC }))).data).toMatchObject({ reason: 'sui_other_network' });
+    });
+
+    it('mainnet with the fee from the address balance: -32602, nothing built', async () => {
+      s = setup();
+      await s.vault.connect(SUI_IN);
+      const e = thrown(() => s.client.sui.tokenSend(args({ coinType: MAINNET_USDC, network: 'mainnet', gasPayment: [], epoch: 700 })));
+      expect([e.code, e.message]).toEqual([-32602, 'gasPayment must list SUI coins on mainnet: the fee from the address balance is for testnet only']);
+      expect(() => buildSuiTokenSend(core({ coinType: MAINNET_USDC, gasPayment: [], epoch: 700n }), 'mainnet')).toThrow(/testnet only/u);
+      // Testnet keeps it.
+      expect(s.client.sui.tokenSend(args({ gasPayment: [], epoch: 700 }))).toBeInstanceOf(Uint8Array);
+    });
+
+    it('another network: -32602', async () => {
+      s = setup();
+      await s.vault.connect(SUI_IN);
+      for (const network of ['devnet', 'Mainnet', 1, null]) {
+        const e = thrown(() => s.client.sui.tokenSend(args({ network })));
+        expect([e.code, e.message]).toEqual([-32602, "network must be 'testnet' or 'mainnet'"]);
+      }
+    });
+
+    it('a mainnet token send from an app outside the demo: the vault’s mainnet_not_allowed passed through', async () => {
+      s = setup({ config: { publishableKey: 'pk_live_1111111111111111111111' } });
+      await s.vault.connect(SUI_IN);
+      s.vault.handle('sui_signTransaction', () => ({ error: { code: 4100, message: 'no', data: { reason: 'mainnet_not_allowed', chain: 'sui' } } }));
+      const tx = s.client.sui.tokenSend(args({ coinType: MAINNET_USDC, network: 'mainnet' }));
+      const e = await rejection(s.client.sui.signTransaction({ network: 'mainnet', transaction: tx }));
+      expect(e.data).toMatchObject({ reason: 'mainnet_not_allowed' });
+    });
+  });
+
   it('returns the bytes of a token send from this user that the vault’s rule accepts as exactly that send, sending nothing', async () => {
     s = setup();
     await s.vault.connect(SUI_IN);

@@ -1693,8 +1693,10 @@ refuses a Solana request itself in a build without the switch (shown unreadable,
 SDK (and `@hana-id/sodax/solana`, whose entry then lists `solana:mainnet`) passes `'mainnet'` on as asked, for any app:
 the SDK is never the gate. The vault's any-app rule in `approvalSubject` (D1177) signs it only for a test app with the
 fresh staff switch in a build with the Solana mainnet rule, and refuses every other app with `mainnet_not_allowed`
-before any window or provider; `hana.sui` and `@hana-id/sodax/sui` likewise (`sui:mainnet`, D1179). `tokenSend` stays
-devnet (Solana) and testnet (Sui, D1181).
+before any window or provider; `hana.sui` and `@hana-id/sodax/sui` likewise (`sui:mainnet`, D1179). `tokenSend` takes an
+optional `network` too (D1184): `'devnet'` by default for Solana (mainnet checks mainnet's listed tokens and rule),
+`'testnet'` by default for Sui (mainnet builds the gas-coin form only; the fee-from-balance form names testnet and is
+-32602 on mainnet, `SUI_TOKEN_SEND_ERRORS.mainnetBalanceFee`); it decides nothing about who may sign.
 
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
 kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes

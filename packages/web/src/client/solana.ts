@@ -15,7 +15,9 @@
 //   `mainnet_not_allowed` before any window.
 // - tokenSend({ mint, to, amount, decimals, recentBlockhash }) (D1113 point 9): builds that token send for the app
 //   (core buildSolanaTokenSend), so it needs no Solana library: the unsigned transaction to pass to signTransaction.
-//   Devnet only: a mainnet mint is refused (`solana_other_network`).
+//   An optional `network`, `'devnet'` (the default) or `'mainnet'`, picks the network whose listed tokens and rule it
+//   checks against (a token only the other network lists is `solana_other_network`). It decides nothing about who may
+//   sign on mainnet: the vault does.
 //   Pure and synchronous: it sends no request, reads no network and signs nothing. The built bytes are run through
 //   the vault's own rule first, so what the vault would refuse throws here with the vault's reason and words (4100).
 // - signMessage({ message }): bytes, or text (sent as its UTF-8), signed exactly as given: no prefix is added, as
@@ -94,8 +96,13 @@ export interface SolanaTokenSendParams {
   amount: bigint | number | string;
   /** The token's decimals, as its mint states them (6 for USDC and EURC). */
   decimals: number;
-  /** A current devnet blockhash (base58), e.g. `(await connection.getLatestBlockhash()).blockhash`. */
+  /** A current blockhash of `network` (base58), e.g. `(await connection.getLatestBlockhash()).blockhash`. */
   recentBlockhash: string;
+  /**
+   * The network the send is for: `'devnet'` (the default) or `'mainnet'` (signed only in Journear's staff mainnet demo:
+   * any other app gets 4100 `mainnet_not_allowed` from signTransaction). Its listed tokens and rule are checked.
+   */
+  network?: 'devnet' | 'mainnet';
 }
 
 export interface SolanaSignMessageParams {
@@ -213,10 +220,12 @@ export class HanaSolana {
     const amount = units(p.amount);
     if (amount === null || amount < 1n || amount > SOLANA_MAX_TOKEN_AMOUNT) throw invalid(SOLANA_TOKEN_SEND_ERRORS.amount);
     if (!Number.isInteger(p.decimals) || p.decimals < 0 || p.decimals > 255) throw invalid(SOLANA_TOKEN_SEND_ERRORS.decimals);
+    const network = p.network === undefined ? 'devnet' : p.network;
+    if (network !== 'devnet' && network !== 'mainnet') throw invalid(SOLANA_NETWORK_MESSAGE);
     const from = this.#host.solanaAddress() as string;
     let built: ReturnType<typeof buildSolanaTokenSend>;
     try {
-      built = buildSolanaTokenSend({ from, to: p.to, mint: p.mint, amount, decimals: p.decimals, recentBlockhash: p.recentBlockhash }, 'devnet');
+      built = buildSolanaTokenSend({ from, to: p.to, mint: p.mint, amount, decimals: p.decimals, recentBlockhash: p.recentBlockhash }, network);
     } catch {
       // Only a malformed address is left to the builder's own checks.
       throw invalid(SOLANA_TOKEN_SEND_ERRORS.shape);

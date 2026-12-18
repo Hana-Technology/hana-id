@@ -37,12 +37,14 @@ import type { DecodedApproval } from './request.ts';
 import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
+import { isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from './message.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
 import { MuxedAccount } from '@stellar/stellar-base';
 import type { StellarContractCall, StellarInvocation, StellarOperation, StellarScVal } from './stellar.ts';
 import type { TypedDataStruct, TypedDataValue } from '../typed-data.ts';
 import type { OwnAddresses } from '../protocol.ts';
 import { type ReviewedProgramCall, type SodaxReviewedReading, sodaxReviewedReading } from '../reviewed-programs.ts';
+import { sodaxNetworkById } from '../sodax-deposit.ts';
 
 /**
  * One piece of a summary's text: plain words, the requesting app's name (filled in by the page from the vault's app
@@ -238,7 +240,7 @@ export interface ApprovalSummary {
   /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
   /**
-   * The request is exactly one of Journear's reviewed program calls, signed by both reviewers (a
+   * The request is exactly one of Journear's reviewed program calls, signed by the Tech Lead (a
    * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
    */
   readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
@@ -260,7 +262,7 @@ export interface SummaryContext {
    * Only with the build's switch on (`HanaEnv.reviewedPrograms`): read a request against Journear's
    * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them (piece B's
    * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
-   * both reviewers, or that waits on an open question, is absent (reviewed-programs.ts).
+   * the Tech Lead, or that waits on an open question, is absent (reviewed-programs.ts).
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[]; readonly notes?: Readonly<Record<string, string>> };
 }
@@ -2209,7 +2211,8 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
   try {
     const generic = summarize(decoded, ctx);
     const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
-    if (reviewed) return reviewedSummary(reviewed, generic, decoded);
+    const card = reviewed ? reviewedSummary(reviewed, generic, decoded) : null;
+    if (card) return card;
     return withMovements(generic, decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
@@ -2581,6 +2584,18 @@ function nearMovements(actions: readonly NearAction[], receiverId: string, signe
   return attached > 0n ? [...rows, native(attached, false)] : rows;
 }
 
+/** Raw signing's summary: the request's bytes can't be read, and signing them could do anything. Also a blind hash message's, on every chain the rule covers. */
+function rawSigning(): ApprovalSummary {
+  return {
+    headline: [APP, ' wants you to sign something Journear can’t read'],
+    lines: [],
+    fee: null,
+    network: null,
+    warnings: [{ level: 'danger', code: 'raw_signing', short: ['Asks you to sign something Journear can’t read'], text: ['Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.'] }],
+    explainable: false,
+  };
+}
+
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   switch (decoded.kind) {
     case 'evm_tx':
@@ -2591,26 +2606,23 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return typedData(decoded, ctx.address);
     case 'personal_sign':
     case 'stellar_message':
+      // A blind hash (32 bytes, or text that is only a 32-byte hash in hex) is said as raw signing is: Journear can't
+      // tell what it authorises, and it is raw signing's rule that lets it through at all. Worked out from these bytes.
+      // A Stellar message also when it is a 32-byte hash in canonical base64.
+      if (decoded.kind === 'stellar_message' ? isStellarHashDecodedMessage(decoded.message) : isHashDecodedMessage(decoded.message)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'solana_message':
-      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
-      return message(decoded.kind, decoded.message.text, ctx);
     case 'sui_message':
-      // Always readable (the message rule refused anything else).
+      // Always readable (the message rule refused anything else); the text, or a Solana off-chain message's body. A
+      // blind hash (that text is 32 bytes, only a 32-byte hash in hex, or 32 bytes in base58) is said as raw signing is.
+      if (decoded.message.text !== null && isSolanaSuiHashText(decoded.message.text)) return rawSigning();
       return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);
     case 'stellar_auth_entry':
       return stellarAuth(decoded, ctx.address);
     case 'raw':
-      return {
-        headline: [APP, ' wants you to sign something Journear can’t read'],
-        lines: [],
-        fee: null,
-        network: null,
-        warnings: [{ level: 'danger', code: 'raw_signing', short: ['Asks you to sign something Journear can’t read'], text: ['Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.'] }],
-        explainable: false,
-      };
+      return rawSigning();
     case 'near_tx':
       return nearActions(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, false, decoded.network, ctx.reviewedNear);
     case 'near_delegate':
@@ -2743,9 +2755,10 @@ export function feePercent(fee: bigint, sent: bigint): string {
  * whole; piece D: a swap's partner fee in its own "Fee" row, part of what is sent, to its receiver whole, with the amber
  * W9 above 1%), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
  * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
- * network, the fee and the account are the generic reading's.
+ * network, the fee and the account are the generic reading's. Null (today's view) for a card whose payout is on a
+ * network Sodax doesn't have, which the reading never gives.
  */
-function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary {
+function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary | null {
   const others = generic.warnings.filter((w) => w.code !== 'cannot_explain');
   if (r.kind === 'red') {
     const line: SummaryWarning =
@@ -2771,16 +2784,19 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     program: true,
     ...(name ? { counterpartyName: name } : {}),
   };
+  // What comes out, on its own network: that network's family and its name ("On Stellar").
+  const to = sodaxNetworkById(r.get.network);
+  if (!to) return null;
   const get: SummaryMovement = {
     direction: 'in',
-    chain: r.get.chain === 'Stellar' ? 'stellar' : 'evm',
+    chain: to.kind,
     ...(r.get.atLeast ? { bound: 'at_least' as const } : {}),
     token: tokenOf(r.get),
     amount: displayUnits(r.get.amount, r.get.decimals, 'in'),
     unit: r.get.symbol,
     counterparty: r.receiver,
     basis: 'exact',
-    network: r.get.chain,
+    network: to.name,
   };
   // Piece D: the partner fee, part of "You send", in the same token, to its receiver on Sodax's hub, whole.
   const fee: SummaryMovement | null = r.fee
@@ -2796,7 +2812,7 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
       }
     : null;
   const highFee: SummaryWarning[] = r.fee?.high ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(r.fee.amount, r.send.amount))] }] : [];
-  const title = r.entry.title;
+  const title = r.title;
   const { programRow: _p, movements: _mv, ...base } = generic;
   return {
     ...base,

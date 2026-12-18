@@ -1,4 +1,4 @@
-// The shared Sodax deposit reader (src/sodax-deposit.ts; D476, D492): every request @sodax/sdk 2.2.0 builds for the
+// The shared Sodax deposit reader (src/sodax-deposit.ts; D476, D492): every request @sodax/sdk 2.4.0 builds for the
 // sample partner's six tokens (fixtures/sodax-sdk-requests.json: all 18 cross-chain swaps with no fee, with a
 // percentage fee and with a fixed fee, and the USDC bridge both ways), what the reader makes of each, what it doesn't
 // read, and that it never throws. Then the move's proof: the mainnet demo after the move (src/mainnet-demo.ts) and
@@ -12,6 +12,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { DecodedApproval } from '../src/decode/request.ts';
 import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
@@ -82,7 +83,8 @@ const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; feeBump?
 const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string } = {}): ApprovalSubject =>
   c.chain === 'base' ? evmSubject(c.tx as EvmTx, o.chainId, o.address) : stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o);
 
-const OPTIONS: SodaxReadOptions = { listing: MAINNET_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
+// The demo's listing with no review signed: Base and Stellar (Arbitrum's own cases are in mainnet-demo.test.ts).
+const OPTIONS: SodaxReadOptions = { listing: BASE_AND_STELLAR_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
 const read = (s: ApprovalSubject, options: Partial<SodaxReadOptions> = {}): SodaxDepositReading => readSodaxDeposit(decodeApprovalRequest(s), s.address, { ...OPTIONS, ...options });
 
 const NO_FEE = FIXTURES.swaps.filter((s) => s.fee === 'none');
@@ -106,7 +108,7 @@ const MIN_SHOWN: Record<number, string> = { 18: '0.0000000000009', 7: '0.09', 6:
 
 describe('the fixtures are the SDK’s own requests', () => {
   it('has all 18 cross-chain pairs of the six tokens, each with no fee, a percentage fee and a fixed fee, and both bridges', () => {
-    expect(FIXTURES.source).toMatch(/^@sodax\/sdk 2\.2\.0, offline/u);
+    expect(FIXTURES.source).toMatch(/^@sodax\/sdk 2\.4\.0, offline/u);
     expect(FIXTURES.user).toBe(USER);
     expect(FIXTURES.evmUser).toBe(EVM_USER);
     expect(FIXTURES.deadline).toBe(String(NOW / 1000 + 600));
@@ -123,7 +125,9 @@ describe('the fixtures are the SDK’s own requests', () => {
     expect(MAINNET_DEMO.evm[8453]!.sodaxAssetManager).toBe(AM_BASE);
     expect(MAINNET_DEMO.stellar.sodaxAssetManager).toBe(AM_STELLAR);
     expect(MAINNET_DEMO.sodaxIntents).toBe(SODAX.intents);
-    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, hubWalletFactory: SODAX.hubWalletFactory });
+    // The demo's bridge is the reader's, with Sui's member still delivery-only for the demo (it reads nothing signed on
+    // Sui until piece M5e).
+    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, usdc: SODAX.bridge.usdc.filter((m) => m.chain !== 'sui'), payoutUsdc: [...SODAX.bridge.payoutUsdc, ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')], hubWalletFactory: SODAX.hubWalletFactory });
   });
 
   it('carries a partner fee as Sodax does: the approval is the whole deposit, the intent’s input is the deposit less the fee', () => {
@@ -144,9 +148,31 @@ describe('the fixtures are the SDK’s own requests', () => {
 });
 
 describe('the shared module’s own pins', () => {
-  it('pins Sodax’s programs as @sodax/sdk 2.2.0 packages them', () => {
+  it('pins Sodax’s programs as @sodax/sdk 2.2.0 and 2.4.0 package them', () => {
     expect(SODAX).toEqual({
-      assetManagers: { evm: { 8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' }, stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+      networks: [
+        { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, relayChainId: 30, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'stellar', name: 'Stellar', kind: 'stellar', networkPassphrase: 'Public Global Stellar Network ; September 2015', relayChainId: 27, assetManager: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+        { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, relayChainId: 23, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'optimism', name: 'Optimism', kind: 'evm', chainId: 10, relayChainId: 24, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'polygon', name: 'Polygon', kind: 'evm', chainId: 137, relayChainId: 5, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'bnb', name: 'BNB Chain', kind: 'evm', chainId: 56, relayChainId: 4, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'avalanche', name: 'Avalanche', kind: 'evm', chainId: 43114, relayChainId: 6, assetManager: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86' },
+        { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
+        // Piece M5b: Sui mainnet, read from two providers (its reader has no caller yet).
+        { id: 'sui', name: 'Sui', kind: 'sui', chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S', relayChainId: 21, assetManager: { package: '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72', module: 'asset_manager', function: 'transfer' }, config: { objectId: '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61', initialSharedVersion: 515_353_333n }, connection: { objectId: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf', initialSharedVersion: 515_353_329n } },
+      ],
+      assetManagers: {
+        evm: {
+          8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          42161: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          10: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          137: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          56: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          43114: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86',
+          1: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4',
+        },
+        stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
       stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015',
       intents: '0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef',
       hubWalletFactory: '0xA0ed3047D358648F2C0583B415CffCA571FDB544',
@@ -156,11 +182,21 @@ describe('the shared module’s own pins', () => {
         usdc: [
           { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
           { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
+          { hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', decimals: 6, chain: 'evm', chainName: 'Arbitrum', relayChainId: 23 },
+          { hubAsset: '0xb7C213CbD24967dE9838fa014668FDDB338f724B', decimals: 6, chain: 'evm', chainName: 'Optimism', relayChainId: 24 },
+          { hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6, chain: 'evm', chainName: 'Polygon', relayChainId: 5 },
+          { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
+          { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
+          // Piece M5b: Sui's member, a spoke member since Sui became a source network.
+          { hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6, chain: 'sui', chainName: 'Sui', relayChainId: 21 },
         ],
+        // Stage A1: Solana's USDC member, as @sodax/types 2.4.0 lists it (the bridge delivers there only).
+        payoutUsdc: [{ hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 }],
       },
     });
-    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc)).toBe(true);
-    expect(SODAX.bridge.usdc.every((side) => Object.isFrozen(side))).toBe(true);
+    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc) && Object.isFrozen(SODAX.bridge.payoutUsdc)).toBe(true);
+    expect([...SODAX.bridge.usdc, ...SODAX.bridge.payoutUsdc].every((side) => Object.isFrozen(side))).toBe(true);
+    expect(Object.isFrozen(SODAX.networks) && SODAX.networks.every((n) => Object.isFrozen(n))).toBe(true);
   });
 
   // The factory's own answers through rpc.soniclabs.com (read-only `getDeployedAddress`, 2026-11-09).
@@ -172,8 +208,8 @@ describe('the shared module’s own pins', () => {
     expect(sodaxHubWallet(relay, Uint8Array.from(Buffer.from(user.slice(2), 'hex')))).toBe(wallet);
   });
 
-  it('derives each side’s hub wallet from its relay id and the address as Sodax encodes it', () => {
-    expect(sodaxHubWalletOf('evm', EVM_USER)).toBe(BASE_HUB_WALLET);
+  it('derives each network’s hub wallet from its relay id and the address as Sodax encodes it', () => {
+    expect(sodaxHubWalletOf('base', EVM_USER)).toBe(BASE_HUB_WALLET);
     expect(sodaxHubWalletOf('stellar', USER)).toBe(STELLAR_HUB_WALLET);
     expect(sodaxHubWalletOf('stellar', OTHER)).toBe('0xB19704b8F84Ba567d36A643BD61fa0ed8A624417');
     expect(sodaxHubWallet(27, Uint8Array.from(Buffer.from(new Address(USER).toScVal().toXDR('hex'), 'hex')))).toBe(STELLAR_HUB_WALLET);
@@ -279,6 +315,54 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     expect(read(subjectOf(fixture('Stellar USDC → Base ETH'), { address: OTHER }))).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
   });
 
+  // The six chains new in @sodax/types 2.4.0, none supported: Sodax's relay id for each, and a hub asset of one of its
+  // tokens (USDC where Sodax lists it). The reader takes only Base (30) and Stellar (27).
+  const NEW_IN_2_4_0: readonly (readonly [name: string, relay: bigint, hubAsset: Hex])[] = [
+    ['Monad', 48n, '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38'],
+    ['Tron', 728_126_428n, '0x61cd7FFcf33E3F5EB8280b94bc5180bc617b1da9'],
+    ['XRP Ledger', 66n, '0x0895948Cda333E33e5aF401c595a477b3769005c'],
+    ['TON', 607n, '0x40ccbaf7FeE4Af5d15E2356c9Cc8fE0d93b3D76e'],
+    ['Zcash', 133n, '0x24312b2Cc7A56ADdD3a849Db5e9B81704D6B20af'],
+    ['Cardano', 1_815n, '0xB1eE2A6920E335F5544Ec6a8070a1D92dcF25fa6'],
+  ];
+
+  it('takes no relay id but its networks’ (Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche, Ethereum in the bridge): none of the six chains new in @sodax/types 2.4.0', () => {
+    // Sui's member (relay 21) joined the spoke members in piece M5b.
+    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.networks.some((n) => BigInt(n.relayChainId) === relay), name).toBe(false);
+    for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.bridge.usdc.some((side) => BigInt(side.relayChainId) === relay), name).toBe(false);
+  });
+
+  it.each(NEW_IN_2_4_0)('does not read a swap paying out on %s (new in @sodax/types 2.4.0), exactly as on any chain it doesn’t list', (_name, relay, hubAsset) => {
+    const to = (dstChain: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: hubAsset });
+    const refused = unread('wrong_destination', 'a swap to a chain the demo doesn’t list');
+    for (const name of ['Base USDC → Stellar XLM', 'Base ETH → Stellar USDC']) {
+      const c = fixture(name);
+      for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
+        const got = read(evmSubject(baseSwapWith(c, to(relay))), { receivers });
+        expect(got, name).toEqual(refused);
+        // As on Arbitrum (23, a Sodax chain the reader doesn't take) and on a relay id nobody lists.
+        expect(read(evmSubject(baseSwapWith(c, to(23n))), { receivers })).toEqual(got);
+        expect(read(evmSubject(baseSwapWith(c, to(987_654_321n))), { receivers })).toEqual(got);
+      }
+    }
+    const c = fixture('Stellar XLM → Base USDC');
+    const got = read(stellarSubject([stellarSwapWith(c, to(relay))]));
+    expect(got).toEqual(refused);
+    expect(read(stellarSubject([stellarSwapWith(c, to(23n))]))).toEqual(got);
+  });
+
+  it('does not read @sodax/sdk 2.4.0’s own USDC bridge to Monad (fixtures `otherChainBridges`): its withdrawal is to a hub asset the pair doesn’t have', () => {
+    const bridges = (FIXTURES as unknown as { otherChainBridges: Captured[] }).otherChainBridges;
+    expect(bridges.map((b) => b.name)).toEqual(['Base USDC → Monad USDC', 'Stellar USDC → Monad USDC']);
+    for (const b of bridges) {
+      for (const receivers of [{ wallets: WALLETS }, 'shown', undefined] as const) {
+        const why = receivers === undefined ? 'a bridge whose recipient can’t be checked' : 'a bridge withdrawal that differs from the deposit';
+        expect(read(subjectOf(b), { receivers }), `${b.name} ${String(receivers)}`).toEqual(unread('unknown_call', why));
+      }
+    }
+  });
+
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {
     const c = fixture('Stellar EURC → Base EURC');
     const later = NOW - 3_600_000;
@@ -311,8 +395,15 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 
   it('reads nothing but a pinned asset manager on its own network', () => {
     const c = fixture('Base ETH → Stellar USDC');
-    // The same bytes to the same address on other networks: Ethereum, OP, BNB, Polygon, Arbitrum, Base Sepolia.
-    for (const chainId of [1, 10, 56, 137, 42161, 84532]) expect(read(subjectOf(c, { chainId })), String(chainId)).toEqual({ kind: 'not_sodax' });
+    // The same bytes to the same address on other networks: Ethereum and Avalanche (whose asset managers are their own),
+    // Base Sepolia, a chain nobody lists.
+    for (const chainId of [1, 43114, 84532, 987_654_321]) expect(read(subjectOf(c, { chainId })), String(chainId)).toEqual({ kind: 'not_sodax' });
+    // On Arbitrum, Optimism, Polygon and BNB Chain the address is Sodax's asset manager too, and Ethereum's and
+    // Avalanche's own are theirs: a listing without them doesn't read it.
+    for (const [chainId, to] of [[42161], [10], [137], [56], [1, '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4'], [43114, '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86']] as const) {
+      const s = to ? evmSubject({ ...(c.tx as EvmTx), to }, chainId) : subjectOf(c, { chainId });
+      expect(read(s), String(chainId)).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
+    }
     expect(read(subjectOf(fixture('Stellar XLM → Base ETH'), { passphrase: 'Test SDF Network ; September 2015' }))).toEqual({ kind: 'not_sodax' });
     // Another contract on Base, a plain send, an ERC-20 transfer.
     expect(read(evmSubject({ ...(c.tx as EvmTx), to: OTHER_EVM }))).toEqual({ kind: 'not_sodax' });
@@ -334,7 +425,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     const c = fixture('Base USDC → Stellar XLM');
     const evm = (decodeApprovalRequest(subjectOf(c)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx;
     expect(readSodaxEvmDeposit(evm, 8453, EVM_USER, OPTIONS).kind).toBe('swap');
-    for (const chainId of [1, 10, 56, 137, 42161, 84532]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual({ kind: 'not_sodax' });
+    for (const chainId of [1, 43114, 84532]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual({ kind: 'not_sodax' });
+    for (const chainId of [42161, 10, 137, 56]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
     expect(readSodaxEvmDeposit({ ...evm, to: OTHER_EVM }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
     expect(readSodaxEvmDeposit({ ...evm, to: null }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
     const s = fixture('Stellar USDC → Base ETH');

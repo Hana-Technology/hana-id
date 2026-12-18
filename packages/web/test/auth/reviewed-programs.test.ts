@@ -37,7 +37,7 @@ vi.mock('../../src/auth/reviewed-list.ts', async (importOriginal) => {
 const TEST_DATE = '2026-12-15';
 const TEST_HASH = 'ab'.repeat(32);
 /** Every entry with a test-only record of itself, and the test notes table holding each record's note. */
-const SIGNED: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } }));
+const SIGNED: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { signer: 'Ting Tze Chuen', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } }));
 const TEST_NOTES: Readonly<Record<string, string>> = Object.fromEntries(SIGNED.map((e) => [e.review!.note, TEST_HASH]));
 /** The same, the swap entries' reviews also covering the partner fee (piece D): what the "Fee" row needs. */
 const SIGNED_FEES: readonly ReviewedProgramCall[] = SIGNED.map((e) => ({ ...e, review: { ...e.review!, fees: { implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash } } }));
@@ -213,8 +213,9 @@ describe('with the entries signed (a test list) and the switch on', () => {
     expect(document.querySelector('.moves')).toBeNull();
   });
 
+  // Relay 146 is Sonic, the hub: no Sodax network of Journear's (23, once a chain nobody listed, is Arbitrum's since piece F2).
   it('W7: what it pays out arrives on a chain Journear has no reading for: "Journear can’t check who gets paid." (from the bytes alone)', () => {
-    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` })));
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 146n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` })));
     shown(ON, s, { ownAddresses: null }, SIGNED);
     expect(pageText()).toContain('Journear can’t check who gets paid.');
     expect(document.querySelector('.moves')).toBeNull();

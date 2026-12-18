@@ -879,7 +879,7 @@ describe('when a limiter errors: admission fails closed, the self-revoke goes ah
 
 describe('what an authenticated platform request can reach', () => {
   // Its 422 requests are its subject: 0.6–3.4 s alone at a load average of 60–100; a limit of its own, 90 s (D956).
-  it('the routes are the key’s two and the app operations’ nine; no route or path registers, accepts, confirms or brings back a key, confirms a web address, or calls any ConsoleRpc or AdminRpc method', { timeout: 90_000 }, async () => {
+  it('the routes are the key’s two, the app operations’ nine and the usage report’s two; no route or path registers, accepts, confirms or brings back a key, confirms a web address, or calls any ConsoleRpc or AdminRpc method', { timeout: 90_000 }, async () => {
     expect(PLATFORM_ROUTES.map((r) => `${r.method} ${r.path}`)).toEqual([
       'GET /v1/platform/credential',
       'POST /v1/platform/credential/revoke',
@@ -892,6 +892,8 @@ describe('what an authenticated platform request can reach', () => {
       'POST /v1/platform/apps/:appId/suspend',
       'POST /v1/platform/apps/:appId/keys',
       'POST /v1/platform/apps/:appId/keys/:keyId/revoke',
+      'GET /v1/platform/usage',
+      'GET /v1/platform/apps/:appId/usage',
     ]);
     // No template names a confirm, an accept, an approval, a registration, an expedite or a waiver (D929).
     for (const r of PLATFORM_ROUTES) expect(r.path, r.path).not.toMatch(/confirm|accept|approv|regist|expedit|waive|unrevoke|policy|settings|label|mainnet/iu);
@@ -919,7 +921,9 @@ describe('what an authenticated platform request can reach', () => {
     const probes = [...paths].flatMap((path) => ['GET', 'POST'].map((method) => ({ path, method })));
     for (let i = 0; i < probes.length; i += 8) {
       const sent = probes.slice(i, i + 8).map(async ({ path, method }) => ({ at: `${method} ${path}`, r: await send(k, { now, method, path, body: method === 'POST' ? JSON.stringify({ keyId: waiting.id, changeIds: [gc] }) : undefined }) }));
-      for (const { at, r } of await Promise.all(sent)) expect(r.status, at).toBe(404);
+      // D1132: ConsoleRpc's `usage` names the usage report's read (GET only): 200 for it, 405 for a POST; every RPC spy
+      // is still checked below.
+      for (const { at, r } of await Promise.all(sent)) expect(r.status, at).toBe(at === 'GET /v1/platform/usage' ? 200 : at === 'POST /v1/platform/usage' ? 405 : 404);
     }
     expect(probes.length).toBeGreaterThan(200);
     // The two routes themselves, the revoke last.
@@ -1217,6 +1221,8 @@ const ROUTE_IMPORTS: Record<string, string[]> = {
     'suspendPlatformApp',
   ],
   './request.ts': ['AuthRow'],
+  // D1132: the usage report's two reads (their own imports held by platform-usage.test.ts).
+  './usage.ts': ['getPlatformAppUsage', 'listPlatformUsage'],
 };
 
 describe('F11: a failure after the key’s windows counted gives the charge back', () => {

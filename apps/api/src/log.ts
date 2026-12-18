@@ -114,10 +114,23 @@ export interface LogFields {
   floorStep?: 'view' | 'block';
   blockAgeMs?: number;
   retries?: number;
+  /** D1141, the API cron's call budget: how many of a job's units (records, keys, rows, changes) wait for its next run. */
+  deferred?: number;
+  /**
+   * D1141 phase 2, `api_cron_budget`: one run's shared budget, each job's ceiling, share, use and refusals (counts only),
+   * and the jobs that left work for their next run.
+   */
+  cronBudget?: { total: number; used: number; jobs: Record<string, { ceiling: number; share: number; used: number; refused: number }>; deferred: string[] };
   /** D1097: a passkey refusal recorded by the late-outcome queue's cron, after its request was gone. */
   late?: boolean;
   /** D1097, `passkey_late_outcomes`: one cron run's counts (rows read, recorded, no verdict, waiting, given up, unreadable, left for the next run). */
   lateOutcomes?: { read: number; recorded: number; noVerdict: number; waiting: number; gaveUp: number; unreadable: number; deferred: number };
+  /** D1162, `passkey_removal_cutoff`: one cron run's counts (rows read, shares ended, ended with the row kept until the chain records it, cancelled, still waiting, unanswered, left for a later run, given up). */
+  removalCutoff?: { read: number; ended: number; unrecorded: number; cancelled: number; waiting: number; failed: number; deferred: number; expired: number };
+  /** D1132, `usage_rollup`: one hourly run's counts (apps, ledger rows, rows written, rows made final); counts only. */
+  rollup?: { apps: number; slices: number; rows: number; written: number; finalized: number };
+  /** D1132, `usage_rollup_stale`: whole hours since the last good run. */
+  hours?: number;
 }
 
 /**

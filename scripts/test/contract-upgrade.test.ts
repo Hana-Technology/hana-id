@@ -39,7 +39,7 @@ import {
   verifiedProblem,
 } from '../lib/contract-upgrade.ts';
 import { writeCouncilKey } from '../lib/council.ts';
-import { type GitRun, preflight } from '../lib/deploy-env.ts';
+import { type GitRun, NO_DOTENV_SCAN, preflight } from '../lib/deploy-env.ts';
 import { codeHashOf, NearRpc, STORAGE_YOCTO_PER_BYTE } from '../lib/near.ts';
 import { councilPolicy, functionCallKind, readPin } from '../lib/sputnik.ts';
 import { createRecorder, listRuns, type OnEvent, readRunEvents, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
@@ -270,14 +270,24 @@ describe('the full path: prepare, propose, two approvals by two members, execute
     expect(v.sent).toEqual([]);
     // The pass is noted for deploy:all (D1051): this env, the build, and the contract source it was made from.
     const noted = JSON.parse(readFileSync(verifiedFile(ENV, roots.secretsRoot), 'utf8')) as VerifiedRecord;
-    expect(noted).toEqual({ format: 'hana-id/contract-verified/v1', env: ENV, commit: HEAD, source: SOURCE, codeHash: hash, stateVersion: 5, verifiedAt: new Date(chain.now).toISOString() });
+    // It names the signer account and the network its RPC answered (PR 530's review, M1).
+    expect(noted).toEqual({ format: 'hana-id/contract-verified/v2', env: ENV, commit: HEAD, source: SOURCE, codeHash: hash, stateVersion: 5, verifiedAt: new Date(chain.now).toISOString(), signer: m.signer, chainId: 'testnet' });
     expect(statSync(verifiedFile(ENV, roots.secretsRoot)).mode & 0o777).toBe(0o600);
     expect(v.out).toContain(`Noted for deploy:all: `);
-    expect(verifiedProblem(noted, { env: ENV, source: SOURCE })).toBeNull();
-    expect(verifiedProblem(noted, { env: ENV, source: TREE })).toMatch(/was for other contract source than this checkout's/u);
-    expect(verifiedProblem(noted, { env: 'sandbox-x', source: SOURCE })).toMatch(/is for sandbox-dev, not sandbox-x/u);
-    expect(verifiedProblem(undefined, { env: ENV, source: SOURCE })).toBe('no contract:verify pass is noted for this env');
-    expect(verifiedProblem({ ...noted, format: 'x' }, { env: ENV, source: SOURCE })).toMatch(/not one this version writes/u);
+    const at = { env: ENV, source: SOURCE, signer: m.signer, chainId: 'testnet' };
+    expect(verifiedProblem(noted, at)).toBeNull();
+    expect(verifiedProblem(noted, { ...at, source: TREE })).toMatch(/was for other contract source than this checkout's/u);
+    expect(verifiedProblem(noted, { ...at, env: 'sandbox-x' })).toMatch(/is for sandbox-dev, not sandbox-x/u);
+    expect(verifiedProblem(undefined, at)).toBe('no contract:verify pass is noted for this env');
+    expect(verifiedProblem({ ...noted, format: 'x' }, at)).toMatch(/not one this version writes/u);
+    // Another signer account or network: refused, with contract:verify to run again.
+    expect(verifiedProblem(noted, { ...at, signer: 'other-signer.testnet' })).toBe(`the noted contract:verify pass read ${m.signer}, not this env's signer other-signer.testnet (envs/sandbox-dev.json): run corepack pnpm contract:verify sandbox-dev again to note it as this version does`);
+    expect(verifiedProblem({ ...noted, chainId: 'mainnet' }, at)).toBe('the noted contract:verify pass read the "mainnet" network, not testnet: run corepack pnpm contract:verify sandbox-dev again to note it as this version does');
+    // A pass noted before passes named them (v1, or v2 without them): refused, with contract:verify to run again.
+    const { signer: _s, chainId: _c, ...old } = noted;
+    expect(verifiedProblem({ ...old, format: 'hana-id/contract-verified/v1' }, at)).toBe('the noted contract:verify pass is from before passes named the signer account and the network: run corepack pnpm contract:verify sandbox-dev again to note it as this version does');
+    expect(verifiedProblem(old, at)).toMatch(/^the noted contract:verify pass doesn't name the signer account and the network: run corepack pnpm contract:verify sandbox-dev again/u);
+    expect(verifiedProblem({ ...noted, signer: 7 }, at)).toMatch(/doesn't name the signer account/u);
   });
 
   it('is reachable through contractUpgrade by step name; an unknown step is a usage error', async () => {
@@ -965,7 +975,7 @@ describe('the pieces', () => {
   });
 
   it('deploy:env and deploy:prepare name contract:prepare when the contract changed since the last deploy tag', () => {
-    const pre = preflight({ env: ENV, manifestText: MANIFEST, processEnv: {}, git: fakeGit(), readStamp: () => stamp(), now: NOW, skipVerifyReason: undefined, stampsSelected: false });
+    const pre = preflight({ env: ENV, manifestText: MANIFEST, processEnv: {}, git: fakeGit(), readStamp: () => stamp(), now: NOW, skipVerifyReason: undefined, stampsSelected: false, dotEnv: NO_DOTENV_SCAN });
     expect(pre.warnings.join('\n')).toContain(`a contract upgrade is manual: the council's steps, from corepack pnpm contract:prepare ${ENV} (docs/operations.md "Upgrading the contract")`);
     expect(pre.warnings.join('\n')).toContain("unless the release's own section in docs/operations.md puts the contract after this deploy");
   });

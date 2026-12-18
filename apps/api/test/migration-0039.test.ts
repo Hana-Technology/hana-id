@@ -15,7 +15,7 @@ const FILE = '0039_passkey_limits.sql';
 const NEW_KINDS: readonly string[] = ['passkey_first_time_high', 'passkey_verifier_mismatch'];
 const NEW_TABLES = ['passkey_relay_stops', 'passkey_seen'];
 // Kinds later migrations add (0040, D982): not in 0039's CHECK.
-const LATER_KINDS: readonly string[] = ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded', 'fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised'];
+const LATER_KINDS: readonly string[] = ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded', 'fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised', 'usage_rollup_stale'];
 const KINDS_AT_0039 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
 const OLD_KINDS = KINDS_AT_0039.filter((k) => !NEW_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
@@ -42,7 +42,8 @@ beforeAll(async () => {
   expect(at).toBeGreaterThan(0);
   // 0040 (D982), 0041 (its alerts piece), 0042 (the spike rule's record age) and later ones follow it; the API's
   // deploy requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 15);
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

@@ -27,7 +27,7 @@ import { type WatchdogStatusView, findingsOf, statusView } from './monitoring.ts
 import { arr, num, obj, plainString, str } from './plain.ts';
 import { type StaffRequest, staffCtx } from './rpc.ts';
 import { MIN_PARTITIONS_AHEAD } from './security.ts';
-import { NEON_ALERT_PCTS, NEON_PARTIAL_AFTER_MS, type NeonStatus, allowancePct, assumedAwakeMs, awakeMsAt, computeHours, countedPartly, estimateAwakeMs, nextMonthStart } from '@hana-id/console-core';
+import { NEON_ALERT_PCTS, NEON_PARTIAL_AFTER_MS, ROLLUP_STALE_MS, type NeonStatus, allowancePct, assumedAwakeMs, awakeMsAt, computeHours, countedPartly, estimateAwakeMs, nextMonthStart } from '@hana-id/console-core';
 import { opsEveryMinutesOf, tracksNeon } from './neon.ts';
 import { type ChainPlain, LINE_LABELS, STATE_LABELS, chainInfo, evmRelayPath, evmRelayTitle, explainChain, missingMethod } from './evm-relay.ts';
 import { type BuildRead, CallCount, type NearEndpoint, type NearRead, SLOW_MS, buildTargets, nearEndpoints, readBuild, readNear } from './status-probes.ts';
@@ -897,6 +897,28 @@ const sumCalls = (run: Record<string, unknown> | null): number | null => {
   return c ? Object.values(c).reduce<number>((a, b) => a + (typeof b === 'number' && Number.isFinite(b) ? b : 0), 0) : null;
 };
 
+/**
+ * D1132: the API's hourly usage roll-up (the platform's usage report reads its copy): its last good run, from the
+ * API's own record (`usage_rollup_state`), never from Neon. No good run for 6 hours is amber with its playbook (the
+ * same rule as the `usage_rollup_stale` notice); a run failing since is said in the detail.
+ */
+function usageRollupTile(r: Report, s: Sources): void {
+  const base: TileInput = { id: 'usage-rollup', group: 'jobs', name: 'API hourly: usage report copy', affects: 'The figures a network’s backend reads from the platform API’s usage report (never billing: statements come from the ledger)', detail: '' };
+  if (!s.api.ok) return r.add({ ...base, detail: 'Unknown: the API didn’t answer' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  if (s.api.value.usageCapture === false) return r.add({ ...base, detail: 'Not measured: usage capture is off in the API, so there is nothing to copy', notMeasured: true });
+  const u = s.api.value.usageRollup;
+  if (u === undefined) return r.add({ ...base, detail: 'Unknown: the API is older than this page (deploy it)' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  if (u === null) return r.add({ ...base, detail: 'Unknown: its record couldn’t be read' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  const since = u.okAt ?? u.createdAt;
+  const failing = u.failingSince !== null ? ` · failing since ${ago(r.now - u.failingSince)} ago${u.lastCode ? ` (${plainString(u.lastCode, 64)})` : ''}` : '';
+  const detail = `${u.okAt === null ? 'No good run yet' : `Last good run ${ago(r.now - u.okAt)} ago`}${failing}`;
+  const problems: Problem[] =
+    r.now - since >= ROLLUP_STALE_MS
+      ? [{ severity: 'warning', title: `The usage report copy has had no good run for ${ago(r.now - since)}`, action: 'Networks reading the usage report see `stale: true`; the playbook covers the causes.', playbook: 'usage-rollup-stale', since: since + ROLLUP_STALE_MS, key: 'stale' }]
+      : [];
+  r.add({ ...base, detail }, problems);
+}
+
 function jobTiles(r: Report, env: Env, s: Sources): void {
   const now = r.now;
   // The API's 15-minute run (the Google-key sync records every run).
@@ -912,6 +934,8 @@ function jobTiles(r: Report, env: Env, s: Sources): void {
       r.add({ ...apiBase, detail: `Last run ${ago(now - run.atMs)} ago · ${run.outcome}${run.detail ? ` (${run.detail})` : ''}` }, problems);
     }
   }
+
+  usageRollupTile(r, s);
 
   // This Worker's two crons (their records in ops.state).
   // From the crons' report (D872) the records don't depend on Neon answering this page.

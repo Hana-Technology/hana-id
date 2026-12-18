@@ -16,6 +16,11 @@ export const AUDIT_KEEP_MONTHS = 60;
 export const USER_EVENTS_KEEP_MONTHS = 24;
 /** D927: the platform API's call log (`platform_calls`, migration 0032): 13 months, its delete trigger's constant. */
 export const PLATFORM_CALLS_KEEP_MONTHS = 13;
+/**
+ * D1132: the per-app usage roll-up (`app_usage_days`, migration 0054): 25 months, its delete trigger's constant (counts
+ * only, no personal data; the Tech Lead's answer 6).
+ */
+export const USAGE_DAYS_KEEP_MONTHS = 25;
 /** An app's per-user rows (ledger `app_users`, the wallet directory of a scope left without apps) after its deletion. */
 export const DELETED_APP_GRACE_MS = 30 * 24 * 60 * 60_000;
 /** Rows one purge call may delete per table (one D1 batch). */
@@ -35,6 +40,8 @@ export const auditCutoff = (now: number): number => monthsBefore(now, AUDIT_KEEP
 export const userEventsCutoff = (now: number): number => monthsBefore(now, USER_EVENTS_KEEP_MONTHS);
 /** The platform call log's cutoff at `now`: rows older than this may be deleted. */
 export const platformCallsCutoff = (now: number): number => monthsBefore(now, PLATFORM_CALLS_KEEP_MONTHS);
+/** The usage roll-up's cutoff at `now`: day rows before its day, month rows before its month, may be deleted. */
+export const usageDaysCutoff = (now: number): number => monthsBefore(now, USAGE_DAYS_KEEP_MONTHS);
 /** Apps deleted at or before this are past their 30 days. */
 export const deletedAppCutoff = (now: number): number => now - DELETED_APP_GRACE_MS;
 
@@ -58,6 +65,12 @@ export const purgeUserEventsInput = ctx.extend({ before: ms, deletedBefore: ms, 
 /** D927: AdminRpc.purgePlatformCalls: up to `limit` platform calls older than `before` (clamped to 13 months ago). */
 export const purgePlatformCallsInput = ctx.extend({ before: ms, limit: batch }).strict();
 
+/**
+ * D1132: AdminRpc.purgeUsageDays: up to `limit` roll-up rows older than `before` (clamped to 25 months ago), and up to
+ * `limit` rows of apps deleted at or before `deletedBefore` (clamped to 30 days ago).
+ */
+export const purgeUsageDaysInput = ctx.extend({ before: ms, deletedBefore: ms, limit: batch }).strict();
+
 export type PurgeAuditInput = z.infer<typeof purgeAuditInput>;
 export type DeletedAppsInput = z.infer<typeof deletedAppsInput>;
 export type PurgeDirectoryInput = z.infer<typeof purgeDirectoryInput>;
@@ -72,6 +85,16 @@ export interface PurgePlatformCallsResult {
   platformCalls: number;
   /** D929: the platform's idempotency records older than 7 days (`platform_requests`, migration 0033). */
   platformRequests: number;
+}
+export interface PurgeUsageDaysResult {
+  /** Rows past 25 months. */
+  expired: number;
+  /** Rows of apps deleted 30 days ago or more. */
+  deletedApps: number;
+  /** The browser-counted approvals (`app_activity_days`) past 25 months; absent from an API before them. */
+  activityExpired?: number;
+  /** The browser-counted approvals of apps deleted 30 days ago or more; absent from an API before them. */
+  activityDeletedApps?: number;
 }
 export interface ConsolePurgeAuditResult {
   auditLog: number;

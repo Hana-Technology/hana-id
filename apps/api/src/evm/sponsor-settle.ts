@@ -7,6 +7,7 @@
 // day windows of the row's `created_at` (when they were reserved).
 //
 // SECURITY: nothing here logs an address, a digest or a hash; events carry chain ids and counts only.
+import { type CallBudget, OutOfBudget } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { limiter } from '../handlers.ts';
@@ -14,6 +15,7 @@ import { log } from '../log.ts';
 import { paidGasPrice, receiptCost, type ReservedFor } from './op-fee.ts';
 import { type EvmSponsorChainConfig, type EvmSponsorConfig, sponsorChain } from './sponsor-config.ts';
 import { type BillingFigures, type BillingOutcome, billingStatement, correctionStatement, notChargedCorrectionStatement } from './sponsor-billing.ts';
+import { evmReceiptBatch } from './sponsor-chain.ts';
 import { executedIn } from './sponsor-checks.ts';
 import { blockTimestamp, type EvmRelayerLookup, type EvmRelayerPort, type Hex, type SponsorChainPort, type SponsorReceipt, sponsorPorts } from './sponsor-ports.ts';
 
@@ -242,7 +244,14 @@ export async function settleFromReceipt(
 ): Promise<{ outcome: Outcome; cost: bigint } | null> {
   const outcome: Outcome = !o.cancelled && executedIn(receipt, row.account, row.digest) ? 'executed' : receipt.status === 0 && !o.cancelled ? 'reverted' : 'not_executed';
   const { cost, odd, priceCapped } = receiptCost(receipt, cfg.opStack, row.reserved, o.maxFeePerGas ?? null);
-  const at = o.chain ? await blockTimestamp(o.chain, receipt.blockNumber).then(Number, () => null) : null;
+  // A read the API cron's share refused (D1141) throws OutOfBudget before anything moves: the row waits for the next run
+  // rather than being billed without its block's time for good. Any other failure: no time, as before.
+  const at = o.chain
+    ? await blockTimestamp(o.chain, receipt.blockNumber).then(Number, (e: unknown) => {
+        if (e instanceof OutOfBudget) throw e;
+        return null;
+      })
+    : null;
   const figures = figuresOf(receipt, cost, cfg, row, at, o.maxFeePerGas ?? null);
   const record: BillingOutcome = o.cancelled ? 'cancelled' : outcome;
   const now = Date.now();
@@ -407,11 +416,46 @@ export async function readReceipts(chain: SponsorChainPort, hashes: readonly Hex
     try {
       const r = await chain.receipt(hash);
       if (r && r.transactionHash.toLowerCase() === hash) return { kind: 'mined', receipt: r };
-    } catch {
+    } catch (e) {
       failed = true;
+      // D1141: the cron's share is spent: every later read would be refused the same way.
+      if (e instanceof OutOfBudget) break;
     }
   }
   return failed ? { kind: 'error' } : { kind: 'none' };
+}
+
+type FreshRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } | { kind: 'error' } | { kind: 'deferred' };
+
+/** The JSON-RPC batches a row's hashes take (evmReceiptBatch.size each): at most 4 for MAX_ROW_HASHES. */
+export const receiptBatchesFor = (hashes: number): number => Math.ceil(hashes / evmReceiptBatch.size);
+
+/**
+ * The reconciler's receipt reads under the API cron's per-chain share: every hash of the row in this run, in JSON-RPC
+ * batches (`receiptsBatch`, one call of the share each), or none at all. The row is read only when all its batches and
+ * one read for the block time a settlement records fit in what is left of the share; else `deferred`, untouched. So
+ * `none` (every hash read without a receipt) rests only on reads made in this run, seconds old, whatever the number of
+ * hashes. `mined` as soon as a batch has a receipt; `error` when a batch failed or its answer was partial or malformed
+ * (never read as "no receipt": the next run reads the row again). Never throws.
+ */
+async function readReceiptsFresh(chain: SponsorChainPort, hashes: readonly Hex[], budget: CallBudget): Promise<FreshRead> {
+  const batches: Hex[][] = [];
+  for (let i = 0; i < hashes.length; i += evmReceiptBatch.size) batches.push(hashes.slice(i, i + evmReceiptBatch.size));
+  // The one read past the batches is for a settlement's block time. The endpoint's chain-ID check, when this isolate
+  // has none cached, takes one more before the first batch (the run's balance read usually made it already): if that
+  // leaves a batch without room, OutOfBudget below makes the row `deferred`, never `none`.
+  if (!budget.fits(batches.length + 1)) return { kind: 'deferred' };
+  for (const batch of batches) {
+    let got: (SponsorReceipt | null)[];
+    try {
+      got = await chain.receiptsBatch(batch);
+    } catch (e) {
+      return e instanceof OutOfBudget ? { kind: 'deferred' } : { kind: 'error' };
+    }
+    const i = got.findIndex((r) => r !== null);
+    if (i >= 0) return { kind: 'mined', receipt: got[i]! };
+  }
+  return { kind: 'none' };
 }
 
 /** The relayer's lookup, or null when it doesn't know the digest or can't be asked (`asked` tells them apart). */
@@ -450,7 +494,30 @@ export interface ReconcileCounts {
   corrected: number;
   /** Closed slots found mined after all (`evm_relay_closed_slot_mined`), from the lowest-priority watch. */
   closedMined?: number;
+  /** Rows the API cron's per-chain share had no read left for (D1141): untouched, for the next run. */
+  deferred?: number;
 }
+
+/**
+ * The API cron's share of one chain's reads (D1141): `budgetFor(chainId)`, or undefined (every request, and a test's
+ * run without one): no cap.
+ */
+export type ChainBudgets = (chainId: number) => CallBudget | undefined;
+
+/** The chain's client, its reads taken from the chain's share when there is one. */
+const chainOf = (env: Env, cfg: Readonly<EvmSponsorChainConfig>, budgets?: ChainBudgets): SponsorChainPort => {
+  const b = budgets?.(cfg.chainId);
+  return b ? sponsorPorts.chain(env, cfg, b) : sponsorPorts.chain(env, cfg);
+};
+
+/**
+ * Whether the chain's share (when there is one) has fewer than `need` reads left: a row is then left as it is, for the
+ * next run. The reconciler asks for two (a receipt, and the block's time a settlement records).
+ */
+const spent = (budgets: ChainBudgets | undefined, chainId: number, need = 1): boolean => {
+  const b = budgets?.(chainId);
+  return b !== undefined && !b.fits(need);
+};
 
 /** Inline (the send path, when the app's in-flight share is full): this app's and chain's rows only, at most `limit`. */
 export interface ReconcileScope {
@@ -468,7 +535,7 @@ export interface ReconcileScope {
  * stays open, and an hour past the deadline becomes `lost` with the reservation kept (and a billing record of that
  * amount). A `rejected` row's receipt of any hash but its batch's is the cancel's. Never throws.
  */
-export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now: number = Date.now(), scope?: ReconcileScope): Promise<ReconcileCounts> {
+export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now: number = Date.now(), scope?: ReconcileScope, budgets?: ChainBudgets): Promise<ReconcileCounts> {
   const counts: ReconcileCounts = { settled: 0, lost: 0, open: 0, confirmed: 0, corrected: 0 };
   let rows: RowColumns[];
   try {
@@ -496,18 +563,54 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
     return counts;
   }
   const stuck = new Map<number, { rows: number; oldestMs: number }>();
+  // Open rows past their give-up point whose receipts were not all read this run: `unread` (a read failed, or the read
+  // endpoint refused the batch) or `deferred` (no room in the chain's share). Either keeps a row from ever being given
+  // up as lost while it lasts; they get their own hourly event, never lost behind the stuck one.
+  const unreadRows = new Map<number, { unread: number; deferred: number }>();
+  const noteStuck = (row: SendRow, notRead?: 'unread' | 'deferred'): void => {
+    const age = now - row.createdAt;
+    if (age > STUCK_ROW_MS) {
+      const s = stuck.get(row.chainId) ?? { rows: 0, oldestMs: 0 };
+      stuck.set(row.chainId, { rows: s.rows + 1, oldestMs: Math.max(s.oldestMs, age) });
+    }
+    if (notRead && now - row.deadline * 1000 >= GIVE_UP_AFTER_MS) {
+      const u = unreadRows.get(row.chainId) ?? { unread: 0, deferred: 0 };
+      u[notRead]++;
+      unreadRows.set(row.chainId, u);
+    }
+  };
   for (const c of rows) {
     const cfg = sponsorChain(config, c.chain_id);
     if (!cfg) continue;
     const row = rowOf(c);
+    if (spent(budgets, row.chainId, 2)) {
+      // D1141: no read left for its chain this run: untouched and still open (and still counted as stuck when it is).
+      counts.open++;
+      counts.deferred = (counts.deferred ?? 0) + 1;
+      noteStuck(row, 'deferred');
+      continue;
+    }
     const relayer = sponsorPorts.relayer(env, row.chainId);
-    const chain = sponsorPorts.chain(env, cfg);
+    const chain = chainOf(env, cfg, budgets);
     const l = await lookupDigest(relayer, row.digest);
     // Every hash the relayer lists now is persisted first, so the set stays complete after it forgets the digest.
     const listed = lookupHashes(l.value);
     if (listed.some((h) => !row.hashes.includes(h))) await persistHashes(env, row.id, listed);
     const own = new Set([...(row.txHash ? [row.txHash] : []), ...row.hashes, ...listed]);
-    const read = await readReceipts(chain, hashesToPoll([...own], l.value));
+    const toPoll = hashesToPoll([...own], l.value);
+    const share = budgets?.(row.chainId);
+    const polled = share ? await readReceiptsFresh(chain, toPoll, share) : await readReceipts(chain, toPoll);
+    // More hashes than a row keeps (the relayer listed new ones once the persisted list was full): those past
+    // MAX_ROW_HASHES weren't read, so "no receipt" for the rest says nothing of them; unknown, never lost.
+    const allKnown = new Set([...own].map((h) => h.toLowerCase()));
+    const read: typeof polled = polled.kind === 'none' && allKnown.size > toPoll.length ? { kind: 'error' } : polled;
+    if (read.kind === 'deferred') {
+      // D1141: its chain's share has no room for all its hashes this run: open and untouched, read whole next run.
+      counts.open++;
+      counts.deferred = (counts.deferred ?? 0) + 1;
+      noteStuck(row, 'deferred');
+      continue;
+    }
     const pastDeadline = now - row.deadline * 1000;
     const v = l.value;
     const rejected = c.status === 'rejected';
@@ -515,7 +618,15 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       const hash = read.receipt.transactionHash.toLowerCase();
       const atDepth = v?.state === 'mined' && v.minedHash?.toLowerCase() === hash;
       const cancelled = (atDepth && v?.outcome === 'cancel') || (rejected && hash !== row.txHash);
-      if (await settleFromReceipt(env, cfg, row, read.receipt, OPEN_STATUSES, { cancelled, chain, confirmed: atDepth && v?.outcome === 'execute', maxFeePerGas: versionMaxFee(v, hash) })) counts.settled++;
+      try {
+        if (await settleFromReceipt(env, cfg, row, read.receipt, OPEN_STATUSES, { cancelled, chain, confirmed: atDepth && v?.outcome === 'execute', maxFeePerGas: versionMaxFee(v, hash) })) counts.settled++;
+      } catch (e) {
+        if (!(e instanceof OutOfBudget)) throw e;
+        // D1141: no read left for the block's time: nothing was moved; the next run reads the receipt again.
+        counts.open++;
+        counts.deferred = (counts.deferred ?? 0) + 1;
+        noteStuck(row, 'deferred');
+      }
       continue;
     }
     if (v?.state === 'closed' && v.outcome === 'consumed_elsewhere') {
@@ -534,18 +645,17 @@ export async function reconcileEvmSends(env: Env, config: EvmSponsorConfig, now:
       continue;
     }
     counts.open++;
-    const age = now - row.createdAt;
-    if (age > STUCK_ROW_MS) {
-      const s = stuck.get(row.chainId) ?? { rows: 0, oldestMs: 0 };
-      stuck.set(row.chainId, { rows: s.rows + 1, oldestMs: Math.max(s.oldestMs, age) });
-    }
+    noteStuck(row, read.kind === 'error' ? 'unread' : undefined);
   }
   for (const [chainId, s] of stuck) {
     await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR)], { chainId, pending: s.rows, oldestPendingMs: s.oldestMs }, now);
   }
-  if (!scope) await confirmSettled(env, config, now, counts);
+  for (const [chainId, u] of unreadRows) {
+    await noteEvent(env, null, 'evm_relay_stuck', [String(chainId), String(Math.floor(now / HOUR) * HOUR), 'unread'], { chainId, receiptsUnread: u.unread, receiptsDeferred: u.deferred }, now);
+  }
+  if (!scope) await confirmSettled(env, config, now, counts, budgets);
   // Lowest priority, after everything else: closed slots that may still mine (D869 review L2).
-  if (!scope) counts.closedMined = await watchClosedSlots(env, config, now);
+  if (!scope) counts.closedMined = await watchClosedSlots(env, config, now, budgets);
   return counts;
 }
 
@@ -560,7 +670,7 @@ export const CONFIRM_WITHIN_MS = 7 * DAY;
  * budgets move by the difference, and a correction billing record supersedes the first (never an edit). Nothing else
  * moves a row. Never throws.
  */
-async function confirmSettled(env: Env, config: EvmSponsorConfig, now: number, counts: ReconcileCounts): Promise<void> {
+async function confirmSettled(env: Env, config: EvmSponsorConfig, now: number, counts: ReconcileCounts, budgets?: ChainBudgets): Promise<void> {
   let rows: (RowColumns & { settled_wei: string | null })[];
   try {
     rows = (
@@ -595,7 +705,9 @@ async function confirmSettled(env: Env, config: EvmSponsorConfig, now: number, c
       continue;
     }
     if (!lookupHashes(v).includes(mined)) continue;
-    const read = await readReceipts(sponsorPorts.chain(env, cfg), [mined]);
+    // D1141: no read left for its chain: confirmed by a later run.
+    if (spent(budgets, row.chainId)) continue;
+    const read = await readReceipts(chainOf(env, cfg, budgets), [mined]);
     if (read.kind !== 'mined') continue;
     const receipt = read.receipt;
     const cancelled = v.outcome === 'cancel';
@@ -671,7 +783,7 @@ export const CLOSED_WATCH_HASHES = 8;
  * action ran for free and unrecorded as a charge. It writes `evm_relay_closed_slot_mined` once per row (its id) for
  * staff, and never charges anything. Returns how many it found. Never throws.
  */
-export async function watchClosedSlots(env: Env, config: EvmSponsorConfig, now: number = Date.now()): Promise<number> {
+export async function watchClosedSlots(env: Env, config: EvmSponsorConfig, now: number = Date.now(), budgets?: ChainBudgets): Promise<number> {
   let rows: { id: string; chain_id: number; tx_hash: string | null; tx_hashes: string }[];
   try {
     rows = (
@@ -692,8 +804,8 @@ export async function watchClosedSlots(env: Env, config: EvmSponsorConfig, now: 
     const cfg = sponsorChain(config, r.chain_id);
     if (!cfg) continue;
     const hashes = [...new Set([...(r.tx_hash ? [r.tx_hash.toLowerCase() as Hex] : []), ...parseHashes(r.tx_hashes)])].slice(0, CLOSED_WATCH_HASHES);
-    if (hashes.length === 0) continue;
-    const read = await readReceipts(sponsorPorts.chain(env, cfg), hashes);
+    if (hashes.length === 0 || spent(budgets, r.chain_id)) continue;
+    const read = await readReceipts(chainOf(env, cfg, budgets), hashes);
     if (read.kind !== 'mined') continue;
     found++;
     await noteEvent(env, null, 'evm_relay_closed_slot_mined', [r.id], { chainId: r.chain_id, sendId: r.id }, now);
@@ -708,6 +820,11 @@ export const PRUNE_ROWS = 500;
 
 /** Deletes audit rows older than 24 months (bounded; also without sponsorship configured). Never throws. */
 export async function pruneEvmSponsorSends(env: Env, now: number = Date.now()): Promise<number> {
+  // The receipt sweeps an earlier build kept (hot-DB 0056): no longer written (a row's receipts are now all read in one
+  // run), so any row left is stale. Nothing before 0056.
+  await env.DB.prepare('DELETE FROM evm_sponsor_polls')
+    .run()
+    .catch(() => undefined);
   try {
     const r = await env.DB.prepare('DELETE FROM evm_sponsor_sends WHERE id IN (SELECT id FROM evm_sponsor_sends WHERE created_at < ?1 ORDER BY created_at LIMIT ?2)').bind(now - AUDIT_RETENTION_MS, PRUNE_ROWS).run();
     return r.meta.changes ?? 0;

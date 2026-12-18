@@ -28,6 +28,7 @@ import { readKeyFile as readP256KeyFile, readSealKeyFile, readSubKeyFile } from 
 import { SECRET_FILES, assertPrivate, parseSecretJson, secretsDir } from './secrets.ts';
 import { KEK_FILES, readKekFile } from './vault-kek.ts';
 import { USER_ID_KEY_FILE } from './usage-setup.ts';
+import { wranglerChildEnv, wranglerSecretEnv } from '@hana-id/env/wrangler-env';
 
 export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issuer|watchdog|console|admin|files] [--secret <NAME>] [--yes] [--new-worker]
   Lists every Worker secret the env's Workers need, its source file in .secrets/<env>/, and whether that file is
@@ -102,7 +103,7 @@ export interface EnvSecretsDeps {
 export function defaultEnvSecretsDeps(): EnvSecretsDeps {
   return {
     spawn: (argv, opts) => {
-      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...opts.env } });
+      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'], env: wranglerSecretEnv(process.env, opts.env, opts.cwd) });
       return { status: res.status, ...(res.error ? { error: res.error } : {}) };
     },
     log: (line) => console.log(line),
@@ -422,8 +423,8 @@ export function workerSecretNames(m: Manifest): SecretName[] {
 export const configProblem: (t: WorkerTarget, root: string) => string | null = wranglerConfigProblem;
 
 /** A Worker's secret names by `wrangler secret list` (names only), in `cwd` (its generated config's account). */
-function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Record<string, string>>): string[] {
-  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
+export function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Record<string, string>>): string[] {
+  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: wranglerChildEnv(process.env, { WRANGLER_SEND_METRICS: 'false', CI: '1', ...env }, cwd) });
   const out = `${res.stdout ?? ''}`;
   const start = out.indexOf('[');
   if (res.status !== 0 || start < 0) throw new Error(`wrangler secret list failed (exit ${res.status ?? 'none'})`);

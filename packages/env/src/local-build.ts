@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { BUILD_VAR, type BuildId, formatBuildId, parseBuildId } from './build-id.ts';
 import { requireMigrations } from './require-migrations.ts';
 import { repoRoot } from './index.ts';
+import { wranglerChildEnv, wranglerEndpointProblem } from './wrangler-env.ts';
 
 /** Runs git with these arguments in the repository; returns stdout. */
 export type Git = (args: readonly string[]) => string;
@@ -150,21 +151,24 @@ export function localConfigProblem(config: Record<string, unknown>, file: string
  */
 export const WRANGLER_ENV_REFUSED = ['CLOUDFLARE_ENV', 'WRANGLER_CI_OVERRIDE_NAME'] as const;
 
-/** The process environment for wrangler: this one without WRANGLER_ENV_REFUSED. */
+/** The process environment for wrangler: this one without WRANGLER_ENV_REFUSED, wrangler's log settings pinned (wrangler-env.ts). */
 export function wranglerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
   for (const k of WRANGLER_ENV_REFUSED) delete out[k];
-  return out;
+  return wranglerChildEnv(out);
 }
 
 /**
- * Why the environment wrangler would run with is refused, or null: one of WRANGLER_ENV_REFUSED set in this process, or
- * set by a `.env`/`.env.*` file in `dirs` (wrangler loads `.env` and `.env.local` from the directory it runs in, and
+ * Why the environment wrangler would run with is refused, or null: one of WRANGLER_ENV_REFUSED, or of wrangler's
+ * endpoint settings (WRANGLER_ENDPOINT_REFUSED, D1159), set in this process, or set by a `.env`/`.env.*` file in `dirs` (wrangler loads `.env` and `.env.local` from the directory it runs in, and
  * `.env.<env>` with an env; every `.env*` there and in the config's directory is read, to be safe).
  */
 export function wranglerEnvProblem(env: NodeJS.ProcessEnv, dirs: readonly string[], listDir: (dir: string) => string[], read: (path: string) => string): string | null {
   const set = WRANGLER_ENV_REFUSED.find((k) => env[k] !== undefined);
   if (set) return `refused: ${set} is set: it changes what wrangler deploys from the config; unset it`;
+  // wrangler's endpoint settings (D1159), in this process or the same .env files.
+  const endpoint = wranglerEndpointProblem(env, dirs, listDir, read);
+  if (endpoint) return `refused: ${endpoint}`;
   const assigns = new RegExp(`^\\s*(?:export\\s+)?(${WRANGLER_ENV_REFUSED.join('|')})\\s*[=:]`, 'mu');
   for (const dir of new Set(dirs)) {
     let names: string[];
@@ -185,6 +189,37 @@ export function wranglerEnvProblem(env: NodeJS.ProcessEnv, dirs: readonly string
     }
   }
   return null;
+}
+
+/**
+ * Which of `names` a `.env`/`.env.*` file in `dirs` assigns, file by file (the files wranglerEnvProblem reads: wrangler
+ * loads `.env` and `.env.local` from the directory it runs in into its own environment). Names only: a value is never
+ * returned. A file that can't be read is listed with `name: null` (PR 528's security review, M1).
+ */
+export function dotEnvAssigned(names: readonly string[], dirs: readonly string[], listDir: (dir: string) => string[], read: (path: string) => string): { file: string; name: string | null }[] {
+  if (!names.length) return [];
+  const assigns = new RegExp(`^\\s*(?:export\\s+)?(${names.join('|')})\\s*[=:]`, 'gmu');
+  const out: { file: string; name: string | null }[] = [];
+  for (const dir of new Set(dirs)) {
+    let files: string[];
+    try {
+      files = listDir(dir);
+    } catch {
+      continue;
+    }
+    for (const f of files.filter((n) => /^\.env(?:\..+)?$/u.test(n)).sort()) {
+      const file = join(dir, f);
+      let text: string;
+      try {
+        text = read(file);
+      } catch {
+        out.push({ file, name: null });
+        continue;
+      }
+      for (const name of new Set([...text.matchAll(assigns)].map((m) => m[1]!))) out.push({ file, name });
+    }
+  }
+  return out;
 }
 
 /** `wrangler deploy -c <absolute config> [--dry-run] [--strict] --var HANA_BUILD:<id>`. */

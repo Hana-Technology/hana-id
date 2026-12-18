@@ -34,7 +34,7 @@ const NEW_OBJECTS = [
   'wallet_lookups_session',
 ];
 // Kinds a later migration adds (0041, the alerts piece): not in 0040's CHECK.
-const LATER_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised'];
+const LATER_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised', 'usage_rollup_stale'];
 const KINDS_AT_0040 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
 const OLD_KINDS = KINDS_AT_0040.filter((k) => !NEW_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
@@ -61,7 +61,8 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // 0041 (the alerts piece's) and every later one come after it.
-  expect(at).toBe(migrations.length - 14);
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

@@ -1,9 +1,9 @@
-# DRAFT: the Sodax partner fee, for the two people to re-read (piece D, D1089)
+# DRAFT: the Sodax partner fee, for the Tech Lead to re-read (piece D, D1089)
 
-**Not a review.** Drafted by an agent on 2026-12-16 (`feat/sodax-fee-row`); an agent is neither of the two people
-(`docs/program-review.md` "Who"). Its claims are leads to check from the sources, not evidence. When Ting Tze Chuen and
-Mark Jones review the two swap entries (`sodax-base-swap`, `sodax-stellar-swap`), the fee part of each entry's note
-(`docs/program-reviews/sodax/<date>-<entry>.md`) is written from their own reads; this file can then be deleted.
+**Not a review.** Drafted by an agent on 2026-12-16 (`feat/sodax-fee-row`); an agent is not a signer
+(`docs/program-review.md` "Who"). Its claims are leads to check from the sources, not evidence. When Ting Tze Chuen (the
+Tech Lead, the only signer) reviews the two swap entries (`sodax-base-swap`, `sodax-stellar-swap`), the fee part of each entry's note
+(`docs/program-reviews/sodax/<date>-<entry>.md`) is written from the Tech Lead's own reads; this file can then be deleted.
 Signing an entry's review with `fees` (the implementation and code hash below) is what turns the "Fee" row on for that
 entry; signing it without `fees` keeps every swap with a fee red.
 
@@ -18,8 +18,13 @@ entry; signing it without `fees` keeps every swap with a fee red.
 | Compiler settings | solc v0.8.33+commit.64118f21, optimizer on, 200 runs, EVM prague, viaIR false, metadata ipfs | Sonicscan's page ("settings.json" in its source list); the code's CBOR tail names solc 0.8.33 |
 | Files the fee rests on (sha-256) | `contracts/intents/Intents.sol` `438bed5e…d21539`, `contracts/intents/IntentDataLib.sol` `cb90a33a…dfc2fb3` | `SODAX_FEE_READING.sourceSha256` in `packages/core/src/reviewed-programs.ts` |
 
-Recommended for the second person, not done by the agent (its compiler download was refused): compile Sonicscan’s
+Recommended for the Tech Lead, not done by the agent (its compiler download was refused): compile Sonicscan’s
 44 source files with the settings above and compare the runtime code (less its CBOR tail, or with it) to the chain's.
+
+Done since by another agent's draft (2026-12-16, `docs/program-review-drafts/sodax/2026-12-16-sodax-base-swap.md`
+section 8; still a lead, not evidence): with solc 0.8.33+commit.64118f21 and the settings above, all 12,435 bytes of
+code are identical to the chain's and the 32-byte metadata hash in the CBOR tail differs. A match of the code, not the
+"exact match" of the row above.
 
 ## 2. The fee lines (Intents.sol, IntentDataLib.sol as Sonicscan serves them)
 
@@ -58,7 +63,7 @@ Recommended for the second person, not done by the agent (its compiler download 
    review's `fees` must name the new pin. Also noticed: the owner can move funds the contract holds
    (`ownerCancelIntent` 310 to 325, `rescueToken` 367 to 369), including inputs and fees of pending intents.
 
-## 4. What the second person confirms
+## 4. What the Tech Lead confirms (an independent agent re-check reads the same again, as a check, not a signer)
 
 - The implementation slot and code hash above, from both providers, on the day of the review.
 - That the source is what runs (Sonicscan's exact match, or their own compile).

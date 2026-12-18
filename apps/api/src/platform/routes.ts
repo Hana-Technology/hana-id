@@ -18,6 +18,12 @@
 //   POST /v1/platform/apps/:appId/keys                   a new publishable key
 //   POST /v1/platform/apps/:appId/keys/:keyId/revoke     revoke a publishable key at once (a kill switch)
 //
+// The usage report (D1132, phase 2, platform/usage.ts), over the same reach, read from the hot DB only (never the usage
+// ledger), under the report's own windows on top of the key's (10 a minute, 100 a UTC day):
+//
+//   GET  /v1/platform/usage                              every app in the reach, per UTC day or month (?from=&to=&by=&cursor=)
+//   GET  /v1/platform/apps/:appId/usage                  one app in the reach, or `not_found`
+//
 // No route may ever register, accept, confirm or bring back a key, confirm a web address or bring one into force early,
 // reach a policy, raw signing, settings, labels, the mainnet demo, staff or member functions, or ConsoleRpc or AdminRpc
 // (tests: apps/api/test/platform-request.test.ts "reach" and the import allowlist; platform-ops.test.ts).
@@ -54,6 +60,7 @@ import {
   suspendPlatformApp,
 } from './ops.ts';
 import type { AuthRow } from './request.ts';
+import { getPlatformAppUsage, listPlatformUsage } from './usage.ts';
 
 export { platformRequestId };
 
@@ -111,6 +118,11 @@ export interface PlatformRoute {
   killSwitch?: boolean;
   /** Counted by the platform's destructive-call breaker (D935: only the web address removal). */
   breaker?: boolean;
+  /**
+   * D1132: also counted on the usage report's own windows per key (request.ts PLATFORM_WINDOWS.report), in the same
+   * hit as the key's ordinary ones, so polling the report can't use up the day's budget for app operations.
+   */
+  report?: boolean;
   /**
    * Flags that depend on a valid body (the suspend route: suspending is a kill switch, allowed while frozen; resuming is
    * neither). Merged over the static ones.
@@ -287,6 +299,26 @@ export const PLATFORM_ROUTES: readonly PlatformRoute[] = [
     killSwitch: true,
     validate: check(platformEmptyBody),
     run: (c) => revokePublishableKey(c, c.params.appId!, c.params.keyId!),
+  },
+  // ---- the usage report (D1132, phase 2, platform/usage.ts): the four every call costs, plus its one read. ----
+  {
+    method: 'GET',
+    path: '/v1/platform/usage',
+    // One read: the roll-up's state and the page of rows.
+    cost: 5,
+    idempotency: 'none',
+    report: true,
+    run: (c) => listPlatformUsage(c, c.query),
+  },
+  {
+    method: 'GET',
+    path: '/v1/platform/apps/:appId/usage',
+    params: { appId: APP_ID },
+    // One read: the roll-up's state, the app's reach and the page of rows.
+    cost: 5,
+    idempotency: 'none',
+    report: true,
+    run: (c) => getPlatformAppUsage(c, c.params.appId!, c.query),
   },
 ];
 

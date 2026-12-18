@@ -763,7 +763,7 @@ export const manifestSchema = z
      * auth pages' build: the approval window reads a request against Journear's reviewed program calls
      * (packages/core/src/reviewed-programs.ts; a Sodax swap or bridge read completely, with the vault's ownAddresses,
      * gets its own title and card, and one whose money goes to someone else a red line of its own). An entry counts
-     * only once both reviewers have signed it (docs/program-review.md), so with every entry unsigned the switch
+     * only once the Tech Lead has signed it (docs/program-review.md), so with every entry unsigned the switch
      * changes nothing on screen. Absent or false: the window is as before. Off in every env at merge; turned on per env
      * only on the Tech Lead's word (docs/operations.md "Reviewed program calls").
      *
@@ -914,6 +914,11 @@ export const manifestSchema = z
      * `local*`/`sandbox*` envs only; off in every checked-in manifest.
      */
     sui: suiSchema.optional(),
+    /**
+     * Not a manifest key (D1164): the mainnet providers go in `solana.mainnet` and `sui.mainnet`, where the chain's
+     * dev-env rule covers them. Refused loudly rather than dropped, so a misplaced block can't look accepted.
+     */
+    mainnet: z.never({ error: 'mainnet is not a top-level manifest key: the mainnet providers go in solana.mainnet and sui.mainnet (envs/README.md)' }).optional(),
   })
   .superRefine((m, ctx) => {
     localEnvRules(m, ctx);

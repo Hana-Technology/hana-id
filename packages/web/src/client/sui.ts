@@ -2,8 +2,10 @@
 // Journear's approval window (never signed automatically).
 //
 // - address: the user's Sui address ("0x" and 64 lowercase hex characters), or null while logged out, or when
-//   Journear hasn't switched Sui on for this environment. A Sui address is a hash of the key, so there is no public
-//   key to read from it here.
+//   Journear hasn't switched Sui on for this environment.
+// - publicKey: the account's Ed25519 public key (32 bytes, a copy), or null with the address. A Sui address is a hash
+//   of the key, so the vault reports the key beside it (core checks it hashes to the address); null from a vault that
+//   predates it. Wallet Standard accounts carry it.
 // - signTransaction({ network: 'testnet', transaction }): the transaction's bytes (bytes or base64, as @mysten/sui
 //   `await tx.build({ client })` makes them) whose sender and gas owner is `address`. For now Journear signs exactly
 //   one shape: one split of the gas coin and one transfer of that new coin to another address, the fee paid from the
@@ -26,7 +28,10 @@
 //   `sui:signPersonalMessage` shape: `bytes` is always exactly what was sent; check it with @mysten/sui
 //   `verifyPersonalMessageSignature`. A message whose first line ends " wants you to sign in with your Sui account:"
 //   shows the site it signs in to; its second line must be exactly the user's address (0x and 64 lowercase hex),
-//   otherwise it is refused (4100, `sui_sign_in_other_address`).
+//   otherwise it is refused (4100, `sui_sign_in_other_address`). A message that is a blind hash (32 bytes of text, text
+//   that is only a 32-byte hash in hex, or 32 bytes in base58) follows the raw-signing rule: a test app's is 4100
+//   `hash_message_not_allowed_for_test_apps` here, before any window; a live app's needs its raw signing on (else
+//   4100 `hash_message_off`, from the vault).
 //
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click
 // (client.ts). Inputs are checked here only for shape; the vault decides.
@@ -44,15 +49,21 @@ import {
   base64Decode,
   base64Encode,
   buildSuiTokenSend,
+  isSuiHashMessage,
 } from '@hana-id/core';
 import { HanaError, RpcCode, hanaError } from './errors.ts';
+import { hashEarly } from './solana.ts';
 
 export interface SuiHost {
   /** The vault's Sui address (the session's), or null. */
   suiAddress(): string | null;
+  /** The Sui account's Ed25519 public key (base64) the vault reported with the address, or null. */
+  suiPublicKey?(): string | null;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** Quiet sign-in (as for NEAR): null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
+  /** A pk_test_ app: a message that is a blind hash is refused before any window opens (the vault refuses it too). */
+  testApp?: boolean;
 }
 
 /** Bytes, or their standard base64 (as Sui SDKs and wallets print a transaction). */
@@ -187,6 +198,16 @@ export class HanaSui {
     return this.#host.suiAddress();
   }
 
+  /**
+   * The Sui account's Ed25519 public key (32 bytes, a copy), or null: null too while the address is, and from a
+   * Journear Passport vault that predates it. Its Sui address (BLAKE2b-256 of 0x00 and the key) is `address`.
+   */
+  get publicKey(): Uint8Array | null {
+    if (this.address === null) return null;
+    const key = this.#host.suiPublicKey?.() ?? null;
+    return key === null ? null : base64Decode(key);
+  }
+
   /** Signs a plain SUI send, or a token send (tokenSend builds it), on Sui testnet after the user approves it in Journear's window. */
   async signTransaction(p: SuiSignTransactionParams): Promise<SuiSignTransactionResult> {
     return this.#afterWallet(() => {
@@ -245,6 +266,8 @@ export class HanaSui {
 
   /** Signs a personal message (readable text) after the user approves it in Journear's window. */
   async signPersonalMessage(p: SuiSignPersonalMessageParams): Promise<SuiSignPersonalMessageResult> {
+    // Before any window opens (the waiting one included): a test app's blind hash is refused here too.
+    hashEarly(this.#host.testApp === true, p, isSuiHashMessage);
     return this.#afterWallet(async () => {
       this.#ready();
       if (typeof p !== 'object' || p === null || !('message' in p)) throw invalid('signPersonalMessage takes { message }');

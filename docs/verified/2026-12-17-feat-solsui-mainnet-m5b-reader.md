@@ -1,0 +1,5 @@
+# Verified on 2026-12-17: `feat/solsui-mainnet-m5b-reader`
+
+- `docs/architecture.md`: the Sui codec paragraph (the `mutable === true` rule) and the mainnet demo's Solana and Sui paragraph checked against `packages/core/src/sodax-networks.ts` (Sui's row: chain identifier, package, Config and State; Sui's USDC member), `sodax-hub-assets.ts` (SUI and Circle's USDC), `known-tokens.ts` (Circle's Sui mainnet USDC), `sodax-deposit.ts` `readSodaxSuiDeposit` (its checks, `whole_coin`, no caller) and the fixtures `capture-sodax-sui-deposits.mjs` and `capture-sodax-sui-sdk.mjs` (not merged, not deployed)
+- `docs/security.md`: the Sui deposit reader bullet checked against `packages/core/src/sodax-deposit.ts`, `test/sodax-sui-deposit.test.ts` and `test/sodax-m5b-differential.test.ts` (not merged, not deployed)
+- `docs/program-review.md`: "Adding a Sodax network" checked against Sui's row in `packages/core/src/sodax-networks.ts`, `reviewed-programs.ts` (no Sui entry or destination yet) and `scripts/lib/reviewed-programs-check.ts` (`WATCHED_SODAX_NETWORKS`: no Sui records yet) (not merged, not deployed)

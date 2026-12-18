@@ -8,6 +8,9 @@ import { type AutoApprovePolicyV1, validateAutoApprovePolicy } from '@hana-id/co
 import { parseStellarEnvelope } from '@hana-id/core/signers/stellar';
 import { type HanaProfile as ReactHanaProfile, HanaProvider, type UseHanaResult, type UseProfileResult, useHana, useProfile, useWallet } from '@hana-id/react';
 import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
+import { SODAX_SOLANA_CHAINS, type SodaxSolanaNetwork, type SodaxSolanaStandardWallet, createSodaxSolanaProvider, registerSodaxSolanaWallet } from '@hana-id/sodax/solana';
+import { SODAX_SUI_CHAINS, type SodaxSuiNetwork, type SodaxSuiStandardWallet, createSodaxSuiProvider, registerSodaxSuiWallet } from '@hana-id/sodax/sui';
+import type { ISolanaWalletProvider, ISuiWalletProvider } from '@sodax/types';
 import {
   HANA_ENVIRONMENTS,
   type HanaAddresses,
@@ -97,3 +100,15 @@ export const envs: readonly string[] = HANA_ENVIRONMENTS;
 export const errors = [HanaError, ProviderRpcError] as const;
 export const core = { CORE_VERSION, TEST_EVM_CHAINS, toHex, decodeEvmTransaction, DERIVATION_V1, validateAutoApprovePolicy, parseStellarEnvelope };
 export type Policy = AutoApprovePolicyV1;
+// The Sodax Solana and Sui entries: their declarations resolve without @mysten/sui (an optional peer, not installed here).
+const solanaNetwork: SodaxSolanaNetwork = 'devnet';
+const suiNetwork: SodaxSuiNetwork = 'testnet';
+export const sodaxChains: readonly [string, string] = [SODAX_SOLANA_CHAINS[solanaNetwork], SODAX_SUI_CHAINS[suiNetwork]];
+// The Solana wallet-list entry takes the client createHana returns.
+export const registerSolana = (hana: ReturnType<typeof createHana>): SodaxSolanaStandardWallet => registerSodaxSolanaWallet(hana, { network: 'devnet' }).wallet;
+// The Sui wallet-list entry takes it too, and its types name no @mysten/sui (skipLibCheck is off here).
+export const registerSui = (hana: ReturnType<typeof createHana>): SodaxSuiStandardWallet => registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl: 'https://fullnode.testnet.sui.io:443' }).wallet;
+export const suiPublicKey = (hana: ReturnType<typeof createHana>): Uint8Array | null => hana.sui.publicKey;
+// The direct providers take it too and fit Sodax's wallet-provider slots; the Sui one names no @mysten/sui either.
+export const solanaProvider = (hana: ReturnType<typeof createHana>): ISolanaWalletProvider => createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl: 'https://api.devnet.solana.com' });
+export const suiProvider = (hana: ReturnType<typeof createHana>): ISuiWalletProvider => createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl: 'https://fullnode.testnet.sui.io:443' });

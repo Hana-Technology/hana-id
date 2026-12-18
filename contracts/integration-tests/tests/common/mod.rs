@@ -67,6 +67,13 @@ pub const V5_COMMIT: &str = "e8e075f75e9b4e023873b39a09b7f7a84582a006";
 /// (state v7, D1013) replaces on a deployment that already ran the v6 upgrade: the v6 → v7 upgrade test builds its
 /// wasm (`v6_wasm`). sandbox-dev never ran it (it was on v5 when v7 was written).
 pub const V6_COMMIT: &str = "8d990a8883c789a9f089583959d4ed77eca98b88";
+/// The last `next` commit to change `contracts/hana-signer` while it still had near-sdk's default allocator, wee_alloc
+/// (layout v7; this commit and the ones since sandbox-dev's 2026-12-14 upgrade changed only its unit tests). Built
+/// here (2026-12-17, dev Mac) it gives sandbox-dev's live code hash, `SANDBOX_DEV_V7_LIVE_CODE_HASH`. The allocator change (D1150)
+/// replaces it with the same source on Rust's standard allocator: tests/allocator.rs builds it (`v7_wasm`).
+pub const V7_COMMIT: &str = "b76b002f02fedbe4859a1c38d44c478a8c7af598";
+/// The code hash sandbox-dev's signer runs since 2026-12-14 (v7 on wee_alloc). Logged, never asserted.
+pub const SANDBOX_DEV_V7_LIVE_CODE_HASH: &str = "HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE";
 /// The code hash sandbox-dev's signer runs since 2026-12-09 (v5), as the Tech Lead built it. Logged, never asserted
 /// (another machine's build of the same source can differ in a path baked into panic locations).
 pub const SANDBOX_DEV_V5_LIVE_CODE_HASH: &str = "7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU";
@@ -522,6 +529,22 @@ pub fn v6_wasm() -> Result<Vec<u8>> {
                 return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V6_WASM={path}: {e}"));
             }
             build_signer_at(V6_COMMIT, "v6").map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
+static V7_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The v7 hana-signer wasm on wee_alloc: `contracts/hana-signer` at `V7_COMMIT`, built as `v5_wasm` is.
+/// `HANA_SIGNER_V7_WASM=<path>` overrides the build.
+pub fn v7_wasm() -> Result<Vec<u8>> {
+    V7_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("HANA_SIGNER_V7_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V7_WASM={path}: {e}"));
+            }
+            build_signer_at(V7_COMMIT, "v7").map_err(|e| format!("{e:#}"))
         })
         .clone()
         .map_err(|e| anyhow!(e))

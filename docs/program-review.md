@@ -1,6 +1,6 @@
 # Program review: how a partner's program call is reviewed, pinned and removed
 
-The written procedure two people follow before Journear reads one of a partner's program calls plainly, without the
+The written procedure the Tech Lead follows before Journear reads one of a partner's program calls plainly, without the
 red "Journear can't check what this does" box. Written for the Sodax approvals plan (piece C, decided in D1078); it
 applies to every partner the same way.
 
@@ -10,7 +10,12 @@ and the partner fee row (piece D, D1089) are built, behind the switch `approvalW
 env. **No entry is signed and there are no review notes yet** (`docs/program-reviews/` doesn't exist). The questions to
 Sodax, S1 to S4 (D1078), are open, and **no swap entry is signed until S1 is answered in writing**. The partner fee was
 read from the intents contract's own verified source instead of waiting for S2 (D1089); an agent's draft of that
-reading, for the two people to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
+reading, for the Tech Lead to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
+An agent's drafts of the four entries' notes, unsigned, with every claim marked "checked on chain" or "from source" and
+the findings the Tech Lead should read first (2026-12-16: the hub wallet's code, the sodaUSDC vault and the hub asset
+tokens are not on the upgrade watch; a deposit that fails on the hub is not sent back; the Stellar asset manager's
+source was not read; the intents source compiles to the running code except for its metadata hash), are in
+`docs/program-review-drafts/sodax/` (drafts, not notes).
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -26,15 +31,86 @@ Three kinds of entry, each exact to one network (an EVM chain id or a Stellar ne
 
 A token a partner's call uses is listed together with its Sodax hub asset (the hub-asset table, piece C), never alone.
 
+## Adding a Sodax network
+
+The reader, the card, the hub-asset table and the upgrade check read whichever networks the data lists; a network is
+added with data and tests, no code. Each line below is reviewed like the rest of this page, signed by the Tech Lead
+alone ("Who"; an agent re-check is a check, not a signer), and its values are read from the chain (two providers),
+not only from Sodax's SDK config. Arbitrum (chain 42161, relay id 23, read 2026-12-16 UTC) was added this way, after
+Base and Stellar, then Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4, its coin only: no bridge entry, no vault
+member), Avalanche (43114, 6) and Ethereum (1, 2) in piece F4 (read 2026-12-16 about 20:40 UTC); their entries are
+unsigned:
+
+A Sui network (piece M5b, stage A2 of D1137) is a row of its own kind: Sui's chain identifier, relay id, the one reviewed asset
+manager package with its module and function, and the `Config` and connection `State` by id and initial shared
+version (read from two providers; Sodax's SDK config names the objects with version 1's package id, which no deposit
+calls, so the package is read from the Config's `latest_package_id`). Sui's row, its USDC vault member and its hub
+assets went in with the reader in piece M5b; its entries, its records and its place in other entries' destinations
+come in pieces M5c (the upgrade record) and M5d (the entries), so until then no entry's `code` names a Sui record.
+
+- **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
+  {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
+  derives from: the hub asset manager on Sonic must answer `spokeAssetManager(relayChainId)` with the row's asset
+  manager, and the hub wallet factory's `getDeployedAddress(relayChainId, user)` must equal `sodaxHubWallet` for a few
+  test users. `packages/sodax/test/sodax-hub-assets.test.ts` maps the id to its `@sodax/types` key and checks the
+  chain id, asset manager and relay id.
+- **Its USDC in the sodaUSDC vault** (`SODAX_USDC_VAULT_MEMBERS`), only if the bridge covers it: the hub asset and the
+  spoke decimals, the vault's `tokenInfo` showing it supported with no deposit or withdrawal fee. A USDC that isn't
+  Circle's (BNB Chain's Binance-Peg) gets no member and its network no bridge entry.
+- **Its tokens** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`): the coin and each token, on the token
+  list too (a token not yet there joins it only from its issuer's own page: Avalanche's USDC from Circle's). Once a
+  network has tokens here, the reviewed reading treats it as a destination: a payout to it is read
+  (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
+- **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
+  different operators), with the block read in `read.at`, and:
+  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id, {
+    nonce })`, its transaction counter as read, D1140, with `singleton` too when its Safe runs another singleton: Ethereum's;
+    the same Safe address recorded on another network doesn't count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
+    the threshold; where a network's message layer isn't at the hub's address, the network record names it,
+    `messageLayer`: BNB Chain's `0xa143…8484`);
+  - on Sonic: the hub asset manager's `relayMode[relay id]` and `spokeAssetManager[relay id]` words, an
+    `assets[relay id][spoke token]` word and a hub-asset token record for each of its tokens, and the message layer's
+    `perChainValidatorConfig[relay id]` list and threshold.
+  The check fails until the key, name, chain id and asset manager agree with the network row, and while any of these
+  is missing. An EVM network's asset manager and message layer each run an implementation at their own address:
+  compare its code with Base's reviewed one (Arbitrum's, Optimism's, Polygon's and Avalanche's, and every message
+  layer's, are Base's byte for byte but for the places the code holds its own address; BNB Chain's asset manager is
+  Base's implementation itself; Sourcify has no entry for most of these addresses), or review it whole: Ethereum's
+  asset manager is another build (its deposit function the same source as Base's, its delivery calling the
+  recipient's `hook(token, amount, data)` only when the delivery carries data and the recipient has code). A carded
+  request never carries delivery data (the reader refuses any swap intent data but one fee entry, and bridge transfer
+  data), and Journear never delegates a user's account under EIP-7702 on Ethereum (`docs/security.md` open issue
+  (u)), so the hook can't run on a carded payout; an account delegated elsewhere is the open case. Ethereum's entries
+  wait on S5 (`waitsOn`) until Sodax answers it; the build is reviewed whole before they are signed.
+- **The asset manager's own settings** (since PR 509's security review): a storage record on its asset manager with
+  `connection` (slot 0, the network's message layer: `messageLayer` where the network record names one), `rateLimit`
+  (slot 1, a rate-limit contract recorded on the network as its own proxy record, owner the Safe), `hubAssetManager`
+  and `hubChainId` (slots 2 and 3). The Safe changes the first two with no upgrade (`setConnection`,
+  `setRateLimit`); the check fails while either record is missing or points elsewhere.
+- **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
+  `sodax-{id}-bridge`, unsigned (`review: null`). Their `code` lists are built from the tables, per destination: the
+  source network's own records, the hub's, and each destination's (for a swap, every network with tokens; for a
+  bridge, every vault member), so adding a network adds its records to every entry, and every signed entry's records
+  change: it needs signing again. An entry covers what its network sends; a card shows only when the
+  destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
+  The Tech Lead signing a new network's entries turns on every route between it and the networks already live.
+- **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing
+  names it, a separate decision. Arbitrum is in it (piece F3): the staff demo signs there as on Base, without waiting
+  on this page's review, which gates only a partner app's card (D1143). The vault's `ownAddresses` read uses the whole
+  reviewed listing (`REVIEWED_SODAX_LISTING`).
+
 ## Who
 
-Two different people, four eyes (D1078):
+One signer (D1136, amending D1078 decision 4):
 
-- **Ting Tze Chuen** (the Tech Lead) and **Mark Jones** (Hana Tech owner).
-- For each entry one of them is the **reviewer**, who gathers the evidence and writes the note; the other is the
-  **second person**, who reads every source again from its link (not from the note) and confirms each item below.
-  The note records who took which role.
-- An agent may draft evidence or a note. It is neither of the two people, and its draft is not a source.
+- **Ting Tze Chuen** (the Tech Lead) is the only signer. No one else signs a review, and no one else is needed.
+- The Tech Lead reads every source from its link (not from a draft or the note), confirms each item below, writes or
+  approves the note, and signs the entry (its `review.signer`).
+- **The agent re-check, a check and not a person.** Before the Tech Lead signs, an independent agent (not the one
+  that drafted the evidence) reads every source again from its link and reports what differs. It is an extra check,
+  never a signer: it signs nothing, approves nothing, and an entry with only an agent's re-check stays unsigned. Its
+  report is summed up in the note and may be named in the record's optional `agentRecheck`.
+- An agent may draft evidence or a note. It is not a signer, and its draft is not a source.
 - The Tech Lead approves the user-facing name and sentence of every reviewed call.
 - What a partner says (Sodax included, in writing or not) is a lead to check, never a source.
 
@@ -42,8 +118,10 @@ Two different people, four eyes (D1078):
 
 - At a pilot partner's onboarding, before their users see the red-first buttons (simpler approvals piece 3).
 - **Again at each Sodax SDK version bump**: when the `@sodax/sdk` or `@sodax/types` version the repository or the
-  sample partner pins changes (2.2.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
-  branch carries the new notes.
+  sample partner pins changes (2.4.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
+  branch carries the new notes. The move from 2.2.0 to 2.4.0 (D1134) came with no entry signed, so no note to redo:
+  the entries' sources, the upgrade watch's record and the drafts still cite 2.2.0 (2.4.0 keeps every address), and
+  the first reviews read 2.4.0.
 - Again when the partner ships a new flow, and on any trigger under "Removal".
 - A review has no dated expiry (D1078, decision 6): it lasts until the next version bump or until the upgrade check
   finds a difference.
@@ -77,14 +155,15 @@ The questions a reviewed call's note answers, in plain words:
 
 A call is listed only when 1 to 4 have exact answers the window checks on the request's own bytes, and 6 is "none" or
 shown. Otherwise it stays red. 5 and 7 are written down; they decide the entry's one plain line and its re-review
-trigger. For Sodax swaps, 5 is S1: until Sodax answers it in writing and the two people have checked the answer, swap
+trigger. For Sodax swaps, 5 is S1: until Sodax answers it in writing and the Tech Lead has checked the answer, swap
 entries do not merge.
 
-## Step 3: what the two people record and confirm
+## Step 3: what the Tech Lead records and confirms
 
-Each item is recorded by the reviewer and confirmed by the second person, in the same code release:
+Each item is recorded and confirmed by the Tech Lead, in the same code release (the agent re-check reads the same
+items again, as a check):
 
-| Item | Where it is pinned | The second person confirms |
+| Item | Where it is pinned | The Tech Lead confirms |
 |---|---|---|
 | **The two agreeing official sources** for the program's address and role on that network | The entry's `sources` (https links; a package at its exact version with the lockfile integrity) | Opened each link, found the same address and role, on the same network, in both |
 | **The pin, with its sources**: the reviewed call's exact argument shape and checks, tied to the program entry | The entry in `reviewed-programs.ts`, and a test against the partner's installed package at the pinned version (as `packages/sodax/test/verified-contracts.test.ts` does), so a bump that moves an address fails the build | The shape matches the ABI or source at that version and the captured payload |
@@ -92,7 +171,7 @@ Each item is recorded by the reviewer and confirmed by the second person, in the
 | **The code identity**: implementation and runtime code hash (EVM) or Wasm hash (Stellar), the admin or owner and its threshold, the block or ledger | The program's `code` record, the one `scripts/check-reviewed-programs.ts` compares | Read the same values again from a second provider |
 | **The review note, hashed** | `docs/program-reviews/<partner>/<date>-<entry>.md`, its sha256 in the entry, so the note cannot change without a test failing (the way `reviewed-near-calls.ts` pins its source files) | Read the note; every answer to the seven questions holds against the sources |
 | **The fixture tests** | The captured payload reads plainly; the same payload on every other network is not trusted (another mainnet listing the same address, a test network, a network listing the address under another role); each argument that matters, changed, reads red again | Ran them |
-| **The decision** | A decision file (`pnpm decision:new`) naming the entries, the two people, their roles and the date | Agrees with the file |
+| **The decision** | A decision file (`pnpm decision:new`) naming the entries, the signer (the Tech Lead), the agent re-check if one was run, and the date | Agrees with the file |
 | **The partner fee, for a swap entry** (piece D, D1089) | The review's `fees`: the intents implementation and runtime code hash the fee lines were read from, exactly `SODAX_FEE_READING` (`reviewed-programs.ts`, held equal to the upgrade watch's record by a test). Without it, a swap with a fee stays red | Read the fee lines (create, fill, cancel, the `data` envelopes) in the source of exactly that code, and that the source is what runs (the code hash from two providers, the explorer's exact match or their own compile) |
 
 ## Step 4: the security review, per entry
@@ -106,18 +185,48 @@ before merge.
 ## The upgrade check
 
 An upgrade in place behind the same address is the one change a pinned list cannot see. `scripts/check-reviewed-programs.ts <env>`
-(piece E, being built), with a group of the same name in deploy-check, reads each recorded program's implementation,
+(piece E), with a group of the same name in deploy-check, reads each recorded program's implementation,
 code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
 the `code` record. A difference fails the check and names what the program carries (`affected:` the entries whose
-`code` names it, and the partner fee row for the intents contract): re-review it or remove it. The fee row's pin
+`code` names it, and the partner fee row for the intents contract): re-review it or remove it.
+
+An entry's `code` names **every contract the entry relies on**, not only the program the user's transaction goes to:
+the asset manager that delivers on the other chain, the hub programs, the hub wallet's own code, each hub asset token
+it can spend or pay out, the sodaUSDC vault for a bridge, and the owner Safes (a core test holds each entry's list).
+The record watches each of them:
+
+- an upgradeable proxy: its EIP-1967 implementation and both code hashes, its admin and beacon slots, its owner (the
+  Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through);
+- a program's settings that change what it does with no upgrade: each recorded storage word (`evm-storage`), its
+  slot derived from the storage layout and confirmed against the getter;
+- the hub wallet's code, which has no upgrade path of its own: the address the wallet factory's slot 0 names (every
+  user's hub wallet delegates to it on each call; the Safe can re-point it in one transaction), its code hash, and that
+  the code holds no DELEGATECALL, CALLCODE or SELFDESTRUCT. That last read is how "no upgrade path" was proven
+  (2026-12-16, both providers) and the check repeats it each run; the record says so in the entry's `immutable`.
+- the owner Safe's transaction counter (`nonce`) and the Stellar asset manager instance's last-change ledger: watched,
+  not compared (D1140). Either moves when Sodax acts, even when the change is undone within one transaction; a move
+  prints a notice, never a failure, and a person reads the new transactions before accepting the value with a
+  one-line edit (docs/operations.md "Sodax upgrade watch", "A notice"). Not a re-review: the Tech Lead's re-review is needed
+  only if what the person reads changed a reviewed program. The Stellar asset manager's other instance values
+  (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`) are compared like any setting: a change fails.
+
+A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
+from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin
 (`SODAX_FEE_READING`) holds the same implementation and code hash as the record (a test), so recording new code
 changes both, and a signed `fees` naming the old pin no longer counts.
 
 - Run by a person, read-only, before each deploy of an env that has entries; never in the window.
 - A watchdog probe of the same values comes later, once the watchdog's alert channel exists (D1078, decision 5).
-- What is known today (from the Sodax approvals plan, to be read again by the two people): Sodax's four programs the
-  pilot uses on Sonic and Base are upgradeable proxies owned by a 3-of-4 Safe with no timelock, so an upgrade can take
-  effect in one transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
+- What is known today (from the Sodax approvals plan and the chain, to be read again by the Tech Lead): Sodax's
+  programs the pilot uses on Sonic and Base, and the vault, are upgradeable proxies owned by a 3-of-4 Safe with no
+  timelock; the hub asset tokens are proxies owned by the hub asset manager; so an upgrade can take effect in one
+  transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
+- Settings the owner changes with no upgrade are watched as storage words where they decide where money goes: the
+  hub asset manager's MPC relay switch (`relayMode`, which with `setMpcCaller` lets one address mint deposits and drive
+  every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
+  message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
+  Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
+  the message layer's executors, and Stellar's message layer. The Tech Lead weighs these in question 7.
 
 ## Removal
 

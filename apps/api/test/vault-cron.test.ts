@@ -60,12 +60,12 @@ describe('vault cron', () => {
     await setShare(youngRevoked.shareId, { revoked_at: Date.now() });
     await setShare(youngExpired.shareId, { abs_expires_at: Date.now() - 1 });
     vi.restoreAllMocks();
-    // The JWKS sync runs alongside (and needs its own chain answers).
+    // The hourly run is minute 10's (D1141); the floor refresh runs alongside (and needs its own chain answers).
     const jwks = new NearMock();
     jwks.views.get_issuer = () => ({ provider: 'google', iss_values: [], kids: [] });
     jwks.install();
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: Date.UTC(2026, 9, 29, 12, 0) }), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: Date.UTC(2026, 9, 29, 12, 10) }), env, ctx);
     await waitOnExecutionContext(ctx);
     expect(await storedShare(live.shareId)).not.toBeNull();
     expect(await storedShare(idle.shareId)).not.toBeNull();
@@ -79,7 +79,7 @@ describe('vault cron', () => {
     expect(await storedShare(youngRevoked.shareId)).toBeNull();
   });
 
-  it('runs only in the first quarter of a UTC hour; the other 15-minute runs only sync the JWKS', async () => {
+  it('runs only at minute 10 of a UTC hour (D1141); the quarter-hour runs only sync the JWKS', async () => {
     const { app, near } = await vaultSetup();
     const revoked = await createShare(app, near);
     await setShare(revoked.shareId, { revoked_at: Date.now() });
@@ -90,15 +90,15 @@ describe('vault cron', () => {
     jwks.views.get_config = () => ({ paused: false });
     jwks.jwks = { keys: [{ kid: 'q', n: 'AQAB', e: 'AQAB', kty: 'RSA' }] };
     jwks.install();
-    for (const minute of [15, 30, 45]) {
+    for (const minute of [0, 15, 30, 45]) {
       const ctx = createExecutionContext();
       await worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: Date.UTC(2026, 9, 29, 12, minute) }), env, ctx);
       await waitOnExecutionContext(ctx);
     }
     // Not pruned, but every run fetched the JWKS and read the chain.
     expect(await storedShare(revoked.shareId)).not.toBeNull();
-    expect(jwks.jwksFetches).toBe(3 * JWKS_FETCHES_PER_RUN);
-    expect(jwks.viewCalls.filter((v) => v.method === 'get_key_changes')).toHaveLength(3);
+    expect(jwks.jwksFetches).toBe(4 * JWKS_FETCHES_PER_RUN);
+    expect(jwks.viewCalls.filter((v) => v.method === 'get_key_changes')).toHaveLength(4);
   });
 
   it('re-wraps rows under the previous KEK, which then unlock under the current one alone', async () => {

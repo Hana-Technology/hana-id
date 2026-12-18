@@ -15,7 +15,8 @@ export * from './selectors.ts';
 export * from './stellar.ts';
 export * from './near.ts';
 export * from './summary.ts';
-// Piece 6 (D1078): Journear's reviewed program calls and the Sodax hub-asset table they read with (the window's
-// switch `reviewedPrograms`); here, not at the root, because the reader decodes Stellar requests.
+// Piece 6 (D1078): Journear's reviewed program calls, the Sodax hub-asset table they read with (the window's switch
+// `reviewedPrograms`) and Sodax's network table; here, not at the root, because the reader decodes Stellar requests.
 export * from '../reviewed-programs.ts';
 export * from '../sodax-hub-assets.ts';
+export * from '../sodax-networks.ts';

@@ -10,7 +10,7 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# The versions hana-signer builds with: the measurements are of the same code under the same compiler and SDK.
+# The versions hana-signer builds with: the measurements are of the same code under the same compiler and SDK (the allocator differs: this probe keeps wee_alloc, hana-signer now uses the standard one).
 [dependencies]
 near-sdk = "=5.30.2"
 serde = { version = "1", features = ["derive"] }

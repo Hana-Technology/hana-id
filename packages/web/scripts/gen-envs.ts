@@ -17,7 +17,7 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { grpcWebTransport } from '@hana-id/core/sui-preview';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -69,6 +69,12 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
     // Sui phase 2 (D1112): the approval window's test run, on its two gRPC providers (never the vault's).
     ...(m.sui?.preview ? { suiPreview: { grpc: m.sui.preview.grpc, grpcFallback: m.sui.preview.grpcFallback } } : {}),
+    // M2b (D1164): the mainnet providers, two each, only with the sub-blocks. Absent: off. Nothing signs for mainnet yet.
+    // D1173: Solana's second may be absent in the staff mainnet demo (the schema refuses that anywhere else).
+    ...(m.solana?.mainnet ? { solanaMainnet: { rpc: m.solana.mainnet.rpc, ...(m.solana.mainnet.rpcFallback !== undefined ? { rpcFallback: m.solana.mainnet.rpcFallback } : {}) } } : {}),
+    ...(m.sui?.mainnet ? { suiMainnet: { grpc: m.sui.mainnet.grpc, grpcFallback: m.sui.mainnet.grpcFallback } } : {}),
+    ...(m.solana?.mainnet?.preview ? { solanaMainnetPreview: { rpc: m.solana.mainnet.preview.rpc, ...(m.solana.mainnet.preview.rpcFallback !== undefined ? { rpcFallback: m.solana.mainnet.preview.rpcFallback } : {}) } } : {}),
+    ...(m.sui?.mainnet?.preview ? { suiMainnetPreview: { grpc: m.sui.mainnet.preview.grpc, grpcFallback: m.sui.mainnet.preview.grpcFallback } } : {}),
   };
 }
 
@@ -112,9 +118,9 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
  * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds. And (D1076, the
  * switch-on for sandbox-dev) only in a `local*`/`sandbox*` env (evmPreviewDevEnvProblem), and only on chains whose
  * Permit2 code hash is pinned in `permit2Pins` (evmPreviewPinProblems; default core's PERMIT2_CODE_HASHES) and not
- * awaiting a second person's re-derive (`awaiting`, default core's PERMIT2_PINS_AWAITING_SECOND_PERSON).
+ * awaiting the Tech Lead's re-derive (`awaiting`, default core's PERMIT2_PINS_AWAITING_TECH_LEAD).
  */
-export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
+export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
   if (!m.evm?.preview || hanaEnv(m) === null) return [];
   const devEnv = evmPreviewDevEnvProblem(m);
   // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
@@ -130,41 +136,71 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 }
 
 /**
- * Why an env's `solana.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint
- * must be a URL the test run's transport accepts (the same transport as the EVM preview's), so a block the window
- * couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
+ * Why an env's `solana.preview` or `solana.mainnet.preview` can't go into the pages, one message each (empty = fine, or
+ * no block): each endpoint must be a URL the test run's transport accepts (the same transport as the EVM preview's),
+ * so a block the window couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
  */
 export function solanaPreviewProblems(m: Manifest): string[] {
-  const p = m.solana?.preview;
-  if (!p || hanaEnv(m) === null) return [];
-  return (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(p[f]) ? [] : [`envs/${m.name}.json solana.preview.${f} is not an endpoint the test run accepts.`]));
+  if (!m.solana || hanaEnv(m) === null) return [];
+  const pairs = [['solana.preview', m.solana.preview], ['solana.mainnet.preview', m.solana.mainnet?.preview]] as const;
+  // `rpcFallback` absent: the staff mainnet demo's one provider (D1173), only `mainnet.preview`'s (the schema's rule).
+  return pairs.flatMap(([at, p]) => (p ? (['rpc', 'rpcFallback'] as const).flatMap((f) => { const u: string | undefined = p[f]; return u === undefined || isEndpointUrl(u) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`]; }) : []));
+}
+
+/** Whether the gRPC-web transport (core sui-preview) takes `url`: an https origin (http on a loopback host), no path. */
+const grpcWebAccepts = (url: string): boolean => {
+  try {
+    grpcWebTransport(url);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Why an env's `sui.preview` or `sui.mainnet.preview` can't go into the pages, one message each (empty = fine, or no
+ * block): each endpoint must be an origin the test run's gRPC-web transport accepts (https, no path), so a block the
+ * window couldn't use never builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ */
+export function suiPreviewProblems(m: Manifest): string[] {
+  if (!m.sui || hanaEnv(m) === null) return [];
+  const pairs = [['sui.preview', m.sui.preview], ['sui.mainnet.preview', m.sui.mainnet?.preview]] as const;
+  return pairs.flatMap(([at, p]) => (p ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(p[f]) ? [] : [`envs/${m.name}.json ${at}.${f} is not an endpoint the test run accepts.`])) : []));
 }
 
 /**
- * Why an env's `sui.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint must
- * be an origin the test run's gRPC-web transport accepts (https, no path), so a block the window couldn't use never
- * builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ * Why an env's mainnet vault pairs (`solana.mainnet`, `sui.mainnet`; M2b, D1164) can't go into the pages, one message
+ * each (empty = fine, or no sub-block): the Solana pair must be URLs the vault's JSON-RPC transport accepts
+ * (isEndpointUrl) with no path or query, as the schema says (an API key can't ride in either); the Sui pair origins
+ * the gRPC-web transport accepts. So a pair the vault couldn't use, or one carrying a key, never builds.
+ * The dev-env rule is the whole block's (solanaDevEnvProblem, suiDevEnvProblem).
  */
-export function suiPreviewProblems(m: Manifest): string[] {
-  const p = m.sui?.preview;
-  if (!p || hanaEnv(m) === null) return [];
-  return (['grpc', 'grpcFallback'] as const).flatMap((f) => {
+export function mainnetCheckProblems(m: Manifest): string[] {
+  const bareOrigin = (url: string): boolean => {
     try {
-      grpcWebTransport(p[f]);
-      return [];
+      const u = new URL(url);
+      return u.pathname === '/' && u.search === '' && !url.includes('?') && !url.includes('#');
     } catch {
-      return [`envs/${m.name}.json sui.preview.${f} is not an endpoint the test run accepts.`];
+      return false;
     }
-  });
+  };
+  if (hanaEnv(m) === null) return [];
+  const sol = m.solana?.mainnet;
+  const sui = m.sui?.mainnet;
+  return [
+    // `rpcFallback` absent: the staff mainnet demo's one provider (D1173; the schema's rule).
+    ...(sol ? (['rpc', 'rpcFallback'] as const).flatMap((f) => { const u: string | undefined = sol[f]; return u === undefined || (isEndpointUrl(u) && bareOrigin(u)) ? [] : [`envs/${m.name}.json solana.mainnet.${f} is not an endpoint the vault accepts (https, no path or query).`]; }) : []),
+    ...(sui ? (['grpc', 'grpcFallback'] as const).flatMap((f) => (grpcWebAccepts(sui[f]) ? [] : [`envs/${m.name}.json sui.mainnet.${f} is not an endpoint the vault accepts.`])) : []),
+  ];
 }
 
 /**
  * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
- * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
- * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
+ * (`previewChains`, default core's PREVIEW_CHAINS) whose pin the Tech Lead hasn't re-derived (`awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_TECH_LEAD). Checked on every build, whatever the manifests say.
  */
-export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
-  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").`);
+export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
+  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`);
 }
 
 /**
@@ -204,7 +240,7 @@ export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: 
   const problems = [
     ...awaitingPinProblems(),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

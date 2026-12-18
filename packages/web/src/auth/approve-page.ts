@@ -28,6 +28,9 @@
 // digest), so the vault never waits on an id the user can no longer answer; the new one needs its own guarded Approve.
 // The same id sent again (the vault re-sending what is on show) is rendered again, which also resets the guard.
 //
+// D1155: the page going away (`pagehide`, a close or a reload alike) answers nothing. The vault rejects a request whose
+// window it sees closed (4001) and sends a reloaded window, on its hello, the request it had on show.
+//
 // D411, D442: a request with `emailShared` shows "Email shared with {App} · Stop sharing" on the account line (the
 // popup's account view, until Hana Home): the click posts `hana:email-revoke`, and the vault's `hana:email-revoked`
 // says whether it worked. It changes nothing about the request on screen.
@@ -60,8 +63,8 @@ import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
-import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
-import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
+import { type SolanaWindowSources, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
+import { type SuiWindowSources, suiWindowPreview, suiWindowSources } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
@@ -255,7 +258,7 @@ export const TEST_APP_BADGE = Object.freeze({
  * In the fold, for a test app with the real-money demo on (D428), in place of `TEST_APP_DEMO_NOTE` in view: the same
  * facts, shorter (what the demo signs, its limit, that it always asks, other real networks refused, test keys).
  */
-export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
+export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
@@ -276,7 +279,7 @@ export const TEST_APP_DEMO_NOT_ONLY_TEST_NOTE = 'Test app, but this signature is
  * the consent window shows it, and a request window only for a relayed NEAR call (its caution there, D729);
  * any other request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
  */
-export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
+export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base, Arbitrum and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
 /**
  * The out-of-policy note's first sentence, around the app's name (D853): its automatic approvals didn't cover this one,
  * so the user checks it. D974's second pass: it was "{App} usually signs these without asking, but this one is outside
@@ -463,6 +466,10 @@ export interface ApprovePageDeps {
   solanaTestRun?: SolanaTestRunSource | null;
   /** The Sui test run's source (tests inject a scripted one; default: the build's `suiPreview` providers). */
   suiTestRun?: SuiTestRunSource | null;
+  /** The Solana mainnet test run's source (M2f; tests inject one; default: the build's `solanaMainnetPreview` providers). */
+  solanaMainnetTestRun?: SolanaTestRunSource | null;
+  /** The Sui mainnet test run's source (M2f; tests inject one; default: the build's `suiMainnetPreview` providers). */
+  suiMainnetTestRun?: SuiTestRunSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -545,7 +552,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * D1078 (simpler approvals piece 6, piece C): the build's switch for Journear's reviewed program calls
    * (`HanaEnv.reviewedPrograms`, a constant of this build). On: a request is read against core's reviewed list with the
    * vault's `ownAddresses` (a card for a Sodax swap or bridge read completely, a red line of its own for one whose money
-   * goes to someone else; only entries both reviewers have signed count). Off: the window exactly as before.
+   * goes to someone else; only entries the Tech Lead has signed count). Off: the window exactly as before.
    */
   const reviewedOn = env.reviewedPrograms === true;
   let stopped = false;
@@ -589,16 +596,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
   const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
   /**
-   * The Solana test run's source (Solana phase 2): one per window, so each provider's calls stay spaced across the
-   * requests it shows; only with the build's switch on (`env.solanaPreview`; and the Solana switch, without which no
-   * Solana request is read at all). Null otherwise: nothing of it runs.
+   * The Solana test run's sources (Solana phase 2; by network since M2f): one per window and network, so each
+   * provider's calls stay spaced across the requests it shows; only with the Solana switch (without which no Solana
+   * request is read at all). Devnet's from the build's `env.solanaPreview`, built at once as before; mainnet's from
+   * `env.solanaMainnetPreview`, built only when a mainnet request first asks. A network without its providers, or any
+   * other name, has none: nothing of the test run runs, and a token send's check holds Approve ("couldn't check").
+   * Only devnet reaches a window today (core approval.ts isSolanaNetwork), so the mainnet source is never built.
    */
-  const solanaSource: SolanaTestRunSource | null = env.solana && env.solanaPreview ? (deps.solanaTestRun !== undefined ? deps.solanaTestRun : solanaWindowSource(env, balanceFetch as PreviewFetch)) : null;
-  /**
-   * The Sui test run's source (Sui phase 2, D1112): one per window; only with the build's switch on (`env.suiPreview`;
-   * and the Sui switch, without which no Sui request is read at all). Null otherwise: nothing of it runs.
-   */
-  const suiSource: SuiTestRunSource | null = env.sui && env.suiPreview ? (deps.suiTestRun !== undefined ? deps.suiTestRun : suiWindowSource(env, balanceFetch as PreviewFetch)) : null;
+  const solanaSources: SolanaWindowSources | null = env.solana ? solanaWindowSources(env, balanceFetch as PreviewFetch, { devnet: deps.solanaTestRun, mainnet: deps.solanaMainnetTestRun }) : null;
+  /** The Sui test run's sources (Sui phase 2, D1112; by network since M2f), as Solana's: testnet's at once, mainnet's when first asked. */
+  const suiSources: SuiWindowSources | null = env.sui ? suiWindowSources(env, balanceFetch as PreviewFetch, { testnet: deps.suiTestRun, mainnet: deps.suiMainnetTestRun }) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -762,10 +769,26 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     post({ t: 'hana:approve-waiting' });
   }
 
-  /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */
+  /**
+   * The page going away only stops it: it answers nothing (D1155). `pagehide` fires for a reload as for a close, and
+   * the page can't tell them apart, so a Reject here would end a request the person only reloaded (WebKit delivers a
+   * message posted now; Chromium and Firefox drop it). A closed window still rejects what it shows: the vault sees its
+   * handle closed (a 0.5 s poll) and settles it 4001. A reloaded window says hello and is sent the request again.
+   * What is on screen can't be approved any more (the guard cleared, its line's timer with it): a page that no longer
+   * listens never arms Approve. A page the browser kept in its back/forward cache and shows again (`pageshow` with
+   * `persisted`) reloads, so it says hello again and the vault sends the request to a fresh page and a fresh guard.
+   */
   function onPageHide(): void {
-    if (current) answer(false);
     stop();
+    guard.cleared();
+    quietly(() => hint.cleared());
+    win.addEventListener('pageshow', onPageShow);
+  }
+
+  function onPageShow(event: Event): void {
+    if ((event as PageTransitionEvent).persisted !== true) return;
+    win.removeEventListener('pageshow', onPageShow);
+    win.location.reload();
   }
 
   /**
@@ -1180,6 +1203,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       guard.rendered();
       quietly(() => hint.rendered(primary !== null));
     };
+    // M2f: the request's own network picks the source (the decoded context: what the digest binds).
+    const solanaSource: SolanaTestRunSource | null = decoded?.kind === 'solana_tx' ? (solanaSources?.forNetwork(decoded.network, { testApp: msg.testApp === true }) ?? null) : null;
+    const suiSource: SuiTestRunSource | null = decoded?.kind === 'sui_tx' ? (suiSources?.forNetwork(decoded.network) ?? null) : null;
     const forThis: WindowPreview | null =
       // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
       // (without providers it holds Approve with "couldn't check": the vault refuses those first).

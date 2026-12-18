@@ -1,49 +1,49 @@
-# Code owners (docs/decisions.md D58, D100; security sweep OPER-1, OPER-3). These paths decide every user's address or
-# key, every environment's accounts and pinned keys, handle tokens and keys, or decide what the secret scan and CI
-# enforce: a change to any of them needs a code owner's review. Branch protection on `develop` and `main` must have
-# "Require review from Code Owners" on (and the author's own approval not counting) for this to block a merge.
+# Code owners (docs/decisions.md D58, D100, D1142; security sweep OPER-1, OPER-3). These paths decide every user's
+# address or key, every environment's accounts and pinned keys, handle tokens and keys, or decide what the secret scan
+# and CI enforce: a change to any of them is the code owner's to review.
 #
 # The LAST matching line wins and replaces the earlier ones, so the broad paths come first and each specific path
 # below lists all of its owners.
 #
-# Two owners (decided 2026-10-29, security sweep owner answers): @tzechuen and @mj-hana. With "Require review from
-# Code Owners" on, a change by one needs the other's approval.
+# One code owner (D1142, 2026-12-17): @tzechuen, the Tech Lead. GitHub never counts a pull request author's own
+# approval for "Require review from Code Owners", so with one owner that setting would block every merge: no ruleset
+# or branch protection may require a code-owner review while there is only one owner.
 
 # Code that handles tokens, keys and the vault: the API, the browser SDK and vault, core crypto and policy, the
 # watchdog, and the operator scripts (access-key method lists, secret files, deploys).
-/apps/api/src/                  @tzechuen @mj-hana
-/apps/watchdog/src/             @tzechuen @mj-hana
-/packages/web/src/              @tzechuen @mj-hana
-/packages/core/src/             @tzechuen @mj-hana
-/scripts/                       @tzechuen @mj-hana
+/apps/api/src/                  @tzechuen
+/apps/watchdog/src/             @tzechuen
+/packages/web/src/              @tzechuen
+/packages/core/src/             @tzechuen
+/scripts/                       @tzechuen
 # The ID-token and Access-JWT checks (moved out of /apps/api/src/ in batch C step C2).
-/packages/oidc/src/             @tzechuen @mj-hana
+/packages/oidc/src/             @tzechuen
 
 # Dependencies: a changed lockfile can swap any crypto library.
-/pnpm-lock.yaml                 @tzechuen @mj-hana
-/pnpm-workspace.yaml            @tzechuen @mj-hana
-/contracts/**/Cargo.lock        @tzechuen @mj-hana
+/pnpm-lock.yaml                 @tzechuen
+/pnpm-workspace.yaml            @tzechuen
+/contracts/**/Cargo.lock        @tzechuen
 
 # Derivation v1 and its golden vectors: a change here changes every address (frozen after the address freeze).
-/packages/core/src/derivation*  @tzechuen @mj-hana
-/packages/core/test/vectors/    @tzechuen @mj-hana
+/packages/core/src/derivation*  @tzechuen
+/packages/core/test/vectors/    @tzechuen
 
 # The signer contract: token checks, the registry, sessions and the MPC request.
-/contracts/hana-signer/         @tzechuen @mj-hana
+/contracts/hana-signer/         @tzechuen
 
 # The manifest schema: account names, origins and the rules for the pinned CKD key every bundle is built with.
-/packages/env/src/              @tzechuen @mj-hana
+/packages/env/src/              @tzechuen
 
 # Batch C: the console's nonce and digest layouts, origin rules and RPC types; the usage ledger's roles, grants and
 # functions; the console database (sessions, invites, audit triggers).
-/packages/console-core/         @tzechuen @mj-hana
-/apps/api/migrations-usage/     @tzechuen @mj-hana
-/apps/console/migrations/       @tzechuen @mj-hana
+/packages/console-core/         @tzechuen
+/apps/api/migrations-usage/     @tzechuen
+/apps/console/migrations/       @tzechuen
 
 # The manifests themselves: account names, RPCs and the pinned CKD network key (`ckdNetworkKey`) every bundle trusts.
-/envs/                          @tzechuen @mj-hana
+/envs/                          @tzechuen
 
 # Secret scanning, hooks and CI (what blocks a leaked key or an untested change).
-/.gitleaks.toml                 @tzechuen @mj-hana
-/.githooks/                     @tzechuen @mj-hana
-/.github/                       @tzechuen @mj-hana
+/.gitleaks.toml                 @tzechuen
+/.githooks/                     @tzechuen
+/.github/                       @tzechuen

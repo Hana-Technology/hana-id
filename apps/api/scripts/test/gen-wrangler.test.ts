@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
 import { loadEnv, manifestSchema, parseRemovalAlarm, REMOVAL_ALARM_TESTNET, repoRoot } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from '@hana-id/core/evm-preview/permit2-pins';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nearRelayVar, parseNearRelayConfig } from '../../src/near/relay-config.ts';
 import { parseRelayerKeys } from '../../src/relayer-config.ts';
@@ -438,7 +438,7 @@ describe('wrangler.jsonc', () => {
     expect((JSON.parse(written.slice(written.indexOf('\n') + 1)) as { ratelimits: unknown }).ratelimits).toEqual(config.ratelimits);
   });
 
-  it('has one cron trigger, every minute (D1077: the sessions floor every run; the JWKS sync each quarter hour, vault maintenance at :00, src/index.ts isQuarterHourRun, isHourlyRun)', () => {
+  it('has one cron trigger, every minute (D1077: the sessions floor every run; D1141: the JWKS sync each quarter hour, vault maintenance at :10, src/cron-schedule.ts)', () => {
     expect((wranglerConfig(manifest, LOCAL_D1_ID) as { triggers: unknown }).triggers).toEqual({ crons: ['* * * * *'] });
     // Still one trigger: the free plan's 5 per account are not touched.
     expect((wranglerConfig(manifest, LOCAL_D1_ID) as { triggers: { crons: unknown[] } }).triggers.crons).toHaveLength(1);
@@ -507,10 +507,10 @@ describe('wrangler.jsonc', () => {
     const { passkey: _block, ...offRaw } = on;
     const sandbox = manifestSchema.parse(offRaw);
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { services?: unknown };
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD });
     expect(read()).not.toHaveProperty('services');
     expect(logs.join('\n')).not.toMatch(/email issuer binding/u);
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD });
     expect(read().services).toEqual([{ binding: 'EMAIL_ISSUER', service: sandbox.emailIssuer!.cloudflare.workerName }]);
     expect(logs.join('\n')).toContain(`email issuer binding: EMAIL_ISSUER → ${sandbox.emailIssuer!.cloudflare.workerName} (passkey removal notices; from the manifest's passkey block)`);
     // The line never reads as one deploy:env stops on (": off", "placeholder").
@@ -556,7 +556,7 @@ describe('wrangler.jsonc', () => {
     const scratchId = '22222222-2222-4222-8222-222222222222';
     const hd = 'abcdef0123456789abcdef0123456789';
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { hyperdrive?: { id: string }[]; d1_databases: { database_name: string; database_id: string }[] };
-    const opts = { dir, loadManifest: () => real, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON };
+    const opts = { dir, loadManifest: () => real, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD };
     // A fresh folder: no id known, so gen refuses (nothing written) unless given the id or `off`.
     expect(() => main(['sandbox-dev', '--d1-id', envId], opts)).toThrow(/has a usage ledger .*pass --usage-hyperdrive-id <writer id>: the id of the config named hana-id-usage-writer-sandbox-dev \(never hana-id-usage-admin-sandbox-dev\) in `corepack pnpm --dir apps\/api exec wrangler hyperdrive list` \(read-only\), or --usage-hyperdrive-id off.*Nothing written/u);
     for (const f of ['wrangler.jsonc', 'wrangler.vault.jsonc', 'wrangler.auth.jsonc']) expect(existsSync(join(dir, f)), f).toBe(false);
@@ -818,7 +818,7 @@ describe('a dev env on custom domains in another account (D404)', () => {
 
   it('refuses a CLOUDFLARE_ACCOUNT_ID in the shell that names another account', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ffffffffffffffffffffffffffffffff');
-    expect(() => wranglerConfig(customDomainManifest(), LOCAL_D1_ID)).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+ but cloudflare.accountId/u);
+    expect(() => wranglerConfig(customDomainManifest(), LOCAL_D1_ID)).toThrow(/^(?!.*f{32})CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare\.accountId \(/u);
   });
 
   it('refuses an apiUrl with a path on a Custom Domain (a Custom Domain is a whole hostname)', () => {

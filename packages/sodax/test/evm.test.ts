@@ -85,6 +85,9 @@ describe('creation', () => {
     expect(base.chainType).toBe('EVM');
     for (const m of ['getWalletAddress', 'sendTransaction', 'waitForTransactionReceipt'] as const) expect(typeof base[m]).toBe('function');
     expect(Object.isFrozen(base)).toBe(true);
+    // No optional signMessage: @sodax/sdk 2.4.0's withdrawals and borrows paid out on Monad (an MPC-relay chain) need
+    // it, and refuse before signing anything with a provider that lacks it.
+    expect('signMessage' in base).toBe(false);
   });
 
   it('refuses a plaintext http receipts RPC outside loopback unless the client is a test app (PART-3, D115)', () => {
@@ -318,6 +321,16 @@ describe('sendTransaction', () => {
     expect(net.rpcCalls(BASE_RPC, 'eth_sendRawTransaction')).toEqual([]);
     port.handlers.eth_signTransaction = approve;
     await expect(base.sendTransaction({ from: EVM, to: USDC, value: 0n, data: APPROVE })).resolves.toBe(HASH);
+  });
+
+  it('D1156: a 4001 reaches the caller with its data.reason as the vault sent it', async () => {
+    const { base } = setup();
+    for (const reason of ['rejected', 'window_closed', 'timed_out']) {
+      port.handlers.eth_signTransaction = () => {
+        throw new HanaError(4001, 'The user rejected the request', { reason });
+      };
+      expect(await rejection(base.sendTransaction({ from: EVM, to: USDC, value: 0n, data: APPROVE }))).toMatchObject({ code: 4001, data: { reason } });
+    }
   });
 
   it('a partner page switching chains while the transaction is filled gets a refusal, never a send on another chain', async () => {

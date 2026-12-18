@@ -8,21 +8,33 @@
 //   LedgerService/GetObject             { object_id 1, read_mask 3: { paths 1… } }
 //     (a token send's recipient,        → { object 1: Object { object_id 2, object_type 6 } }, or gRPC NOT_FOUND
 //     Sui phase 3b)
+//   LedgerService/BatchGetObjects       { requests 1…: { object_id 1, version 2 }, read_mask 2: { paths 1… } }
+//     (the mainnet network check,       → { objects 1…: GetObjectResult { object 1: Object { object_id 2, version 3,
+//     M2a, D1163)                           digest 4, owner 5 } | error 2: google.rpc.Status { code 1, message 2 } } }
 //
 // `do_gas_selection` is always false: the bytes are the ones to be signed, and the node must not choose other coins.
 // Only the unsigned bytes go out (no signature). The answer is read strictly into what the run compares: the status
 // (and its error kind and command), the epoch, the gas used, every changed object, every balance change; a field the
 // read mask asks for that a success lacks makes the answer out of shape (SuiAnswerError), never a guessed value.
+import { base58 } from '@scure/base';
 import { isSuiAddress } from '../addresses.ts';
 import { type Bytes, concatBytes } from '../bytes.ts';
+import { SUI_MAX_GAS_COINS } from '../sui/codec.ts';
+import { SUI_MAX_TOKEN_COINS } from '../sui/token.ts';
 import { ProtobufError, all, lenField, one, readMessage, varintField } from './protobuf.ts';
 
 export const SUI_SERVICE_INFO_METHOD = 'sui.rpc.v2.LedgerService/GetServiceInfo';
 export const SUI_SIMULATE_METHOD = 'sui.rpc.v2.TransactionExecutionService/SimulateTransaction';
 export const SUI_GET_OBJECT_METHOD = 'sui.rpc.v2.LedgerService/GetObject';
+export const SUI_BATCH_GET_OBJECTS_METHOD = 'sui.rpc.v2.LedgerService/BatchGetObjects';
 
 /** What GetObject is asked to return: the object's id (to match the question) and its type (for the probe's lines). */
 export const SUI_GET_OBJECT_READ_MASK: readonly string[] = Object.freeze(['object_id', 'object_type']);
+
+/** What BatchGetObjects is asked to return of each coin: what a transaction's object reference names, and its owner. */
+export const SUI_COIN_REF_READ_MASK: readonly string[] = Object.freeze(['object_id', 'version', 'digest', 'owner']);
+/** The most objects one batch asks about: every coin a token send may name (its gas coins and its token coins). */
+export const SUI_MAX_BATCH_OBJECTS = SUI_MAX_GAS_COINS + SUI_MAX_TOKEN_COINS;
 
 /** What SimulateTransaction is asked to return: exactly what the run compares, nothing more. */
 export const SUI_SIMULATE_READ_MASK: readonly string[] = Object.freeze([
@@ -334,4 +346,100 @@ export function parseSimulation(b: Uint8Array): SuiSimulation {
   const balanceChanges = all<Uint8Array>(tx, 8).map(balanceChange);
   if (changed.length === 0 || balanceChanges.length === 0) return bad('a success without changed objects or balance changes');
   return { ok: true, epoch, digest: one<string>(tx, 1) ?? null, gas: { computation, storage, rebate, nonRefundable: one<bigint>(g, 4) ?? 0n }, balanceChanges, changed };
+}
+
+/** One object a batch asks about: an id at one version (a transaction's object reference; its digest is compared later). */
+export interface SuiVersionedId {
+  /** Canonical: "0x" and 64 lowercase hex characters. */
+  readonly objectId: string;
+  readonly version: bigint;
+}
+
+/**
+ * What a provider said about one object a batch asked about, in the order asked. There: the object at exactly the
+ * version asked (an answer at any other version is SuiAnswerError), with its digest and owner as the provider gave
+ * them. Not there: the per-object gRPC status, 1 to 16 (never OK). This is only the answer's shape; the caller (the
+ * vault's Sui mainnet check, M2e) must still, for each coin of the transaction:
+ *   - compare `digest` with the transaction's object reference (another digest: that coin is not there);
+ *   - need `ownerKind === OWNER_ADDRESS` (1) exactly and `ownerAddress` equal to the sender (an object, shared,
+ *     immutable, consensus or unknown owner, or another address: not there);
+ *   - read codes NOT_FOUND (5) and OUT_OF_RANGE (11) alike as "not there": a node gives 5 for a version past the
+ *     object's latest and 11 for one below what it holds and for an id that was never an object (recorded
+ *     2026-12-17 on both mainnet providers);
+ *   - read any other code as that provider failing (unavailable), never as "not there" or "there".
+ */
+export type SuiBatchObject =
+  | { readonly there: true; readonly version: bigint; readonly digest: string; readonly ownerKind: number; readonly ownerAddress: string | null }
+  | { readonly there: false; readonly code: number };
+
+const U64_LIMIT = 1n << 64n;
+
+/** A batch's question, checked: 1 to SUI_MAX_BATCH_OBJECTS objects, canonical ids, versions as u64s, no id twice. */
+function batchRefs(refs: readonly SuiVersionedId[]): readonly SuiVersionedId[] {
+  if (!Array.isArray(refs) || refs.length === 0 || refs.length > SUI_MAX_BATCH_OBJECTS) throw new TypeError(`sui-preview: a batch asks about 1 to ${SUI_MAX_BATCH_OBJECTS} objects`);
+  const seen = new Set<string>();
+  for (const r of refs) {
+    if (typeof r?.objectId !== 'string' || canonicalSuiAddress(r.objectId) !== r.objectId) throw new TypeError('sui-preview: a batch takes canonical object ids');
+    if (typeof r.version !== 'bigint' || r.version < 0n || r.version >= U64_LIMIT) throw new TypeError('sui-preview: a batch takes u64 versions');
+    if (seen.has(r.objectId)) throw new TypeError('sui-preview: a batch asks about each object once');
+    seen.add(r.objectId);
+  }
+  return refs;
+}
+
+/** BatchGetObjects' request: each object at its version, in order, with SUI_COIN_REF_READ_MASK for the whole batch. */
+export function batchGetObjectsRequest(refs: readonly SuiVersionedId[]): Bytes {
+  const asked = batchRefs(refs).map((r) => lenField(1, concatBytes(lenField(1, r.objectId), varintField(2, r.version))));
+  const mask = concatBytes(...SUI_COIN_REF_READ_MASK.map((p) => lenField(1, p)));
+  return concatBytes(...asked, lenField(2, mask));
+}
+
+/** A digest as Sui prints it: base58 of 32 bytes. */
+function isSuiDigest(v: string): boolean {
+  try {
+    return v.length <= 44 && base58.decode(v).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * BatchGetObjects' answer to the batch `refs` (the same list its request was made from): one SuiBatchObject per object
+ * asked, in that order. Strict, as a check that gates signing must be: more or fewer results than asked, a result that
+ * is both an object and an error or neither, an object naming another id (another order included) or an id twice, an
+ * object without its version, digest or owner (the read mask asks for them), an object at another version than the
+ * one asked, a digest that isn't base58 of 32 bytes, and an error whose code is OK or not a gRPC code (outside 1 to
+ * 16) are SuiAnswerError, never a guessed value. Throws TypeError for a bad `refs`. See SuiBatchObject for what the
+ * caller must still check.
+ */
+export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedId[]): readonly SuiBatchObject[] {
+  batchRefs(refs);
+  const results = all<Uint8Array>(read(b, { 1: { kind: 'message', repeated: true } }, 'BatchGetObjectsResponse'), 1);
+  if (results.length !== refs.length) return bad(`BatchGetObjects: ${results.length} results for ${refs.length} objects`);
+  const named = new Set<string>();
+  return results.map((rb, i): SuiBatchObject => {
+    const ref = refs[i] as SuiVersionedId;
+    const r = read(rb, { 1: { kind: 'message' }, 2: { kind: 'message' } }, 'GetObjectResult');
+    const ob = one<Uint8Array>(r, 1);
+    const eb = one<Uint8Array>(r, 2);
+    if ((ob === undefined) === (eb === undefined)) return bad('BatchGetObjects: a result is not one object or one error');
+    if (eb !== undefined) {
+      const code = one<bigint>(read(eb, { 1: { kind: 'varint' }, 2: { kind: 'string' } }, 'Status'), 1);
+      if (code === undefined || code < 1n || code > 16n) return bad('BatchGetObjects: an error without a gRPC code');
+      return { there: false, code: Number(code) };
+    }
+    const o = read(ob as Uint8Array, { 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'string' }, 5: { kind: 'message' } }, 'Object');
+    const id = one<string>(o, 2);
+    const objectId = id === undefined ? null : canonicalSuiAddress(id);
+    if (objectId === null || named.has(objectId)) return bad('BatchGetObjects: an object named twice or without its id');
+    named.add(objectId);
+    if (objectId !== ref.objectId) return bad('BatchGetObjects: an answer about another object');
+    const version = one<bigint>(o, 3);
+    const digest = one<string>(o, 4);
+    const who = owner(one<Uint8Array>(o, 5));
+    if (version === undefined || digest === undefined || who === null) return bad('BatchGetObjects: an object without its version, digest or owner');
+    if (version !== ref.version) return bad('BatchGetObjects: an object at another version than asked');
+    if (!isSuiDigest(digest)) return bad('BatchGetObjects: a digest that is not one');
+    return { there: true, version, digest, ownerKind: who.kind, ownerAddress: who.address };
+  });
 }

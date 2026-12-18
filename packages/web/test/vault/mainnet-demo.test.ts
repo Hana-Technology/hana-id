@@ -1,13 +1,16 @@
 // The mainnet demo exception to D39 in the vault (D428, D429; docs/mainnet-demo-and-key-export-spec.md): a pk_test_
-// app with `mainnetDemo` on, in a dev testnet build, signs on Base and Stellar's public network through the approval
+// app with `mainnetDemo` on, in a dev testnet build, signs on Base, Arbitrum and Stellar's public network through the approval
 // popup, under the per-transaction cap; everything else stays refused before any popup. The valuation's own cases
 // are in packages/core/test/mainnet-demo.test.ts.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { STELLAR_MAINNET_PASSPHRASE, TEST_APP_NETWORK_RULE, identityMessage, mainnetDemoEventPayload } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
 import { Asset, Operation } from '@stellar/stellar-base';
-import { APP_ID, Browser, ENV, type Google, HOUR, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
-import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
+import { parseSolanaAddress, parseSuiAddress } from '@hana-id/core';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { APP_ID, Browser, ENV, type Google, HOUR, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { sdk090TakesMainnetDemoPrices } from '../../../core/test/mainnet-demo-prices-sdk-0.9.ts';
+import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -30,28 +33,42 @@ const usdcTransfer = (to: string, amount: bigint) => `${functionSelector('transf
 /** A plain ETH send on Base worth about $8 at the table's $8,000 (and a fee of 100,000 wei). */
 const send = (over: Record<string, string> = {}) => evmTx({ chainId: BASE, to: EVM_VAULT, value: `0x${(10n ** 15n).toString(16)}`, data: '0x', ...over });
 
-async function session(o: { demo?: boolean; env?: typeof ENV; policy?: Record<string, unknown> } = {}) {
+/** The demo's two EVM networks: the tests below that hold for both run on each. */
+const NETWORKS = [
+  ['Base', 8453, BASE, USDC_BASE],
+  ['Arbitrum', 42161, '0xa4b1', SODAX_USDC.arbitrum.usdc],
+] as const;
+
+async function session(o: { demo?: boolean; env?: HanaEnv; policy?: Record<string, unknown>; sdk?: string } = {}) {
   const browser = new Browser();
   browser.backend.serverNow = () => NOW;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, ...(o.policy ? { settings: { autoApprovePolicy: o.policy } } : {}) }), ...(o.env ? { env: o.env } : {}) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, ...(o.policy ? { settings: { autoApprovePolicy: o.policy } } : {}) }), ...(o.env ? { env: o.env } : {}), ...(o.sdk ? { sdk: o.sdk } : {}) });
   tabs.push(t);
   const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
-  const a = (reply.result as { addresses: { stellar: string; evm: string } }).addresses;
+  const a = (reply.result as { addresses: { stellar: string; evm: string; solana?: string; sui?: string } }).addresses;
   return { t, ...a };
 }
+
+/** A dev testnet build with the Solana and Sui switches on (devnet and testnet): the session has both addresses. */
+const SOLSUI_ENV: HanaEnv = Object.freeze({
+  ...ENV,
+  solana: { network: 'devnet' as const, rpc: SOLANA_RPC, rpcFallback: SOLANA_RPC_FALLBACK },
+  sui: { network: 'testnet' as const, graphql: SUI_GRAPHQL, graphqlFallback: SUI_GRAPHQL_FALLBACK },
+});
+const bytesHex = (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`;
 
 const approvePopups = (t: Tab) => t.opened.filter((w) => w.url.endsWith('/approve'));
 const demoEvents = (t: Tab) => t.browser.backend.calls.filter((c) => c.path === '/v1/mainnet-demo/events');
 
 describe('the mainnet demo in the vault', () => {
-  it("off: a Base transaction is refused at once, as D39 says (the setting is re-read when older than 10 s)", async () => {
+  it.each(NETWORKS)("off: a %s transaction is refused at once, as D39 says (the setting is re-read when older than 10 s)", async (_n, chainId, hex) => {
     const s = await session({ demo: false });
     s.t.browser.timers.advance(11_000);
     const before = s.t.browser.backend.count("/v1/app");
-    const reply = await s.t.request('eth_signTransaction', { tx: send() });
-    expect(reply.error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 8453 } });
+    const reply = await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) });
+    expect(reply.error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId } });
     expect(s.t.browser.backend.count('/v1/app')).toBe(before + 1);
     await sleepReal(20);
     expect(approvePopups(s.t)).toHaveLength(0);
@@ -83,6 +100,19 @@ describe('the mainnet demo in the vault', () => {
     const message = identityMessage({ signer: ENV.signer, appId: APP_ID, sessionPublicKey: Uint8Array.from(b.sessionPublicKey as number[]), issuedAtMs: b.issuedAtMs as number, nonce: Uint8Array.from(b.nonce as number[]), payload });
     const key = await crypto.subtle.importKey('raw', Uint8Array.from(b.sessionPublicKey as number[]), { name: 'Ed25519' }, false, ['verify']);
     expect(await crypto.subtle.verify({ name: 'Ed25519' }, key, Uint8Array.from(b.signature as number[]), message)).toBe(true);
+  });
+
+  it('on, for a page on sdk-v0.8.0 (its hello says 0.8.0): told Base alone, which its check takes, and a Base send is signed', async () => {
+    const s = await session({ sdk: '0.8.0' });
+    expect(s.t.events.filter((e) => e.event === 'mainnetDemo').map((e) => (e.data as { evmChains: number[] }).evmChains)).toEqual([[8453]]);
+    const tx = send();
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ context: { chainId: 8453 }, mainnetDemo: true });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
   });
 
   it('on: a Stellar public-network payment under the cap is signed through the popup', async () => {
@@ -193,6 +223,75 @@ describe('the mainnet demo in the vault', () => {
     });
   });
 
+  // Stage A1 of Solana and Sui mainnet: a swap or bridge from Base or Arbitrum may pay out on Solana or Sui, to the
+  // session's own address there. The session has it only in a build with that switch on, for an SDK that takes it.
+  describe('a Sodax swap paying out on Solana or Sui', () => {
+    const payout = (s: { evm: string }, to: 'solana' | 'sui', recipient: string, from: 'base' | 'arbitrum' = 'base') =>
+      send({ ...(from === 'arbitrum' ? { chainId: '0xa4b1' } : {}), to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit(from, to, s.evm, recipient) });
+    const own = (s: { solana?: string; sui?: string }, to: 'solana' | 'sui') => bytesHex(to === 'solana' ? parseSolanaAddress(s.solana!) : parseSuiAddress(s.sui!));
+    const WRONG_FLASH = 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
+
+    it.each([
+      ['Base', 'solana', 'base', 8453],
+      ['Base', 'sui', 'base', 8453],
+      ['Arbitrum', 'solana', 'arbitrum', 42161],
+      ['Arbitrum', 'sui', 'arbitrum', 42161],
+    ] as const)('%s USDC to %s, the session’s own address: through the popup, signed and reported', async (_n, to, from, chainId) => {
+      const s = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      expect(typeof s.solana === 'string' && typeof s.sui === 'string').toBe(true);
+      const tx = payout(s, to, own(s, to), from);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m).toMatchObject({ context: { chainId }, mainnetDemo: true });
+      // A partner app's card has no Solana or Sui entry: the vault sends no own addresses for this one.
+      expect(m.ownAddresses).toBeUndefined();
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+      // The event is reported: the vault reads it again with the same addresses the signing check used.
+      await s.t.waitUntil(() => demoEvents(s.t).length > 0, 'the demo event');
+      expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: String(chainId), kind: 'evm_tx' });
+    });
+
+    it.each([
+      ['another user’s Solana address', 'solana', bytesHex(new Uint8Array(32).fill(3))],
+      ['another user’s Sui address', 'sui', bytesHex(new Uint8Array(32).fill(3))],
+      ['the user’s Sui address on Solana', 'solana', 'sui'],
+      ['the user’s Solana address on Sui', 'sui', 'solana'],
+      ['the user’s EVM address on Solana', 'solana', 'evm'],
+    ] as const)('to %s: refused before any popup, with the right flash', async (_n, to, recipient) => {
+      const s = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      const r = recipient === 'evm' ? s.evm : recipient === 'solana' || recipient === 'sui' ? own(s, recipient) : recipient;
+      const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, r) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
+      expect(s.t.launcher.history).toContain(WRONG_FLASH);
+      await sleepReal(20);
+      expect(approvePopups(s.t)).toHaveLength(0);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+
+    it.each([
+      ['an SDK older than Solana’s and Sui’s (0.8.0)', { env: SOLSUI_ENV, sdk: '0.8.0' }],
+      ['a build with both switches off', { env: ENV, sdk: '0.9.0' }],
+    ] as const)('with %s: no such address in the session, so refused before any popup, exactly as before', async (_n, o) => {
+      const s = await session(o);
+      expect(s.solana).toBeUndefined();
+      expect(s.sui).toBeUndefined();
+      // The addresses the request names: what a Solana and Sui build gives this user.
+      const full = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
+      expect(full.evm).toBe(s.evm);
+      for (const to of ['solana', 'sui'] as const) {
+        const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, own(full, to)) });
+        expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
+        expect(reply.error?.message).toBe('This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it');
+      }
+      await sleepReal(20);
+      expect(approvePopups(s.t)).toHaveLength(0);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+  });
+
   it('a Sodax swap with no deadline: refused before any popup, as a call Hana can’t value (D492)', async () => {
     const s = await session();
     const reply = await s.t.request('eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { deadline: 0n }) }) });
@@ -216,35 +315,77 @@ describe('the mainnet demo in the vault', () => {
     expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
   });
 
-  it('fails closed when the setting can’t be confirmed, and stops within 10 s of being turned off', async () => {
+  const arbitrum = (over: Record<string, string> = {}) => send({ chainId: '0xa4b1', ...over });
+  it.each([
+    ['a send on Arbitrum', 42161, () => arbitrum()],
+    ['a USDC transfer on Arbitrum', 42161, () => arbitrum({ to: SODAX_USDC.arbitrum.usdc, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) })],
+    ['a Sodax swap from Arbitrum to Base', 42161, (evm: string) => arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', evm, evm) })],
+    ['a Sodax swap from Base to Arbitrum', 8453, (evm: string) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'arbitrum', evm, evm) })],
+  ] as const)('on: Arbitrum signs as Base does (D1143): %s goes through the popup, is signed and reported', async (_n, chainId, make) => {
+    const s = await session();
+    const tx = make(s.evm);
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ context: { chainId }, testApp: true, mainnetDemo: true });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+    await s.t.waitUntil(() => demoEvents(s.t).length > 0, 'the demo event');
+    expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: String(chainId), kind: 'evm_tx', walletProof: { address: s.evm } });
+  });
+
+  it('on: on Arbitrum, over the cap, typed data and a swap paying someone else stay refused before any popup, as on Base', async () => {
+    const s = await session();
+    expect((await s.t.request('eth_signTransaction', { tx: arbitrum({ value: '0x470de4df820000' }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_over_cap', chain: 'evm', chainId: 42161 } });
+    const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], M: [{ name: 'a', type: 'uint256' }] }, primaryType: 'M', domain: { chainId: 42161 }, message: { a: '1' } });
+    expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
+    const toOther = arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, EVM_VAULT) });
+    expect((await s.t.request('eth_signTransaction', { tx: toOther })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 42161 } });
+    await sleepReal(20);
+    expect(approvePopups(s.t)).toHaveLength(0);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  });
+
+  it.each(NETWORKS)('%s: fails closed when the setting can’t be confirmed, and stops within 10 s of being turned off', async (_n, chainId, hex) => {
     const s = await session();
     s.t.browser.backend.overrides.set('/v1/app', async () => new Response('{"error":"down","code":"config_unavailable"}', { status: 503 }));
     s.t.browser.timers.advance(11_000);
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: "api_unavailable", data: { reason: "mainnet_demo_unconfirmed" } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: "api_unavailable", data: { reason: "mainnet_demo_unconfirmed" } });
     s.t.browser.backend.overrides.delete('/v1/app');
     s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
     s.t.browser.timers.advance(11_000);
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chainId } });
   });
 
-  it('a production build never reads or honours the setting', async () => {
+  it.each(NETWORKS)('a production build never reads or honours the setting: %s', async (_n, chainId, hex) => {
     const s = await session({ env: { ...ENV, name: 'production', devEnv: false } });
     const before = s.t.browser.backend.count('/v1/app');
-    expect((await s.t.request('eth_signTransaction', { tx: send() })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+    expect((await s.t.request('eth_signTransaction', { tx: send({ chainId: hex }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chainId } });
     expect(s.t.browser.backend.count('/v1/app')).toBe(before);
   });
 
-  it('tells the SDK its state with the rules (before ready when the page inlined it), and again when GET /v1/app changes it', async () => {
+  // An SDK names Arbitrum only from MAINNET_DEMO_ARBITRUM_SDK_MIN: sdk-v0.8.0's check drops an event naming it (the demo
+  // would be off for that page, on Base too). A hello naming no version, a malformed one or a pre-release gets Base alone.
+  it.each([
+    ['0.9.0', [8453, 42161]],
+    ['1.2.3', [8453, 42161]],
+    ['0.8.0', [8453]],
+    ['0.0.0', [8453]],
+    ['0.9.0-rc.1', [8453]],
+    ['0.9', [8453]],
+    ['garbage', [8453]],
+  ] as const)('tells an SDK whose hello says %s its state with the rules (before ready when the page inlined it), and again when GET /v1/app changes it', async (sdk, evmChains) => {
     const browser = new Browser();
     browser.backend.serverNow = () => NOW;
     browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-    const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+    const t = await readyTab(browser, { googleJwk: g.jwk, sdk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
     tabs.push(t);
     const names = t.events.map((e) => e.event);
     expect(names.indexOf('mainnetDemo')).toBeGreaterThanOrEqual(0);
     expect(names.indexOf('mainnetDemo')).toBeLessThan(names.indexOf('ready'));
     const demoEvents = () => t.events.filter((e) => e.event === 'mainnetDemo').map((e) => e.data);
-    expect(demoEvents()).toEqual([{ evmChains: [8453], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) }]);
+    expect(demoEvents()).toEqual([{ evmChains, stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) }]);
     // Turned off: the next GET /v1/app (here the re-read before a mainnet request) tells the SDK null.
     await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
     t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };
@@ -264,10 +405,14 @@ describe('the mainnet demo in the vault', () => {
   });
 
   describe('prices from the API (D436)', () => {
-    const LIVE = {
+    const LIVE_PAGE = {
       atMs: NOW,
       assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1048950', source: 'live' }, EURC: { usdMicros: '1165500', source: 'live' } },
     };
+    /** What the API answers: the six-asset book (SOL and SUI since M3a). The page is told LIVE_PAGE. */
+    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } };
+    const FIXED_PAGE = { atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } };
+    const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' };
     /** 0.002 ETH: $16 at the fixed table, refused; about $4.50 at the market. */
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
@@ -323,7 +468,7 @@ describe('the mainnet demo in the vault', () => {
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
       await sleepReal(20);
       const before = pricesOf(s.t).length;
-      expect(pricesOf(s.t).at(-1)).toEqual(LIVE);
+      expect(pricesOf(s.t).at(-1)).toEqual(LIVE_PAGE);
       // The same answer again: nothing new.
       s.t.browser.timers.advance(11_000);
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
@@ -335,7 +480,34 @@ describe('the mainnet demo in the vault', () => {
       s.t.browser.timers.advance(11_000);
       await s.t.request('eth_signTransaction', { tx: refusedAnyway() });
       await sleepReal(20);
-      expect(pricesOf(s.t).at(-1)).toEqual(next);
+      expect(pricesOf(s.t).at(-1)).toEqual({ atMs: NOW + 5_000, assets: { ...LIVE_PAGE.assets, XLM: { usdMicros: '160000', source: 'live' } } });
+      // A change to SOL or SUI alone is no change to the page's view: the vault reads it and tells the page nothing.
+      const told = pricesOf(s.t).length;
+      const reads = s.t.browser.backend.count('/v1/app');
+      s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: { ...next, assets: { ...next.assets, SOL: { usdMicros: '60000000', source: 'live' }, SUI: FIXED_SUI } } };
+      s.t.browser.timers.advance(5 * 60_000 + 1);
+      await s.t.waitUntil(() => s.t.browser.backend.count('/v1/app') > reads, 'the price re-read');
+      await sleepReal(20);
+      expect(pricesOf(s.t)).toHaveLength(told);
+    });
+
+    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s six, every time', async () => {
+      const browser = new Browser();
+      browser.backend.serverNow = () => NOW;
+      // Only SOL and SUI live: the page's view is the fixed table's four, with no time.
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI } } };
+      const t = await readyTab(browser, { googleJwk: g.jwk, sdk: '0.9.0', config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+      tabs.push(t);
+      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo'), 'the demo’s rules');
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: LIVE };
+      browser.timers.advance(5 * 60_000 + 1);
+      await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE_PAGE), 'the API’s prices');
+      const sent = pricesOf(t);
+      expect(sent).toEqual([FIXED_PAGE, LIVE_PAGE]);
+      for (const book of sent) {
+        expect(sdk090TakesMainnetDemoPrices(book)).toBe(true);
+        expect(Object.keys((book as { assets: object }).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
+      }
     });
 
     it('announces the fixed table before ready, then the API’s prices, without waiting for a sign request', async () => {
@@ -345,11 +517,11 @@ describe('the mainnet demo in the vault', () => {
       const t = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
       tabs.push(t);
       // The API's prices come after ready (its GET /v1/app): wait for them, not for a guessed time.
-      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo') && JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE), 'the API’s prices');
+      await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo') && JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE_PAGE), 'the API’s prices');
       const names = t.events.map((e) => e.event);
       expect(names.indexOf('mainnetDemoPrices')).toBeLessThan(names.indexOf('mainnetDemo'));
-      expect(pricesOf(t)[0]).toEqual({ atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } });
-      expect(pricesOf(t).at(-1)).toEqual(LIVE);
+      expect(pricesOf(t)[0]).toEqual(FIXED_PAGE);
+      expect(pricesOf(t).at(-1)).toEqual(LIVE_PAGE);
     });
 
     it('re-reads the prices on its own while the demo is on, and stops when it is off', async () => {
@@ -382,7 +554,7 @@ describe('the mainnet demo in the vault', () => {
     });
   });
 
-  it('never auto-approves a demo request, even under an accepted policy that covers it', async () => {
+  it.each(NETWORKS)('never auto-approves a demo request on %s, even under an accepted policy that covers it', async (_n, chainId, hex, usdc) => {
     const policy = {
       v: 1,
       label: 'Payments',
@@ -391,11 +563,11 @@ describe('the mainnet demo in the vault', () => {
       evm: {
         chains: [
           {
-            chainId: 8453,
+            chainId,
             maxValueWei: '1000000000',
             maxValueWeiPerDay: '5000000000',
             maxFeeWei: '1000000000',
-            contracts: [{ address: USDC_BASE, name: 'USDC', selectors: [{ selector: functionSelector('transfer(address,uint256)'), signature: 'transfer(address,uint256)', addressArgs: 'self-or-listed' }] }],
+            contracts: [{ address: usdc, name: 'USDC', selectors: [{ selector: functionSelector('transfer(address,uint256)'), signature: 'transfer(address,uint256)', addressArgs: 'self-or-listed' }] }],
             addresses: [EVM_VAULT],
           },
         ],
@@ -411,9 +583,9 @@ describe('the mainnet demo in the vault', () => {
     const popup = openApproval(s.t);
     answerConsent(s.t, popup, await popup.next('hana:consent-request'), true);
     expect((await grant).result).toMatchObject({ granted: true });
-    const reply = s.t.request('eth_signTransaction', { tx: send({ to: USDC_BASE, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) }) });
+    const reply = s.t.request('eth_signTransaction', { tx: send({ chainId: hex, to: usdc, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) }) });
     const m = await popup.next('hana:approve-request');
-    expect(m).toMatchObject({ context: { chainId: 8453 } });
+    expect(m).toMatchObject({ context: { chainId } });
     answer(s.t, popup, m, true);
     expect((await reply).error).toBeUndefined();
     expect(s.t.events.filter((e) => e.event === 'autoApproved')).toHaveLength(0);

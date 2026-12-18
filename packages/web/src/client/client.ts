@@ -41,7 +41,7 @@ import {
   isPublishableKey,
   isTestPublishableKey,
 } from '@hana-id/core';
-import { MAINNET_DEMO_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
+import { MAINNET_DEMO_PAGE_ASSETS, type MainnetDemoPageAsset, type MainnetDemoPagePriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
 import { VERSION } from '../version.ts';
 import { APPROVE_POPUP_FEATURES, type ApprovalTicket, ApprovalWindows, hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
@@ -223,10 +223,10 @@ export interface HanaEvents {
   destroyed: [];
 }
 
-/** The vault's price book as a page reads it. */
-function demoPricesForPage(book: MainnetDemoPriceBook): MainnetDemoPrices {
-  const assets = Object.fromEntries(MAINNET_DEMO_ASSETS.map((a) => [a, { usd: usdMicrosToString(BigInt(book.assets[a].usdMicros)), usdMicros: book.assets[a].usdMicros, source: book.assets[a].source }])) as MainnetDemoPrices['assets'];
-  return { source: MAINNET_DEMO_ASSETS.every((a) => book.assets[a].source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
+/** The vault's price book as a page reads it (the vault sends the book's four-asset view). */
+function demoPricesForPage(book: MainnetDemoPagePriceBook): MainnetDemoPrices {
+  const assets = Object.fromEntries(MAINNET_DEMO_PAGE_ASSETS.map((a) => [a, { usd: usdMicrosToString(BigInt(book.assets[a].usdMicros)), usdMicros: book.assets[a].usdMicros, source: book.assets[a].source }])) as MainnetDemoPrices['assets'];
+  return { source: MAINNET_DEMO_PAGE_ASSETS.every((a) => book.assets[a].source === 'live') ? 'live' : 'fixed', atMs: book.atMs, assets };
 }
 
 /** One asset's price as the vault values it. */
@@ -243,9 +243,12 @@ export interface MainnetDemoPrice {
 export interface MainnetDemoPrices {
   /** `live` only when every asset's price is live; check each asset's `source` for the detail. */
   source: MainnetDemoPriceSource;
-  /** The time (ms) of the oldest live price, or null when every asset is on the fixed table. */
+  /**
+   * The time (ms) of the oldest live price the vault holds, or null when every asset here is on the fixed table. It
+   * can be the time of an asset the vault prices but doesn't list here, so it is never newer than the prices shown.
+   */
   atMs: number | null;
-  assets: Record<MainnetDemoAsset, MainnetDemoPrice>;
+  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice>;
 }
 
 /**
@@ -345,6 +348,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly #conn: VaultConnection;
   #status: HanaStatus = 'unlocking';
   #addresses: HanaAddresses | null = null;
+  /** The Sui account's public key (base64) the vault reported beside `#addresses.sui` (checked to hash to it), or null. */
+  #suiPublicKey: string | null = null;
   #expiresAtMs: number | null = null;
   #supportId: string | null = null;
   #persistence: Persistence | null = null;
@@ -433,7 +438,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.authOrigin = deps.origins.authOrigin;
 
     this.stellar = new HanaStellarSigner(
-      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p) },
+      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p), testApp: this.#testApp },
       stellar,
     );
     this.evm = new HanaEvm({
@@ -484,12 +489,15 @@ export class HanaClient extends Emitter<HanaEvents> {
       solanaAddress: () => this.#addresses?.solana ?? null,
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      testApp: this.#testApp,
     });
 
     this.sui = new HanaSui({
       suiAddress: () => this.#addresses?.sui ?? null,
+      suiPublicKey: () => (this.#addresses?.sui !== undefined ? this.#suiPublicKey : null),
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      testApp: this.#testApp,
     });
 
     this.#conn = new VaultConnection({
@@ -921,7 +929,7 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   /**
    * The waiting window's close watch. Closed after the vault said the window took the wait (`approvalWaiting`): the
-   * person closed it, every waiting call rejects 4001 and the sign-in carries on. Closed without that word (an older
+   * person closed it, every waiting call rejects 4001 (`data.reason: 'window_closed'`) and the sign-in carries on. Closed without that word (an older
    * approval page or vault closes itself after its own timeout): the calls keep waiting, the card says "Almost ready…",
    * and the request goes to the vault's "Review in Journear Passport" button when the wallet is ready.
    */
@@ -932,7 +940,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       if (this.#wait !== wait) return;
       const w = this.#windows.waitingWindow();
       if (w === 'open') return this.#watchWaiting(wait);
-      if (w === 'closed_acked') wait.end(hanaError(ErrorCode.userRejected, 'The approval window was closed'));
+      if (w === 'closed_acked') wait.end(hanaError(ErrorCode.userRejected, 'The approval window was closed', { reason: 'window_closed' }));
       else if (w === 'closed_unacked') this.#nudgeCard();
     }, WAITING_WINDOW_POLL_MS);
   }
@@ -1477,12 +1485,15 @@ export class HanaClient extends Emitter<HanaEvents> {
     }
   }
 
-  #setAddresses(next: HanaAddresses | null): void {
+  /** The vault's addresses (PortAddresses): `suiPublicKey` is kept apart, for `hana.sui.publicKey`, never in `addresses`. */
+  #setAddresses(next: (HanaAddresses & { suiPublicKey?: string }) | null): void {
     const prev = this.#addresses;
+    // The key is the address's (core checks it hashes to it), so it is news only beside a new address: no event of its own.
+    this.#suiPublicKey = next?.sui !== undefined ? (next.suiPublicKey ?? null) : null;
     if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near && prev?.solana === next?.solana && prev?.sui === next?.sui) return;
     if (next !== null) this.#signIns += 1;
     this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}), ...(next.solana !== undefined ? { solana: next.solana } : {}), ...(next.sui !== undefined ? { sui: next.sui } : {}) };
-    this.emit('accountsChanged', next === null ? null : { ...next });
+    this.emit('accountsChanged', this.#addresses === null ? null : { ...this.#addresses });
     this.ethereum.accountsChanged(next?.evm ?? null);
     this.#releaseConfirmed();
   }

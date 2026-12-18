@@ -30,8 +30,9 @@
 //
 // Control endpoints for the tests (`/__e2e/*`, no CORS, so no page can call them):
 //   POST /__e2e/apps                  {name?, scopeId?, origins, status?, settings?, publishableKey?, live?, loginMethods?, launched?} → {appId, pk}
-//                                     (with publishableKey: created once, then the same app is returned; live: a
-//                                     pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
+//                                     (with publishableKey: created once, then the same app is returned, its
+//                                     early_addresses set to earlyAddresses when that is given (D1148: the demo's own
+//                                     app); live: a pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
 //   POST /__e2e/apps/<pk>/revoke      every live share of the app is revoked (an unlock then gets 410 share_revoked)
 //   GET  /__e2e/apps/<pk>/shares      [{counter, revoked, partnerOrigin}], oldest first
 //   GET  /__e2e/health                {ok, fingerprint, clockOffsetMs} (fingerprint.ts; the run's clock, clock-offset.ts)
@@ -89,6 +90,8 @@
 //   GET  /__e2e/security-events?appId=<id>|scopeId=<id>  [{kind, detail}]: the security events the Worker wrote for
 //                                     that app (or scope: Home's have no app), oldest first (their `detail` never holds an
 //                                     address, a salt, a path or a sub)
+//   GET  /__e2e/activity?appId=<id>   [{day, chain, kind, outcome, n}]: the browser-counted approvals the Worker's own
+//                                     POST /v1/vault/activity added for that app (migration 0057, D1144)
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -409,12 +412,22 @@ export class MockApi {
     return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
   }
 
+  /** D1144: the app's `app_activity_days` rows (one per period, a day or a month), their members parsed. */
+  activityRows(appId: string): { period: string; approvals: Record<string, [number, number, number, number]> }[] {
+    const rows = this.d1.db.prepare('SELECT period, approvals_json FROM app_activity_days WHERE app_id = ? ORDER BY period').all(appId) as { period: string; approvals_json: string }[];
+    return rows.map((r) => ({ period: r.period, approvals: JSON.parse(r.approvals_json) }));
+  }
+
   createApp(spec: AppSpec): { appId: string; pk: string } {
     if (spec.publishableKey !== undefined) {
       if (spec.live) throw new Error('a live app gets a fresh key: publishableKey is for pk_test_ apps');
       if (!/^pk_test_[1-9A-HJ-NP-Za-km-z]{16,64}$/u.test(spec.publishableKey)) throw new Error('publishableKey must be a pk_test_ key');
       const existing = this.d1.db.prepare('SELECT app_id AS id FROM app_keys WHERE key = ?').get(spec.publishableKey) as { id: string } | undefined;
-      if (existing) return { appId: existing.id, pk: spec.publishableKey };
+      if (existing) {
+        // D1148: the demo page's key is built in, so its one app is switched for the test that needs early addresses.
+        if (spec.earlyAddresses !== undefined) this.d1.db.prepare('UPDATE apps SET early_addresses = ? WHERE id = ?').run(spec.earlyAddresses ? 1 : 0, existing.id);
+        return { appId: existing.id, pk: spec.publishableKey };
+      }
     }
     this.seq += 1;
     // `app_` and letters or digits only, as real app ids (the sponsorship manifest refuses any other key, D835).
@@ -1007,6 +1020,7 @@ export class MockApi {
         return json(409, { error: String((e as Error).message) });
       }
     }
+    if (p === '/__e2e/activity' && req.method === 'GET') return json(200, this.activityRows(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/security-events' && req.method === 'GET') {
       const scopeId = url.searchParams.get('scopeId');
       return json(200, this.securityEvents(scopeId === null ? { appId: url.searchParams.get('appId') ?? '' } : { scopeId }));

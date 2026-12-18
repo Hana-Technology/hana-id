@@ -8,6 +8,15 @@ import { watchdogAccountProblems } from './schema.ts';
 const messages = (m: unknown) => manifestSchema.safeParse(m).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];
 const ID = '0123456789abcdef0123456789abcdef';
 const OTHER = 'ffffffffffffffffffffffffffffffff';
+/** The message `f` throws; fails the test when it returns. */
+function refusal(f: () => unknown): string {
+  try {
+    f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  throw new Error('expected a refusal');
+}
 
 describe('accountIdFields (D404)', () => {
   it("pins the manifest's account, and nothing without one", () => {
@@ -18,7 +27,9 @@ describe('accountIdFields (D404)', () => {
   });
 
   it('refuses a CLOUDFLARE_ACCOUNT_ID naming another account, or a malformed one', () => {
-    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: OTHER })).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+ but cloudflare.accountId is 0123/u);
+    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: OTHER })).toThrow(
+      `CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare.accountId (${ID}). The scripts name the manifest's account themselves: unset CLOUDFLARE_ACCOUNT_ID (or set it to ${ID}) and run this again.`,
+    );
     expect(() => accountIdFields(undefined, 'x', { CLOUDFLARE_ACCOUNT_ID: 'nope' })).toThrow(/not a Cloudflare account id/u);
     expect(() => accountIdFields('UNSET', 'watchdog.cloudflare.accountId', {})).toThrow(/not a Cloudflare account id/u);
   });
@@ -54,6 +65,41 @@ describe('accountIdEnv: the account a wrangler child process acts on', () => {
   it('an empty CLOUDFLARE_ACCOUNT_ID counts as unset', () => {
     expect(accountIdEnv(ID, 'x', { CLOUDFLARE_ACCOUNT_ID: '' })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
   });
+});
+
+describe("CF_ACCOUNT_ID, wrangler's old name for the account (PR 528's security review, L1)", () => {
+  it('accountIdFields refuses one naming another account, or a malformed one, as CLOUDFLARE_ACCOUNT_ID', () => {
+    expect(accountIdFields(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: ID })).toEqual({ account_id: ID });
+    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toThrow(`CF_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare.accountId (${ID})`);
+    expect(() => accountIdFields(undefined, 'cloudflare.accountId', { CF_ACCOUNT_ID: 'nope' })).toThrow('CF_ACCOUNT_ID is not a Cloudflare account id');
+    expect(() => accountIdFields(ID, 'cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: ID, CF_ACCOUNT_ID: OTHER })).toThrow('CF_ACCOUNT_ID in your shell names another Cloudflare account');
+  });
+  it("accountIdEnv refuses one naming another account, without printing the shell's value", () => {
+    expect(accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: ID })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+    expect(() => accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toThrow(`CF_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare.accountId (${ID})`);
+    const message = refusal(() => accountIdEnv(ID, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER }));
+    expect(message).toContain('CF_ACCOUNT_ID');
+    expect(message).not.toContain(OTHER);
+    expect(accountIdEnv(undefined, 'cloudflare.accountId', { CF_ACCOUNT_ID: OTHER })).toEqual({});
+  });
+});
+
+describe("an account-id variable naming another account: named, its value never printed (PR 528's review)", () => {
+  // A value unlike the manifest's id in every character, so no part of it can appear by chance.
+  const SHELL = 'fedcba9876543210fedcba9876543210';
+  for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CF_ACCOUNT_ID'] as const) {
+    for (const [fn, call] of [
+      ['accountIdFields', (env: Record<string, string>) => accountIdFields(ID, 'envs/x.json cloudflare.accountId', env)],
+      ['accountIdEnv', (env: Record<string, string>) => accountIdEnv(ID, 'envs/x.json cloudflare.accountId', env)],
+    ] as const) {
+      it(`${fn} refuses ${name} by name, without its value`, () => {
+        const message = refusal(() => call({ [name]: SHELL }));
+        expect(message).toBe(`${name} in your shell names another Cloudflare account than envs/x.json cloudflare.accountId (${ID}). The scripts name the manifest's account themselves: unset ${name} (or set it to ${ID}) and run this again.`);
+        expect(message).not.toContain(SHELL);
+        expect(message).not.toContain(SHELL.slice(0, 8));
+      });
+    }
+  }
 });
 
 describe('sandbox-dev names its main Cloudflare account (2026-12-09, D989)', () => {

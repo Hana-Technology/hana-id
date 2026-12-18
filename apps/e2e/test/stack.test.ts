@@ -357,7 +357,7 @@ describe('the e2e env', () => {
   it('the fixture’s records pass the gate only with its own notes table, and name notes that don’t exist (so they can’t pass for real reviews)', async () => {
     const { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } = await import('../src/reviewed-calls-fixture.ts');
     const { PROGRAM_REVIEW_NOTES, isLiveReviewedCall } = await import('@hana-id/core/decode');
-    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(4);
+    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(15);
     for (const e of WINDOW_REVIEWED_PROGRAMS) {
       expect(isLiveReviewedCall(e, WINDOW_REVIEW_NOTES), e.id).toBe(true);
       expect(isLiveReviewedCall(e, PROGRAM_REVIEW_NOTES), e.id).toBe(false);
@@ -371,6 +371,17 @@ describe('the e2e env', () => {
       ['sodax-base-bridge', false],
       ['sodax-stellar-swap', true],
       ['sodax-stellar-bridge', false],
+      ['sodax-arbitrum-swap', true],
+      ['sodax-arbitrum-bridge', false],
+      ['sodax-optimism-swap', true],
+      ['sodax-optimism-bridge', false],
+      ['sodax-polygon-swap', true],
+      ['sodax-polygon-bridge', false],
+      ['sodax-bnb-swap', true],
+      ['sodax-avalanche-swap', true],
+      ['sodax-avalanche-bridge', false],
+      ['sodax-ethereum-swap', true],
+      ['sodax-ethereum-bridge', false],
     ]);
   });
 

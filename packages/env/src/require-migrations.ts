@@ -9,6 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { wranglerChildEnv } from './wrangler-env.ts';
 
 export interface RequireMigrationsInput {
   /** The config the deploy uses (absolute) and its parsed content. */
@@ -25,7 +26,7 @@ export interface RequireMigrationsInput {
 }
 
 const runWrangler = (cwd: string, env: NodeJS.ProcessEnv | undefined) => (argv: string[]) => {
-  const r = spawnSync('pnpm', ['exec', 'wrangler', ...argv], { cwd, encoding: 'utf8', ...(env ? { env } : {}) });
+  const r = spawnSync('pnpm', ['exec', 'wrangler', ...argv], { cwd, encoding: 'utf8', env: wranglerChildEnv(env ?? process.env, {}, cwd) });
   return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 };
 

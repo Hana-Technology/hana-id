@@ -2,7 +2,8 @@
 // program a reviewed call goes through, or who can change it? For every program in lib/reviewed-programs-record.ts,
 // against BOTH of its network's public providers:
 //
-//   EVM (Sonic, the hub; Base), every read at one block, the lower of the two providers' latest:
+//   EVM (Sonic, the hub; each Sodax spoke network the record has), every read at one block, the lower of the two
+//   providers' latest:
 //     - the provider is on the recorded chain (`eth_chainId`), its latest block is at most MAX_HEAD_AGE_S old, the
 //       two latest heights are within the network's `maxHeightGap`, and both name the same block hash at the height
 //       read;
@@ -10,11 +11,22 @@
 //       admin and beacon slots, the OpenZeppelin v5 Ownable slot (its owner);
 //     - the owning Safe: its code hash, singleton (slot 0), threshold (slot 4), owners (slot 2's list), modules (slot
 //       1's list), guard and fallback handler;
+//     - code a recorded proxy names in a storage slot (the hub wallet's code, in the wallet factory's slot 0): the
+//       address the slot holds, that code's hash, and that the code has no upgrade opcode (DELEGATECALL, CALLCODE,
+//       SELFDESTRUCT; PUSH data skipped);
+//     - settings a recorded program keeps in storage (the hub asset manager's message layer, wallet factory, relay
+//       modes, spoke asset managers and token-to-hub-asset map; the message layer's validator sets): each recorded
+//       word, as it is;
 //   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the latest ledger's age and the two providers' gap
 //     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
-//     and that admin account's thresholds and signers;
+//     that admin account's thresholds and signers, and every other value its instance stores (`settings`:
+//     `Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit` today; a key added or gone is a change);
 //
-// and compares each with the record, and the two providers with each other. Only `eth_chainId`,
+// and compares each with the record, and the two providers with each other. Two values are watched, not compared
+// (D1140): the owning Safe's transaction counter (`nonce`, slot 5, read at the same block) and the Stellar instance's
+// last-change ledger (`lastModifiedLedgerSeq`). When one has moved since the record, the providers disagree on it, or
+// it can't be read, the check prints a NOTICE for a person to read: never a failure, and never a pass that would
+// otherwise fail. Only `eth_chainId`,
 // `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and `getLedgerEntries`:
 // nothing signs, nothing is sent.
 //
@@ -25,13 +37,16 @@
 // chain values and provider hosts.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING } from '@hana-id/core/decode';
+import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import {
   type EvmNetworkRecord,
+  type EvmPointedCodeRecord,
   type EvmProxyRecord,
+  type EvmStorageRecord,
+  type ProgramNetwork,
   type ProgramProvider,
   type ReviewedProgramRecord,
   type SafeRecord,
@@ -39,6 +54,7 @@ import {
   type StellarContractRecord,
   type StellarNetworkRecord,
   REVIEWED_PROGRAM_RECORD,
+  SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
 
@@ -53,6 +69,8 @@ export const EIP1967_BEACON_SLOT = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aea
 export const OZ_OWNABLE_SLOT = '0x9016d09d72d40fdae2fd8ceac6b6234c7706214fd39c1cd1e609a0528c199300';
 /** Safe v1.x storage: slot 0 singleton, 1 modules, 2 owners, 3 owner count, 4 threshold; the guard's own slot. */
 export const SAFE_GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
+/** Safe v1.x slot 5: `nonce`, the number of transactions the Safe has executed (watched, not compared: D1140). */
+export const SAFE_NONCE_SLOT = '0x5';
 /** keccak256("fallback_manager.handler.address"): the Safe's fallback handler. */
 export const SAFE_FALLBACK_HANDLER_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
 /** The oldest a provider's latest block or ledger may be: older, and it may be stuck on a state from before a change. */
@@ -84,8 +102,25 @@ export function codeHash(code: string, what: string): string {
   return `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
 }
 
-/** One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty. */
+/**
+ * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
+ * A refusal (a JSON-RPC error) or an HTTP 429 or 5xx is asked once more of the same provider, at the same block: one
+ * real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's review; 80 of 80 answered when
+ * probed after). The second answer is judged exactly as the first; a second refusal fails as before. A timeout, a
+ * malformed, empty or oversized answer is not asked again.
+ */
 async function rpc(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
+  try {
+    return await rpcOnce(fetchFn, url, method, params);
+  } catch (e) {
+    if (!(e instanceof ProgramReadError) || !RETRIED.test(e.message)) throw e;
+    return rpcOnce(fetchFn, url, method, params);
+  }
+}
+/** The failures `rpc` asks again: a JSON-RPC refusal, HTTP 429 and HTTP 5xx. */
+const RETRIED = /: (?:refused \(error(?: -?\d+)?\)|HTTP (?:429|5\d\d))$/u;
+
+async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
   const label = providerLabel(url);
   let res: Response;
   try {
@@ -131,6 +166,8 @@ interface EvmReader {
   word(address: string, slot: string): Promise<string>;
   address(address: string, slot: string): Promise<string>;
   codeHash(address: string): Promise<string>;
+  /** The runtime code itself, never empty (as `codeHash` refuses it). */
+  code(address: string): Promise<string>;
 }
 
 function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader {
@@ -142,6 +179,16 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
     if (!WORD_RE.test(v)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not a 32-byte word`);
     return v.toLowerCase();
   };
+  /** The code and its hash: never of an empty answer. */
+  const code = async (address: string): Promise<{ code: string; hash: string }> => {
+    const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
+    if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
+    try {
+      return { code: v.toLowerCase(), hash: codeHash(v, address) };
+    } catch (e) {
+      throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
+    }
+  };
   return {
     label,
     word,
@@ -151,15 +198,32 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
       return `0x${w.slice(26)}`;
     },
     async codeHash(address) {
-      const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
-      if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
-      try {
-        return codeHash(v, address);
-      } catch (e) {
-        throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
-      }
+      return (await code(address)).hash;
+    },
+    async code(address) {
+      return (await code(address)).code;
     },
   };
+}
+
+/** The opcodes that would give code an upgrade path: run other code as itself, or be replaced. */
+const UPGRADE_OPCODES: Readonly<Record<number, string>> = Object.freeze({ 0xf2: 'CALLCODE', 0xf4: 'DELEGATECALL', 0xff: 'SELFDESTRUCT' });
+
+/**
+ * Which of DELEGATECALL, CALLCODE and SELFDESTRUCT `code` holds, read as instructions from the start (PUSH1 to PUSH32
+ * data skipped, as the EVM does): sorted, each once. A byte that only looks like one inside PUSH data is not one. The
+ * trailing metadata is read as instructions too, so a false "found" is possible, a false "none" is not.
+ */
+export function upgradeOpcodes(code: string): string[] {
+  if (!HEX_RE.test(code) || code === '0x') throw new ProgramReadError('no code to read opcodes from');
+  const b = hexToBytes(code.slice(2));
+  const found = new Set<string>();
+  for (let i = 0; i < b.length; i++) {
+    const op = b[i]!;
+    if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+    else if (UPGRADE_OPCODES[op]) found.add(UPGRADE_OPCODES[op]!);
+  }
+  return [...found].sort();
 }
 
 /** `keccak256(pad32(key) . pad32(slot))`: a Solidity mapping's entry. */
@@ -206,12 +270,23 @@ export interface SafeRead {
   fallbackHandler: string;
 }
 
+export interface EvmPointedCodeRead {
+  implementation: string;
+  implementationCodeHash: string;
+  upgradeOpcodes: string[];
+}
+
 export interface StellarContractRead {
   wasmHash: string;
   admin: string;
   adminAccount: StellarAccountRules | null;
-  /** The ledger the instance entry was last changed in, and the provider's latest: printed, not compared. */
-  lastModified: number;
+  /** Every other value the instance stores, by key, as `stellarSetting` writes it: compared, keys sorted. */
+  settings: Record<string, string>;
+  /**
+   * The ledger the instance entry was last changed in (null when the answer doesn't say: a notice, not a failure) and
+   * the provider's latest: watched and printed, not compared.
+   */
+  lastModified: number | null;
   latest: number;
 }
 
@@ -227,6 +302,30 @@ export async function readEvmProxy(r: EvmReader, p: EvmProxyRecord): Promise<Evm
     eip1967Admin: await r.address(p.proxy, EIP1967_ADMIN_SLOT),
     eip1967Beacon: await r.address(p.proxy, EIP1967_BEACON_SLOT),
   };
+}
+
+export async function readPointedCode(r: EvmReader, c: EvmPointedCodeRecord): Promise<EvmPointedCodeRead> {
+  const implementation = await r.address(c.holder, c.slot);
+  if (implementation === ZERO_ADDRESS) throw new ProgramReadError(`${r.label}: ${c.holder} names no code (slot ${c.slot} is zero)`);
+  const code = await r.code(implementation);
+  return { implementation, implementationCodeHash: codeHash(code, implementation), upgradeOpcodes: upgradeOpcodes(code) };
+}
+
+/** Each recorded word of `s`, by its label. */
+export async function readStorageWords(r: EvmReader, s: EvmStorageRecord): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const w of s.words) out[w.label] = await r.word(s.contract, w.slot);
+  return out;
+}
+
+/** The record's words as `readStorageWords` gives them: what `judge` compares. */
+export const recordedWords = (s: EvmStorageRecord): Record<string, string> => Object.fromEntries(s.words.map((w) => [w.label, w.value]));
+
+/** The Safe's transaction counter (slot 5) at the reader's block. Read apart from `readSafe`: it never fails the Safe. */
+export async function readSafeNonce(r: EvmReader, safe: string): Promise<number> {
+  const n = BigInt(await r.word(safe, SAFE_NONCE_SLOT));
+  if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new ProgramReadError(`${r.label}: ${safe}'s nonce ${n} is not a transaction count`);
+  return Number(n);
 }
 
 export async function readSafe(r: EvmReader, s: SafeRecord): Promise<SafeRead> {
@@ -248,7 +347,7 @@ export const instanceKey = (contract: string): string =>
 export const accountKey = (account: string): string => xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(account).xdrAccountId() })).toXDR('base64');
 
 /** One ledger entry's XDR, never an empty answer. */
-async function ledgerEntry(fetchFn: typeof fetch, url: string, key: string, what: string): Promise<{ entry: xdr.LedgerEntryData; lastModified: number; latest: number }> {
+async function ledgerEntry(fetchFn: typeof fetch, url: string, key: string, what: string): Promise<{ entry: xdr.LedgerEntryData; lastModified: number | null; latest: number }> {
   const label = providerLabel(url);
   const result = (await rpc(fetchFn, url, 'getLedgerEntries', { keys: [key] })) as { entries?: unknown; latestLedger?: unknown };
   const entries = typeof result === 'object' ? result.entries : undefined;
@@ -264,7 +363,7 @@ async function ledgerEntry(fetchFn: typeof fetch, url: string, key: string, what
     throw new ProgramReadError(`${label} getLedgerEntries ${what}: XDR that does not parse`);
   }
   const num = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 0);
-  return { entry, lastModified: num(e.lastModifiedLedgerSeq), latest: num(result.latestLedger) };
+  return { entry, lastModified: num(e.lastModifiedLedgerSeq) || null, latest: num(result.latestLedger) };
 }
 
 const accountRules = (a: xdr.AccountEntry): StellarAccountRules => {
@@ -284,6 +383,29 @@ const accountRules = (a: xdr.AccountEntry): StellarAccountRules => {
       .sort((x, y) => (x.signer < y.signer ? -1 : x.signer > y.signer ? 1 : 0)),
   };
 };
+
+/** An instance storage key as the record names it: `Connection` for `DataKey::Connection` (a vec of one symbol) or a bare symbol; anything else its XDR. */
+export function stellarSettingKey(k: xdr.ScVal): string {
+  if (k.switch().name === 'scvSymbol') return k.sym().toString();
+  const v = k.switch().name === 'scvVec' ? (k.vec() ?? []) : [];
+  if (v.length === 1 && v[0]!.switch().name === 'scvSymbol') return v[0]!.sym().toString();
+  return `xdr:${k.toXDR('base64')}`;
+}
+
+/**
+ * An instance storage value as the record holds it, its type first so a change of type is a change too:
+ * `address C…`/`address G…`, `bytes 0x…`, `u32 5`, `u128 146` (any integer), `bool true`, `symbol X`; any other
+ * type as `xdr:<base64>`, compared exactly.
+ */
+export function stellarSetting(v: xdr.ScVal): string {
+  const t = v.switch().name;
+  if (t === 'scvAddress') return `address ${Address.fromScAddress(v.address()).toString()}`;
+  if (t === 'scvBytes') return `bytes 0x${Buffer.from(v.bytes()).toString('hex')}`;
+  if (t === 'scvBool') return `bool ${v.b()}`;
+  if (t === 'scvSymbol') return `symbol ${v.sym().toString()}`;
+  if (['scvU32', 'scvI32', 'scvU64', 'scvI64', 'scvU128', 'scvI128', 'scvU256', 'scvI256'].includes(t)) return `${t.slice(3).toLowerCase()} ${String(scValToNative(v))}`;
+  return `xdr:${v.toXDR('base64')}`;
+}
 
 export async function readStellarContract(fetchFn: typeof fetch, url: string, c: StellarContractRecord): Promise<StellarContractRead> {
   const label = providerLabel(url);
@@ -306,22 +428,41 @@ export async function readStellarContract(fetchFn: typeof fetch, url: string, c:
   const adminVal = admins[0]!.val();
   if (adminVal.switch().name !== 'scvAddress') throw new ProgramReadError(`${label}: ${c.contract}'s Admin is not an address`);
   const admin = Address.fromScAddress(adminVal.address()).toString();
+  const settings: Record<string, string> = Object.create(null) as Record<string, string>; // no prototype: a key named __proto__ is kept
+  for (const e of instance.storage() ?? []) {
+    if (isAdminKey(e.key())) continue;
+    const k = stellarSettingKey(e.key());
+    if (Object.hasOwn(settings, k)) throw new ProgramReadError(`${label}: ${c.contract}'s instance stores ${k} twice`);
+    settings[k] = stellarSetting(e.val());
+  }
   let adminAccount: StellarAccountRules | null = null;
   if (admin.startsWith('G')) {
     const acc = await ledgerEntry(fetchFn, url, accountKey(admin), admin);
     if (acc.entry.switch().name !== 'account') throw new ProgramReadError(`${label}: ${admin}'s entry is not an account`);
     adminAccount = accountRules(acc.entry.account());
   }
-  return { wasmHash, admin, adminAccount, lastModified: inst.lastModified, latest: inst.latest };
+  return { wasmHash, admin, adminAccount, settings: Object.fromEntries(Object.entries(settings).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))), lastModified: inst.lastModified, latest: inst.latest };
 }
 
 export interface ReviewedProgramsResult {
   lines: string[];
   failures: string[];
-  /** The block (EVM) or latest ledger (Stellar) read at, per network, when every provider of it answered. */
-  at: Partial<Record<'sonic' | 'base' | 'stellar', number>>;
+  /** The block (EVM) or latest ledger (Stellar) read at, per network of the record, when every provider of it answered. */
+  at: Partial<Record<ProgramNetwork, number>>;
   /** For each program with a failure, the reviewed readings that rest on it (readingsOn): what to switch off. */
   affects: string[];
+  /**
+   * For a person to read, never failures (D1140): a watched counter (the owner Safe's `nonce`, the Stellar instance's
+   * `lastModified`) that has moved since the record, that the two providers disagree on, or that couldn't be read.
+   * Each names the Safe or contract, the recorded and the new value, where to look, and the one-line edit that
+   * accepts it. Lines after the first are indented.
+   */
+  notices: string[];
+}
+
+/** The check's working state: the result, and the watched counters read, made into notices once every failure is known. */
+interface CheckState extends ReviewedProgramsResult {
+  counters: { c: WatchedCounter; reads: readonly CounterRead[] }[];
 }
 
 /**
@@ -334,7 +475,10 @@ export function readingsOn(id: string): string[] {
 }
 
 const show = (v: unknown): string => (v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** `v` with every object's keys sorted, so that two equal values compare equal whatever order their keys came in. */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(canonical) : typeof v === 'object' && v !== null ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])])) : v;
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** The fields of `read` that differ from `want` (the record's fields of the same names; the record's others are not read). */
 function differences(want: object, read: object): string[] {
@@ -357,6 +501,141 @@ function judge(out: ReviewedProgramsResult, id: string, record: object, reads: r
   }
 }
 
+/** The Safe app's EIP-3770 short name per chain id, for the link to a Safe's transaction list. */
+const SAFE_APP_CHAINS: Readonly<Record<number, string>> = Object.freeze({ 1: 'eth', 10: 'oeth', 56: 'bnb', 137: 'matic', 146: 'sonic', 8453: 'base', 42161: 'arb1', 43114: 'avax' });
+
+/** Where a person reads a Safe's transactions: the Safe app's history for that chain. */
+export function safeTransactionList(chainId: number, safe: string): string {
+  const short = SAFE_APP_CHAINS[chainId];
+  return short ? `https://app.safe.global/transactions/history?safe=${short}:${checksumAddress(safe)}` : `the Safe's transaction history in the Safe app (app.safe.global) on chain ${chainId}, Safe ${checksumAddress(safe)}`;
+}
+
+/** An address in its EIP-55 mixed-case form (the Safe app's links use it); the record keeps addresses lowercase. */
+export function checksumAddress(address: string): string {
+  const hex = address.replace(/^0x/u, '').toLowerCase();
+  if (!/^[0-9a-f]{40}$/u.test(hex)) return address;
+  const hash = bytesToHex(keccak_256(new TextEncoder().encode(hex)));
+  return `0x${[...hex].map((ch, i) => (parseInt(hash[i]!, 16) >= 8 ? ch.toUpperCase() : ch)).join('')}`;
+}
+
+/** One provider's read of a watched counter: its value, or why there is none. */
+interface CounterRead {
+  label: string;
+  value: number | null;
+  why: string;
+}
+
+/** A watched counter of one program: what it is, its recorded value, and what to tell a person when it moves. */
+interface WatchedCounter {
+  id: string;
+  /** The Safe or contract, as the notice names it ("the owner Safe 0x… on Sonic"), after "the <field> of". */
+  what: string;
+  /** The counter, as the notice names it ("transaction counter (nonce, slot 5)"). */
+  field: string;
+  recorded: number;
+  /** The least value the record may hold (0 for a nonce, 1 for a ledger). */
+  min: number;
+  /** Why a value lower than the record can't be real ("A Safe's counter never goes down"). */
+  never: string;
+  /** Where the value was read ("at block 84,195,621"). */
+  at: string;
+  /** What moved up means, given the old and the new value. */
+  moved: (from: number, to: number) => string;
+  /** Where to look, given the new value. */
+  look: (to: number) => string;
+  /** The one-line record edit that accepts the new value. */
+  accept: (to: number) => string;
+}
+
+/** A watched counter read: made into a notice (or none) at the end, once the whole check's result is known. */
+function watchCounter(out: CheckState, c: WatchedCounter, reads: readonly CounterRead[]): void {
+  out.counters.push({ c, reads });
+}
+
+/** A recorded counter the check can compare with: a whole number of at least `min` (a bad one fails in recordNetworkProblems). */
+const countOk = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+
+/**
+ * A watched counter's notice, or null: when it has moved, the two providers disagree on it, or one couldn't read it.
+ * Never a failure: whatever else is wrong failed on its own rule (the check needs both providers for every compared
+ * value). `status` is the real result: this program (or its network) failing, only others failing, or a pass.
+ */
+function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status: 'affected' | 'others' | 'passes'): string | null {
+  if (!countOk(c.recorded, c.min)) return null;
+  const rest =
+    status === 'affected'
+      ? 'The check fails on this program or its network (FAIL lines): that comes first.'
+      : status === 'others'
+        ? 'Not a failure: the values compared for it match the record, but the check fails on others (FAIL lines).'
+        : 'Not a failure: the check passes, every value it compares matches the record.';
+  const of = `the ${c.field} of ${c.what}`;
+  const ok = reads.filter((r): r is CounterRead & { value: number } => r.value !== null);
+  if (ok.length < 2) {
+    const missing = reads.filter((r) => r.value === null).map((r) => `${r.label}: ${r.why}`);
+    const seen = ok.map((r) => `${r.value} on ${r.label}`);
+    return (
+      `${TAG} ${c.id}: couldn't read ${of} (${[...missing, ...seen].join('; ')}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
+      `Look at: run the check again later; if one provider keeps failing, see "A provider down" in docs/operations.md "Sodax upgrade watch".`
+    );
+  }
+  const [a, b] = ok as [CounterRead & { value: number }, CounterRead & { value: number }];
+  if (a.value !== b.value) {
+    return (
+      `${TAG} ${c.id}: the two providers disagree on ${of} (${a.value} on ${a.label}, ${b.value} on ${b.label}, ${c.at}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
+      `Look at: ${c.look(Math.max(a.value, b.value))}, to see which provider is right.`
+    );
+  }
+  if (a.value === c.recorded) return null;
+  if (a.value < c.recorded) {
+    // Never accepted: the record (or both providers) is wrong, and the notice says so.
+    return (
+      `${TAG} ${c.id}: ${of} is lower than the record: the record says ${c.recorded}, both providers read ${a.value} (${c.at}). ${c.never}, so the record looks wrong, or both providers are. ${rest}\n` +
+      `Look at: ${c.look(a.value)}, and the value the record was taken from.\n` +
+      `Don't accept it: find out which is right first; a wrong record is fixed in a reviewed PR of its own (docs/operations.md "Sodax upgrade watch", "A notice").`
+    );
+  }
+  return (
+    `${TAG} ${c.id}: ${of} has moved since the record: it was ${c.recorded}, it is ${a.value} (both providers, ${c.at}). ${c.moved(c.recorded, a.value)} ${rest}\n` +
+    `Look at: ${c.look(a.value)}.\n` +
+    `Accept, once a person has read that: ${c.accept(a.value)}.`
+  );
+}
+
+/** Anything that changes a Sodax program, so that the notice asks a person to look for it, even if undone. */
+const UNDONE_HINT = 'any change to a Sodax program, even one changed back in the same or a later transaction';
+const RECORD_FILE = 'scripts/lib/reviewed-programs-record.ts';
+
+/** How the record file writes a Safe's entry, up to its nonce: what a notice tells a person to edit. */
+export const safeCall = (p: SafeRecord): string => `safe('${p.network}', { nonce: ${p.nonce}${p.singleton === SAFE_L2_141 ? ' })' : ','}`;
+
+const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): WatchedCounter => ({
+  id: p.id,
+  what: `the owner Safe ${p.address} on ${net.name}`,
+  field: 'transaction counter (nonce, slot 5)',
+  recorded: p.nonce,
+  min: 0,
+  never: "A Safe's counter never goes down",
+  at: `block ${block}`,
+  moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
+  look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
+  // The record file's own text: `safe('base', { nonce: 22 })`, or with another singleton after the nonce
+  // `safe('ethereum', { nonce: 20, singleton: … })`, quoted up to the comma.
+  accept: (to) => `in ${RECORD_FILE}, change \`${safeCall(p)}\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+});
+
+const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): WatchedCounter => ({
+  id: c.id,
+  what: `the instance of ${c.name} ${c.contract} on ${net.name}`,
+  field: 'last-change ledger (lastModifiedLedgerSeq)',
+  recorded: c.lastModified,
+  min: 1,
+  never: "A ledger entry's last change never goes back",
+  at: 'at their latest ledgers',
+  moved: (_from, to) => `Its instance (its Wasm and settings) was written at ledger ${to}.`,
+  look: (to) => `what changed it at ledger ${to}: https://stellar.expert/explorer/public/contract/${c.contract} (its history) and https://stellar.expert/explorer/public/ledger/${to}, for ${UNDONE_HINT} (a Wasm upgrade, its Admin, Connection, Executor, RateLimit, HubAssetManager, HubChainId)`,
+  accept: (to) => `in ${RECORD_FILE}, change \`lastModified: ${c.lastModified}\` in the ${c.id} entry to \`lastModified: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+});
+
 function providersProblem(n: { name: string; providers: readonly ProgramProvider[] }): string | null {
   const hosts = new Set(n.providers.map((p) => providerLabel(p.url)));
   const operators = new Set(n.providers.map((p) => p.operator));
@@ -376,7 +655,9 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
+
+async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
@@ -399,6 +680,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
   const blocks = heads.map((h) => h.block).filter((b): b is number => b !== null);
   if (blocks.length === 0) {
     for (const p of programs) out.failures.push(`${TAG} ${p.id}: no provider of ${net.name} answered: the check needs both`);
+    for (const p of programs) if (p.kind === 'evm-safe') watchCounter(out, safeCounter(net, p, 0), heads.map((h) => ({ label: h.label, value: null, why: `no block read on ${net.name} (above)` })));
     return;
   }
   const block = Math.min(...blocks);
@@ -425,20 +707,40 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
   if (headsOk) out.at[key] = block;
   for (const p of programs) {
     const reads: { label: string; read: object | null }[] = [];
+    const counters: CounterRead[] = [];
     for (const h of heads) {
       if (h.block === null) {
         reads.push({ label: h.label, read: null });
+        counters.push({ label: h.label, value: null, why: `no block read on ${net.name} (above)` });
         continue;
       }
       const r = evmReader(fetchFn, h.url, block);
+      // The Safe's counter, at the same block, on its own: a failed read is a notice, never the Safe's failure.
+      let nonce: number | null = null;
+      if (p.kind === 'evm-safe') {
+        try {
+          nonce = await readSafeNonce(r, p.address);
+          counters.push({ label: h.label, value: nonce, why: '' });
+        } catch (e) {
+          counters.push({ label: h.label, value: null, why: (e as Error).message });
+        }
+      }
       try {
         if (p.kind === 'evm-proxy') {
           const v = await readEvmProxy(r, p);
           out.lines.push(`  ${TAG}  ${p.name} ${p.proxy} on ${net.name} via ${h.label} at block ${block}: implementation ${v.implementation} (code ${v.implementationCodeHash}), owner ${v.owner}, proxy code ${v.proxyCodeHash}, EIP-1967 admin ${show(v.eip1967Admin)}, beacon ${show(v.eip1967Beacon)}`);
           reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-pointed-code') {
+          const v = await readPointedCode(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${h.label} at block ${block}: ${p.holder} slot ${p.slot} names ${v.implementation} (code ${v.implementationCodeHash}), upgrade opcodes ${show(v.upgradeOpcodes)}`);
+          reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-storage') {
+          const v = await readStorageWords(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} ${p.contract} on ${net.name} via ${h.label} at block ${block}: ${Object.entries(v).map(([k, w]) => `${k} ${w}`).join(', ')}`);
+          reads.push({ label: h.label, read: v });
         } else {
           const v = await readSafe(r, p);
-          out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}, fallback handler ${show(v.fallbackHandler)}`);
+          out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}, fallback handler ${show(v.fallbackHandler)}, nonce ${nonce ?? 'not read'}`);
           reads.push({ label: h.label, read: v });
         }
       } catch (e) {
@@ -446,11 +748,12 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
         reads.push({ label: h.label, read: null });
       }
     }
-    judge(out, p.id, p, reads);
+    judge(out, p.id, p.kind === 'evm-storage' ? recordedWords(p) : p, reads);
+    if (p.kind === 'evm-safe') watchCounter(out, safeCounter(net, p, block), counters);
   }
 }
 
-async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
@@ -483,9 +786,11 @@ async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkReco
   const latest: number[] = [];
   for (const c of programs) {
     const reads: { label: string; read: object | null }[] = [];
+    const counters: CounterRead[] = [];
     for (const l of live) {
       if (!l.ok) {
         reads.push({ label: l.label, read: null });
+        counters.push({ label: l.label, value: null, why: `no ledger read on ${net.name} (above)` });
         continue;
       }
       try {
@@ -493,35 +798,196 @@ async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkReco
         latest.push(v.latest);
         const a = v.adminAccount;
         out.lines.push(
-          `  ${TAG}  ${c.name} ${c.contract} on ${net.name} via ${l.label} at ledger ${v.latest} (instance last changed ${v.lastModified}): wasm ${v.wasmHash}, Admin ${v.admin}${a ? ` (master weight ${a.masterWeight}, thresholds ${a.low}/${a.medium}/${a.high}, signers ${a.signers.map((s) => `${s.signer}:${s.weight}`).join(' ')})` : ''}`,
+          `  ${TAG}  ${c.name} ${c.contract} on ${net.name} via ${l.label} at ledger ${v.latest} (instance last changed ${v.lastModified ?? 'not said'}): wasm ${v.wasmHash}, Admin ${v.admin}${a ? ` (master weight ${a.masterWeight}, thresholds ${a.low}/${a.medium}/${a.high}, signers ${a.signers.map((s) => `${s.signer}:${s.weight}`).join(' ')})` : ''}, settings ${Object.entries(v.settings).map(([k, x]) => `${k} ${x}`).join(', ') || 'none'}`,
         );
         reads.push({ label: l.label, read: v });
+        counters.push({ label: l.label, value: v.lastModified, why: v.lastModified === null ? 'getLedgerEntries gave no lastModifiedLedgerSeq' : '' });
       } catch (e) {
         out.failures.push(`${TAG} ${c.id}: ${(e as Error).message}`);
         reads.push({ label: l.label, read: null });
+        counters.push({ label: l.label, value: null, why: (e as Error).message });
       }
     }
     judge(out, c.id, c, reads);
+    watchCounter(out, stellarCounter(net, c), counters);
     const answered = reads.filter((r) => r.read !== null).map((r) => (r.read as StellarContractRead).latest);
     if (answered.length === 2 && gap(answered) > net.maxHeightGap) {
       out.failures.push(`${TAG} ${c.id}: the providers answered from ledgers ${gap(answered)} apart (${answered.join(', ')}; at most ${net.maxHeightGap}): one is behind`);
       ledgersOk = false;
     }
   }
-  if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at.stellar = Math.min(...latest);
+  if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at[key] = Math.min(...latest);
+}
+
+/** Sodax's hub, as the record keys it: Sonic, chain 146. */
+const HUB = { key: 'sonic', chainId: 146 } as const;
+
+/** A 32-byte storage word's low 20 bytes, as a lowercase address. */
+const wordAddress = (w: string): string => `0x${w.slice(-40).toLowerCase()}`;
+/** A 20-byte `bytes` value as Solidity stores it short, in one word: the bytes, then 2 × 20 at the end. */
+const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowerCase()}${'0'.repeat(22)}28`;
+
+/**
+ * Where the record disagrees with Sodax's own tables (packages/core's sodax-networks.ts and sodax-hub-assets.ts, what
+ * the reviewed calls read with), before any provider is asked. A record keyed or shaped wrongly would otherwise pass:
+ * Sodax's EVM spokes share one proxy, implementation and code hash, and one message layer address.
+ * - Networks: the hub keyed `sonic` on chain 146; every other key a Sodax network id, of that network's kind, with its
+ *   name and chain id (EVM) or passphrase (Stellar), and a program on it at that network's asset manager; every Sodax
+ *   network in the record.
+ * - The hub asset manager's settings (the storage record on Sonic with a `connection` word): for every Sodax network,
+ *   its `relayMode[relay id]` and `spokeAssetManager[relay id]` (for an EVM network, its asset manager), and for every
+ *   hub asset of the table an `assets[relay id][…]` word naming it.
+ * - The message layer (what `connection` names): its proxy and its validator set recorded on the hub and on every EVM
+ *   spoke, and the hub's validator set holding one per Sodax network (`perChain[relay id]`).
+ * - Ownership: a storage record's contract and a pointed code's holder are recorded proxies of the same network; each
+ *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
+ */
+/**
+ * A network the watch records: EVM and Stellar. Sui became a Sodax network in piece M5b (its deposit reader, with no
+ * caller and no entry); its records (the package, the Config and State, the caps, the hub's words for relay id 21)
+ * come with piece M5c, so until then the watch neither expects nor reads them.
+ */
+export type WatchedSodaxNetwork = Exclude<SodaxNetwork, { readonly kind: 'sui' }>;
+/** The Sodax networks the watch records today (WatchedSodaxNetwork). */
+export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS.filter((n): n is WatchedSodaxNetwork => n.kind !== 'sui');
+/** The hub assets of the networks the watch records. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => WATCHED_SODAX_NETWORKS.some((n) => n.id === h.network));
+
+export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS): string[] {
+  const problems: string[] = [];
+  /** Keys that name the hub or a Sodax network rightly: only those are held to the shape below. */
+  const good = new Set<ProgramNetwork>();
+  const hub = Object.hasOwn(record.networks, HUB.key) ? record.networks[HUB.key] : undefined;
+  if (hub?.kind !== 'evm' || hub.chainId !== HUB.chainId) problems.push(`${TAG}: the record has no hub network "${HUB.key}" on chain ${HUB.chainId}`);
+  else good.add(HUB.key);
+  for (const [key, net] of Object.entries(record.networks)) {
+    if (key === HUB.key) continue;
+    const sodax = networks.find((n) => n.id === key);
+    if (!sodax) {
+      problems.push(`${TAG} ${net.name}: the record keys it ${JSON.stringify(key)}, which is no Sodax network`);
+      continue;
+    }
+    const same = sodax.kind === 'evm' ? net.kind === 'evm' && net.chainId === sodax.chainId : net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase;
+    if (!same || net.name !== sodax.name) {
+      const was = net.kind === 'evm' ? `chain ${net.chainId}` : `network ${JSON.stringify(net.networkPassphrase)}`;
+      const is = sodax.kind === 'evm' ? `chain ${sodax.chainId}` : `network ${JSON.stringify(sodax.networkPassphrase)}`;
+      problems.push(`${TAG} ${net.name}: keyed ${JSON.stringify(key)} on ${was}, but Sodax's ${JSON.stringify(key)} is ${sodax.name} on ${is}`);
+      continue;
+    }
+    good.add(key);
+    const manager = sodax.assetManager.toLowerCase();
+    const onIt = record.programs.filter((p) => p.network === key);
+    if (!onIt.some((p) => (p.kind === 'evm-proxy' ? p.proxy.toLowerCase() === manager : p.kind === 'stellar-contract' ? p.contract.toLowerCase() === manager : false))) {
+      problems.push(`${TAG} ${net.name}: no program on it is Sodax's asset manager ${sodax.assetManager}`);
+    }
+  }
+  for (const n of networks) if (!Object.hasOwn(record.networks, n.id)) problems.push(`${TAG}: the record has no network for Sodax's ${n.name} (${JSON.stringify(n.id)})`);
+
+  const proxies = record.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
+  const proxyOn = (network: ProgramNetwork, address: string) => proxies.find((p) => p.network === network && p.proxy.toLowerCase() === address.toLowerCase());
+  const stored = record.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage');
+  const wordOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label);
+
+  // The hub asset manager's settings: every Sodax network and every hub asset of the table.
+  const settings = stored.find((r) => r.network === HUB.key && wordOf(r, 'connection') !== undefined);
+  if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
+  else {
+    for (const n of networks) {
+      const relay = n.relayChainId;
+      if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
+      const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
+      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.assetManager}`);
+      for (const h of hubAssets.filter((x) => x.network === n.id)) {
+        if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
+          problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);
+        }
+      }
+    }
+    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set. A spoke
+    // whose message layer has its own address (BNB Chain's) names it in its network record.
+    const layer = wordAddress(wordOf(settings, 'connection')!.value);
+    for (const [key, net] of Object.entries(record.networks)) {
+      if (net.kind !== 'evm' || !good.has(key)) continue;
+      const own = key === HUB.key ? layer : (net.messageLayer?.toLowerCase() ?? layer);
+      if (!proxyOn(key, own) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === own)) problems.push(`${TAG} ${net.name}: the message layer ${own} isn't recorded on it (its proxy and its validator set)`);
+      if (key === HUB.key) continue;
+      // The spoke asset manager's own settings (PR 509's review): the Safe re-points `connection` and `rateLimit` with no
+      // upgrade. Its `connection` must be this network's message layer above, its `rateLimit` a proxy recorded here.
+      const sodax = networks.find((n) => n.id === key);
+      if (sodax?.kind !== 'evm') continue;
+      const am = sodax.assetManager.toLowerCase();
+      const mine = stored.find((r) => r.network === key && r.contract.toLowerCase() === am);
+      const conn = mine && wordOf(mine, 'connection');
+      const limit = mine && wordOf(mine, 'rateLimit');
+      if (!mine || !conn || !limit || !wordOf(mine, 'hubAssetManager') || !wordOf(mine, 'hubChainId')) {
+        problems.push(`${TAG} ${net.name}: its asset manager ${sodax.assetManager}'s settings aren't recorded (a storage record with its connection, rateLimit, hubAssetManager and hubChainId words)`);
+        continue;
+      }
+      if (BigInt(conn.slot) !== 0n || conn.value.toLowerCase() !== `0x${own.slice(2).padStart(64, '0')}`) problems.push(`${TAG} ${mine.id}: connection isn't recorded as ${net.name}'s message layer ${own} (slot 0)`);
+      if (BigInt(limit.slot) !== 1n || !/^0x0{24}/u.test(limit.value) || !proxyOn(key, wordAddress(limit.value))) problems.push(`${TAG} ${mine.id}: rateLimit ${wordAddress(limit.value)} (slot 1) is no recorded proxy on ${JSON.stringify(key)}`);
+      const hamWord = wordOf(mine, 'hubAssetManager')!;
+      if (BigInt(hamWord.slot) !== 2n || hamWord.value.toLowerCase() !== shortBytesWord(settings.contract)) problems.push(`${TAG} ${mine.id}: hubAssetManager isn't recorded as the hub asset manager ${settings.contract} (slot 2)`);
+      const chainWord = wordOf(mine, 'hubChainId')!;
+      if (BigInt(chainWord.slot) !== 3n || BigInt(chainWord.value) !== BigInt(HUB.chainId)) problems.push(`${TAG} ${mine.id}: hubChainId isn't recorded as ${HUB.chainId} (slot 3)`);
+    }
+    const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
+    if (hubValidators) {
+      for (const n of networks) {
+        if (!wordOf(hubValidators, `perChain[${n.relayChainId}] validators length`) || !wordOf(hubValidators, `perChain[${n.relayChainId}] threshold`)) problems.push(`${TAG} ${hubValidators.id}: no validator set for Sodax's ${n.name} (perChain[${n.relayChainId}])`);
+      }
+    }
+  }
+
+  // Ownership, on each record's own network.
+  for (const p of record.programs) {
+    if (p.kind === 'evm-storage' && !proxyOn(p.network, p.contract)) problems.push(`${TAG} ${p.id}: ${p.contract} is no recorded proxy on ${JSON.stringify(p.network)}`);
+    if (p.kind === 'evm-pointed-code' && !proxyOn(p.network, p.holder)) problems.push(`${TAG} ${p.id}: ${p.holder} is no recorded proxy on ${JSON.stringify(p.network)}`);
+  }
+  const safes = record.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+  for (const p of proxies) {
+    const owner = p.owner.toLowerCase();
+    if (!safes.some((f) => f.network === p.network && f.address.toLowerCase() === owner) && !proxyOn(p.network, owner)) problems.push(`${TAG} ${p.id}: its owner ${p.owner} is no Safe or proxy recorded on ${JSON.stringify(p.network)}`);
+  }
+  for (const f of safes) {
+    if (!proxies.some((p) => p.network === f.network && p.owner.toLowerCase() === f.address.toLowerCase())) problems.push(`${TAG} ${f.id}: ${f.address} owns no recorded proxy on ${JSON.stringify(f.network)}`);
+    // The watched counter (D1140): without a real one, every run would print the same notice and pass.
+    if (!countOk((f as { nonce?: unknown }).nonce, 0)) problems.push(`${TAG} ${f.id}: the record's nonce is ${JSON.stringify((f as { nonce?: unknown }).nonce) ?? 'missing'}, not a transaction count: record the Safe's slot 5 (\`safe('${f.network}', { nonce: <n> })\`)`);
+  }
+  for (const c of record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract')) {
+    if (!countOk((c as { lastModified?: unknown }).lastModified, 1)) problems.push(`${TAG} ${c.id}: the record's lastModified is ${JSON.stringify((c as { lastModified?: unknown }).lastModified) ?? 'missing'}, not a ledger: record the instance's lastModifiedLedgerSeq`);
+    const settings = (c as { settings?: unknown }).settings;
+    if (typeof settings !== 'object' || settings === null || Array.isArray(settings) || Object.values(settings).some((v) => typeof v !== 'string' || v === '')) problems.push(`${TAG} ${c.id}: the record's settings are missing or not each a value: record every value the instance stores but Admin`);
+  }
+  return problems;
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
-export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
-  const record = opts.record ?? REVIEWED_PROGRAM_RECORD;
-  const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [] };
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[] }): Promise<ReviewedProgramsResult> {
+  const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
+  const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
-  const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === k);
-  for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch, nowS);
-  const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
-  if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
+  // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
+  const networks: readonly [ProgramNetwork, EvmNetworkRecord | StellarNetworkRecord][] = Object.entries(record.networks);
+  const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
+  // The record's networks against Sodax's own table: a network keyed wrongly fails, and its programs are affected.
+  out.failures.push(...recordNetworkProblems(record, opts.networks));
+  // A program on a network the record doesn't have, or on one of the other kind, can't be checked: that fails.
+  for (const p of record.programs) {
+    const kind = p.kind === 'stellar-contract' ? 'stellar' : 'evm';
+    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${kind === 'evm' ? 'EVM' : 'Stellar'} network ${JSON.stringify(p.network)}`);
+  }
+  for (const [key, net] of networks) {
+    if (net.kind !== 'evm') continue;
+    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && p.network === key);
+    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, opts.fetch, nowS);
+  }
+  for (const [key, net] of networks) {
+    if (net.kind !== 'stellar') continue;
+    const programs = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract' && p.network === key);
+    if (programs.length > 0) await checkStellar(out, key, net, programs, opts.fetch, nowS);
+  }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
   // record's providers of that network not two independent https ones): either way it wasn't checked.
@@ -530,22 +996,40 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     return out.failures.some((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
   };
   for (const p of record.programs) {
-    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && !networkFailed(record.networks[p.network])) continue;
+    const net = networkOf(p.network);
+    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && net !== undefined && !networkFailed(net)) continue;
     const on = readingsOn(p.id);
     out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
   }
-  return out;
+  // The watched counters' notices, last: their wording rests on the whole result (D1140).
+  const affected = new Set(out.affects.map((a) => a.slice(0, a.indexOf(' '))));
+  for (const { c, reads } of out.counters) {
+    const n = counterNotice(c, reads, affected.has(c.id) ? 'affected' : out.failures.length > 0 ? 'others' : 'passes');
+    if (n !== null) out.notices.push(n);
+  }
+  const { counters: _counters, ...result } = out;
+  return result;
 }
 
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
-  env), on both recorded public providers of its network: EVM (Sonic, Base) the proxy's EIP-1967 implementation and
-  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler; Stellar the
-  contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
-  down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). Nothing signs, nothing is
-  sent.`;
+  env), on both recorded public providers of its network: EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
+  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
+  wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
+  words of the hub asset manager's settings and the message layer's validator sets; Stellar the
+  contract's Wasm hash, its Admin's signers and every other value its instance stores. Any difference from the record, the providers disagreeing, a provider
+  down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). The owner Safe's
+  transaction counter (nonce) and the Stellar instance's last-change ledger are watched, not compared: when one has
+  moved, the providers disagree on it or it can't be read, a NOTICE says what to look at and the one-line record edit
+  that accepts it; it never fails the check. Nothing signs, nothing is sent.`;
 
-/** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise. */
+/** A notice as printed: `NOTICE <first line>`, the rest indented under it. */
+export const noticeLines = (n: string, indent = ''): string[] => n.split('\n').map((l, i) => (i === 0 ? `${indent}NOTICE ${l}` : `${indent}  ${l}`));
+
+/** The end of the last line when there are notices: they are for a person to read, not failures. */
+export const noticesSummary = (notices: readonly string[]): string => (notices.length === 0 ? '' : `; ${notices.length} notice${notices.length === 1 ? '' : 's'} above for a person to read (not failures)`);
+
+/** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise; a notice never changes it. */
 export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord } = {}): Promise<number> {
   const args = parseCli(argv, {});
   if (args.positionals.length !== 1) throw new CliError('Name one env');
@@ -556,6 +1040,8 @@ export async function checkReviewedProgramsMain(argv: readonly string[], deps: {
   for (const l of r.lines) log(l);
   for (const f of r.failures) log(`FAIL ${f}`);
   for (const a of r.affects) log(`  affected: ${a}`);
-  log(r.failures.length === 0 ? "OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers" : `FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)`);
+  for (const n of r.notices) for (const l of noticeLines(n)) log(l);
+  const read = noticesSummary(r.notices);
+  log(r.failures.length === 0 ? `OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers${read}` : `FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)${read}`);
   return r.failures.length === 0 ? 0 : 1;
 }

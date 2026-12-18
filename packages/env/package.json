@@ -4,11 +4,11 @@
   "private": true,
   "license": "BUSL-1.1",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./origins": "./src/origins.ts", "./build-id": "./src/build-id.ts", "./local-build": "./src/local-build.ts", "./gen-report": "./src/gen-report.ts", "./zod": "./src/zod.ts", "./removal-alarm": "./src/removal-alarm.ts" },
+  "exports": { ".": "./src/index.ts", "./origins": "./src/origins.ts", "./build-id": "./src/build-id.ts", "./local-build": "./src/local-build.ts", "./wrangler-env": "./src/wrangler-env.ts", "./gen-report": "./src/gen-report.ts", "./zod": "./src/zod.ts", "./removal-alarm": "./src/removal-alarm.ts" },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": { "@hana-id/core": "workspace:*", "@noble/hashes": "1.8.0", "tldts": "7.4.18", "zod": "^4.6.6" },
-  "devDependencies": { "typescript": "^5.7.0", "vitest": "^3.2.0", "@types/node": "^22.0.0" }
+  "devDependencies": { "typescript": "^5.7.0", "vitest": "4.1.12", "@types/node": "^22.0.0" }
 }

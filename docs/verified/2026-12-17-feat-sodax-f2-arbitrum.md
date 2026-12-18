@@ -1,0 +1,8 @@
+# Verified on 2026-12-17: `feat/sodax-f2-arbitrum`
+
+- `docs/program-review.md`: "Adding a Sodax network" checked against the Arbitrum change (network row, vault member, two hub assets, upgrade record with the Safe on its own network and the Sonic words per relay id, entries' `code` built per destination in `reviewed-programs.ts`), and the README's entry count (not merged, not deployed)
+- `docs/architecture.md`: the Sodax network table, the reviewed-calls list (six entries, all unsigned; Arbitrum's need the vault's listing to send `ownAddresses`, which reads the demo's) and the hub-asset table (eight) checked against `sodax-networks.ts`, `sodax-hub-assets.ts`, `reviewed-programs.ts` and `vault.ts` (not merged, not deployed)
+- `docs/security.md`: the reviewed-call gates and open issue (u) checked against the Arbitrum record and the chain reads of 2026-12-16 UTC (same Safe and signers, 2-of-2 on Arbitrum, 3-of-3 for relay 23 on Sonic, relay mode 0; the implementations equal Base's but for their own address) (not merged, not deployed)
+- `docs/operations.md`: "Sodax upgrade watch" and the deploy-check row checked against `reviewed-programs-record.ts` and a real `check-reviewed-programs sandbox-dev` run at 2026-12-16T20:02Z that passed on all four networks; the Safe counters text with Arbitrum's nonce 24, read again on both providers at 21:18Z (not merged, not deployed)
+- `docs/sodax-sdk-integration.md`: the reviewed-calls paragraph and the payout-on-another-network case checked against the reader's tests with Arbitrum in the reviewed listing and not in the demo's (not merged, not deployed)
+- `docs/README.md`: the `program-review.md` row's entry count checked against `REVIEWED_PROGRAMS` (not merged, not deployed)

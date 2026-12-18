@@ -14,8 +14,11 @@ import {
   approvalContent,
   bytesEqual,
   from0xHex,
+  HASH_MESSAGE_OFF_RULE,
+  TEST_APP_HASH_RULE,
   TEST_APP_NETWORK_RULE,
   TEST_APP_RAW_RULE,
+  isBlindHashRequest,
   hashTypedData,
   mainnetOfRequest,
   normalizeTypedData,
@@ -41,6 +44,10 @@ import {
   signSolanaMessage,
   signSolanaTransfer,
   solanaTransaction,
+  type SolanaNetwork,
+  isSolanaNetwork,
+  type SuiNetwork,
+  isSuiNetwork,
   decodeSuiTransactionData,
   classifySuiMessage,
   isSuiAddress,
@@ -60,7 +67,7 @@ import {
   signStellarRaw,
   signStellarTransaction,
 } from '@hana-id/core/signers/stellar';
-import { VaultError } from './errors.ts';
+import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 
 /**
  * The session's addresses: Stellar and EVM, NEAR's implicit account id (D720; absent only in old test doubles), and
@@ -83,7 +90,7 @@ const ACCOUNT = 0;
 const sameEvm = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 export interface SubjectRules {
-  /** The app's raw-signing setting in force (the vault re-reads it before a raw request). */
+  /** The app's raw-signing setting in force (the vault re-reads it before a raw request or a blind hash message). */
   rawSign: 'off' | 'approval';
   /** A pk_test_ app: mainnet chains are refused (docs/decisions.md D39, @hana-id/core networks.ts). */
   testApp: boolean;
@@ -133,9 +140,20 @@ function refuseReservedRaw(request: SignRequest, rules: SubjectRules): void {
 }
 
 /**
+ * A message that is a blind hash (`isBlindHashRequest`) follows the raw-signing rule: refused for a test app (reason
+ * `hash_message_not_allowed_for_test_apps`), and for a live app while its raw signing is off (reason `hash_message_off`).
+ */
+function refuseBlindHash(request: SignRequest, rules: SubjectRules): void {
+  if (!isBlindHashRequest(request)) return;
+  if (rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
+  if (rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, HASH_MESSAGE_OFF_RULE, { reason: 'hash_message_off' });
+}
+
+/**
  * The approval subject of a sign request for this vault's addresses. Throws VaultError 4100 when the request names
- * another address, when raw signing is off, when a test app asks for a mainnet (reason `mainnet_not_allowed`) or for a
- * raw signature (reason `raw_not_allowed_for_test_apps`), or when
+ * another address, when raw signing is off (for a raw request, or a message that is a blind hash: reason
+ * `hash_message_off`), when a test app asks for a mainnet (reason `mainnet_not_allowed`), for a raw signature (reason
+ * `raw_not_allowed_for_test_apps`) or for a blind hash message (reason `hash_message_not_allowed_for_test_apps`), or when
  * the request can't be signed as given (malformed typed data, non-canonical XDR, an envelope that doesn't parse for its
  * network).
  */
@@ -160,6 +178,10 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   // A test app never signs raw (D39): a raw digest can be a mainnet transaction's hash. Before the app's setting.
   if (request.method === 'hana_signRaw' && rules.testApp) throw new VaultError(ErrorCode.unauthorized, TEST_APP_RAW_RULE, { reason: 'raw_not_allowed_for_test_apps' });
   if (request.method === 'hana_signRaw' && rules.rawSign !== 'approval') throw new VaultError(ErrorCode.unauthorized, 'Raw signing is off for this app', { reason: 'raw_sign_off' });
+  // A message that is a blind hash (32 bytes, or text that is only a 32-byte hash in hex) follows the same rule: it can
+  // authorise anything its verifier ties to it, a mainnet action included, and the window can't say what. EVM and
+  // Stellar here; Solana and Sui after their own message rule (below), whose refusals come first.
+  if (request.method !== 'solana_signMessage' && request.method !== 'sui_signPersonalMessage') refuseBlindHash(request, rules);
   refuseReservedRaw(request, rules);
   const chain = approvalChain(request);
   if (chain === 'near' && !isNearImplicitAccountId(addresses.near)) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no NEAR account');
@@ -213,6 +235,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (request.method === 'solana_signMessage') {
     const checked = classifySolanaMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    refuseBlindHash(request, rules);
   }
   // Sui: only a plain SUI send (phase 1) or a token send (phase 3) from this address, its fee from its own coins or
   // testnet SUI balance, refused before any popup in the rule's words (sui/token.ts suiTransaction; the window and the
@@ -225,7 +248,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     } catch {
       throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
     }
-    const checked = suiTransaction(tx, address);
+    const checked = suiTransaction(tx, address, request.params.network);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
     if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
   }
@@ -234,6 +257,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (request.method === 'sui_signPersonalMessage') {
     const checked = classifySuiMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    refuseBlindHash(request, rules);
   }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {
@@ -269,9 +293,10 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (rules.testApp) {
     const mainnet = mainnetOfRequest(request);
     if (mainnet) {
-      // The mainnet demo covers Base and Stellar's public network only: NEAR mainnet is always refused (D726).
+      // The mainnet demo covers Base, Arbitrum and Stellar's public network only: NEAR mainnet
+      // is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
-      // Both of the session's addresses: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
+      // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses });
       if (!assessed.ok) throw demoRefusal(assessed, mainnet);
     }
@@ -279,13 +304,18 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   return subject;
 }
 
-/** The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap. */
-function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
+/**
+ * The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap; a Solana
+ * or Sui refusal's short line keeps its case in `detail` and the unpriced token in `token`, for developers (M3c).
+ */
+export function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
   const message = a.reason === 'mainnet_not_allowed' ? TEST_APP_NETWORK_RULE : a.message;
   return new VaultError(ErrorCode.unauthorized, message, {
     reason: a.reason,
     ...mainnet,
     ...(a.usdMicros !== undefined ? { usd: formatUsd(a.usdMicros), capUsd: formatUsd(MAINNET_DEMO.txCapUsdMicros) } : {}),
+    ...(a.detail !== undefined ? { detail: a.detail } : {}),
+    ...(a.token !== undefined ? { token: a.token } : {}),
   });
 }
 
@@ -312,6 +342,22 @@ export function demoRefusalFlash(reason: string): string {
 export const NEAR_RELAYED_DELEGATE_RULE = 'Journear doesn’t sign a NEAR transaction that relays a delegate action: its signer pays every deposit inside it';
 
 const addressMismatch = (): VaultError => new VaultError(ErrorCode.unauthorized, 'The request names another address');
+
+/**
+ * The network a Solana or Sui transaction is signed for (M3c, PR 542's review): the approved subject's context, never
+ * the page's request alone. The request is re-read at signing time, so it must still name the same network; if it
+ * doesn't, nothing is signed.
+ */
+function approvedSolanaNetwork(subject: ApprovalSubject, requested: string): SolanaNetwork {
+  const n = 'solanaNetwork' in subject.context ? subject.context.solanaNetwork : undefined;
+  if (n === undefined || !isSolanaNetwork(n) || n !== requested) throw new Error('The request changed after approval');
+  return n;
+}
+function approvedSuiNetwork(subject: ApprovalSubject, requested: string): SuiNetwork {
+  const n = 'suiNetwork' in subject.context ? subject.context.suiNetwork : undefined;
+  if (n === undefined || !isSuiNetwork(n) || n !== requested) throw new Error('The request changed after approval');
+  return n;
+}
 
 /**
  * Signs `request` with the key derived from `prk`. `subject` is the approved (or auto-approved) subject; the request is
@@ -374,8 +420,11 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // The approved bytes: the message, re-decoded and re-checked by the signer against the plain-send and token-send
         // rules from this key's own address, so it signs only a message whose fee payer is the key's (the subject's)
         // address. (The token-send check, rules.solanaTokenSends, was required by approvalSubject before the popup.)
+        // The network is the approved subject's (approvedSolanaNetwork): it picks the token list and the offline
+        // other-network refusal; the binding to a cluster was the provider check before the popup.
         const bytes = again.bytes;
-        return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes));
+        const network = approvedSolanaNetwork(subject, request.params.network);
+        return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes, network));
       }
       case 'solana_signMessage': {
         // The approved bytes, re-checked by the signer against the message rule from this key's own address.
@@ -388,8 +437,10 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // The approved bytes: the transaction, re-decoded and re-checked by the signer against the plain-send and
         // token-send rules from this key's own address, so it signs only a transaction whose sender and gas owner is the
         // key's address. (The token-send check, rules.suiTokenSends, was required by approvalSubject before the popup.)
+        // The network is the approved subject's (approvedSuiNetwork): it ties a reservation or an expiry to it.
         const bytes = again.bytes;
-        return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes));
+        const network = approvedSuiNetwork(subject, request.params.network);
+        return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes, network));
       }
       case 'sui_signPersonalMessage': {
         // The approved bytes, re-checked by the signer against the message rule, signed under the personal-message
@@ -405,6 +456,6 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
     }
   } catch (e) {
     if (e instanceof VaultError) throw e;
-    throw new VaultError(ErrorCode.unauthorized, 'The request could not be signed', { reason: 'invalid_request' });
+    throw new VaultError(ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'invalid_request' });
   }
 }

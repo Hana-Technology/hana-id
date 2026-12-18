@@ -1088,7 +1088,7 @@ describe('billing records (D863): one permanent record per relayed NEAR transact
     expect(counts.misses).toBe(1);
     // Once a day: an hour on, no second event.
     await checkNearBillingLate(env, Date.now() + HOUR);
-    expect(await lateEvents()).toEqual([{ misses: 1, parked: 0, notFinal: 0, unmirrored: 0, unrecordedLast: 0 }]);
+    expect(await lateEvents()).toEqual([{ misses: 1, parked: 0, notFinal: 0, unmirrored: 0, unrecordedLast: 0, uncheckedKeys: 0 }]);
   });
 
   it('a contract failure is read again: not FINAL yet → tried later (doubling); FINAL → its figures and the block, the user’s own call failed', async () => {

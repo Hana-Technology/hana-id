@@ -12,7 +12,7 @@ import { authorizationHash, executeDigest, SPONSOR_DELEGATES, type ExecuteInput 
 import { signWalletProof, walletProofMessage } from '@hana-id/core/identity';
 import { type EvmSponsorRequestMethod, type EvmSponsorSessionProof, evmSponsorSessionMessage } from '@hana-id/core/sponsor-session';
 import { directoryUser } from '../src/directory/store.ts';
-import type { EvmCallRequest, EvmStateOverride } from '../src/evm/sponsor-chain.ts';
+import { type EvmCallRequest, type EvmStateOverride, evmReceiptBatch } from '../src/evm/sponsor-chain.ts';
 import { checksumEvmAddress } from '../src/evm/sponsor-config.ts';
 import { EXECUTED_TOPIC } from '../src/evm/sponsor-checks.ts';
 import { type EvmRelayerLookup, type EvmRelayerSendRequest, type EvmRelayerSent, type EvmRelayerStatus, EvmRpcError, type Hex, keccakHex, type SponsorChainPort, type SponsorReceipt } from '../src/evm/sponsor-ports.ts';
@@ -178,6 +178,14 @@ export function fakeChain(): FakeChain {
       f.calls.push({ method: 'receipt', args: hash });
       if (f.down || f.receiptDown) throw new Error('down');
       return f.receipts.get(hash) ?? null;
+    },
+    async receiptsBatch(hashes) {
+      // As SponsorChain: never more than a batch holds (it refuses before sending). Its pacing between batches is
+      // SponsorChain's own (per read endpoint), tested in evm-sponsor-chain.test.ts and evm-sponsor.test.ts.
+      if (hashes.length > evmReceiptBatch.size) throw new Error(`a batch of ${hashes.length}, over ${evmReceiptBatch.size}`);
+      f.calls.push({ method: 'receiptsBatch', args: [...hashes] });
+      if (f.down || f.receiptDown) throw new Error('down');
+      return hashes.map((h) => f.receipts.get(h) ?? null);
     },
     async read(method, params, parse) {
       f.calls.push({ method, args: params });

@@ -1,0 +1,77 @@
+// The Solana sign path shared by `@hana-id/sodax/solana`'s wallet-list entry (solana-wallet.ts) and its direct provider
+// (solana-provider.ts):
+//
+//   1. the exact bytes that would be signed;
+//   2. core's own rule on them, the one the vault runs (solanaTransaction for a transaction, classifySolanaMessage for
+//      a message). A refusal throws 4100 with the rule's own `reason` and words, before any request, so no window opens;
+//   3. otherwise `hana.solana`, where the vault decides again, shows its window and signs.
+//
+// Step 2 can only refuse earlier: it never lets through what the vault would refuse, and the add-on never signs or
+// holds a key. Bytes that don't decode as a transaction go on to the vault, which refuses them in its own words. What
+// the rule can't see from here (whether this env's token-send check is on) stays the vault's to refuse.
+//
+// Networks are named once, in SODAX_SOLANA_CHAINS and SOLANA_GENESIS_HASHES, so another network is one entry in each
+// when `hana.solana` signs for it.
+import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, classifySolanaMessage, decodeSolanaTransaction, solanaTransaction } from '@hana-id/core';
+import type { HanaClient, SolanaSignTransactionParams, SolanaSignTransactionResult } from '@hana-id/web';
+import { HanaError } from '@hana-id/web';
+
+/** The Solana networks Journear Passport signs for: `'devnet'` only, for now. */
+export type SodaxSolanaNetwork = SolanaSignTransactionParams['network'];
+
+/** Each network's Wallet Standard chain id, as a Solana wallet list matches it. */
+export const SODAX_SOLANA_CHAINS: Readonly<Record<SodaxSolanaNetwork, `solana:${SodaxSolanaNetwork}`>> = Object.freeze({ devnet: 'solana:devnet' });
+
+/** Each network's genesis hash (base58), as its RPC nodes answer getGenesisHash. */
+export const SOLANA_GENESIS_HASHES: Readonly<Record<SodaxSolanaNetwork, string>> = Object.freeze({ devnet: SOLANA_DEVNET_GENESIS_HASH });
+
+/** What the Solana entry needs from the client (createHana). */
+export type SodaxSolanaHana = Pick<HanaClient, 'solana' | 'addresses' | 'login' | 'on' | 'removeListener'>;
+
+/** `hana.solana`'s own words while logged out or where Solana is off (web client/solana.ts). */
+export const SOLANA_OFF_MESSAGE = 'Not logged in, or Solana isn’t on in this Journear Passport environment';
+
+/** The words `hana.solana` uses for another network (web client/solana.ts). */
+export const networkMessage = (network: SodaxSolanaNetwork): string => `network must be '${network}'`;
+
+const isNetwork = (v: unknown): v is SodaxSolanaNetwork => typeof v === 'string' && Object.hasOwn(SODAX_SOLANA_CHAINS, v);
+
+/** `network` checked to be one Journear signs for, or a TypeError in `hana.solana`'s words. */
+export function solanaNetwork(v: unknown): SodaxSolanaNetwork {
+  if (!isNetwork(v)) throw new TypeError(networkMessage('devnet'));
+  return v;
+}
+
+/** The user's Solana address, or 4100 in `hana.solana`'s words (logged out, or Solana off). */
+export function solanaAddress(hana: Pick<SodaxSolanaHana, 'solana'>): string {
+  const address = hana.solana.address;
+  if (address === null) throw new HanaError(ErrorCode.unauthorized, SOLANA_OFF_MESSAGE);
+  return address;
+}
+
+/** Step 2 for a transaction: throws the vault's refusal (4100, its reason and words) for what the vault would refuse. */
+export function checkSolanaTransaction(bytes: Uint8Array, address: string, network: SodaxSolanaNetwork): void {
+  let message: ReturnType<typeof decodeSolanaTransaction>['message'];
+  try {
+    message = decodeSolanaTransaction(bytes).message;
+  } catch {
+    return; // Malformed: the vault refuses it in its own words.
+  }
+  const checked = solanaTransaction(message, address, network);
+  if (!checked.ok) throw new HanaError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+}
+
+/** Step 2 for a message: throws the vault's refusal (4100, its reason and words) for what the vault would refuse. */
+export function checkSolanaMessage(bytes: Uint8Array, address: string): void {
+  const checked = classifySolanaMessage(bytes, address);
+  if (!checked.ok) throw new HanaError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+}
+
+/**
+ * Steps 2 and 3 for a serialized transaction from `address`: the rule, then `hana.solana.signTransaction`, called
+ * synchronously so a call from a click opens the window in that click.
+ */
+export function signSolanaTransaction(hana: Pick<SodaxSolanaHana, 'solana'>, network: SodaxSolanaNetwork, address: string, bytes: Uint8Array): Promise<SolanaSignTransactionResult> {
+  checkSolanaTransaction(bytes, address, network);
+  return hana.solana.signTransaction({ network, transaction: bytes });
+}

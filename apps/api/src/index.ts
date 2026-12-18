@@ -3,19 +3,12 @@ import type { Env } from './env.ts';
 import { type AppEndpoint, APP_CONFIG_ENDPOINT, APP_ENDPOINTS, appPreflight, handleAppConfig, handleAppEndpoint, handleHealth, handleOwnerAction, openPreflight } from './handlers.ts';
 import { GOVERNANCE_ENDPOINT, handleGovernance } from './governance-status.ts';
 import { json } from './http.ts';
-import { detectDrift } from './changes/drift.ts';
-import { labelsMaintenance } from './labels/cron.ts';
-import { platformKeysMaintenance } from './platform/cron.ts';
 import { handlePlatform, isPlatformPath } from './platform/request.ts';
-import { detectLabelDrift } from './labels/drift.ts';
 import { WALLET_RECORD_ENDPOINT, handleWalletRecord } from './directory/record.ts';
 import { MAINNET_DEMO_EVENTS_ENDPOINT, handleMainnetDemoEvent } from './mainnet-demo.ts';
 import { NEAR_ACTIVATE_ENDPOINT, NEAR_RELAY_ENDPOINT, handleNearActivate, handleNearRelay } from './near/relay.ts';
-import { checkNearRelayFunds } from './near/relay-funds.ts';
-import { nearBillingMaintenance } from './near/relay-billing.ts';
-import { EVM_SPONSOR_PREPARE_ENDPOINT, EVM_SPONSOR_SEND_ENDPOINT, EVM_SPONSOR_STATUS_ENDPOINT, checkEvmSponsorRelay, handleEvmSponsorPrepare, handleEvmSponsorSend } from './evm/sponsor.ts';
+import { EVM_SPONSOR_PREPARE_ENDPOINT, EVM_SPONSOR_SEND_ENDPOINT, EVM_SPONSOR_STATUS_ENDPOINT, handleEvmSponsorPrepare, handleEvmSponsorSend } from './evm/sponsor.ts';
 import { handleEvmSponsorStatus } from './evm/sponsor-status.ts';
-import { guardedChangesMaintenance } from './guarded/cron.ts';
 import { HOME_APPS_ENDPOINT, handleHomeApps } from './home/apps.ts';
 import { HOME_CONFIG_ENDPOINT, handleHomeConfig } from './home/config.ts';
 import { HOME_DEVICES_ENDPOINT, handleHomeDevices } from './home/devices.ts';
@@ -28,35 +21,26 @@ import { FINGERPRINT_CONFIRM_ENDPOINT, handleFingerprintConfirm } from './finger
 import { FINGERPRINT_WRITE_ENDPOINT, handleFingerprintWrite } from './fingerprints/write.ts';
 import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/discarded.ts';
 import { FINGERPRINT_UNVERIFIED_ENDPOINT, handleFingerprintUnverified } from './fingerprints/unverified.ts';
-import { checkRecordVolume } from './fingerprints/volume.ts';
 import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
-import { pruneFingerprintLogs, pruneLogLine } from './fingerprints/store.ts';
 import { FINGERPRINT_WITHDRAW_ENDPOINT, handleFingerprintWithdraw } from './fingerprints/withdraw.ts';
 import { HOME_NAME_SHARING_ENDPOINT, HOME_PROFILE_ENDPOINT, handleHomeNameSharing, handleHomeProfileGet, handleHomeProfileSet } from './home/profile.ts';
 import { homePreflight } from './home/identity.ts';
-import { syncIssuerKeys } from './issuer-keys.ts';
-import { identityMaintenance } from './identity/maintenance.ts';
 import { IDENTITY_PUBLIC_ENDPOINTS, handleIdentityPublic } from './identity/public.ts';
 import { IDENTITY_TOKEN_ENDPOINT, handleIdentityToken } from './identity/token.ts';
 import { EMAIL_CONSENT_ENDPOINTS, authPreflight, handleEmailConsent, isEmailConsentEndpoint } from './identity/email.ts';
 import { log } from './log.ts';
-import { checkOwnerPoolAllowance } from './owner-pool.ts';
 import { LOGIN_ENDPOINT, handleLogin } from './login.ts';
 // Evaluated for its effect at startup: the first ES256 check, where passkey sign-in is on (passkey/warm.ts).
 import './passkey/warm.ts';
 import { handleLoginRelay, isLoginRelayPath, loggedEndpoint } from './login-relay.ts';
 import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.ts';
 import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
-import { syncEmailUsage } from './usage/email-sync.ts';
-import { syncIdentityUsage } from './usage/identity-sync.ts';
-import { ensureUsagePartitions } from './usage/partitions.ts';
-import { vaultMaintenance } from './vault/cron.ts';
-import { refreshSessionsFloor } from './vault/floor.ts';
-import { pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from './passkey/late.ts';
 import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
+import { ACTIVITY_ENDPOINT, handleVaultActivity } from './vault/activity.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
+import { runScheduled } from './cron-run.ts';
 
 export { LoginRelay } from './login-relay.ts';
 // The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
@@ -75,25 +59,21 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/u;
 /**
  * The cron fires every minute (one trigger from gen-wrangler.ts, `* * * * *`: the free plan allows 5 per account, and
  * this is still one; D1077). Every run refreshes the owner's "end every session" floor from the chain
- * (vault/floor.ts `refreshSessionsFloor`). The jobs from before keep their cadence behind explicit gates on the run's
- * scheduled minute: every quarter hour (`isQuarterHourRun`) the Google JWKS sync with hana-signer (proposals and
- * matured executions, issuer-keys.ts; the governance spec's P = 15 min), EVM sponsorship's relay check and the NEAR
- * relay's billing; every run, too, the passkey relay outcomes nobody heard (passkey/late.ts, D1097); once an hour (`isHourlyRun`, minute 0) vault maintenance, the identity token's counts past their
- * retention, guarded changes' activations and expiries (guarded/cron.ts), drift detection (changes/drift.ts), the usage
- * ledger's monthly partitions 12 months ahead (usage/partitions.ts), the recent identity token counts to it
- * (usage/identity-sync.ts) and the owner pool's allowance (owner-pool.ts) and the NEAR relay account's balance
- * (near/relay-funds.ts), neither ever failing the run. A Worker still on the old quarter-hourly trigger only ever gets runs at
- * minutes 0, 15, 30 and 45: every quarter-hour job runs as before, the hourly ones at minute 0, and the floor every 15
- * minutes (the request path covers the rest, FLOOR_FRESH_MS).
+ * (vault/floor.ts `refreshSessionsFloor`). The other jobs are spread over the hour's minutes so no run passes the
+ * free plan's 50 outside calls (D1141; cron-schedule.ts has the table and each job's cap, test/cron-budget.test.ts the
+ * recount): at :00, :15, :30 and :45 the Google JWKS sync with hana-signer (proposals and matured executions,
+ * issuer-keys.ts; the governance spec's P = 15 min); at :01, :16, :31 and :46 the NEAR relay's billing and EVM
+ * sponsorship's relay check; at :01 the usage ledger (its monthly partitions 12 months ahead, the recent identity
+ * token and email counts, usage/*.ts); at :05 the owner pool's allowance (owner-pool.ts) and the NEAR relay account's
+ * balance (near/relay-funds.ts), neither ever failing the run; at :10 the hourly jobs that read only D1 (vault
+ * maintenance, the identity token's counts past their retention, guarded changes' activations and expiries
+ * (guarded/cron.ts), drift detection (changes/drift.ts), partner labels, platform keys, instant sign-in's prune and
+ * record count) and the late-outcome queue's prune; every other minute the passkey relay outcomes nobody heard
+ * (passkey/late.ts, D1097).
  */
-export function isHourlyRun(scheduledTime: number): boolean {
-  return new Date(scheduledTime).getUTCMinutes() === 0;
-}
-
-/** The quarter-hourly jobs' gate (minutes 0, 15, 30, 45 of the run's scheduled time). */
-export function isQuarterHourRun(scheduledTime: number): boolean {
-  return new Date(scheduledTime).getUTCMinutes() % 15 === 0;
-}
+// Only functions and classes may be exported here: workerd treats every named export of a Worker's entry as an
+// entrypoint and refuses to load one that is a plain value (a service binding to this Worker then fails to start).
+export { isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 /** The router's own JSON errors (404, 405, 500), with `x-request-id` like every handled response. */
 function routeError(status: number, code: string, error: string, requestId: string, extra: Record<string, string> = {}): Response {
@@ -202,6 +182,12 @@ export default {
         // Vault only, like /v1/vault/* (D690: the share's status, for an open tab signed out from Hana Home).
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
         if (request.method === 'POST') return await handleShareStatus(request, env, requestId);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
+      if (pathname === ACTIVITY_ENDPOINT) {
+        // Vault only, like /v1/vault/* (D1144): the vault frame's count of its approval windows, the browser's word.
+        if (request.method === 'OPTIONS') return vaultPreflight(request, env);
+        if (request.method === 'POST') return await handleVaultActivity(request, env, requestId);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
       if (isConsentEndpoint(pathname)) {
@@ -345,82 +331,7 @@ export default {
   },
 
   async scheduled(controller, env, _ctx): Promise<void> {
-    // D1077, every run: the owner's floor from the chain, and the sweep after a raise. Outside `jobs` (read by position);
-    // it logs its own failures and never fails the run.
-    const floor = refreshSessionsFloor(env).catch(() => log({ event: 'sessions_floor_refresh', outcome: 'error', code: 'internal' }, 'error'));
-    const quarter = isQuarterHourRun(controller.scheduledTime);
-    // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
-    // `undefined` keeps the positions of the hourly jobs below on a run without the sync.
-    const jobs: Promise<unknown>[] = [quarter ? syncIssuerKeys(env) : Promise.resolve(undefined)];
-    if (isHourlyRun(controller.scheduledTime)) {
-      jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
-      // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
-      // first, so the copy and the hour's events have their months. Pushed last: the destructuring below is positional.
-      jobs.push(ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])));
-      // Log their own failures too; also positional-last.
-      jobs.push(checkOwnerPoolAllowance(env), checkNearRelayFunds(env));
-    }
-    // Every quarter hour (EVM sponsorship, D848): the relayer's balance and stuck transactions; nothing without its config. Outside
-    // `jobs` (whose results are read by position) and never failing the run.
-    const evmRelayCheck = quarter ? checkEvmSponsorRelay(env).catch(() => undefined) : undefined;
-    // Every quarter hour (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
-    // Also outside `jobs`; never fails the run (nothing to do before migration 0023).
-    const nearBilling = quarter ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
-    // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
-    // nothing before migration 0028.
-    const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
-    // D982: instant sign-in's lookups and withdrawals past their retention (hourly); never fails the run, nothing before
-    // migration 0040.
-    const fingerprintLogs = isHourlyRun(controller.scheduledTime)
-      ? pruneFingerprintLogs(env).then((r) => {
-          // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
-          if (r === 'missing') return;
-          const [line, level] = pruneLogLine(r);
-          log(line, level);
-        })
-      : undefined;
-    // D982, the alerts piece: the hourly count of records written, a spike alerted once per hour; nothing while the
-    // env's switch is off. Never fails the run.
-    const recordVolume = isHourlyRun(controller.scheduledTime)
-      ? checkRecordVolume(env, controller.scheduledTime)
-          .then((r) => {
-            if (r === 'off') return;
-            log({ event: 'fingerprint_record_volume', outcome: r ? 'ok' : 'error', code: r ? (r.alerted ? 'spike' : undefined) : 'internal', records: r ? r.records : 0 }, r?.alerted ? 'warn' : r ? 'info' : 'warn');
-          })
-          .catch(() => log({ event: 'fingerprint_record_volume', outcome: 'error', code: 'internal' }, 'warn'))
-      : undefined;
-    // D1097 (D972 T8), every run: passkey relay outcomes nobody heard, read from the chain and recorded (passkey/late.ts);
-    // hourly, rows past their 7 days deleted. Outside `jobs`; logs its own failures and never fails the run. Nothing
-    // before migration 0051, and no line while the queue is empty.
-    const lateOutcomes = settleLatePasskeyOutcomes(env)
-      .then((r) => {
-        if (r === 'missing' || r.read === 0) return;
-        log({ event: 'passkey_late_outcomes', outcome: 'ok', lateOutcomes: r }, r.gaveUp || r.unreadable ? 'warn' : 'info');
-      })
-      .catch(() => log({ event: 'passkey_late_outcomes', outcome: 'error', code: 'internal' }, 'error'))
-      .then(() => (isHourlyRun(controller.scheduledTime) ? pruneLatePasskeyOutcomes(env) : undefined))
-      .catch(() => log({ event: 'passkey_late_outcomes_prune', outcome: 'error', code: 'internal' }, 'warn'));
-    const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
-    await lateOutcomes;
-    await fingerprintLogs;
-    await recordVolume;
-    await evmRelayCheck;
-    await nearBilling;
-    await platformKeys;
-    await floor;
-    if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
-    if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');
-    if (guarded?.status === 'rejected') log({ event: 'guarded_change_cron', outcome: 'error', code: 'internal' }, 'error');
-    if (drift?.status === 'rejected') log({ event: 'drift_detection', outcome: 'error', code: 'internal' }, 'error');
-    // D894: partner labels' hourly job and drift check, logged and thrown as the guarded changes' are.
-    if (labels?.status === 'rejected') log({ event: 'labels_cron', outcome: 'error', code: 'internal' }, 'error');
-    if (labelDrift?.status === 'rejected') log({ event: 'label_drift_detection', outcome: 'error', code: 'internal' }, 'error');
-    if (issuerKeys?.status === 'rejected') throw issuerKeys.reason;
-    if (vault?.status === 'rejected') throw vault.reason;
-    if (identity?.status === 'rejected') throw identity.reason;
-    if (guarded?.status === 'rejected') throw guarded.reason;
-    if (drift?.status === 'rejected') throw drift.reason;
-    if (labels?.status === 'rejected') throw labels.reason;
-    if (labelDrift?.status === 'rejected') throw labelDrift.reason;
+    // D1141: every outside call of the run comes out of one CronBudget, in two phases (cron-run.ts).
+    await runScheduled(env, controller.scheduledTime, controller.cron);
   },
 } satisfies ExportedHandler<Env>;

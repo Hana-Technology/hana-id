@@ -63,6 +63,8 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   fingerprint_write_volume: 'fingerprint-write-volume',
   // D1060: the passkey removal burst alarm (migration 0049).
   passkey_removal_burst: 'passkey-removal-burst',
+  // D1132: the per-app usage roll-up has had no good run for 6 hours (migration 0054).
+  usage_rollup_stale: 'usage-rollup-stale',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

@@ -1891,6 +1891,8 @@ const ROUTE_WORDS = {
   'POST /v1/platform/apps/:appId/suspend': 'Suspend or resume an app',
   'POST /v1/platform/apps/:appId/keys': 'Create a publishable key',
   'POST /v1/platform/apps/:appId/keys/:keyId/revoke': 'Revoke a publishable key',
+  'GET /v1/platform/usage': 'Read the usage report',
+  'GET /v1/platform/apps/:appId/usage': 'Read an app’s usage',
 };
 
 /**
@@ -2396,7 +2398,7 @@ async function appPage(main, orgId, appId) {
       : settingRow(
           'Mainnet demo',
           app.settings.mainnetDemo
-            ? `On: signs on Base and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
+            ? `On: signs on Base, Arbitrum and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
             : `Off: mainnets refused (D39).${app.sharedWallet ? ' This app shares one wallet with other apps: turning it on asks you to confirm that too.' : ''}`,
           !ro && app.environment === 'test'
             ? actionButton(
@@ -2404,7 +2406,7 @@ async function appPage(main, orgId, appId) {
                 () => api('POST', `${base}/mainnet-demo`, { orgId, on: !app.settings.mainnetDemo, expectedVersion: app.settingsVersion }),
                 app.settings.mainnetDemo
                   ? 'Turn the mainnet demo off? Open wallets stop signing on mainnets within 10 s.'
-                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
+                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
                 !app.settings.mainnetDemo,
                 { done: app.settings.mainnetDemo ? 'The mainnet demo is off.' : 'The mainnet demo is on.' },
               )
@@ -4006,6 +4008,10 @@ const RETENTION_LABELS = {
   userAppsPurged: 'shared-wallet app sign-ins of deleted apps',
   userEventsExpired: 'key exports and mainnet demo signatures (24 months)',
   userEventsDeadScopes: 'key exports and mainnet demo signatures of scopes left without apps',
+  usageDaysExpired: 'usage report copy (25 months)',
+  usageDaysDeletedApps: 'usage report copy of deleted apps',
+  activityDaysExpired: 'browser-counted approvals (25 months)',
+  activityDaysDeletedApps: 'browser-counted approvals of deleted apps',
   appChangesDeleted: 'app_changes (60 months)',
   guardedChangesDeleted: 'guarded_changes (60 months)',
   auditLogDeleted: 'console audit_log (60 months)',

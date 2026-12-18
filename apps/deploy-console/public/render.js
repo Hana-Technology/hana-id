@@ -1,4 +1,4 @@
-// The deploy console's views (D1086): pure functions from the server's JSON to HTML strings, every value escaped.
+// The deploy console's views (D1086, D1094): pure functions from the server's JSON to HTML strings, every value escaped.
 // app.js fetches and calls them; test/render.test.ts calls them in Node. Wording is short on purpose: a verdict
 // first, details one click away.
 
@@ -163,7 +163,8 @@ export function runSectionTitle(r) {
 
 /**
  * @param {any} r the runs view
- * @param {{log?: {key: string, lines: string[]}|null}} [o]
+ * @param {{log?: {key: string, lines: string[]}|null, here?: string|null}} [o] here: the record id of the run the
+ *   console itself runs (its question is asked in the Deploy box, not the terminal)
  */
 export function renderRun(r, o = {}) {
   if (!r) return '<p class="muted">Reading…</p>';
@@ -174,7 +175,7 @@ export function renderRun(r, o = {}) {
   const live = run.status === 'running';
   const title = runTitle(run);
   const sub = `${esc(run.command)} · ${esc(when(run.startedAt))} · ${esc(duration(run.durationMs))}`;
-  const waiting = live && run.waiting ? `<div class="jp-alert jp-alert-warning">Waiting for you in the terminal: ${run.waiting === 'confirm' ? 'type the code or the env name' : 'type the env name'}.</div>` : '';
+  const waiting = live && run.waiting && run.id !== o.here ? `<div class="jp-alert jp-alert-warning">Waiting for you in the terminal: ${run.waiting === 'confirm' ? 'type the code or the env name' : 'type the env name'}.</div>` : '';
   const now = live && run.current ? `<p class="sub">Now: ${esc(run.current.title)}</p>` : '';
   const showWorkers = run.steps.some((s) => s.kind === 'deploy');
   const workers = showWorkers ? `<div class="pieces">${run.workers.map((w) => `<div class="piece piece-${esc(w.state)}">${esc(w.id)}<span>${w.state === 'done' ? esc(duration(w.ms ?? 0)) : w.state === 'now' ? 'deploying…' : w.state === 'fail' ? 'failed' : ''}</span></div>`).join('')}</div>` : '';
@@ -186,9 +187,9 @@ export function renderRun(r, o = {}) {
       ? `${run.deployed.length ? esc(run.deployed.map(dbName).join(', ')) : 'No database'}${run.partly ? `; ${esc(dbName(run.partly))} maybe partly` : ''}. The restore commands are in the terminal.`
       : run.deployed.length ? `${esc(run.deployed.join(', '))} on <code>${esc(short(run.head))}</code>${run.partly ? `; ${esc(run.partly)} maybe partly` : ''}; the rest as before${run.rollback ? ` (<code>${esc(run.rollback)}</code>)` : ''}` : run.partly ? `${esc(run.partly)} maybe partly; the rest as before` : 'Nothing new';
     what = `<dl class="three">
-      <dt>What stopped</dt><dd>${esc(run.why ?? (run.status === 'lost' ? 'the run ended without recording its end (closed terminal, crash)' : 'see the terminal'))}</dd>
+      <dt>What stopped</dt><dd>${esc(run.why ?? (run.status === 'lost' ? 'the run ended without recording its end (closed terminal, crash)' : 'see the terminal'))}${run.stop ? ` ${esc(run.stop.reason)}.` : ''}</dd>
       <dt>${migrate ? 'Changed' : 'Live now'}</dt><dd>${out}</dd>
-      <dt>Next</dt><dd>${run.resume ? cmdLine(run.resume) : 'See the terminal, or docs/operations.md "If it stops".'}</dd>
+      <dt>Next</dt><dd>${run.stop && run.resume ? `Finish in your terminal, where wrangler asks:${cmdLine(run.resume)}` : run.resume ? cmdLine(run.resume) : 'See the terminal, or docs/operations.md "If it stops".'}</dd>
     </dl>
     ${failing?.log ? `<button type="button" class="jp-btn jp-btn-ghost jp-btn-sm" data-act="log" data-run="${esc(run.id)}" data-log="${esc(failing.log)}">Show log</button>` : ''}`;
   } else if (run.why && run.status !== 'pass') what = `<p class="sub">${esc(run.why)}</p>`;
@@ -200,6 +201,53 @@ export function renderRun(r, o = {}) {
     <div class="row"><div><div class="big">${title}</div><div class="sub">${sub}</div></div>${statusBadge(run.status)}</div>
     ${waiting}${run.legs.length ? legs(run.legs) : ''}${now}${workers}${what}${logBox}${steps}${upgrade}`;
 }
+
+// ---- The Deploy button ----
+
+const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks' };
+
+/**
+ * The Deploy box: the buttons, or the run the console runs now (its question and its text), or the last one's end.
+ * @param {any} d the deploy state (/api/deploy)
+ * @param {{env?: string, error?: string, sending?: boolean}} [o]
+ */
+export function renderDeploy(d, o = {}) {
+  if (!d) return '<p class="muted">Reading…</p>';
+  if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
+  const r = d.run;
+  const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
+  const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>${r.done ? 'Output of the last run here' : 'Output'}</summary><pre class="log" id="deploy-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
+  if (r && !r.done) {
+    const title = r.kind === 'resume' ? `Resuming from ${esc(r.from)}` : KIND_TITLE[r.kind] ?? 'Deploying';
+    const q = r.question;
+    const ask = q
+      ? `<div class="jp-alert jp-alert-warning confirm">
+          <p>${q.code ? `Read the plan below, then type <code>${esc(q.code)}</code> or <code>${esc(q.env)}</code> to deploy.` : `Type <code>${esc(q.env)}</code> to go on.`}</p>
+          <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
+          <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>${q.code ? 'Deploy' : 'Go on'}</button>
+          <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+        </div>`
+      : '';
+    return `<div class="row"><div><div class="big">${title}</div><div class="sub">${esc(when(r.startedAt))} · from this page</div></div>${statusBadge('running')}</div>${err}${ask}${lines(true)}`;
+  }
+  const busy = d.busy ? `<p class="muted">The console is deploying ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const off = busy || o.sending ? ' disabled' : '';
+  const buttons = `<div class="actions">
+      <button type="button" class="jp-btn jp-btn-primary" data-act="start" data-kind="deploy"${off}>Deploy</button>
+      ${d.next?.resume ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="resume" data-from="${esc(d.next.resume)}"${off}>Resume from ${esc(d.next.resume)}</button>` : ''}
+      ${d.next?.checks ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="checks"${off}>Run the checks again</button>` : ''}
+    </div>`;
+  const ended = r ? `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>` : '';
+  return `${busy}${err}${buttons}
+    <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
+    ${ended}${lines(false)}`;
+}
+
+/** Whether an answer typed in the Deploy box is one the question takes: the plan's code or the env name. */
+export const answerFits = (typed, code, env) => {
+  const t = String(typed ?? '').trim();
+  return t !== '' && (t === env || (code !== '' && t === code));
+};
 
 // ---- The contract ----
 
@@ -263,7 +311,7 @@ export function renderContract(c, chainNow) {
         .join('')}</ul></details>`
     : '<p class="muted">No open council proposals.</p>';
   const source = c.source
-    ? `<div class="sub">${c.source.blocked ? `<p class="warn">The next deploy:all on ${esc(c.source.at)} would refuse: the contract changed and is not verified.</p>` : ''}<details><summary>Contract and the next deploy</summary><p class="muted">${esc(c.source.at)}: ${esc(c.source.line)}</p></details></div>`
+    ? `<div class="sub">${c.source.blocked ? `<p class="warn">The next deploy:all on ${esc(c.source.at)} would refuse: ${c.source.why ? esc(c.source.why).split('\n').join('<br>') : 'no contract:verify pass shows the live contract is this source\'s build.'}</p>` : ''}${c.source.needsCargo ? `<p class="muted">Whether the next deploy:all on ${esc(c.source.at)} needs a contract upgrade: needs a cargo check (runs at deploy).</p>` : ''}<details><summary>Contract and the next deploy</summary><p class="muted">${esc(c.source.at)}: ${esc(c.source.line)}</p></details></div>`
     : '';
   return `
     <div class="row"><div><div class="big">${big}</div><div class="sub">${liveLine}</div></div>${pill}</div>

@@ -31,6 +31,7 @@ import { CLOUDFLARE_ACCOUNT_ID_RE, type Manifest, loadEnv, repoRoot } from '@han
 import { CliError, parseCli } from './cli.ts';
 import { PRIVATE_WRANGLER_ENV, parseD1Json, redactQuoted } from './d1.ts';
 import { FILE_MODE, ensureSecretDir, secretsDir } from './secrets.ts';
+import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
 export const D1_MOVE_USAGE = `Usage: d1-move.ts <env> --db api|issuer|watchdog|console --from-account <old account id> [--to-account <new account id>]
                   [--step export|import|compare|all] [--file <export .sql>] [--from-profile <name>] [--to-profile <name>] [--yes]
@@ -104,7 +105,7 @@ export function defaultD1MoveDeps(): D1MoveDeps {
       if (!existsSync(bin)) throw new Error('apps/api has no wrangler: run corepack pnpm install first');
       const cwd = mkdtempSync(join(tmpdir(), 'hana-d1-move-'));
       try {
-        const res = spawnSync(process.execPath, [bin, ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        const res = spawnSync(process.execPath, [bin, ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: wranglerChildEnv(process.env, env, cwd), stdio: ['ignore', 'pipe', 'pipe'] });
         return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', ...(res.error ? { error: res.error } : {}) };
       } finally {
         rmSync(cwd, { recursive: true, force: true });

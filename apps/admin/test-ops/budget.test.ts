@@ -167,7 +167,7 @@ describe('a worst-case 15-minute tick (D380): the 00:30 daily work, a due retent
   // The 2nd of the month, 00:30 UTC: the daily tick, and the month's retention job is due (it has not run yet).
   const T0 = Date.UTC(2031, 2, 2, 0, 30);
   // Two runs of settlement: the 2nd tick's share after retention finishes, then the 3rd tick drains the rest (37 at most).
-  const SETTLE = 57;
+  const SETTLE = 56;
   const STATEMENTS = STATEMENT_NOTICES_PER_RUN + 1;
   let net: Net;
   let rpc: string[];
@@ -198,6 +198,7 @@ describe('a worst-case 15-minute tick (D380): the 00:30 daily work, a due retent
         purgeDirectory: async () => ({ ok: true as const, scopes: 0, users: 0, wallets: 0, identities: 0 }),
         purgeUserEvents: async () => ({ ok: true as const, expired: 0, deadScopes: 0 }),
         purgePlatformCalls: async () => ({ ok: true as const, platformCalls: 0, platformRequests: 0 }),
+        purgeUsageDays: async () => ({ ok: true as const, expired: 0, deletedApps: 0 }),
         purgeAudit: async () => ({ ok: true as const, appChanges: 0, guardedChanges: 0 }),
         // D872: the run's wake-up report (only with NEON_PLAN).
         neonWake: async (c: unknown) => {
@@ -245,7 +246,7 @@ describe('a worst-case 15-minute tick (D380): the 00:30 daily work, a due retent
       ledger: opens - before.opens,
       relayer_keys: countOf(mine, 'api.relayerKeys'),
       nonce_check: net.key - before.key,
-      retention: countOf(mine, 'api.deletedApps', 'api.purgeDirectory', 'api.purgeUserEvents', 'api.purgePlatformCalls', 'api.purgeAudit', 'console.purgeAudit'),
+      retention: countOf(mine, 'api.deletedApps', 'api.purgeDirectory', 'api.purgeUserEvents', 'api.purgePlatformCalls', 'api.purgeUsageDays', 'api.purgeAudit', 'console.purgeAudit'),
       link_jump: countOf(mine, 'api.linkStats'),
       alerts: sent.filter((m) => ALERT_SUBJECT.test(m.subject)).length,
       statement_notices: countOf(mine, 'api.getSecurityContacts', 'console.getOrg') + sent.filter((m) => !ALERT_SUBJECT.test(m.subject) && !/\] Retention/u.test(m.subject)).length,
@@ -300,15 +301,15 @@ describe('a worst-case 15-minute tick (D380): the 00:30 daily work, a due retent
 
     // 15 minutes later: retention finishes, the last statement notices go out, settlement takes the rest.
     const second = await tick(T0 + 15 * MIN);
-    // (Retention's seventh call is the platform call log's purge, D927.)
-    expect(second.sum.calls).toEqual({ ledger: 1, relayer_keys: 1, retention: 7, statement_notices: 2 * 5, link_jump: 1, settlement: RUN_BUDGET - 20 });
+    // (Retention's seventh call is the platform call log's purge, D927; its eighth the usage roll-up's, D1132.)
+    expect(second.sum.calls).toEqual({ ledger: 1, relayer_keys: 1, retention: 8, statement_notices: 2 * 5, link_jump: 1, settlement: RUN_BUDGET - 21 });
     expect(second.sum.retention).toMatchObject({ ran: true, status: 'ok' });
     expect(await store.unnoticedStatements(100)).toEqual([]);
-    expect(second.sum.settlement).toMatchObject({ read: RUN_BUDGET - 20, final: RUN_BUDGET - 20 });
+    expect(second.sum.settlement).toMatchObject({ read: RUN_BUDGET - 21, final: RUN_BUDGET - 21 });
 
     // Then settlement drains the backlog; the month's retention is done and takes nothing.
     const third = await tick(T0 + 30 * MIN);
-    expect(third.sum.calls).toEqual({ ledger: 1, relayer_keys: 1, link_jump: 1, settlement: SETTLE - (RUN_BUDGET - 20) });
+    expect(third.sum.calls).toEqual({ ledger: 1, relayer_keys: 1, link_jump: 1, settlement: SETTLE - (RUN_BUDGET - 21) });
     expect(third.sum.retention).toMatchObject({ ran: false, why: 'done' });
     expect(await store.settlementBacklog()).toMatchObject({ pending: 0 });
 

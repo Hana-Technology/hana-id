@@ -34,6 +34,8 @@ import {
   type WalletRecordBody,
   type MainnetDemoEventBody,
   MAINNET_DEMO_EVENTS_ENDPOINT,
+  ACTIVITY_ENDPOINT,
+  type ActivityBody,
   base64UrlEncode,
   isIdentityTokenResponse,
   isWalletRecordResponse,
@@ -349,6 +351,14 @@ export class VaultApi {
    */
   async mainnetDemoEvent(body: MainnetDemoEventBody): Promise<void> {
     await this.request(MAINNET_DEMO_EVENTS_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) });
+  }
+
+  /**
+   * POST /v1/vault/activity: the approval counter's report (activity.ts). `o.keepalive` lets it finish after the page
+   * is hidden or gone; the body is at most a few kilobytes, under the browser's keepalive cap.
+   */
+  async activity(body: ActivityBody, o: { signal: AbortSignal; keepalive: boolean }): Promise<void> {
+    await this.request(ACTIVITY_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), signal: o.signal, ...(o.keepalive ? { keepalive: true } : {}) });
   }
 
   /** POST /v1/identity/token: a partner identity token for the session that signed `body` (identity.ts). */

@@ -138,7 +138,7 @@ const evmRelayPaused: Playbook = {
     { title: 'Do the steps', who: 'the Tech Lead', detail: "Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log." },
     { title: 'If the key may be someone else’s, the engineer first', who: 'the Tech Lead', detail: "If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval." },
     { title: 'Ask an engineer when the steps say so', who: 'the Tech Lead', detail: "If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal." },
-    { title: 'Not paused, only slow or one refusal', who: 'anyone', detail: "With no pause, a transaction waiting over 2 minutes usually means the network is busy: the relayer raises its fee every minute and it clears by itself. With `rejected` only, check the wallet's balance on the tile. If either lasts an hour, ask an engineer to look." },
+    { title: 'Not paused, only slow or one refusal', who: 'anyone', detail: "With no pause, a transaction waiting over 2 minutes usually means the network is busy: the relayer raises its fee every minute and it clears by itself. With `rejected` only, check the wallet's balance on the tile. If either lasts an hour, ask an engineer to look. With `receiptsUnread` or `receiptsDeferred` above 0 two hours running, ask an engineer: those sends can't be closed. `receiptsUnread`: the network's read service isn't answering our checks; the engineer checks that the provider behind `EVM_SPONSOR_RPC_<chainId>` answers batches of 20 receipt reads, about 20 a second. `receiptsDeferred`: the cron had no room left to check them; the engineer checks the cron's call budget (docs/operations.md, the API cron's call budget)." },
     { title: 'A gas refusal (`gas model: yes`)', who: 'the Tech Lead', detail: "Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”." },
   ],
   verify: ['The tile says “Working”, and the next sponsored action goes through.'],
@@ -270,11 +270,11 @@ const nearBillingLate: Playbook = {
   severity: 'warning',
   status: 'live',
   summary: "A `near_billing_late` security event (once a day, with counts): the NEAR relay's billing records are missing, waiting or not yet copied to the usage ledger.",
-  signals: ["A `near_billing_late` row in the admin's security events, emailed by the feed, with its counts: `misses`, `parked`, `notFinal`, `unmirrored`, `unrecordedLast`."],
+  signals: ["A `near_billing_late` row in the admin's security events, emailed by the feed, with its counts: `misses`, `parked`, `notFinal`, `unmirrored`, `unrecordedLast`, `uncheckedKeys`."],
   impact: ["Users are not affected: relays go on. The records a later bill to partners would come from may be missing or late.", "How urgent: before the next monthly statement; `misses` and `unrecordedLast` sooner."],
   steps: [
-    { title: 'Read the counts', who: 'anyone', detail: "`parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record." },
-    { title: 'Usually wait', who: 'anyone', detail: "For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal`, check the NEAR RPC tile." },
+    { title: 'Read the counts', who: 'anyone', detail: "`parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record. `uncheckedKeys`: for that many relay keys the daily check couldn't read the nonce since yesterday (the logs say why: `near_billing_nonce_unread`, `near_billing_key_missing`)." },
+    { title: 'Usually wait', who: 'anyone', detail: "For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal` and `uncheckedKeys`, check the NEAR RPC tile; `uncheckedKeys` with `near_billing_key_missing` in the logs means a relay key left the relay account: tell the developer team." },
     { title: 'Tell an engineer about misses', who: 'the Tech Lead', detail: "For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count." },
   ],
   verify: ['The next day’s event is gone, or shows only `parked` or `unmirrored` going down.'],
@@ -1750,6 +1750,50 @@ const passkeyRemovalDisputed: Playbook = {
 };
 
 // D1060: the passkey removal burst alarm, phase 1 (the API's own count; apps/api/src/removal-alarm.ts, migration 0049).
+const usageRollupStale: Playbook = {
+  id: 'usage-rollup-stale',
+  title: 'The usage report copy has not updated for 6 hours',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `usage_rollup_stale` security event: the API's hourly copy of each platform-made app's usage figures (sign-ins, wallet opens, users, failures) from the usage database into the hot database has not run well for 6 hours. A network's usage report reads that copy, so its figures stop moving. Billing is not affected: statements read the usage database itself.",
+  signals: [
+    "A `usage_rollup_stale` row in the admin's security events, emailed by the feed, with `lastOkAt` (the last good run, or null), `failingSince`, `hours` and `code` (the last failure's code, or `not_run` when no run failed: the hourly job isn't running at all).",
+    'The API Worker’s log lines `usage_rollup_failed` once an hour, each with a `code`: `connection` or `pg_…` (the usage database refused or did not answer), `pg_42883` (the usage database lacks its migration 0014), `d1_unavailable` (the hot database), `bad_row` (a figure out of shape).',
+  ],
+  impact: [
+    "The figures a network reads for its apps stay as they were at the last good run. Nothing is lost while the outage is shorter than 7 days: the first good run after it reads back to the last good run's days and months before it marks them final.",
+    'After a longer outage, the days more than 7 days back stay open (not final) with the figures they had, or missing, until a person rebuilds them with the backfill command below.',
+    'How urgent: within a day. Sign-ins, wallets and statements are not affected.',
+  ],
+  steps: [
+    {
+      title: 'Read the code',
+      who: 'anyone',
+      detail:
+        "In Cloudflare's dashboard, the API Worker's logs, search for `usage_rollup_failed`. `connection` or a `pg_08…`/`pg_57…` code: the usage database is down or paused (see the `neon-compute-high` playbook, and System status's “Usage ledger (Neon)” tile). `pg_42883`: the usage database's migration 0014 is missing on this env. `d1_unavailable`: the hot database failed (Cloudflare status). `bad_row`: tell an engineer. `not_run` with no `usage_rollup_failed` lines: the hourly job isn't running; check that the API's cron trigger exists and that `usage_rollup` lines appear at minute 0 (an env without `USAGE_DB` never raises this).",
+    },
+    {
+      title: 'Apply the missing usage migration',
+      who: 'the Tech Lead',
+      detail: 'Only for `pg_42883`. List, then apply, the usage ledger migrations of the env; the next hourly run succeeds by itself.',
+      commands: ['corepack pnpm --filter @hana-id/scripts usage-migrate <env>', 'corepack pnpm --filter @hana-id/scripts usage-migrate <env> --yes'],
+    },
+    {
+      title: 'Rebuild days that went final during the outage',
+      who: 'the Tech Lead',
+      detail:
+        'Only after an outage of more than 7 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the 1st of the month the outage began in (a month row is only rebuilt when the backfill covers the whole month). It reads the usage database as the admin role and writes the hot database; a dry run first.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote', 'corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote --yes'],
+    },
+  ],
+  verify: ['The next hourly run logs `usage_rollup` with `outcome: ok`, and no new `usage_rollup_stale` event follows.'],
+  followUps: ['If the cause was the usage database, check its compute use for the month (the `neon-compute-high` playbook).'],
+  related: ['neon-compute-high'],
+  refs: ['docs/operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132', 'D1132'],
+};
+
 const passkeyRemovalBurst: Playbook = {
   id: 'passkey-removal-burst',
   title: 'Removing a passkey: many removals asked, or cancelled by another sign-in, across the environment',
@@ -1973,6 +2017,7 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   fingerprintRecordUnverified,
   passkeyRemovalDisputed,
   passkeyRemovalBurst,
+  usageRollupStale,
   fingerprintWriteVolume,
   instantSigninStopSending,
   instantSigninAfterRestore,

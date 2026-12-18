@@ -128,8 +128,21 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
 }
 
 /**
- * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
- * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash), and SOLANA_WALLETS
+ * The most origins the vault page reads from SOLANA_RPC_ORIGINS or SUI_GRAPHQL_ORIGINS (apps/api src/vault/page.ts
+ * `solanaRpcOrigins`): two test-network and two mainnet providers, which the schema keeps on different hosts.
+ */
+export const MAX_VAULT_CHAIN_ORIGINS = 4;
+
+/** `origins`, or a throw when there are more than the vault page would read: it would drop the rest silently. */
+export function vaultChainOrigins(m: Manifest, name: string, origins: string[]): string[] {
+  if (origins.length > MAX_VAULT_CHAIN_ORIGINS) throw new Error(`envs/${m.name}.json gives ${name} ${origins.length} origins; the vault page reads at most ${MAX_VAULT_CHAIN_ORIGINS} (two test-network and two mainnet providers)`);
+  return origins;
+}
+
+/**
+ * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins (and, with
+ * `solana.mainnet`, the mainnet pair's: M2b, D1164) as a JSON array, which the vault page's CSP `connect-src` adds (the
+ * vault asks them about a transaction's blockhash), and SOLANA_WALLETS
  * `"on"`, the API's own switch for Solana records and export labels (D1099). Empty without the block (Solana off: the
  * CSP is as before and the API takes no Solana). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
  */
@@ -137,12 +150,14 @@ export function solanaVars(m: Manifest): Record<string, string> {
   if (!m.solana) return {};
   const problem = solanaDevEnvProblem(m);
   if (problem) throw new Error(problem);
-  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)), SOLANA_WALLETS: 'on' };
+  return { SOLANA_RPC_ORIGINS: JSON.stringify(vaultChainOrigins(m, 'SOLANA_RPC_ORIGINS', solanaOrigins(m.solana))), SOLANA_WALLETS: 'on' };
 }
 
 /**
- * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins as a
- * JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about a transaction's gas coins), and
+ * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins (and,
+ * with `sui.mainnet`, the mainnet gRPC-web pair's: M2b, D1164; the var keeps its name, as renaming a Worker var would
+ * be churn for no behaviour) as a JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about
+ * a transaction's gas coins), and
  * SUI_WALLETS `"on"`, the API's own switch for Sui records and export labels. Empty without the block (Sui off).
  * Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
  */
@@ -150,7 +165,7 @@ export function suiVars(m: Manifest): Record<string, string> {
   if (!m.sui) return {};
   const problem = suiDevEnvProblem(m);
   if (problem) throw new Error(problem);
-  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(suiOrigins(m.sui)), SUI_WALLETS: 'on' };
+  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(vaultChainOrigins(m, 'SUI_GRAPHQL_ORIGINS', suiOrigins(m.sui))), SUI_WALLETS: 'on' };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */
@@ -302,8 +317,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // network hop (D95).
     ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS, ...PLATFORM_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
     // Every minute since D1077, one trigger (the free plan allows 5 per account): every run refreshes the sessions floor;
-    // the quarter-hour runs sync Google's JWKS with hana-signer (proposals and matured executions, src/issuer-keys.ts)
-    // and record the JWKS kids; the run at :00 also does vault maintenance (src/index.ts isHourlyRun).
+    // the other jobs each have their minutes, so no run passes the call budget (D1141, src/cron-schedule.ts): the
+    // quarter-hour runs sync Google's JWKS with hana-signer, :01 does the usage ledger, :05 the safety checks, :10 vault
+    // maintenance and the other hourly D1 jobs. Every env needs this trigger: a quarter-hour one never runs :01, :05 or :10.
     triggers: { crons: ['* * * * *'] },
   };
 }
@@ -576,8 +592,8 @@ export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefine
  * `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests);
  * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars), and
  * `permit2Pins` the pinned Permit2 code hashes an `evm.preview` block is (pages-wrangler evmPreviewGenProblem), with
- * `permit2Awaiting` the pins still awaiting a second person's re-derive; the CLI (`cli`) passes core's SPONSOR_DELEGATES,
- * PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_SECOND_PERSON.
+ * `permit2Awaiting` the pins still awaiting the Tech Lead's re-derive; the CLI (`cli`) passes core's SPONSOR_DELEGATES,
+ * PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_TECH_LEAD.
  */
 export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): void {
   const valueFlags = ['--d1-id', '--d1-name', '--usage-hyperdrive-id'];
@@ -636,8 +652,8 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
  */
 export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins' | 'permit2Awaiting'> = {}): Promise<void> {
   const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
-  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } = await import('@hana-id/core/evm-preview/permit2-pins');
-  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
+  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } = await import('@hana-id/core/evm-preview/permit2-pins');
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

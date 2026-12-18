@@ -3,7 +3,7 @@
 // sui_signTransaction (bytes or base64 in, testnet only), the Sui export guard, and (phase 2a, D1112)
 // signPersonalMessage (bytes or text in, Wallet Standard's { bytes, signature } out), and (phase 3c) tokenSend.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SUI_TRANSACTION_REFUSALS, base64Encode, buildSuiTokenSend, decodeSuiTransactionData, encodeSuiTokenSend, suiTransaction } from '@hana-id/core';
+import { SUI_TRANSACTION_REFUSALS, base64Encode, buildSuiTokenSend, decodeSuiTransactionData, encodeSuiTokenSend, suiAddress, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { HanaError } from '../../src/client/errors.ts';
 import { EVM, LOGGED_IN, STELLAR, type Setup, flush, setup } from './harness.ts';
@@ -57,6 +57,58 @@ describe('hana.addresses.sui and hana.sui.address', () => {
     await flush();
     expect(seen).toEqual([{ stellar: STELLAR, evm: EVM, near: NEAR, sui: other }]);
     expect(s.client.sui.address).toBe(other);
+  });
+});
+
+describe('hana.sui.publicKey', () => {
+  const KEY = Uint8Array.from({ length: 32 }, (_, i) => 100 + i);
+  const KEYED = suiAddress(KEY);
+  const KEYED_IN: typeof LOGGED_IN = { ...LOGGED_IN, addresses: { stellar: STELLAR, evm: EVM, near: NEAR, sui: KEYED, suiPublicKey: base64Encode(KEY) } as typeof LOGGED_IN.addresses };
+
+  it('is the key the vault reports beside the address (a copy each read), and stays out of hana.addresses and accountsChanged', async () => {
+    s = setup();
+    const seen: unknown[] = [];
+    s.client.on('accountsChanged', (a) => seen.push(a));
+    await s.vault.connect(KEYED_IN);
+    expect(s.client.sui.publicKey).toEqual(KEY);
+    expect(s.client.sui.publicKey).not.toBe(s.client.sui.publicKey);
+    s.client.sui.publicKey?.fill(0);
+    expect(s.client.sui.publicKey).toEqual(KEY);
+    expect(suiAddress(s.client.sui.publicKey as Uint8Array)).toBe(s.client.sui.address);
+    expect(s.client.addresses).toEqual({ stellar: STELLAR, evm: EVM, near: NEAR, sui: KEYED });
+    expect(seen).toEqual([{ stellar: STELLAR, evm: EVM, near: NEAR, sui: KEYED }]);
+  });
+
+  it('is null from a vault that reports no key, where Sui is off, and after sign-out', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    expect(s.client.sui.address).toBe(SUI);
+    expect(s.client.sui.publicKey).toBeNull();
+    s.client.destroy();
+    s = setup();
+    await s.vault.connect(NEAR_IN);
+    expect(s.client.sui.publicKey).toBeNull();
+    s.client.destroy();
+    s = setup();
+    await s.vault.connect(KEYED_IN);
+    expect(s.client.sui.publicKey).toEqual(KEY);
+    s.vault.emit('accountsChanged', { addresses: null });
+    await flush();
+    expect(s.client.sui.address).toBeNull();
+    expect(s.client.sui.publicKey).toBeNull();
+  });
+
+  it('follows another user’s address, and a key that isn’t the address’s is never taken (the vault’s message is dropped)', async () => {
+    s = setup();
+    await s.vault.connect(KEYED_IN);
+    const other = Uint8Array.from({ length: 32 }, (_, i) => 200 + i);
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM, near: NEAR, sui: suiAddress(other), suiPublicKey: base64Encode(other) } });
+    await flush();
+    expect(s.client.sui.publicKey).toEqual(other);
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM, near: NEAR, sui: KEYED, suiPublicKey: base64Encode(other) } });
+    await flush();
+    expect(s.client.sui.address).toBe(suiAddress(other));
+    expect(s.client.sui.publicKey).toEqual(other);
   });
 });
 
@@ -145,7 +197,7 @@ describe('hana.sui.tokenSend', () => {
     const before = s.vault.requests.length;
     const tx = s.client.sui.tokenSend(args());
     expect(tx).toBeInstanceOf(Uint8Array);
-    const checked = suiTransaction(decodeSuiTransactionData(tx), SUI);
+    const checked = suiTransaction(decodeSuiTransactionData(tx), SUI, 'testnet');
     expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { from: SUI, to: TO, coinType: USDC, amount: 25_000_000n, gasBudget: 5_000_000n, gasPrice: 1000n, feeFromBalance: false } });
     expect(tx).toEqual(encodeSuiTokenSend(core()));
     expect(buildSuiTokenSend(core())).toMatchObject({ ok: true, transaction: tx });
@@ -168,7 +220,7 @@ describe('hana.sui.tokenSend', () => {
     const data = decodeSuiTransactionData(tx);
     expect(data.gas.payment).toEqual([]);
     expect(data.expiration).toMatchObject({ kind: 'ValidDuring' });
-    expect(suiTransaction(data, SUI)).toMatchObject({ ok: true, send: 'token', tokenSend: { feeFromBalance: true, coins: [{ objectId: COIN.objectId }, { objectId: ref(0x22).objectId }] } });
+    expect(suiTransaction(data, SUI, 'testnet')).toMatchObject({ ok: true, send: 'token', tokenSend: { feeFromBalance: true, coins: [{ objectId: COIN.objectId }, { objectId: ref(0x22).objectId }] } });
     const nonce = new DataView(tx.buffer, tx.byteOffset + tx.length - 4).getUint32(0, true);
     expect(tx).toEqual(encodeSuiTokenSend(core({ coins: [{ ...COIN, version: 5n }, { ...ref(0x22), version: 5n }], gasPayment: [], epoch: 812n, nonce })));
   });

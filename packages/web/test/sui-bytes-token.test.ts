@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { TESTNET_USDC, coin, suiTokenSend } from './sui-bytes.ts';
 
 const ME = `0x${'05'.repeat(32)}`;
-const read = (b: Uint8Array) => suiTransaction(decodeSuiTransactionData(b), ME);
+const read = (b: Uint8Array) => suiTransaction(decodeSuiTransactionData(b), ME, 'testnet');
 
 describe('suiTokenSend (test bytes)', () => {
   it('one coin and two coins read as the token send they say', () => {

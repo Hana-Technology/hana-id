@@ -6,17 +6,18 @@
 //      extra fee) when it exists; it is what puts the recipient's wallet address in the signed bytes.
 //   2. Token program TransferChecked (0c ‖ amount u64le ‖ decimals u8): [source, the mint, destination, authority =
 //      the user].
-// The keys are ordered as @solana/web3.js's TransactionMessage compiles them (first use, then signers, writable
-// non-signers, read-only non-signers), so the bytes equal that library's for the same two instructions (the tests
+// The message is compiled by compile.ts's compileSolanaMessage, keys in @solana/web3.js's TransactionMessage order (first
+// use, then signers, writable non-signers, read-only non-signers), so the bytes equal that library's for the same two instructions (the tests
 // check it byte for byte). The output is then run through solanaTokenSend itself: what this returns is what the
 // vault accepts, and anything the vault would refuse (a send to oneself, wrapped SOL, a listed mint's other decimals,
 // a recipient that is the mint) comes back as the same reason and words, before any request is sent. Pure: it reads
 // no network and signs nothing (the signature slot is zeros, for hana.solana.signTransaction to fill).
 import { base58 } from '@scure/base';
 import { parseSolanaAddress } from '../addresses.ts';
-import { type Bytes, bytesEqual, concatBytes } from '../bytes.ts';
+import type { Bytes } from '../bytes.ts';
 import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork } from '../known-tokens.ts';
 import { SOLANA_SYSTEM_PROGRAM, decodeSolanaTransaction, encodeSolanaTransaction } from './codec.ts';
+import { type SolanaCompileInstruction, compileSolanaMessage } from './compile.ts';
 import { SOLANA_ATA_PROGRAM, SOLANA_TOKEN_PROGRAM, type SolanaTokenSend, type SolanaTransactionRefusalReason, solanaTokenAccountBytes, solanaTokenSend } from './token.ts';
 
 // D1113 point 10: the approved SDK errors, verbatim.
@@ -50,33 +51,11 @@ export type SolanaTokenSendBuild =
   | { readonly ok: true; readonly transaction: Bytes; readonly send: SolanaTokenSend }
   | { readonly ok: false; readonly reason: SolanaTransactionRefusalReason; readonly message: string };
 
-interface Meta {
-  readonly key: Bytes;
-  signer: boolean;
-  writable: boolean;
-}
-interface Ix {
-  readonly program: Bytes;
-  readonly accounts: readonly { readonly key: Bytes; readonly signer: boolean; readonly writable: boolean }[];
-  readonly data: Uint8Array;
-}
-
 const TOKEN = parseSolanaAddress(SOLANA_TOKEN_PROGRAM);
 const ATA = parseSolanaAddress(SOLANA_ATA_PROGRAM);
 const SYSTEM = base58.decode(SOLANA_SYSTEM_PROGRAM) as Bytes;
 const CREATE_IDEMPOTENT = 1;
 const TRANSFER_CHECKED = 12;
-
-function shortvec(n: number): Uint8Array {
-  const out: number[] = [];
-  let v = n;
-  for (;;) {
-    const b = v & 0x7f;
-    v >>= 7;
-    if (v === 0) return Uint8Array.from([...out, b]);
-    out.push(b | 0x80);
-  }
-}
 
 function address(text: unknown): Bytes {
   try {
@@ -84,43 +63,6 @@ function address(text: unknown): Bytes {
   } catch {
     throw new TypeError(SOLANA_TOKEN_SEND_ERRORS.shape);
   }
-}
-
-/**
- * A legacy message for these instructions, keys in @solana/web3.js's order: the payer, then every key in order of
- * first use (a program before its accounts), a key used twice keeping the widest flags; then grouped signers
- * (writable first), writable non-signers, read-only non-signers.
- */
-function compileLegacy(payer: Bytes, instructions: readonly Ix[], recentBlockhash: Bytes): Uint8Array {
-  const metas: Meta[] = [];
-  const meta = (key: Bytes): Meta => {
-    let m = metas.find((x) => bytesEqual(x.key, key));
-    if (m === undefined) {
-      m = { key, signer: false, writable: false };
-      metas.push(m);
-    }
-    return m;
-  };
-  Object.assign(meta(payer), { signer: true, writable: true });
-  for (const ix of instructions) {
-    meta(ix.program);
-    for (const a of ix.accounts) {
-      const m = meta(a.key);
-      m.signer ||= a.signer;
-      m.writable ||= a.writable;
-    }
-  }
-  const ordered = [
-    ...metas.filter((m) => m.signer && m.writable),
-    ...metas.filter((m) => m.signer && !m.writable),
-    ...metas.filter((m) => !m.signer && m.writable),
-    ...metas.filter((m) => !m.signer && !m.writable),
-  ];
-  const indexOf = (key: Bytes) => ordered.findIndex((m) => bytesEqual(m.key, key));
-  const signers = ordered.filter((m) => m.signer).length;
-  const header = Uint8Array.of(signers, ordered.filter((m) => m.signer && !m.writable).length, ordered.filter((m) => !m.signer && !m.writable).length);
-  const body = instructions.flatMap((ix) => [Uint8Array.of(indexOf(ix.program)), shortvec(ix.accounts.length), Uint8Array.from(ix.accounts.map((a) => indexOf(a.key))), shortvec(ix.data.length), ix.data]);
-  return concatBytes(header, shortvec(ordered.length), ...ordered.map((m) => m.key), recentBlockhash, shortvec(instructions.length), ...body);
 }
 
 /**
@@ -147,9 +89,9 @@ export function encodeSolanaTokenSend(p: SolanaTokenSendInput): Bytes {
   const w = (key: Bytes) => ({ key, signer: false, writable: true });
   const r = (key: Bytes) => ({ key, signer: false, writable: false });
   const user = { key: from, signer: true, writable: true };
-  const open: Ix = { program: ATA, accounts: [user, w(destination), r(to), r(mint), r(SYSTEM), r(TOKEN)], data: Uint8Array.of(CREATE_IDEMPOTENT) };
-  const send: Ix = { program: TOKEN, accounts: [w(source), r(mint), w(destination), { key: from, signer: true, writable: false }], data };
-  return encodeSolanaTransaction([new Uint8Array(64)], compileLegacy(from, [open, send], blockhash));
+  const open: SolanaCompileInstruction = { program: ATA, accounts: [user, w(destination), r(to), r(mint), r(SYSTEM), r(TOKEN)], data: Uint8Array.of(CREATE_IDEMPOTENT) };
+  const send: SolanaCompileInstruction = { program: TOKEN, accounts: [w(source), r(mint), w(destination), { key: from, signer: true, writable: false }], data };
+  return encodeSolanaTransaction([new Uint8Array(64)], compileSolanaMessage(from, [open, send], blockhash));
 }
 
 /**
@@ -157,7 +99,7 @@ export function encodeSolanaTokenSend(p: SolanaTokenSendInput): Bytes {
  * (solanaTokenSend, on `network`'s token list): the unsigned transaction and what the approval window will show, or
  * the reason and words the vault would refuse it with. Throws (encodeSolanaTokenSend) for arguments of the wrong form.
  */
-export function buildSolanaTokenSend(p: SolanaTokenSendInput, network: SolanaTokenNetwork = 'devnet', list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendBuild {
+export function buildSolanaTokenSend(p: SolanaTokenSendInput, network: SolanaTokenNetwork, list: KnownTokenList = KNOWN_TOKENS): SolanaTokenSendBuild {
   const transaction = encodeSolanaTokenSend(p);
   const checked = solanaTokenSend(decodeSolanaTransaction(transaction).message, p.from, network, list);
   return checked.ok ? { ok: true, transaction, send: checked.send } : checked;

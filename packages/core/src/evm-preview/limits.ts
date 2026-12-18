@@ -72,8 +72,8 @@ export const isPreviewChain = (chainId: number): boolean => Object.hasOwn(PREVIE
  * `probeCandidate`); the window, the manifest's `evm.preview` (@hana-id/env `PREVIEW_TEST_EVM_CHAIN_IDS`) and the
  * build refuse it. A chain moves to
  * PREVIEW_CHAINS (and the env's list) in a reviewed change only after a person's probe run passed on it and its
- * Permit2 code hash is pinned by two people (docs/operations.md "Adding a chain to the preview"). A chain without
- * Permit2 is left out altogether.
+ * Permit2 code hash is pinned and re-derived by the Tech Lead (docs/operations.md "Adding a chain to the preview"). A
+ * chain without Permit2 is left out altogether.
  */
 export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
   11155420: chain(2, 11155420), // OP Sepolia

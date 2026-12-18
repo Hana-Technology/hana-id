@@ -130,6 +130,9 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   // D1077: the owner's "end every session" floor raised and swept (0050 also adds sessions_floor and a vault_shares
   // column, neither a ledger table).
   { migration: '0050', added: ['sessions_floor_raised'] },
+  // D1132: the per-app usage roll-up's stale notice (0054 also creates app_usage_days and usage_rollup_state, neither a
+  // ledger table).
+  { migration: '0054', added: ['usage_rollup_stale'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

@@ -47,8 +47,9 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0054 (D1132) and 0055 (its index), the last migration, which the API's deploy now requires (package.json `deploy`).
+  // By name, not by count from the end, so later migrations on other branches merge in any order.
+  expect(at).toBe(migrations.filter((m) => m.name < FILE).length);
   upTo = migrations.slice(0, at + 1);
   await applyD1Migrations(db, migrations.slice(0, at));
   schemaBefore = await schema();

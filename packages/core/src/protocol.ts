@@ -8,10 +8,10 @@
 //
 // SECURITY: no schema here has a field for key bytes, S, PRK, a CKD response, a Google token or a session secret. The
 // one session secret that crosses postMessage is `relayKey` (hana:auth-params, vault → login popup on authOrigin).
-import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, isSuiAddress, parseEvmAddress } from './addresses.ts';
+import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, isSuiAddress, parseEvmAddress, suiAddress } from './addresses.ts';
 import { base58 } from '@scure/base';
 import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwork, type SolanaNetwork, type SuiNetwork, approvalKindChain, isNearNetwork, isSolanaNetwork, isSuiNetwork, validateApprovalSubject } from './approval.ts';
-import { base64Decode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
+import { base64Decode, base64Encode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
 import { NEP413_MAX_FIELD_BYTES, encodeNep413Message } from './near/codec.ts';
 import { SOLANA_MAX_TRANSACTION_BYTES, decodeSolanaTransaction } from './solana/codec.ts';
 import { SUI_MAX_TRANSACTION_BYTES } from './sui/codec.ts';
@@ -25,7 +25,7 @@ import { type FollowProve, isFollowProve } from './relay.ts';
 import { type EvmTxRequest, evmTxSigningPayload, parseEvmTxRequest } from './signers/evm.ts';
 import { isTimings } from './timings.ts';
 import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
-import { type MainnetDemoPriceBook, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
+import { type MainnetDemoPagePriceBook, parseMainnetDemoPagePrices } from './mainnet-demo-prices.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** Cap for sign requests (port). */
@@ -88,7 +88,10 @@ export const OTHER_APP_NAME_MAX = 128;
 
 /** Numeric codes (EIP-1193 style). */
 export const ErrorCode = {
-  /** User rejected (approval Reject, popup closed, approval timeout). */
+  /**
+   * User rejected (approval Reject, popup closed, approval timeout). From REJECT_REASON_SDK_MIN on, `data.reason` says
+   * which, when it is known (USER_REJECTED_REASONS); absent means unknown, never a Reject.
+   */
   userRejected: 4001,
   /** Not logged in, address mismatch, or method not allowed for this app (for example raw signing off). */
   unauthorized: 4100,
@@ -98,6 +101,23 @@ export const ErrorCode = {
   /** EVM chain not configured. */
   chainNotConfigured: 4902,
 } as const;
+
+/**
+ * Why a request ended 4001 (`data.reason`), when that is known:
+ * - `rejected`: the user pressed Reject in the approval window;
+ * - `window_closed`: the window closed or went away with the request on show, without an answer;
+ * - `timed_out`: the request reached its 5 minutes without an answer (whatever came after them).
+ * A 4001 without one (an older vault or SDK, or a cause none of these names) is unknown: never read it as a Reject.
+ */
+export const USER_REJECTED_REASONS = ['rejected', 'window_closed', 'timed_out'] as const;
+export type UserRejectedReason = (typeof USER_REJECTED_REASONS)[number];
+export const isUserRejectedReason = (v: unknown): v is UserRejectedReason => (USER_REJECTED_REASONS as readonly unknown[]).includes(v);
+
+/**
+ * The first SDK version that takes `data.reason` on a 4001 (USER_REJECTED_REASONS). The vault adds it only for an SDK
+ * whose `hana:hello` names this version or later: an older SDK gets exactly the 4001 it was built against.
+ */
+export const REJECT_REASON_SDK_MIN = '0.9.0';
 
 /** String codes. */
 export const STRING_ERROR_CODES = [
@@ -677,6 +697,12 @@ export interface PortAddresses {
    * a build with the manifest's `sui` switch on; absent otherwise.
    */
   sui?: string;
+  /**
+   * The Sui account's Ed25519 public key (standard base64 of its 32 bytes), sent with `sui` and never without it: the
+   * key `sui` is the hash of (a Sui address is a hash, so the key can't be read from it). Wallet Standard accounts
+   * carry it. Absent from a vault that predates it; the SDK then reports no Sui public key.
+   */
+  suiPublicKey?: string;
 }
 
 /**
@@ -921,12 +947,19 @@ const isIdentityTokenState = (v: unknown): v is IdentityTokenState =>
 const isPersistence = (v: unknown): v is Persistence => v === 'session' || v === 'none';
 const isPortAddresses = (v: unknown): v is PortAddresses =>
   isPlainObject(v) &&
-  exactKeys(v, ['stellar', 'evm'], ['near', 'solana', 'sui']) &&
+  exactKeys(v, ['stellar', 'evm'], ['near', 'solana', 'sui', 'suiPublicKey']) &&
   isAddressFor('stellar', v.stellar) &&
   isAddressFor('evm', v.evm) &&
   (v.near === undefined || isAddressFor('near', v.near)) &&
   (v.solana === undefined || isAddressFor('solana', v.solana)) &&
-  (v.sui === undefined || isAddressFor('sui', v.sui));
+  (v.sui === undefined || isAddressFor('sui', v.sui)) &&
+  (v.suiPublicKey === undefined || (typeof v.sui === 'string' && isSuiPublicKeyOf(v.suiPublicKey, v.sui)));
+/** `key` is the canonical base64 of a 32-byte Ed25519 public key whose Sui address is `address`. */
+function isSuiPublicKeyOf(key: unknown, address: string): boolean {
+  if (typeof key !== 'string' || key.length !== 44 || !isBase64(key, 44)) return false;
+  const bytes = base64Decode(key);
+  return bytes.length === 32 && base64Encode(bytes) === key && suiAddress(bytes) === address;
+}
 const isSig64Base64 = (v: unknown): v is string => isBase64(v, 88) && base64Decode(v as string).length === 64;
 const isBase58Hash = (v: unknown): v is string => {
   if (typeof v !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u.test(v)) return false;
@@ -1046,7 +1079,7 @@ function isProtocolError(v: unknown): v is ProtocolError {
 
 /** The mainnet demo's rules as the vault states them (core mainnet-demo.ts `mainnetDemoState`). */
 export interface MainnetDemoState {
-  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base). */
+  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base and Arbitrum). */
   evmChains: number[];
   /** Stellar's public network passphrase: the one Stellar mainnet the demo signs for. */
   stellarNetworkPassphrase: string;
@@ -1117,9 +1150,10 @@ export interface PortEventMap {
   /**
    * The prices the vault values requests with: sent before `mainnetDemo` when the demo turns on, and whenever they
    * change. A separate event so that an SDK that predates it keeps the `mainnetDemo` event it can read, and simply
-   * drops this one.
+   * drops this one. The four-asset view of the vault's book (mainnetDemoPagePrices): a 0.9.0 SDK's check takes exactly
+   * ETH, XLM, USDC and EURC and drops anything else, so SOL and SUI are never sent here (until a later SDK's gate).
    */
-  mainnetDemoPrices: MainnetDemoPriceBook;
+  mainnetDemoPrices: MainnetDemoPagePriceBook;
   accountsChanged: { addresses: PortAddresses | null };
   /**
    * The session in this tab ended without a request from this page (4900): its share was found revoked or gone,
@@ -1206,7 +1240,7 @@ export type PortEvent = { [E in PortEventName]: { v: 1; event: E; data: PortEven
 const EVENTS: { [E in PortEventName]: (d: unknown) => boolean } = {
   connected: (d) => d === null,
   mainnetDemo: (d) => d === null || isMainnetDemoState(d),
-  mainnetDemoPrices: (d) => parseMainnetDemoPrices(d, null) !== null,
+  mainnetDemoPrices: (d) => parseMainnetDemoPagePrices(d, null) !== null,
   ready: (d) =>
     isPlainObject(d) && (d.warning === undefined || d.warning === 'storage_unavailable') && (d.timings === undefined || isTimings(d.timings)) && isStatusResult(d, ['warning', 'timings']),
   accountsChanged: (d) => isPlainObject(d) && exactKeys(d, ['addresses']) && (d.addresses === null || isPortAddresses(d.addresses)),

@@ -3,6 +3,7 @@
 // either refused or still valid.
 import { describe, expect, it } from 'vitest';
 import { base64Encode, toHex } from '../src/bytes.ts';
+import { suiAddress } from '../src/addresses.ts';
 import { type ApprovalDigestInput, approvalContextString, approvalDigest } from '../src/approval.ts';
 import {
   APPROVAL_KIND,
@@ -12,10 +13,14 @@ import {
   APPROVE_REQUEST_MAX_BYTES,
   APPROVAL_POPUP_METHODS,
   ErrorCode,
+  REJECT_REASON_SDK_MIN,
+  USER_REJECTED_REASONS,
+  isUserRejectedReason,
   MESSAGE_MAX_BYTES,
   PORT_METHODS,
   type PortRequest,
   SIGN_MESSAGE_MAX_BYTES,
+  SIGN_METHODS,
   type WindowMessageType,
   approvalChain,
   approvalContent,
@@ -248,6 +253,29 @@ describe('port replies', () => {
     expect(parsePortReply({ v: 1, id: 'a', result }, method)).toBeNull();
   });
 
+  it('takes the Sui public key only beside the Sui address it hashes to, as canonical base64 of 32 bytes', () => {
+    const key = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+    const sui = suiAddress(key);
+    const other = suiAddress(Uint8Array.from({ length: 32 }, (_, i) => i + 2));
+    const ok = (a: Record<string, unknown>) => parsePortReply({ v: 1, id: 'a', result: { addresses: { stellar: G, evm: EVM, ...a }, expiresAtMs: 5, persistence: 'none' } }, 'hana_login') !== null;
+    expect(ok({ sui })).toBe(true);
+    expect(ok({ sui, suiPublicKey: base64Encode(key) })).toBe(true);
+    // Without the address, beside another address, of another length, not canonical, not base64, not a string.
+    expect(ok({ suiPublicKey: base64Encode(key) })).toBe(false);
+    expect(ok({ sui: other, suiPublicKey: base64Encode(key) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: base64Encode(key.subarray(1)) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: base64Encode(new Uint8Array([...key, 0])) })).toBe(false);
+    const canonical = base64Encode(key);
+    const last = canonical.at(-2) as string;
+    const sibling = String.fromCharCode(last.charCodeAt(0) + 1);
+    expect(ok({ sui, suiPublicKey: `${canonical.slice(0, -2)}${sibling}=` })).toBe(false);
+    expect(ok({ sui, suiPublicKey: toHex(key) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: Array.from(key) })).toBe(false);
+    const changed = (a: Record<string, unknown>) => parsePortEvent({ v: 1, event: 'accountsChanged', data: { addresses: { stellar: G, evm: EVM, ...a } } }) !== null;
+    expect(changed({ sui, suiPublicKey: base64Encode(key) })).toBe(true);
+    expect(changed({ sui: other, suiPublicKey: base64Encode(key) })).toBe(false);
+  });
+
   it('accepts known error codes only, with an exact error shape', () => {
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 4001, message: 'User rejected' } }, 'personal_sign')).toMatchObject({ error: { code: ErrorCode.userRejected } });
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 'token_has_pii', message: 'x', data: { claim: 'email' } } }, 'hana_login')).not.toBeNull();
@@ -255,6 +283,21 @@ describe('port replies', () => {
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 'nope', message: 'x' } }, 'hana_login')).toBeNull();
     expect(parsePortReply({ v: 1, id: 'a', error: { code: 4001 } }, 'hana_login')).toBeNull();
     expect(parsePortReply({ v: 1, id: 'a', result: null, error: { code: 4001, message: '' } }, 'hana_logout')).toBeNull();
+  });
+
+  it('D1156: a 4001 carries data.reason on every sign method (rejected, window_closed, timed_out), and goes without one as before', () => {
+    expect(USER_REJECTED_REASONS).toEqual(['rejected', 'window_closed', 'timed_out']);
+    expect(REJECT_REASON_SDK_MIN).toBe('0.9.0');
+    for (const r of USER_REJECTED_REASONS) expect(isUserRejectedReason(r)).toBe(true);
+    for (const r of ['Rejected', 'cancelled', 'unmatched', 'popup_closed', '', null, undefined, 1, ['rejected']]) expect(isUserRejectedReason(r)).toBe(false);
+    for (const method of SIGN_METHODS) {
+      for (const reason of USER_REJECTED_REASONS) {
+        const error = { code: 4001, message: 'The user rejected the request', data: { reason } };
+        expect(parsePortReply({ v: 1, id: 'a', error }, method), `${method} ${reason}`).toEqual({ v: 1, id: 'a', error });
+      }
+      // From an older vault: no data, read as before.
+      expect(parsePortReply({ v: 1, id: 'a', error: { code: 4001, message: 'The user rejected the request' } }, method)).toEqual({ v: 1, id: 'a', error: { code: 4001, message: 'The user rejected the request' } });
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 // @hana-id/sodax (optional): `IStellarWalletProvider` and `IEvmWalletProvider` adapters over @hana-id/web, typed
-// against @sodax/types 2.2.0 (docs/batch-b-spec.md, Sodax adapter):
+// against @sodax/types 2.4.0 (docs/batch-b-spec.md, Sodax adapter):
 //
 //   const hana = createHana({ publishableKey, environment, stellar: {...}, evm: { chains: [{ id: 8453, rpcUrl }], ... } });
 //   const stellar = createSodaxStellarProvider(hana, { networkPassphrase, horizonUrl, sorobanRpcUrl });
@@ -8,7 +8,7 @@
 // @sodax/types is a type-only peer: nothing of it is imported at runtime.
 
 /** Package version, kept equal to package.json (test/index.test.ts). */
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 
 export {
   STELLAR_RECEIPT_POLL_MS,

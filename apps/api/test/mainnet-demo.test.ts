@@ -10,7 +10,7 @@ import { consoleRpc, hana, member, orgApp, system } from './rpc-helpers.ts';
 import { STAFF_USER_EVENTS_MAX } from '@hana-id/console-core';
 import { identityMessage, mainnetDemoEventPayload } from '@hana-id/core/identity';
 import { MAINNET_DEMO_EVENTS_PER_HOUR, toMainnetDemoEvent, toMainnetDemoReport } from '../src/mainnet-demo.ts';
-import { appHeaders, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
+import { appHeaders, bindingMember, call, chain, newKey, newSessionKey, seedApp, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
 import { randomPrk, walletProofs } from './identity-helpers.ts';
 import { spentSession, vaultSetup } from './vault-helpers.ts';
 import { AUTH, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
@@ -170,10 +170,19 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     expect(await rows(app.id)).toEqual([]);
   });
 
+  it('takes a report on Arbitrum (piece F3, D1143) as on Base: proven, stored, naming network 42161', async () => {
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const arbitrum = await reportBody(app, spk, { event: { chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: '8000001' } });
+    expect((await report(app, arbitrum.body)).status).toBe(200);
+    expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '42161', address: arbitrum.address, usd_micros: 8000001 })]);
+  });
+
   it('accepts exactly its fields, a demo network and a value within the cap', async () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
-    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
+    expect(toMainnetDemoEvent({ ...ev, network: '42161' })).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
+    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '56' }, { ...ev, network: '137' }, { ...ev, network: '43114' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
       expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
     }
     const { app, near } = await demoSession();
@@ -363,13 +372,13 @@ describe('key_exported (D430)', () => {
     // The table's CHECK before 0052: a row naming solana is refused.
     const before = new Proxy(real, {
       get(target, prop) {
-        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'prepare') return bindingMember(target, prop);
         return (sql: string) => {
           const stmt = target.prepare(sql);
           if (!sql.includes('INSERT INTO user_events')) return stmt;
           return new Proxy(stmt, {
             get(t, p) {
-              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              if (p !== 'bind') return bindingMember(t, p);
               return (...args: unknown[]) => (args[3] === 'solana' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
             },
           });
@@ -407,13 +416,13 @@ describe('key_exported (D430)', () => {
     const real = env.DB;
     const before = new Proxy(real, {
       get(target, prop) {
-        if (prop !== 'prepare') return Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'prepare') return bindingMember(target, prop);
         return (sql: string) => {
           const stmt = target.prepare(sql);
           if (!sql.includes('INSERT INTO user_events')) return stmt;
           return new Proxy(stmt, {
             get(t, p) {
-              if (p !== 'bind') return Reflect.get(t, p, t) as unknown;
+              if (p !== 'bind') return bindingMember(t, p);
               return (...args: unknown[]) => (args[3] === 'sui' ? { run: () => Promise.reject(new Error('D1_ERROR: CHECK constraint failed')) } : t.bind(...args));
             },
           });

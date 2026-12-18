@@ -2565,7 +2565,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
 4. After signing, the vault reports `POST /v1/mainnet-demo/events` (chain, network, kind, USD value), signed by the
    session key with the session's wallet proof of the address; no key or bytes. The API checks the proofs, the
    session on chain and single use, and stores a `mainnet_signature` row naming the session's user, shown to staff
-   as "reported by the vault".
+   as "reported by the vault". Since M3b (hot-DB migration 0061) the API also takes a Solana or Sui report (`network`
+   `mainnet`, `solana_tx` / `sui_tx`, the Sui proof's 97 bytes), only where the env has that chain's wallet switch on;
+   no vault sends one until the Solana and Sui mainnet sends (M3d, M3e) are built and switched on.
 
 ### Revoke and logout
 

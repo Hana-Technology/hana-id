@@ -1,6 +1,6 @@
 // D384: the API and page Workers are deployed stamped with the build id, in the format and at the path deploy-check
 // reads (@hana-id/env/build-id), and the page Workers are deployed only after the pages are built.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as envBuild from '@hana-id/env/build-id';
 import { BUILD_ID_RE as ENV_BUILD_ID_RE, BUILD_PATH as ENV_BUILD_PATH, BUILD_VAR } from '@hana-id/env/build-id';
@@ -11,6 +11,8 @@ import { pagesWranglerConfig } from '../pages-wrangler.ts';
 
 const apiDir = join(import.meta.dirname, '..', '..');
 const scripts = (JSON.parse(readFileSync(join(apiDir, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+// The newest hot-DB migration, which the deploy requires (require-latest-migration.test.ts pins the same on its own).
+const latestMigration = readdirSync(join(apiDir, 'migrations')).filter((f) => f.endsWith('.sql')).sort().at(-1)!;
 
 describe('build id (D384)', () => {
   it('uses @hana-id/env’s format and path', () => {
@@ -53,7 +55,7 @@ describe('build id (D384)', () => {
 
   it('deploy and deploy:pages stamp every Worker; deploy:pages builds the pages first', () => {
     // D931 (after PR 159's review, L2): the migration check first.
-    expect(scripts.deploy).toBe('tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0060_share_session_checked.sql');
+    expect(scripts.deploy).toBe(`tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:${latestMigration}`);
     const steps = scripts['deploy:pages']!.split(' && ');
     expect(steps).toEqual(['pnpm --filter @hana-id/web build', 'tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc', 'tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc']);
     expect(Object.values(scripts).join('\n')).not.toMatch(/(^|&& )wrangler deploy/mu);

@@ -8653,7 +8653,9 @@ in dev envs and only by staff, and key export. Remove the switch from every app 
 **(p) Mainnet demo usage events are the vault's word. Accepted** (D429, as fixed after the security review of 2026-11-06).
 `POST /v1/mainnet-demo/events` takes a report only with the session key's signature over it, the address's own wallet
 proof for that session and app, a live session on chain and a fresh single-use proof, and stores the session's user;
-so nobody can forge a report for another user or address. It still can't check that the signature itself happened:
+so nobody can forge a report for another user or address. A Solana or Sui report (taken since M3b, migration 0061;
+sent by no vault yet) is checked the same way, its proof strict RFC 8032 (a non-canonical signature is refused) and a
+Sui proof's key checked to be the address's own, and is taken only where the env's wallet switch for that chain is on. It still can't check that the signature itself happened:
 a user's own vault (or devtools on it) could report signatures that weren't made, for their own wallet only; the rows
 are rate-limited (120 per app per hour), labelled "reported by the vault" and acted on by nothing.
 

@@ -575,7 +575,22 @@ export const userGet = (provider: string, sub: string) => ({
  * (the preview answers it for the query `HANA-7Q2M-K4XP`): which code matched, and each app's IDs for them.
  */
 const sharedMatch = {
-  user: { ...walletUser, userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', supportId: 'HANA-1K8D-W3QA', scopeId: 's7c3d9e1f5a2b8', orgId: 'org_01jd2sodaxnet' },
+  user: {
+    ...walletUser,
+    userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a',
+    supportId: 'HANA-1K8D-W3QA',
+    scopeId: 's7c3d9e1f5a2b8',
+    orgId: 'org_01jd2sodaxnet',
+    // The staff mainnet demo (D428) on this test scope: one signature of each chain the demo signs on (Solana and Sui
+    // from M3, `mainnet`), and a key export.
+    events: [
+      { kind: 'mainnet_signature', appId: 'app_01jd2sodaxweb', chain: 'sui', network: 'mainnet', address: `0x${'7c'.repeat(32)}`, usdMicros: 1_250_000, at: ago(2 * HOUR) },
+      { kind: 'mainnet_signature', appId: 'app_01jd2sodaxweb', chain: 'solana', network: 'mainnet', address: '8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap', usdMicros: 2_400_000, at: ago(3 * HOUR) },
+      { kind: 'mainnet_signature', appId: 'app_01jd2sodaxweb', chain: 'evm', network: '8453', address: '0x5aE3c1B9f2D47a6E08c1d3B5f7A9e2C4d6F8b0A1', usdMicros: 8_000_001, at: ago(DAY) },
+      { kind: 'mainnet_signature', appId: 'app_01jd2sodaxweb', chain: 'stellar', network: 'pubnet', address: 'GCFX7TQ2M4LJZ5W3R6N8K1B9H0V2D4S6A8E3Y5U7I9O1P3Q5R7T9V2X4', usdMicros: 5_010_500, at: ago(2 * DAY) },
+      { kind: 'key_exported', appId: 'app_01jd2sodaxweb', chain: 'sui', network: null, address: null, usdMicros: null, at: ago(4 * DAY) },
+    ],
+  },
   matchedBy: { of: 'app', appId: 'app_01jd5stamps' },
   linkAuditRef: 'lr1_Wq3nB7xK2pR9mT4vL8cZ1g',
   userApps: [

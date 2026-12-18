@@ -24,10 +24,11 @@
 //
 // Phase 1's rule (suiPlainSend): a programmable transaction from the user's address, which is also the gas owner (no
 // sponsor) and so the only signer, paying from 1 to SUI_MAX_GAS_COINS entries: its own coins and, at most once, its own
-// SUI address balance on testnet (a coin reservation, as `tx.build` adds when the address has one), of
+// SUI address balance on the request's network (a coin reservation, as `tx.build` adds when the address has one), of
 // exactly two commands: SplitCoins(GasCoin, [amount]) then TransferObjects([that coin], recipient), the two inputs pure
 // (a u64 amount over 0 and a 32-byte recipient other than the sender), nothing else. An expiration that names a chain
-// must name testnet's. Everything else is refused with its own reason: Move calls, other commands or inputs (objects
+// must name the request's network's; on mainnet a payment of the reservation alone must also carry a bounded,
+// chain-naming expiration (suiGasRule). Everything else is refused with its own reason: Move calls, other commands or inputs (objects
 // included), sponsored gas, another sender.
 //
 // Phase 3 adds the second shape, a token send (token.ts suiTokenSend: Sui's own `0x2::pay::split_and_transfer<T>`),
@@ -55,16 +56,16 @@ export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZt
 
 /** Journear's size cap for a Sui transaction in phase 1 (Sui's own is 128 KiB; a plain send is a few hundred bytes). */
 export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
-/** The most gas payment entries a plain send may have (Sui allows 256; each coin is checked on testnet before any popup). */
+/** The most gas payment entries a plain send may have (Sui allows 256; each coin is checked on the request's network before any popup). */
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
 /**
  * Sui mainnet's chain identifier (`35834a8a…`): every provider a mainnet check asks must name exactly this.
  * Naming it lets a check ask for mainnet, names a mainnet coin reservation or expiry as another network, and is the
- * network the Sodax Sui deposit reader (sodax-deposit.ts readSodaxSuiDeposit) pins. It doesn't let anything sign
- * there (the port still takes only `testnet`, and a testnet request's mainnet reservation or expiry is refused; the
- * rules take the network as an argument since M3c, and only the port can name mainnet).
+ * network the Sodax Sui deposit reader (sodax-deposit.ts readSodaxSuiDeposit) pins. A testnet request's mainnet
+ * reservation or expiry is refused; the rules take the network as an argument, and a mainnet request is signed only
+ * under the vault's staff mainnet demo rule.
  */
 export const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
 /** A network a provider check can ask for: `testnet` or `mainnet`. */
@@ -548,9 +549,9 @@ export interface SuiPlainSend {
   /** The most the fee can be: the gas budget, in MIST. */
   readonly gasBudget: bigint;
   readonly gasPrice: bigint;
-  /** The coins the fee is paid from (each checked on testnet before any popup); none when only the balance pays. */
+  /** The coins the fee is paid from (each checked on the request's network before any popup); none when only the balance pays. */
   readonly gasCoins: readonly SuiObjectRef[];
-  /** The user's SUI address balance reserved for the fee and the send (testnet's, checked offline), or null. */
+  /** The user's SUI address balance reserved for the fee and the send (on the request's network, checked offline), or null. */
   readonly reservation: SuiCoinReservation | null;
 }
 
@@ -609,12 +610,12 @@ function u64le(b: Uint8Array): bigint {
 /** The split coin as libraries pass it to the transfer: the first result of command 0, nested or not. */
 const isFirstSplit = (a: SuiArgument | undefined): boolean => (a?.kind === 'NestedResult' && a.index === 0 && a.result === 0) || (a?.kind === 'Result' && a.index === 0);
 
-/** What pays a Sui transaction's fee: the user's own coins, at most one reservation of its testnet SUI balance, or (a token send only) its SUI address balance with no payment named. */
+/** What pays a Sui transaction's fee: the user's own coins, at most one reservation of its SUI balance on the request's network, or (a token send only) its SUI address balance with no payment named. */
 export interface SuiGas {
   readonly ok: true;
-  /** The coins the fee is paid from (each checked on testnet before any popup). */
+  /** The coins the fee is paid from (each checked on the request's network before any popup). */
   readonly gasCoins: readonly SuiObjectRef[];
-  /** The user's SUI address balance reserved for the fee (testnet's, checked offline), or null. */
+  /** The user's SUI address balance reserved for the fee (on the request's network, checked offline), or null. */
   readonly reservation: SuiCoinReservation | null;
 }
 
@@ -632,7 +633,9 @@ export const SUI_EMPTY_PAYMENT_MAX_EPOCHS = 1n;
  * `Validity` expiration, which names its network (`network`'s, checked just before) in the signed bytes: the fee then
  * comes from the user's SUI address balance, as Sui's own builder does it when that balance covers the budget.
  * `network` (M3c) is required: the approved request's, never a default. The other network's reservation or chain is
- * `sui_other_network`.
+ * `sui_other_network`. On mainnet (M3e) a payment that is only a reservation (no coin object to spend) also needs the
+ * empty payment's bounded, chain-naming expiration (`sui_no_gas_payment` otherwise), so its replay safety never rests
+ * on Sui deduplicating the digest within the reservation's epochs.
  */
 export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' | 'coins_or_balance', network: SuiCheckNetwork): SuiGas | SuiRefusal {
   checkSuiNetwork(network);
@@ -642,8 +645,8 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
   const empty = tx.gas.payment.length === 0;
   if (empty && payment === 'coins') return refuse('sui_no_gas_payment');
   if (tx.gas.payment.length > SUI_MAX_GAS_COINS) return refuse('sui_too_many_gas_coins');
-  // The address balance pays through a coin reservation: it must be this sender's SUI balance on testnet (its id
-  // masked by testnet's chain identifier, so it names nothing on another network) and reserve something. The decoder
+  // The address balance pays through a coin reservation: it must be this sender's SUI balance on `network` (its id
+  // masked by that network's chain identifier, so it names nothing on another network) and reserve something. The decoder
   // refuses an id listed twice, so there is at most one.
   let reservation: SuiCoinReservation | null = null;
   const gasCoins: SuiObjectRef[] = [];
@@ -666,8 +669,13 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
   // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to `network`. And it
   // must be bounded in time: both epochs named, in order, and at most SUI_EMPTY_PAYMENT_MAX_EPOCHS apart (as
   // `tx.build` makes it: this epoch and the next), so a signature with no gas coin to spend can't be replayed later.
-  if (empty && !namesChain) return refuse('sui_no_gas_payment');
-  if (empty && namesChain && (exp.minEpoch === null || exp.maxEpoch === null || exp.minEpoch > exp.maxEpoch || exp.maxEpoch - exp.minEpoch > SUI_EMPTY_PAYMENT_MAX_EPOCHS)) return refuse('sui_no_gas_payment');
+  // M3e, mainnet: a payment of a reservation alone spends no owned object, so nothing in the inputs stops the same
+  // signed bytes running twice within the reservation's epochs but Sui's digest deduplication (its validity check
+  // accepts a non-empty payment without an expiration). Mainnet moves real money: the same bounded, chain-naming
+  // expiration as an empty payment is required, so the signature is dead after its window whatever Sui retains.
+  const balanceOnly = empty || (gasCoins.length === 0 && network === 'mainnet');
+  if (balanceOnly && !namesChain) return refuse('sui_no_gas_payment');
+  if (balanceOnly && namesChain && (exp.minEpoch === null || exp.maxEpoch === null || exp.minEpoch > exp.maxEpoch || exp.maxEpoch - exp.minEpoch > SUI_EMPTY_PAYMENT_MAX_EPOCHS)) return refuse('sui_no_gas_payment');
   return { ok: true, gasCoins, reservation };
 }
 

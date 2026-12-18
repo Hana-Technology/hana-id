@@ -1156,7 +1156,7 @@ describe('the run record of each step (D1093): it only observes', () => {
     const txHash = '7Bq3uFcaX2Gk9mWJpNTrVYdLhE4sZc8oQe1RnKyPtDiA';
     expect(txHash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{44}$/u);
     const root = testTempDir('hana-runs-');
-    for (const message of [`Transaction ${txHash} failed: ERR_MIN_BOND`, `NEAR rejected transaction ${txHash}: InvalidNonce`, `Timed out waiting for transaction ${txHash}`, `While waiting for transaction ${txHash}: 502`]) {
+    for (const message of [`Transaction ${txHash} failed: ERR_MIN_BOND`, `NEAR rejected transaction ${txHash}: InvalidNonce`, `Timed out waiting for transaction ${txHash}: it may or may not have landed: read the chain before sending again`, `While waiting for transaction ${txHash}: 502`]) {
       const h = hook();
       // And the CLI's own recorder, writing the record file as contract:propose does.
       const rec = createRecorder('contract:propose', { root, folder: false, warn: (l) => { throw new Error(l); } });

@@ -4,7 +4,7 @@ description = "Test-only stand-in for the NEAR MPC signer's CKD method (request_
 version = "0.1.0"
 edition = "2021"
 license = "BUSL-1.1"
-rust-version = "1.85"
+rust-version = "1.95"
 publish = false
 
 [lib]

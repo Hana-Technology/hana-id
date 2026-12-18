@@ -46,6 +46,42 @@ const chain = defineChain({
 });
 const PASSPHRASE = Networks.TESTNET;
 
+/**
+ * The SDK's end of its port to the vault, as each MessageChannel the page makes is noted here (the SDK makes one per
+ * vault frame, so the last is the live one), only with `rawPort=1` in the query. Only `portRequest` (below) uses it: the Solana and Sui mainnet demo's
+ * sends, which the SDK's own clients refuse before the vault (they take devnet and testnet alone), are posted on the
+ * port as raw requests, exactly the messages the vault accepts from any page.
+ */
+const sdkPorts: MessagePort[] = [];
+if (q.get('rawPort') === '1') {
+  const Native = window.MessageChannel;
+  window.MessageChannel = class extends Native {
+    constructor() {
+      super();
+      sdkPorts.push(this.port1);
+    }
+  };
+}
+let rawSeq = 0;
+/** One raw port request (`{v: 1, id, method, params}`) and the vault's reply to it: its result, or its error thrown. */
+function portRequest(method: string, params: unknown): Promise<unknown> {
+  const port = sdkPorts.at(-1);
+  if (!port) return Promise.reject(new Error(q.get('rawPort') === '1' ? 'no port to the vault yet' : 'raw port requests need rawPort=1'));
+  rawSeq += 1;
+  const id = `raw-${rawSeq}`;
+  return new Promise((resolve, reject) => {
+    const onReply = (e: MessageEvent) => {
+      const d = e.data as { id?: unknown; result?: unknown; error?: { code: unknown; message: unknown; data?: unknown } };
+      if (d?.id !== id) return;
+      port.removeEventListener('message', onReply);
+      if (d.error) reject(d.error);
+      else resolve(d.result);
+    };
+    port.addEventListener('message', onReply);
+    port.postMessage({ v: 1, id, method, params });
+  });
+}
+
 const hana = createHana({
   publishableKey: q.get('pk') ?? '',
   environment: live ? LIVE_ENV_NAME : ENV_NAME,
@@ -215,6 +251,8 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const r = await hana.stellar.signTransaction(xdr, { networkPassphrase: Networks.PUBLIC });
     return { signerAddress: r.signerAddress };
   },
+  /** A raw port request (`portRequest` above): the Solana and Sui mainnet demo's sends, which the SDK's clients don't send. */
+  portRequest: (method: string, params: unknown) => portRequest(method, params),
   stellarSignTx: async () => {
     const address = stellarAddress();
     const r = await hana.stellar.signTransaction(paymentXdr(address));

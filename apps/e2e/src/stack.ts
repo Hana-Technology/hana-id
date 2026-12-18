@@ -330,6 +330,54 @@ export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
 /** Where the reviewed-programs env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
 export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
+
+// ---- Solana and Sui mainnet sends in the staff mainnet demo, switched on (this test env only) ----
+//
+// No manifest has `solana.mainnet.demoSends` or `sui.mainnet.demoSends`, and E2E_ENV has no Solana or Sui at all, so
+// every other spec is as before. SOLSUI_ENV is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers
+// (Solana's one, as the staff demo runs on one; Sui's pair), the window's mainnet test run and balance on the same
+// providers, and both `demoSends` flags on. Its vault and auth pages are built under its own name and served on
+// PORTS.solsuiVault and PORTS.solsuiAuth as if at VAULT_ORIGIN and AUTH_ORIGIN, and an API Worker with the Solana and
+// Sui wallets on (the API records a chain's mainnet signature only then) on PORTS.solsuiApi as if at API_URL, over the
+// same D1 and chain; a spec routes the three origins there in its own browser context (src/browser-routes.ts
+// `routeSolSui`), so the partner page's SDK runs unchanged. Every provider is an https name under the reserved `.test`
+// domain: nothing resolves them, src/solsui-providers.ts answers them in that context's routes, and no request leaves
+// the machine.
+
+export const SOLSUI_ENV_NAME = 'local-e2e-solsui';
+export const SOLSUI_VAULT_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiVault}`;
+export const SOLSUI_AUTH_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiAuth}`;
+export const SOLSUI_API_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiApi}`;
+/** The env's providers: devnet's and Sui testnet's pairs (never asked about a mainnet send), mainnet's (Solana one, Sui two). */
+export const SOLSUI_PROVIDERS = Object.freeze({
+  solanaDevnet: 'https://solana-devnet.e2e-solsui.test',
+  solanaDevnetFallback: 'https://solana-devnet.e2e-solsui-two.test',
+  solanaMainnet: 'https://solana-mainnet.e2e-solsui.test',
+  suiTestnet: 'https://sui-testnet.e2e-solsui.test/graphql',
+  suiTestnetFallback: 'https://sui-testnet.e2e-solsui-two.test/graphql',
+  suiMainnet: 'https://sui-mainnet.e2e-solsui.test',
+  suiMainnetFallback: 'https://sui-mainnet.e2e-solsui-two.test',
+});
+const P = SOLSUI_PROVIDERS;
+export const SOLSUI_ENV: HanaEnv = Object.freeze({
+  ...E2E_ENV,
+  name: SOLSUI_ENV_NAME,
+  solana: Object.freeze({ network: 'devnet' as const, rpc: P.solanaDevnet, rpcFallback: P.solanaDevnetFallback }),
+  sui: Object.freeze({ network: 'testnet' as const, graphql: P.suiTestnet, graphqlFallback: P.suiTestnetFallback }),
+  solanaMainnet: Object.freeze({ rpc: P.solanaMainnet }),
+  solanaMainnetPreview: Object.freeze({ rpc: P.solanaMainnet }),
+  suiMainnet: Object.freeze({ grpc: P.suiMainnet, grpcFallback: P.suiMainnetFallback }),
+  suiMainnetPreview: Object.freeze({ grpc: P.suiMainnet, grpcFallback: P.suiMainnetFallback }),
+  solanaMainnetSends: true as const,
+  suiMainnetSends: true as const,
+});
+/** The vault page's SOLANA_RPC_ORIGINS and SUI_GRAPHQL_ORIGINS for SOLSUI_ENV, as gen-wrangler writes them. */
+export const SOLSUI_VAULT_ORIGINS = Object.freeze({
+  solana: Object.freeze([P.solanaDevnet, P.solanaDevnetFallback, P.solanaMainnet]),
+  sui: Object.freeze([P.suiTestnet, P.suiTestnetFallback, P.suiMainnet, P.suiMainnetFallback].map((u) => new URL(u).origin)),
+});
+/** `/approve`'s EVM_PREVIEW_ORIGINS for SOLSUI_ENV: the window's mainnet providers, sorted, each once. */
+export const SOLSUI_PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set([P.solanaMainnet, P.suiMainnet, P.suiMainnetFallback])].sort());
 /** The window's two lines in packages/web/src/auth/reviewed-list.ts, as built. */
 export const WINDOW_LIST_LINES =
   'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;\nexport const WINDOW_REVIEW_NOTES: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES;';

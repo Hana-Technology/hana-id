@@ -168,7 +168,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, solsuiVault: 4556, solsuiAuth: 4557, solsuiApi: 4558, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -181,7 +181,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(33);
+    expect(new Set(Object.values(PORTS)).size).toBe(36);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -357,7 +357,7 @@ describe('the e2e env', () => {
   it('the fixture’s records pass the gate only with its own notes table, and name notes that don’t exist (so they can’t pass for real reviews)', async () => {
     const { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } = await import('../src/reviewed-calls-fixture.ts');
     const { PROGRAM_REVIEW_NOTES, isLiveReviewedCall } = await import('@hana-id/core/decode');
-    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(15);
+    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(17);
     for (const e of WINDOW_REVIEWED_PROGRAMS) {
       expect(isLiveReviewedCall(e, WINDOW_REVIEW_NOTES), e.id).toBe(true);
       expect(isLiveReviewedCall(e, PROGRAM_REVIEW_NOTES), e.id).toBe(false);
@@ -382,6 +382,8 @@ describe('the e2e env', () => {
       ['sodax-avalanche-bridge', false],
       ['sodax-ethereum-swap', true],
       ['sodax-ethereum-bridge', false],
+      ['sodax-sui-swap', true],
+      ['sodax-sui-bridge', false],
     ]);
   });
 

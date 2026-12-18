@@ -335,7 +335,7 @@ describe('the question: answered by the page, bound to the run, the question and
   it('the page sees the code and the env name; the right run token, question and code answer it', async () => {
     const s = await asking([QUESTION]);
     const r = s.c.state(ENV).run!;
-    expect(r.question).toEqual({ id: expect.any(String), code: CODE, env: ENV });
+    expect(r.question).toEqual({ id: expect.any(String), code: CODE, env: ENV, sign: null });
     expect(r.token).toMatch(/^tok/u);
     const body = { id: r.id, question: r.question!.id, code: CODE, answer: CODE };
     expect(s.c.answer(body, 'guess')).toEqual({ ok: false, status: 403, why: 'reload the page and try again' });

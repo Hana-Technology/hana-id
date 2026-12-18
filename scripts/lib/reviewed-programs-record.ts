@@ -315,8 +315,8 @@ export interface SuiObjectRecord {
   /**
    * The object version read when recorded. A read below it fails (stale or replayed). With `watch` (an admin cap,
    * which only an admin call moves), a read above it prints a notice, or fails with `moveFails` (a cap whose powers
-   * reach state the check can't read whole, such as the asset manager's executor set); without `watch` (a shared
-   * object every deposit moves), a read above it is expected.
+   * reach state the check can't read whole, or, as the asset manager's, can switch the package or add an executor);
+   * without `watch` (a shared object every deposit moves), a read above it is expected.
    */
   readonly objectVersion: number;
   readonly watch: boolean;
@@ -326,6 +326,32 @@ export interface SuiObjectRecord {
    * offline (lib/sui-program-read.ts `suiDynamicFieldId`), so the id read is the one the parent's key names.
    */
   readonly dynamicField?: { readonly parent: string; readonly keyType: string; readonly key: string };
+  /**
+   * For a shared object: every dynamic field it has, listed whole on both providers (StateService/ListDynamicFields,
+   * every page), sorted by `fieldId`. A field added, removed or changed fails the check, so an admin can't add a
+   * second executor (or anything else) beside the recorded ones unseen. Required on every shared object (the record's
+   * own check); `[]` when it has none.
+   */
+  readonly dynamicFields?: readonly SuiDynamicFieldRecord[];
+}
+
+/**
+ * One dynamic field of a shared object as recorded: `field` (its value inside the field) or `object` (its value an
+ * object of its own, `childId`); its object id; its name's Move type and BCS bytes (hex); its value's Move type.
+ */
+export interface SuiDynamicFieldRecord {
+  readonly kind: 'field' | 'object';
+  readonly fieldId: string;
+  readonly nameType: string;
+  readonly name: string;
+  readonly valueType: string;
+  readonly childId?: string;
+  /**
+   * Why this field's value needs no record of its own. Without it, the record's own check requires one: a
+   * dynamic-field record at `fieldId` (a value field), or a record of the child (an object field), so the value is
+   * read and compared on every run, not only the field's name and type. A waiver is a reviewed sentence, never blank.
+   */
+  readonly unread?: string;
 }
 
 /**
@@ -697,6 +723,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'relayMode[4]', slot: '0x9321edea6e3be4df59a344b401fab4f888b556fda1f954244cff9204bad624b8', value: ZERO_WORD },
         { label: 'relayMode[6]', slot: '0x13acf3fc7bed94759963f076d5d3443d88732026bffc8253bdf4a6e65f21ecc5', value: ZERO_WORD },
         { label: 'relayMode[2]', slot: '0x6add646517a5b0f6793cd5891b7937d28a5b2981a5d88ebc7cd776088fea9041', value: ZERO_WORD },
+        // Sui (relay 21; piece M5d): read 2026-12-18 at Sonic block 84,264,068 from both providers, agreeing.
+        { label: 'relayMode[21]', slot: '0xb29f796e1978e2043677a1f0396c8f9106e30db6bae4734a9de4f7fffa6f3fb8', value: ZERO_WORD },
         // Short bytes (20): the data and its length (2 × 20) in one word.
         { label: 'spokeAssetManager[30]', slot: '0x6117fee2f1274e1b392d2c3fe842478040a980d896757f38cbfe2ceebfa9f55f', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         // Long bytes (40, the Stellar asset manager's ScVal XDR): 2 × 40 + 1 in the slot, the data at keccak256(slot).
@@ -709,6 +737,14 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'spokeAssetManager[4]', slot: '0x83ec6a1f0257b830b5e016457c9cf1435391bf56cc98f369a58a54fe93772465', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         { label: 'spokeAssetManager[6]', slot: '0xc69056f16cbaa3c616b828e333ab7d3a32310765507f8f58359e99ebb7a885f3', value: '0x5bdd1e1c5173f4c912cc919742fb94a55ecfaf86000000000000000000000028' },
         { label: 'spokeAssetManager[2]', slot: '0xc3a24b0501bd2c13a7e57f2db4369ec4c223447539fc0724a9d55ac4a06ebd4d', value: '0x39e77f86c1b1f3fbab362a82b49d2e86c09659b4000000000000000000000028' },
+        // Sui: 149 bytes (a long `bytes`: 2 × 149 + 1 = 299), the UTF-8 text "0xa17a…f922::asset_manager::0xcb73…8b61": the
+        // package where the asset manager's types were first published (the delivery's target type) and the `Config`.
+        { label: 'spokeAssetManager[21]', slot: '0x94f2575c7592b1dfd5a8846a17482da7b0e38fb10c93880d74916c5f16792464', value: numberWord(299) },
+        { label: 'spokeAssetManager[21] data 0', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8c', value: '0x3078613137613430393136346431363736646237316234313161623530383133' },
+        { label: 'spokeAssetManager[21] data 1', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8d', value: '0x6261326337646435343764326466353338633639393034393536366631666639' },
+        { label: 'spokeAssetManager[21] data 2', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8e', value: '0x32323a3a61737365745f6d616e616765723a3a30786362373334363333393334' },
+        { label: 'spokeAssetManager[21] data 3', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8f', value: '0x3062376638646561343066636166623730373231646332666366613765383632' },
+        { label: 'spokeAssetManager[21] data 4', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f90', value: '0x3661383966643935346434366331663932386236310000000000000000000000' },
         // What a deposit of each token mints on the hub (`overrideToken` re-points it).
         { label: 'assets[30][ETH]', slot: '0xc17aa066ad4087c6bd0a5a817dd9425f941370a971b89568f7daf6a4c0c1fe0e', value: addressWord('0x70178089842be7f8e4726b33f0d1569db8021faa') },
         { label: 'assets[30][USDC]', slot: '0xa8ee91b8b5881cdf7126af1e463c8d20576b1fd1596dc122af68f50b3c4e0297', value: addressWord('0x72e852545b024ddcbc5b70c1bcbdaa025164259c') },
@@ -727,6 +763,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'assets[6][USDC]', slot: '0xce74f1e4927e033feb8c05215cccb826d5bc2f6ea263991ad51da34c1c4dc75c', value: addressWord('0x41abf4b1559ff709ef8150079bcb26db1fffd117') },
         { label: 'assets[2][ETH]', slot: '0xfca27dc9c61fa5048bd825119b4168d3d9e6c81a34f72d793e19eb85ffa240e1', value: addressWord('0xaeafa26e43f46cd83efe89b1e57c858eb5685a24') },
         { label: 'assets[2][USDC]', slot: '0x8fb78f519ae24273324f6ba94f7edecb3923c61208d1c5d73af9d12ba3f98a5e', value: addressWord('0x46bd0ce9b2b455ac4377cd142ecb8b719715197d') },
+        // Sui's keys are the UTF-8 coin type with "0x" and the full 64-character address, as the deposit's `token` is.
+        { label: 'assets[21][SUI]', slot: '0xa83ac3c0cd15c90759365aa7503b401938ec715cf6ea03cc130e38f91fdb1258', value: addressWord('0x4676b2a551b25c04e235553c1c81019337384673') },
+        { label: 'assets[21][USDC]', slot: '0xf50e363011b577ceda3c207ff37a376430b2d940cff425ad233b8726dd01c576', value: addressWord('0x5635369c8a29a081d26c2e9e28012fca548ba0cb') },
       ],
     },
     proxy({
@@ -792,6 +831,12 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'perChain[2] validators[1]', slot: '0xce69ad09c79cd38934b567412ffa82bf024fcb938a8b7ec112fb038de5047bb3', value: addressWord(VALIDATOR_B) },
         { label: 'perChain[2] validators[2]', slot: '0xce69ad09c79cd38934b567412ffa82bf024fcb938a8b7ec112fb038de5047bb4', value: addressWord(VALIDATOR_C) },
         { label: 'perChain[2] threshold', slot: '0x89832631fb3c3307a103ba2c84ab569c64d6182a18893dcd163f0f1c2090733b', value: numberWord(3) },
+        // Sui (relay 21; piece M5d), read 2026-12-18 at Sonic block 84,264,068 from both providers: the same three, three of three.
+        { label: 'perChain[21] validators length', slot: '0xdcae836ed36bf3d20474cfcca00229d5b3b00239a2a956d8ca4bf29e25a7143c', value: numberWord(3) },
+        { label: 'perChain[21] validators[0]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68ea', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[21] validators[1]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68eb', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[21] validators[2]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68ec', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[21] threshold', slot: '0xdcae836ed36bf3d20474cfcca00229d5b3b00239a2a956d8ca4bf29e25a7143d', value: numberWord(3) },
       ],
     },
     proxy({
@@ -823,6 +868,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     hubAsset({ id: 'sodax-hub-asset-avalanche-usdc', name: 'Sodax hub asset: Avalanche USDC', proxy: '0x41abf4b1559ff709ef8150079bcb26db1fffd117', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-ethereum-eth', name: 'Sodax hub asset: Ethereum ETH', proxy: '0xaeafa26e43f46cd83efe89b1e57c858eb5685a24', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-ethereum-usdc', name: 'Sodax hub asset: Ethereum USDC', proxy: '0x46bd0ce9b2b455ac4377cd142ecb8b719715197d', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
+    // Sui's two (piece M5d; read 2026-12-18 at Sonic block 84,264,068, both providers): the same implementation and the
+    // hub assets' usual proxy build.
+    hubAsset({ id: 'sodax-hub-asset-sui-sui', name: 'Sodax hub asset: Sui SUI', proxy: '0x4676b2a551b25c04e235553c1c81019337384673', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-sui-usdc', name: 'Sodax hub asset: Sui USDC', proxy: '0x5635369c8a29a081d26c2e9e28012fca548ba0cb', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     // Its nonce read 2026-12-16T19:58Z at Sonic block 84,201,745, both providers agreeing (D1140).
     safe('sonic', { nonce: 449 }),
     proxy({
@@ -1190,7 +1239,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // package is immutable; what can change is a new version (the UpgradeCap), the Config that names the package the
     // SDK calls and the hub it sends to, the connection's State (who signs deliveries), the rate limits' state, and the
     // caps' owners, the one executor and the SUI and USDC rate limits (dynamic fields, their ids derived offline),
-    // and the UpgradeCaps of the linked packages. Not watched yet: the hub's words for relay id 21 on Sonic (required
+    // every dynamic field of the three shared objects (listed whole on each run), and the UpgradeCaps of the linked
+    // packages. Not watched yet: the hub's words for relay id 21 on Sonic (required
     // once a Sui entry exists: recordNetworkProblems) (docs/operations.md "Sodax upgrade watch", "Not watched on Sui").
     {
       kind: 'sui-multisig',
@@ -1261,12 +1311,14 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['token_deposits.size'],
       objectVersion: 1150033502,
       watch: false,
+      // Its one dynamic field: the executor (recorded on its own below, with its value).
+      dynamicFields: [{ kind: 'field', fieldId: '0x354c79946364c263db9632b9a3076d648d47fe5c60a73e9c3f573991c79b7205', nameType: `${SUI_AM_V9}::asset_manager::ExecutorKey`, name: SUI_EXECUTOR.slice(2), valueType: 'bool' }],
     },
     {
       // The one executor (a dynamic field `ExecutorKey { executor } -> bool` on the Config, set with the AdminCap):
-      // who may relay deliveries to Sui. Listed once with StateService/ListDynamicFields (2026-12-18, read-only); its
-      // id is derived offline from the key. A new executor is a new field this read can't see: so a move of the
-      // asset manager's AdminCap fails the check (`moveFails`, below).
+      // who may relay deliveries to Sui. Its id is derived offline from the key; a new executor is a new field, which
+      // the Config's listing (`dynamicFields`, above) fails on, and a move of the asset manager's AdminCap fails the
+      // check too (`moveFails`, below).
       kind: 'sui-object',
       id: 'sodax-sui-asset-manager-executor',
       name: 'Sodax Sui asset manager executor',
@@ -1300,6 +1352,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['conn_sn', 'receipts.size'],
       objectVersion: 1150033502,
       watch: false,
+      dynamicFields: [],
     },
     {
       kind: 'sui-object',
@@ -1329,6 +1382,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['executed_messages.size'],
       objectVersion: 1144923002,
       watch: false,
+      dynamicFields: [],
     },
     tokenLimit({ id: 'sodax-sui-rate-limit-sui', name: 'Sodax Sui rate limit: SUI', token: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', object: '0xfe7847fad9bbb3d9417e8de88564b3f0ce493a40a66eb514378d22fc6e72fd6f', limit: { max_available: '43825908585600', rate_per_second: '1217386349' }, objectVersion: 1144922998 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-usdc', name: 'Sodax Sui rate limit: USDC', token: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', object: '0xf82dca4b4744a7ea482494217d3a0d637ba2315d83031319829c1350b076cb40', limit: { max_available: '30000000000', rate_per_second: '2777777' }, objectVersion: 1144923002 }),
@@ -1351,7 +1405,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     tokenLimit({ id: 'sodax-sui-rate-limit-usdsui-44f8', name: 'Sodax Sui rate limit: USDSUI (0x44f8…)', token: '0x44f838219cf67b058f3b37907b655f226153c18e33dfcd0da559a844fea9b1c1::usdsui::USDSUI', object: '0x2092f7e200d7b2192ad88b54730ec3833bcb26b70c871775a81e78a15264501a', limit: { max_available: '10000000000', rate_per_second: '925925' }, objectVersion: 1133504222 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-yap-sui-83f1', name: 'Sodax Sui rate limit: YAP_SUI (0x83f1…)', token: '0x83f1bb8c91ecd1fd313344058b0eed94d63c54e41d8d1ae5bff1353443517d65::yap_sui::YAP_SUI', object: '0xc59d37fcdcee97b9b689d2a4ec5c2ebd656481db015a5983c5ee57951b6fed10', limit: { max_available: '11520000000000', rate_per_second: '1066666666' }, objectVersion: 1069786756 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-trevin-sui-5028', name: 'Sodax Sui rate limit: TREVIN_SUI (0x5028…)', token: '0x502867b177303bf1bf226245fcdd3403c177e78d175a55a56c0602c7ff51c7fa::trevin_sui::TREVIN_SUI', object: '0x724d28ac59aa92ef5fd6ebb6fd0345d15a8d9e9a91e71109bfc4fd816f84d571', limit: { max_available: '11520000000000', rate_per_second: '1066666666' }, objectVersion: 1074007709 }),
-    // The asset manager's AdminCap reaches the executor set, which a read by id can't see whole: any use fails.
+    // The asset manager's AdminCap reaches the executor set: any use fails (kept beside the Config's listing).
+    // The connection's AdminCap reaches only the State's validators and threshold (compared) and the State's dynamic
+    // fields (listed): a use is a notice, as the rate limits' cap is.
     { ...suiCap({ id: 'sodax-sui-asset-manager-admin-cap', name: 'Sodax Sui asset manager AdminCap', object: '0xdfb3027814908203f8c7906175668005a3a613ddaea4fc14abe2f1a2a51912d6', type: `${SUI_AM_ORIGINAL}::asset_manager::AdminCap`, objectVersion: 1144922992 }), moveFails: true },
     suiCap({ id: 'sodax-sui-connection-admin-cap', name: 'Sodax Sui connection AdminCap', object: '0x980768c9b90ca2e3d8bc8b2617abda83ce1cc173a5e57d571721927c2df5af12', type: `${SUI_CONNECTION_ORIGINAL}::connectionv3::AdminCap`, objectVersion: 550343793 }),
     suiCap({ id: 'sodax-sui-rate-limits-admin-cap', name: 'Sodax Sui rate limits AdminCap', object: '0x5781a388855b379e816edd76708aab47984b0b0cc432c86f10095485651eaa97', type: `${SUI_RATE_LIMITS_ORIGINAL}::rate_limits::AdminCap`, objectVersion: 998336876 }),

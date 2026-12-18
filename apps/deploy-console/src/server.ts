@@ -10,7 +10,8 @@
 //     The server logs no request, so the token is nowhere else;
 //   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
 //     method but GET and HEAD gets 405, except a POST to the actions (ACTION_PATHS: the deploy's start, answer and
-//     stop, the release steps and the contract's Build and Check);
+//     stop, the release steps, the contract's Build and Check, and its Propose, Approve and Execute, which sign only in
+//     a console started with --sign);
 //   - a POST must also name this origin (Origin, required) and, when the browser says, come from it (Sec-Fetch-Site
 //     same-origin), be JSON (application/json, which a form or another site's simple request can't send), at most 4 KiB,
 //     and carry a token in x-deploy-console-token that only this origin's page can read: the console's action token to
@@ -53,8 +54,8 @@ export interface ConsoleData {
   log: (env: string, run: string, log: string) => Promise<string[]>;
 }
 
-/** The actions: the only POSTs, each with a JSON body and a token. The release steps, Build and Check are runs of the deploy's one slot. */
-export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop', '/api/contract/build', '/api/contract/check'] as const;
+/** The actions: the only POSTs, each with a JSON body and a token. The release steps, Build and Check, and the signing steps are runs of the deploy's one slot. */
+export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop', '/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute'] as const;
 type ActionPath = (typeof ACTION_PATHS)[number];
 /** The header carrying an action's token. */
 export const TOKEN_HEADER = 'x-deploy-console-token';
@@ -73,6 +74,10 @@ export interface ConsoleActions {
   build: (body: unknown, token: string | undefined) => ActionResult;
   /** contract:verify in the one slot (the action token, like start). */
   check: (body: unknown, token: string | undefined) => ActionResult;
+  /** contract:propose, contract:approve, contract:execute in the one slot (the action token; refused without --sign). */
+  propose: (body: unknown, token: string | undefined) => ActionResult;
+  approve: (body: unknown, token: string | undefined) => ActionResult;
+  execute: (body: unknown, token: string | undefined) => ActionResult;
 }
 
 /** Each action path's action. */
@@ -83,6 +88,9 @@ const ACTION_OF: Readonly<Record<ActionPath, keyof Omit<ConsoleActions, 'state'>
   '/api/release/coop': 'coop',
   '/api/contract/build': 'build',
   '/api/contract/check': 'check',
+  '/api/contract/propose': 'propose',
+  '/api/contract/approve': 'approve',
+  '/api/contract/execute': 'execute',
 };
 
 export interface GuardRequest {

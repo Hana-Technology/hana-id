@@ -92,6 +92,10 @@
 //                                     address, a salt, a path or a sub)
 //   GET  /__e2e/activity?appId=<id>   [{day, chain, kind, outcome, n}]: the browser-counted approvals the Worker's own
 //                                     POST /v1/vault/activity added for that app (migration 0057, D1144)
+//   GET  /__e2e/user-events?appId=<id>  [{kind, chain, network, address, usdMicros, userId}]: the app's `user_events` rows
+//                                     (the mainnet demo's signatures and key exports), oldest first
+//   POST /__e2e/mainnet-demo          {appId, on}: the app's staff switch for the mainnet demo (`apps.mainnet_demo`) set
+//                                     straight in D1 → {changed}
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -195,6 +199,12 @@ function identityBindings(apiUrl: string): Record<string, string> {
   };
 }
 
+/** The secrets of `env` one env's Workers share (MockApiOptions.secretsOf). */
+function sharedSecrets(env: ApiEnv): Partial<ApiEnv> {
+  const { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK } = env;
+  return { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK };
+}
+
 export interface AppSpec {
   name?: string;
   scopeId?: string;
@@ -253,6 +263,17 @@ export interface MockApiOptions {
   googleKey?: () => Promise<unknown>;
   /** The mocked EVM chain (partner.ts): sponsorship's relayer broadcasts there; `/__e2e/evm-sponsor` sets accounts on it. */
   evm?: MockEvm;
+  /**
+   * The Solana and Sui wallets on (SOLANA_WALLETS and SUI_WALLETS, as gen-wrangler writes them for a manifest with the
+   * `solana` and `sui` blocks): only the Solana and Sui mainnet demo env's Worker (src/stack.ts SOLSUI_ENV).
+   */
+  chainWallets?: boolean;
+  /**
+   * The Worker whose secrets this one shares (its identity token keys and sub key, USER_ID_KEY, VAULT_KEK and
+   * FINGERPRINT_SALT_KEY): a second Worker of the same env on the same D1 (SOLSUI_ENV's), as a real env's Workers all
+   * carry one set. Without it a user signed in through both gets two User IDs, so two directory rows for one wallet.
+   */
+  secretsOf?: MockApi;
 }
 
 /** The session proof's refusals (D856), counted apart for the tests. */
@@ -309,6 +330,7 @@ export class MockApi {
       ...identityBindings(serves.apiUrl),
       // The wallet directory's user ids (D312): a throwaway uid key, as usage-setup sets it on a real env.
       USER_ID_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+      ...(opts.secretsOf ? sharedSecrets(opts.secretsOf.env) : {}),
       // The mocked chain's sponsorship, no app yet (each request gets its own app's, sponsorRoute); the relayer object
       // reads the chain's settings from it. Only the default Worker sponsors: live mode's has no relayer.
       EVM_SPONSOR: e2eEvmSponsorVar(relayer.address),
@@ -320,6 +342,7 @@ export class MockApi {
       // Passkey piece 6-3: GET /v1/app lists a passkey for an app whose row and scope have one (src/server/chain.ts
       // `passkeyScopes`); no other app's answer changes.
       PASSKEYS: 'on',
+      ...(opts.chainWallets ? { SOLANA_WALLETS: 'on', SUI_WALLETS: 'on' } : {}),
     };
     env.LOGIN_RELAY = new MemoryNamespace(api.LoginRelay, () => env);
     if (this.control && this.evm) env.EVM_RELAYER = new MemoryNamespace(api.EvmRelayer, () => env, { soonAlarmMs: 250 });
@@ -334,7 +357,7 @@ export class MockApi {
     // Pushed, not set: the stack's Workers (the default and the live-mode one) share the mocked chain, each its own key.
     this.chain.sessionPoolKeys.push(`ed25519:${base58.encode(poolPublic)}`);
     // D982: the fingerprint salts' key (a throwaway one per stack), so POST /v1/wallets/record makes `pending` rows.
-    env.FINGERPRINT_SALT_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+    env.FINGERPRINT_SALT_KEY = opts.secretsOf?.env.FINGERPRINT_SALT_KEY ?? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
     env.RELAYER_KEY = {
       idFromName: (name: string): string => name,
       get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => (pool === 'session' ? this.relaySession(call) : this.relayHome(pool, call)) }),
@@ -410,6 +433,11 @@ export class MockApi {
     const [col, v] = 'appId' in by ? ['app_id', by.appId] : ['scope_id', by.scopeId];
     const rows = this.d1.db.prepare(`SELECT kind, detail_json AS d FROM security_events WHERE ${col} = ? ORDER BY detected_at, id`).all(v) as { kind: string; d: string }[];
     return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
+  }
+
+  /** The app's `user_events` rows (the mainnet demo's signatures and key exports), oldest first. */
+  userEvents(appId: string): { kind: string; chain: string | null; network: string | null; address: string | null; usdMicros: number | null; userId: string | null }[] {
+    return this.d1.db.prepare('SELECT kind, chain, network, address, usd_micros AS usdMicros, user_id AS userId FROM user_events WHERE app_id = ? ORDER BY at, id').all(appId) as never;
   }
 
   /** D1144: the app's `app_activity_days` rows (one per period, a day or a month), their members parsed. */
@@ -1020,6 +1048,14 @@ export class MockApi {
         return json(409, { error: String((e as Error).message) });
       }
     }
+    if (p === '/__e2e/mainnet-demo' && req.method === 'POST') {
+      // Staff's switch (`apps.mainnet_demo`) on or off for one app, written straight to D1: the admin portal's change
+      // record (who, when, why) is bypassed; only the stack's tests can call this.
+      const { appId, on } = (await req.json()) as { appId?: unknown; on?: unknown };
+      if (typeof appId !== 'string' || typeof on !== 'boolean') return json(400, { error: 'bad_request' });
+      return json(200, { changed: Number(this.d1.db.prepare('UPDATE apps SET mainnet_demo = ? WHERE id = ?').run(on ? 1 : 0, appId).changes) });
+    }
+    if (p === '/__e2e/user-events' && req.method === 'GET') return json(200, this.userEvents(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/activity' && req.method === 'GET') return json(200, this.activityRows(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/security-events' && req.method === 'GET') {
       const scopeId = url.searchParams.get('scopeId');

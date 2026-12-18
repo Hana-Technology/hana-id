@@ -33,10 +33,11 @@ export const MARKER_LIFE_MS = 30 * 24 * 60 * 60_000;
 /** How long Google needing the user for the swapped order's silent email request keeps this browser on today's order. */
 export const NOT_BEFORE_MS = 30 * 24 * 60 * 60_000;
 /**
- * How long any other failed answer to that request keeps this browser on today's order. A day: a transient Google
- * error is over well before then, and today's order costs only its ~1.2 s on this browser's sign-ins until then; a
- * lasting one (an `invalid_request`) repeats at most once a day per browser, not on every sign-in, and an identity
- * with no wallet that met it signs in on its next try.
+ * How long any other answer to that request that gives no email permission keeps this browser on today's order: an
+ * error outside SILENT_ERRORS, but also a malformed answer or an ID token where an access token was asked. A day: a
+ * transient Google error is over well before then, and today's order costs only its ~1.2 s on this browser's sign-ins
+ * until then; a lasting one (an `invalid_request`) repeats at most once a day per browser, not on every sign-in, and
+ * an identity with no wallet that met it signs in on its next try.
  */
 export const PAUSE_MS = 24 * 60 * 60_000;
 /** A marker time this far past the device's clock is malformed (a clock moved back by more is no marker). */
@@ -100,6 +101,9 @@ export function clearReturning(storage: Storage | null, clientId: string, now: n
  */
 export function pauseReturning(storage: Storage | null, clientId: string, now: number): void {
   const m = read(storage, clientId);
+  // Not atomic across tabs: another tab's 30-day "not before" written between this read and the write below is
+  // replaced by this day's. The cost is one extra silent attempt after a day (Google needing the user then writes the
+  // 30 days again), never a wider rule.
   if (m && 'nb' in m && m.nb > now + PAUSE_MS && m.nb <= now + NOT_BEFORE_MS + FUTURE_SLACK_MS) return;
   write(storage, clientId, { v: 1, nb: now + PAUSE_MS });
 }

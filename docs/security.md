@@ -5743,7 +5743,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
     shape (the two Google trips and their timing) that this browser signed in to some app on the shared Google client
     in the last 30 days; for a `pk_test_` app the `timings` lack `firstLoad` and `firstPrep`. It reveals no identity,
     no address and not which app (security review of the switch-on, low L3; accepted with the Tech Lead's go-live
-    confirmation, 2026-12-18).
+    confirmation, 2026-12-18, D1186).
   - **A closed window doesn't hold the sign-in.** The vault's read of slot 1 (written by the window after the token in
     this order and in second_request's) is a popup wait (D347): a window closed before writing it ends a sign-in that
     awaits the email check with `login_cancelled` instead of holding it to `LOGIN_PENDING_MS` (security review of PR

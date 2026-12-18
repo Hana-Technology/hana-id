@@ -10,6 +10,9 @@
   3. Networks with two providers keep the rule they had: both must answer and agree. Three are allowed on EVM networks
      only.
   4. The record entry goes in its own PR, after a few read-only calls to the new provider.
+  5. Every read is at the lowest head that answered. When the provider that named it is then left out at that height,
+     the check couldn't run (exit 2): simpler than reading again at another height, and never a pass on a height
+     only a left-out provider named (review of PR 599).
 - **Why.** Sonic's own RPC is in Hetzner Helsinki, and the route from Malaysia loses 70–90% of packets. On 2026-12-18 it
   timed out and every Sonic program went unchecked. A third provider keeps the check running through that, while a
   real change still needs two providers to agree.

@@ -10215,8 +10215,8 @@ What to do with one:
 4. `couldn't read …`: a provider refused or left the value out. Run it again later. If the rest of that program was
    also unread, the check has failed on that already.
 
-**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
-adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
+**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (piece C; built, off in every env), and at least daily while any is switched on (a network with no
+full check for more than 2 days is switched off, "The 2-day limit" below). Until then, before each mainnet demo session. Keep the
 output with the deploy's notes.
 
 **Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
@@ -10224,7 +10224,7 @@ but exit 0.
 
 | Exit | Last line | When | What to do |
 |---|---|---|---|
-| 0 | `OK: …` | every value matches the record on both providers | nothing |
+| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
 | 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
 | 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
@@ -10242,7 +10242,10 @@ after its retry) is left out with a line `NOTE reviewed-programs … (not needed
 compared)`: the other two agreeing is a full pass (exit 0). Fewer than two answering is exit 2 (`only 1 of the 3
 providers answered: the check needs at least 2`). A disagreement or a difference is exit 1, even with one provider
 down; so is a third answering wrongly (another chain, stuck, behind, another block, an empty or malformed answer):
-only a provider not answering is left out. Networks with two providers keep the rule above: both.
+only a provider not answering is left out. Every read is at the lowest head that answered; when the provider that
+named it then doesn't answer at that height, the check couldn't run (exit 2, `<provider>, whose latest block N is the
+height every read is at, didn't answer at it: run the check again`) rather than read at a height no counted provider
+named. Networks with two providers keep the rule above: both.
 
 **The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
 until a full check passes again. A full check of a network is a run in which it has no failure of its own and none of
@@ -10250,7 +10253,8 @@ its programs is affected (with three providers, one may be down), and the run ha
 network. The check keeps each network's last full pass in `.watch/reviewed-programs-last-pass.json` in the checkout it
 runs from (gitignored, not a secret: network keys and times only; `check-reviewed-programs` and `deploy-check --only
 reviewed-programs` both read and write it), written only for a network that fully passed. When a network's last full
-pass is more than 2 days old and this run didn't fully pass it, the check prints, before its last line:
+pass is more than 2 days old and this run didn't fully pass it, the check prints, before its last line (deploy-check
+prints the same line under its group, after `  reviewed-programs  `):
 
 ```
 SWITCH OFF NOW: Sonic has had no full check for more than 2 days (the last full pass was 2026-12-18T09:00:00.000Z): switch the reviewed calls off now: set `approvalWindow.reviewedPrograms` to `false` in every env's manifest and deploy the pages (docs/operations.md "Sodax upgrade watch", "The 2-day limit"); on again only after a full check passes
@@ -10258,11 +10262,13 @@ SWITCH OFF NOW: Sonic has had no full check for more than 2 days (the last full 
 
 The exit code stays what it would be (2, or 1). A network with no record yet (a new checkout, or a network never fully
 passed there) gets no line: the limit counts from the first full pass this checkout saw. A record that can't be read
-prints a `NOTE` naming the file and isn't rewritten: fix or delete it. The switch is a person's step, and the only one
+prints a `NOTE` naming the file and isn't rewritten: fix or delete it. A network's recorded time that isn't a time, or
+is later than now, counts as no record (no line for it) and prints a `NOTE` saying so. A record that can't be written
+prints a `NOTE` (this run's full pass isn't kept); the `FAIL` lines, the last line and the exit code are as without it. The switch is a person's step, and the only one
 there is covers every network: the check never writes anything outside the checkout.
 
 **It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
-down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old when its answer arrives; each head is aged then, as a run can take minutes) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
@@ -10282,8 +10288,9 @@ and both owner Safes; so every record carries at least one reading.
    new hub wallet code, an upgrade opcode in that code, the MPC relay switched on, a token re-pointed, another
    validator set or threshold). What was reviewed no
    longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
-   `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
-   exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
+   `false` in every env's manifest and deploy the pages (the switch, piece C, is built and off in every env: while it
+   is off, no reviewed call is live, and the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and
+   bridges). Tell the Tech Lead either way. Then
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.

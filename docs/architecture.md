@@ -2578,6 +2578,16 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    price fixed there is no floor. Sends, transfers, approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
+   Solana and Sui mainnet (M3g) are read from the build's pinned mainnet providers for the window
+   (`solanaMainnetPreview`, `suiMainnetPreview`): each must first prove mainnet (Solana's genesis hash, Sui's chain
+   identifier) and every provider given must answer the same amounts, else the line says "Couldn’t read the balance."
+   Solana: one `getMultipleAccounts([user, the user's USDC token account])`; the token account counts only when it is a
+   classic Token account of USDC's mint owned by the user (another owner or mint is unknown, never zero); the staff
+   demo's one-provider build (D1173) reads its one provider alone, as the window's test run does. Sui: `StateService/
+   GetBalance` for SUI and for USDC (its `balance`, address balance plus coins), the answer naming the coin type asked.
+   On a Solana mainnet token send the window's two-provider check also holds Approve, with the red "more leaving"
+   line, when the setup fee both agree on is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (core
+   `solanaTokenSetupOverMax`): the banner's value and the vault's cap count that much, so a higher fee would be short.
    Never auto-approved.
 4. After signing, the vault reports `POST /v1/mainnet-demo/events` (chain, network, kind, USD value), signed by the
    session key with the session's wallet proof of the address; no key or bytes. The API checks the proofs, the

@@ -2533,8 +2533,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
    caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
-   `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries, the reviewed listing and the
-   upgrade watch leave Sui out until pieces M5c and M5d. Fixtures: real deposits from two providers
+   `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries and the reviewed listing leave
+   Sui out until piece M5d. The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
+   `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
+   multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
    (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since

@@ -294,9 +294,11 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
       expect(e.data).toEqual({ reason: 'solana_blockhash_unknown', chain: 'solana', blockhash: HASH });
     });
 
-    it('a mainnet request still gets 4200, nothing fetched', async () => {
+    it('M3d: a mainnet request fails closed too (api_unavailable, solana_mainnet_check_unavailable), nothing fetched', async () => {
       const { views: v, calls } = refused();
-      expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'mainnet'))).code).toBe(ErrorCode.unsupportedMethod);
+      const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'mainnet'));
+      expect(e.code).toBe('api_unavailable');
+      expect(e.data).toMatchObject({ reason: 'solana_mainnet_check_unavailable', chain: 'solana', network: 'mainnet' });
       expect(calls).toEqual([]);
     });
   });
@@ -323,12 +325,23 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
       for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime']);
     });
 
-    it('no mainnet view, or a mainnet request: nothing asked', async () => {
+    it('no mainnet view: nothing asked for a devnet request', async () => {
       const a = views(devnetTx, DEVNET_ONLY);
       await recheckSolanaMainnet(a.views, MESSAGE, 'devnet');
+      expect(a.calls).toEqual([]);
+    });
+
+    it('M3d: a mainnet request is asked again of mainnet’s pair only (its blockhash still current), never devnet; no test-send check', async () => {
       const b = views(honest);
       await recheckSolanaMainnet(b.views, MESSAGE, 'mainnet');
-      expect([...a.calls, ...b.calls]).toEqual([]);
+      for (const url of [MA, MB]) expect(b.calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+      expect(b.calls.filter((c) => c.url === DEV)).toEqual([]);
+    });
+
+    it('M3d: H a mainnet request whose blockhash a mainnet provider no longer vouches for: refused (solana_blockhash_unknown)', async () => {
+      const per = { ...honest, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false] as Provider['valid'] } };
+      const e = await refusal(recheckSolanaMainnet(views(per).views, MESSAGE, 'mainnet'));
+      expect(e.data).toMatchObject({ reason: 'solana_blockhash_unknown', network: 'mainnet' });
     });
   });
 

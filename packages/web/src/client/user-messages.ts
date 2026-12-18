@@ -107,6 +107,8 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     mainnet_demo_wrong_destination: 'This would send money to a wallet that isn’t yours, so it was stopped. Nothing was signed.',
     mainnet_demo_unpriced: 'Journear has no price for this token, so nothing was signed.',
     mainnet_demo_prices_stale: 'Journear’s prices for this test version are out of date, so nothing was signed. Try again later.',
+    // M3f (D1174): the Tech Lead's wording, exactly; the values stay in `data` for the developer.
+    mainnet_demo_low_minimum: 'This swap could return much less than it takes.',
     // D871: the app's setup with Journear Passport, from any call to Journear's service.
     missing_key: APP_SETUP,
     unknown_app: APP_SETUP,

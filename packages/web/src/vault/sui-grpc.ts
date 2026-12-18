@@ -16,8 +16,8 @@
 // strictest either round gave. The whole check has SUI_GRPC_CHECK_BUDGET_MS. Public gRPC-web only: no key, no
 // credentials, no referrer, no cache, no redirect (core grpcWebTransport).
 //
-// In M2 no mainnet request reaches coinsOn: the port takes only `testnet` (core isSuiNetwork), and the vault builds
-// the mainnet view only in a demo build whose env has `suiMainnet` (no manifest has it). In such a build each testnet
+// Since M3e a Sui mainnet request reaches coinsOn only under the staff mainnet demo's rule (vault.ts suiMainnetRules),
+// and the vault builds the mainnet view only in a demo build whose env has `suiMainnet` (no manifest has it). In such a build each testnet
 // request asks it the reverse question, anyCoinOn (M2g, the test-send check in chain-network.ts): any coin on mainnet,
 // on either provider, refuses the request. The probe (scripts/lib/sui-vault-probe.ts) runs coinsOn on either network.
 import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, type SuiObjectRef, isSuiCheckNetwork } from '@hana-id/core';

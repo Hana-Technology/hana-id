@@ -155,7 +155,8 @@ import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAc
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
-import { checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet } from './chain-network.ts';
+import type { WalletProof } from '@hana-id/core/identity';
+import { type SuiViews, checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
 import { SuiView } from './sui.ts';
 import { SuiGrpcView } from './sui-grpc.ts';
@@ -848,6 +849,10 @@ export class Vault {
    */
   private mainnetDemo = false;
   private mainnetDemoCheckedAt = Number.NEGATIVE_INFINITY;
+  /** The send order (appReadSeq) of the GET /v1/app read whose staff switch `mainnetDemo` holds; -Infinity before any. */
+  private mainnetDemoSent = Number.NEGATIVE_INFINITY;
+  /** GET /v1/app reads, numbered as sent: strictly increasing, so two reads in one millisecond still have an order. */
+  private appReadSeq = 0;
   /** The prices a demo request is valued with (D436): the latest API answer the vault accepted, else the fixed table. */
   private mainnetDemoPrices: MainnetDemoPriceBook = fixedMainnetDemoPrices();
   /** The prices the SDK was last told about (JSON), so an unchanged book isn't re-sent. */
@@ -972,7 +977,7 @@ export class Vault {
   /**
    * M2e (D1166): Sui mainnet's two gRPC-web providers' reader, only in a demo build (a test app in a dev testnet env)
    * whose env has `sui` and `suiMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet
-   * provider. No request reaches it in M2: the port takes only testnet.
+   * provider. Since M3e a Sui mainnet request reaches it only under the staff mainnet demo's rule (suiMainnetRules).
    */
   private suiMainnet: SuiGrpcView | null = null;
   /** As solanaMainnetRefused, for `suiMainnet`. */
@@ -1266,14 +1271,14 @@ export class Vault {
     const suiMainnet = this.env.suiMainnet;
     this.suiMainnet = null;
     if (sui && suiMainnet && this.demoBuild) {
-      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: a mainnet
-      // request then gets 4200, still fail closed.
+      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: the Sui
+      // mainnet rule is never set then, so a mainnet request is refused (M3e), still fail closed.
       try {
         this.suiMainnet = new SuiGrpcView([suiMainnet.grpc, suiMainnet.grpcFallback], fetchFn, undefined, { network: 'mainnet' });
       } catch (e) {
         // Fail closed, as Solana's: testnet requests with a coin are refused (`sui_mainnet_check_unavailable`).
         this.suiMainnetRefused = true;
-        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet requests are refused until they are fixed.`);
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet and mainnet requests are refused until they are fixed.`);
       }
     }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
@@ -1529,6 +1534,7 @@ export class Vault {
   private readApp(): Promise<AppConfig> {
     const at = this.clock.now();
     const sent = this.perfNow();
+    const seq = ++this.appReadSeq;
     // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
     const consentId = this.session?.consent?.consentId ?? null;
     this.consentAsked = consentId;
@@ -1547,7 +1553,14 @@ export class Vault {
       this.applyServedRawSign(app, at);
       this.applyServedConsent(app, consentId, at, sent);
       if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-      this.mainnetDemo = app.mainnetDemo === true;
+      // The staff switch from the newest-sent read only (by send order, never by clock: two reads can share a
+      // millisecond): a slower, older reply never undoes a newer one. On a tie, "off" wins over "on". Freshness is the
+      // newest read time seen.
+      const demoOn = app.mainnetDemo === true;
+      if (seq > this.mainnetDemoSent || (seq === this.mainnetDemoSent && !demoOn)) {
+        this.mainnetDemo = demoOn;
+        this.mainnetDemoSent = seq;
+      }
       this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
       // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
       // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
@@ -3425,7 +3438,16 @@ export class Vault {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
       const deferMainnet = this.demoBuild && Vault.namesMainnet(request);
-      const rules = (rawSign: RawSign) => ({ rawSign, testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      const rules = (rawSign: RawSign) => ({
+        rawSign,
+        testApp: this.testApp && !deferMainnet,
+        reservedEvmDigests: this.reservedEvmDigests(addresses.evm),
+        ...this.solanaTokenRules(request),
+        ...this.suiTokenRules(request),
+        ...this.solanaMainnetRules(),
+        ...this.suiMainnetRules(),
+        ...(deferMainnet ? { mainnetDeferred: true as const } : {}),
+      });
       approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
       // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
       if (this.rawSign === 'approval' && Vault.needsRawSign(request) && !this.testApp && (await this.freshRawSign()) !== 'approval') {
@@ -3447,8 +3469,27 @@ export class Vault {
    * that holds Approve: the `solana` switch with its `solana.preview` providers (the window's, never fetched here).
    * Without them every token send is refused before any popup (`solana_token_check_off`).
    */
-  private solanaTokenRules(): { solanaTokenSends?: true } {
-    return this.env.solana && this.env.solanaPreview ? { solanaTokenSends: true } : {};
+  private solanaTokenRules(request: SignRequest): { solanaTokenSends?: true } {
+    // M3d: a mainnet request's token send needs the window's mainnet check (`solanaMainnetPreview`), never devnet's.
+    const mainnet = request.method === 'solana_signTransaction' && request.params.network === 'mainnet';
+    return this.env.solana && (mainnet ? this.env.solanaMainnetPreview : this.env.solanaPreview) ? { solanaTokenSends: true } : {};
+  }
+
+  /**
+   * M3d: the staff mainnet demo may sign Solana mainnet sends only in a demo build (a test app in a dev testnet env)
+   * whose env has the `solana.mainnet.demoSends` flag, whose mainnet view was built (not refused at start-up), and whose
+   * test-send check (D1165) is wired for Solana, so a devnet send can't pass for a mainnet one unchecked. Otherwise
+   * nothing, and every Solana mainnet request is refused before any popup (signing.ts solanaMainnetAllowed). Each app
+   * still needs the staff switch, confirmed fresh (freshMainnetDemo), before the request is valued.
+   */
+  private solanaMainnetRules(): { solanaMainnet?: true } {
+    if (!this.demoBuild || this.env.solanaMainnetSends !== true) return {};
+    return solanaTestSendWired(this.solanaViews()) ? { solanaMainnet: true } : {};
+  }
+
+  /** The Solana views the network checks read (chain-network.ts). */
+  private solanaViews(): { devnet: SolanaView | null; mainnet: SolanaView | null; mainnetRefused: boolean } {
+    return { devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused };
   }
 
   /**
@@ -3457,8 +3498,28 @@ export class Vault {
    * every Sui token send is refused before any popup (`sui_token_check_off`). Set in the same change as the window's
    * hold (approve-page.ts, preview/sui-token-check.ts): never one without the other.
    */
-  private suiTokenRules(): { suiTokenSends?: true } {
-    return this.env.sui && this.env.suiPreview ? { suiTokenSends: true } : {};
+  private suiTokenRules(request: SignRequest): { suiTokenSends?: true } {
+    // M3e: a mainnet request's token send needs the window's mainnet check (`suiMainnetPreview`), never testnet's.
+    const mainnet = request.method === 'sui_signTransaction' && request.params.network === 'mainnet';
+    return this.env.sui && (mainnet ? this.env.suiMainnetPreview : this.env.suiPreview) ? { suiTokenSends: true } : {};
+  }
+
+  /**
+   * M3e, Sui's twin of solanaMainnetRules: the staff mainnet demo may sign Sui mainnet sends only in a demo build (a
+   * test app in a dev testnet env) whose env has the `sui.mainnet.demoSends` flag, whose mainnet view was built (not
+   * refused at start-up), and whose test-send check is wired for Sui, so a testnet send can't pass for a mainnet one
+   * unchecked. Otherwise nothing, and every Sui mainnet request is refused before any popup (signing.ts
+   * suiMainnetAllowed). Each app still needs the staff switch, confirmed fresh (freshMainnetDemo), before the request
+   * is valued.
+   */
+  private suiMainnetRules(): { suiMainnet?: true } {
+    if (!this.demoBuild || this.env.suiMainnetSends !== true) return {};
+    return suiTestSendWired(this.suiViews()) ? { suiMainnet: true } : {};
+  }
+
+  /** The Sui views the network check reads (chain-network.ts). */
+  private suiViews(): SuiViews {
+    return { testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused };
   }
 
   /** approvalSubject, with a mainnet demo refusal also said in Hana's own UI (the launcher), not only to the page. */
@@ -4888,7 +4949,16 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), {
+      rawSign,
+      testApp: this.testApp,
+      mainnetDemo,
+      reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm),
+      ...this.solanaTokenRules(request),
+      ...this.suiTokenRules(request),
+      ...this.solanaMainnetRules(),
+      ...this.suiMainnetRules(),
+    });
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test
@@ -4902,17 +4972,29 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Solana phase 1: the message names no network either; its recent blockhash must be a current one of the network
-    // the request names (devnet: the port takes no other) on that network's providers, each first proved on it by its
-    // genesis hash, before any popup (chain-network.ts).
+    // the request names on that network's providers, each first proved on it by its genesis hash, before any popup
+    // (chain-network.ts). M3d: one network value end to end: read once from the request into the subject's context
+    // (approvalContent), and that value, never the request again, is what the providers are asked about here, what the
+    // window shows (the digest binds it) and what the signer is given (signing.ts approvedSolanaNetwork). A mainnet
+    // request gets here only under the demo's rule, after the staff switch was read fresh (freshMainnetDemo, above).
+    const solanaNetwork = 'solanaNetwork' in subject.context ? subject.context.solanaNetwork : null;
     if (request.method === 'solana_signTransaction') {
-      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
+      if (solanaNetwork === null) throw new Error('A Solana subject without its network');
+      await checkSolanaNetwork(this.solanaViews(), subject.bytes, solanaNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
-    // coins of this address on the network the request names (testnet: the port takes no other) on that network's
-    // providers, each first proved on it by its chain identifier, before any popup (chain-network.ts).
+    // coins of this address on the network named on that network's providers, each first proved on it by its chain
+    // identifier, before any popup (chain-network.ts). M3e, as Solana's: one network value end to end, the subject's
+    // (read once from the request into its context), never the request again: what the providers are asked about here
+    // (with the rule run for that network), what the window shows and what the signer is given (signing.ts
+    // approvedSuiNetwork). A mainnet request gets here only under the demo's rule, after the staff switch was read
+    // fresh. A Sui send has no ask again before signing: a coin at its version and digest is a fixed fact, not a
+    // freshness one (a spent coin fails on chain).
+    const suiNetwork = 'suiNetwork' in subject.context ? subject.context.suiNetwork : null;
     if (request.method === 'sui_signTransaction') {
-      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused }, subject.bytes, subject.address, request.params.network);
+      if (suiNetwork === null) throw new Error('A Sui subject without its network');
+      await checkSuiNetwork(this.suiViews(), subject.bytes, subject.address, suiNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4988,17 +5070,35 @@ export class Vault {
     if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
+    // A mainnet demo request (every chain's): the staff switch is confirmed again now, after the popup, which can stay
+    // up for minutes. Usually free (the read before the popup is still fresh). Switched off meanwhile: refused as a
+    // switched-off demo is before the popup (approvalSubject); unconfirmable: mainnet_demo_unconfirmed. Nothing signed.
+    if (demo) {
+      const still = await this.freshMainnetDemo();
+      if (this.live() !== s) throw sessionEnded(s);
+      const mainnet = mainnetOfRequest(request);
+      if (!still) throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+    }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
-    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. A refusal here
-    // signs nothing (chain-network.ts recheckSolanaMainnet).
-    if (request.method === 'solana_signTransaction') {
-      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
+    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet
+    // request is asked again too (both mainnet providers still vouch for its blockhash). A refusal here signs nothing
+    // (chain-network.ts recheckSolanaMainnet). The subject's network, as before the popup.
+    if (request.method === 'solana_signTransaction' && solanaNetwork !== null) {
+      await recheckSolanaMainnet(this.solanaViews(), subject.bytes, solanaNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    const result = signRequest(s.prk, request, subject);
+    // M3d: a Solana (M3e: or Sui) mainnet demo signature's wallet proof is made in the same derivation as the signature
+    // (no stored proof for either): public bytes, kept here only for the report below, never logged or sent to the page.
+    // It proves the session controls the address; it is not tied to this transaction.
+    let signedProof: WalletProof | null = null;
+    const demoProof =
+      demo && mainnetDemo && (solanaNetwork === 'mainnet' || suiNetwork === 'mainnet')
+        ? { ctx: { signer: this.env.signer, appId: this.config.appId, sessionPublicKey: Uint8Array.from(s.sessionPk) }, take: (p: WalletProof) => void (signedProof = p) }
+        : undefined;
+    const result = signRequest(s.prk, request, subject, demoProof);
     this.countActivity(subject, 'approved');
     this.maybeTouch();
-    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices);
+    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof);
     return result;
   }
 
@@ -5149,16 +5249,17 @@ export class Vault {
    * The mainnet demo's usage event (D428): what was signed, on which network, for how much, from which address; never
    * a key, a signature or the transaction's bytes. Best effort: a failure never touches the signature.
    */
-  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook): void {
-    // The mainnet demo covers Stellar and EVM only (never NEAR, D726).
+  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null): void {
+    // The mainnet demo covers Stellar, EVM, (M3d) Solana and (M3e) Sui (never NEAR, D726).
     const chain = subject.chain;
-    if (chain !== 'stellar' && chain !== 'evm') return;
+    if (chain !== 'stellar' && chain !== 'evm' && chain !== 'solana' && chain !== 'sui') return;
     // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
     // Sui address is read the same way here, so it is reported.
     const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) });
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
-    const proof = s.walletProofs?.[chain];
+    // Solana's (M3d) and Sui's (M3e) were made with the signature, by the same key, not stored with the session.
+    const proof = chain === 'solana' || chain === 'sui' ? signedProof : s.walletProofs?.[chain];
     if (!assessed.ok || !api || !proof || proof.address !== subject.address) return;
     const network = assessed.network.chain === 'evm' ? String(assessed.network.chainId) : assessed.network.network;
     void demoEventBody(s.keyPair.privateKey, {

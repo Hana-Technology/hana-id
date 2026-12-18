@@ -25,6 +25,8 @@ interface FakeChain {
   fail?: 'status' | 'block' | 'query';
   /** Block-at-height reads that fail before one succeeds (a node behind). */
   behind?: number;
+  /** What a block-at-height read throws while behind (default: the JSON-RPC answer `UNKNOWN_BLOCK`). */
+  behindError?: () => Error;
 }
 
 /** A fake RPC endpoint answering status, block and the MPC state query, recording its calls. */
@@ -41,7 +43,7 @@ function fakeRpc(url: string, c: FakeChain = {}): CkdRpc & { calls: { method: st
       const p = params as Record<string, unknown>;
       if (method === 'block') {
         if (p.finality === 'final') return { header: { height: c.finalHeight ?? 1000, hash: 'head' } } as T;
-        if (behind-- > 0) throw new Error('UNKNOWN_BLOCK');
+        if (behind-- > 0) throw (c.behindError ?? (() => new Error('UNKNOWN_BLOCK')))();
         return { header: { height: p.block_id, hash: (c.hashAt ?? (() => HASH))(p.block_id as number) } } as T;
       }
       if (method === 'query') {
@@ -121,6 +123,14 @@ describe('readCkdKeyAgreed', () => {
     const r = await readCkdKeyAgreed(m, [fakeRpc(URLS[0]!), fakeRpc(URLS[1]!, { behind: 2 }), fakeRpc(URLS[2]!)], { sleep: noSleep });
     expect(r.blockHash).toBe(HASH);
     await expect(readCkdKeyAgreed(m, [fakeRpc(URLS[0]!), fakeRpc(URLS[1]!, { behind: 5 }), fakeRpc(URLS[2]!)], { sleep: noSleep, attempts: 3 })).rejects.toThrow(/block 1000/u);
+  });
+
+  it('does not retry again what NearRpc already retried (HTTP 429/5xx, a network failure); only an answer like UNKNOWN_BLOCK', async () => {
+    for (const behindError of [() => new Error('NEAR RPC HTTP 429'), () => new Error('NEAR RPC HTTP 503'), () => new TypeError('fetch failed')]) {
+      const slow = fakeRpc(URLS[1]!, { behind: 1, behindError });
+      await expect(readCkdKeyAgreed(m, [fakeRpc(URLS[0]!), slow, fakeRpc(URLS[2]!)], { sleep: noSleep, attempts: 3 })).rejects.toThrow(/block 1000/u);
+      expect(slow.calls.filter((c) => c.method === 'block' && (c.params as { block_id?: number }).block_id === 1000)).toHaveLength(1);
+    }
   });
 });
 

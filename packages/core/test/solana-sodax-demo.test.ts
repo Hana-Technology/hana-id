@@ -94,7 +94,7 @@ describe('the transaction rule (solanaSodaxTransaction)', () => {
   it('details one byte off, short, with a trailing byte, empty, or another deposit’s: refused with the reader’s reason', () => {
     const d = SOL_SWAP.data;
     const off = Uint8Array.from(d);
-    off[off.length - 1] ^= 1;
+    off[off.length - 1] = off[off.length - 1]! ^ 1;
     for (const bad of [off, d.subarray(0, d.length - 1), Uint8Array.from([...d, 0]), new Uint8Array(0), USDC_SWAP.data]) {
       expect(solanaSodaxTransaction(SOL_SWAP.message, USER_ADDRESS, 'mainnet', { sodax: sodax(bad) })).toEqual({ ...OTHER_PROGRAM, unread: { kind: 'unread', reason: 'unknown_call', why: HUB_CALLS_WHY } });
     }

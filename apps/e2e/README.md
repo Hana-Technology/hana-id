@@ -347,7 +347,8 @@ Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-sols
 (`src/stack.ts`), is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers (Solana's one, Sui's pair), the
 window's mainnet test run and balance on the same providers, and both `demoSends` flags on: this test env only. Its
 vault and auth pages, and an API Worker with the Solana and Sui wallets on (the API records a chain's mainnet signature
-only then), run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, over the same D1 and chain;
+only then; with the default Worker's identity, user-id, vault and salt keys, so one Google user is one directory row),
+run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, over the same D1 and chain;
 `routeSolSui` (`src/browser-routes.ts`) sends those origins there in the test's browser context. The providers are
 `https://*.e2e-solsui*.test` names answered by `SolSuiWorld` (`src/solsui-providers.ts`): Solana JSON-RPC (genesis,
 blockhash, accounts, a plain send's simulation) and Sui gRPC-web (service info, coins, balance; the test run's

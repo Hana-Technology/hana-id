@@ -199,6 +199,12 @@ function identityBindings(apiUrl: string): Record<string, string> {
   };
 }
 
+/** The secrets of `env` one env's Workers share (MockApiOptions.secretsOf). */
+function sharedSecrets(env: ApiEnv): Partial<ApiEnv> {
+  const { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK } = env;
+  return { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK };
+}
+
 export interface AppSpec {
   name?: string;
   scopeId?: string;
@@ -262,6 +268,12 @@ export interface MockApiOptions {
    * `solana` and `sui` blocks): only the Solana and Sui mainnet demo env's Worker (src/stack.ts SOLSUI_ENV).
    */
   chainWallets?: boolean;
+  /**
+   * The Worker whose secrets this one shares (its identity token keys and sub key, USER_ID_KEY, VAULT_KEK and
+   * FINGERPRINT_SALT_KEY): a second Worker of the same env on the same D1 (SOLSUI_ENV's), as a real env's Workers all
+   * carry one set. Without it a user signed in through both gets two User IDs, so two directory rows for one wallet.
+   */
+  secretsOf?: MockApi;
 }
 
 /** The session proof's refusals (D856), counted apart for the tests. */
@@ -318,6 +330,7 @@ export class MockApi {
       ...identityBindings(serves.apiUrl),
       // The wallet directory's user ids (D312): a throwaway uid key, as usage-setup sets it on a real env.
       USER_ID_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+      ...(opts.secretsOf ? sharedSecrets(opts.secretsOf.env) : {}),
       // The mocked chain's sponsorship, no app yet (each request gets its own app's, sponsorRoute); the relayer object
       // reads the chain's settings from it. Only the default Worker sponsors: live mode's has no relayer.
       EVM_SPONSOR: e2eEvmSponsorVar(relayer.address),
@@ -344,7 +357,7 @@ export class MockApi {
     // Pushed, not set: the stack's Workers (the default and the live-mode one) share the mocked chain, each its own key.
     this.chain.sessionPoolKeys.push(`ed25519:${base58.encode(poolPublic)}`);
     // D982: the fingerprint salts' key (a throwaway one per stack), so POST /v1/wallets/record makes `pending` rows.
-    env.FINGERPRINT_SALT_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+    env.FINGERPRINT_SALT_KEY = opts.secretsOf?.env.FINGERPRINT_SALT_KEY ?? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
     env.RELAYER_KEY = {
       idFromName: (name: string): string => name,
       get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => (pool === 'session' ? this.relaySession(call) : this.relayHome(pool, call)) }),

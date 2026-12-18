@@ -41,7 +41,9 @@ async function demoSession(page: Page, o: { solLamports?: bigint; suiMist?: bigi
   const world = new SolSuiWorld();
   await routeSolSui(page.context());
   await world.install(page.context());
-  const app = await newApp({ mainnetDemo: true });
+  // A scope of its own: the user's wallets there (Solana and Sui among them) are apart from the user's wallets in the
+  // shared `e2e` scope, which other specs (wallet-directory.spec.ts) count.
+  const app = await newApp({ mainnetDemo: true, scopeId: `ss${Math.random().toString(36).slice(2, 12)}` });
   await openPartner(page, app, { rawPort: true });
   await login(page);
   const { solana, sui } = (await page.evaluate(() => (window as unknown as { e2e: { addresses: () => unknown } }).e2e.addresses())) as { solana?: string; sui?: string };

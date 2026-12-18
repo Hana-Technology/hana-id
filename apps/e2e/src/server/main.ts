@@ -112,8 +112,9 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   // Solana and Sui mainnet sends in the staff demo (SOLSUI_ENV): its vault, its auth pages and an API Worker with the two
   // chains' wallets on, on the same D1 and chain, each as if at E2E_ENV's own origin (a spec's routes send them here).
+  // Its Worker carries the default one's secrets (one env's set), so a user signed in through both has one User ID.
   const solsui: PagesEnv = { ...E2E_PAGES, envName: SOLSUI_ENV_NAME, evmPreviewOrigins: SOLSUI_PREVIEW_ORIGINS.join(' '), solanaRpcOrigins: SOLSUI_VAULT_ORIGINS.solana, suiGraphqlOrigins: SOLSUI_VAULT_ORIGINS.sui };
-  const solsuiApi = new MockApi(d1, chain, modules, { serves: { envName: SOLSUI_ENV_NAME, vaultOrigin: E2E_PAGES.vaultOrigin, authOrigin: E2E_PAGES.authOrigin, apiUrl: E2E_PAGES.apiUrl }, email: { iss: EMAIL_ISS, publicKeys: [issuerKey.publicJwk] }, chainWallets: true });
+  const solsuiApi = new MockApi(d1, chain, modules, { serves: { envName: SOLSUI_ENV_NAME, vaultOrigin: E2E_PAGES.vaultOrigin, authOrigin: E2E_PAGES.authOrigin, apiUrl: E2E_PAGES.apiUrl }, email: { iss: EMAIL_ISS, publicKeys: [issuerKey.publicJwk] }, chainWallets: true, secretsOf: api });
   await serve(PORTS.solsuiVault, loopback, servedAt(E2E_PAGES.vaultOrigin, vaultHost(modules, d1, solsui)));
   await serve(PORTS.solsuiAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, solsui)));
   await serve(PORTS.solsuiApi, loopback, servedAt(E2E_PAGES.apiUrl, (req) => solsuiApi.handle(req)));

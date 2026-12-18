@@ -4,8 +4,8 @@
 // answer. A missing or unreadable answer is never "unchanged". Plus the record's own Sui rules, offline.
 import { describe, expect, it } from 'vitest';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
-import { lenField, varintField } from '@hana-id/core/sui-preview';
-import { checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
+import { GrpcStatusError, lenField, varintField } from '@hana-id/core/sui-preview';
+import { ProviderDownError, checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiDynamicFieldRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
 import {
   SUI_DYNAMIC_FIELD_MAX_PAGES,
@@ -15,6 +15,7 @@ import {
   SUI_SERVICE_INFO,
   type SuiDynamicFieldRead,
   type SuiObjectRead,
+  SuiReadError,
   parseSuiDynamicFieldsPage,
   parseSuiHead,
   parseSuiObject,
@@ -460,6 +461,27 @@ describe('every token limit is recorded (security review of PR 562)', () => {
     expect(r.failures).toHaveLength(2);
     for (const f of r.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${RL_CAP.id}: object version .* it was used since the record`, 'u'));
   });
+
+  it('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered', async () => {
+    const strict = swap((p) => (p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
+    const head = (f: (h: ReturnType<typeof parseSuiHead>) => ReturnType<typeof parseSuiHead>): SuiTweak => (o, m, _r, a) => (m === SUI_SERVICE_INFO && o === SUISCAN ? encodeHead(f(parseSuiHead(a))) : undefined);
+    const cases: [string, Parameters<typeof run>, RegExp][] = [
+      ['wrong chain', [head((h) => ({ ...h, chainId: '4c78adac' }))], /is on chain "4c78adac", the record says Sui/u],
+      ['checkpoint gap', [head((h) => ({ ...h, checkpoint: h.checkpoint - 10_000n }))], /the providers' latest checkpoints are \d+ apart .*one is behind$/u],
+      ['object version below the record', [objectTweak(CAP.cap, (o) => ({ ...o, version: 1_140_839_721n }), [SUISCAN])], /is below the record's .*a stale or replayed answer$/u],
+      ['moveFails: a use of the cap', [objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n }), [SUISCAN]), strict], /it was used since the record/u],
+      ['another SuiReadError (thrown)', [objectTweak(CAP.cap, () => new SuiReadError('GetObject: out of shape'), [SUISCAN])], /: GetObject: out of shape$/u],
+      ['another SuiReadError (a head out of shape)', [(o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? lenField(1, R.networks.sui.chainIdentifier) : undefined)], new RegExp(`^reviewed-programs Sui: ${HOST(SUISCAN)}: `, 'u')],
+      ['a gRPC status 14 (UNAVAILABLE)', [objectTweak(CAP.cap, () => new GrpcStatusError(14, 'unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
+      ['a gRPC status 8 (RESOURCE_EXHAUSTED)', [objectTweak(CAP.cap, () => new GrpcStatusError(8, 'slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
+    ];
+    for (const [what, args, want] of cases) {
+      const r = await run(...args);
+      expect(r.failures.some((f) => want.test(f)), `${what}\n${r.failures.join('\n')}`).toBe(true);
+      expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
+      expect(r.down, what).toEqual([]);
+    }
+  });
 });
 
 describe('every dynamic field of a shared object is listed, on both providers', () => {
@@ -565,6 +587,17 @@ describe('every dynamic field of a shared object is listed, on both providers', 
     const failing = await run(both(full, listing(CONFIG.object, (i) => (i === 0 ? encodeDynamicFieldsPage(CONFIG.object, [THIRD], token(1)) : new Error('UNAVAILABLE')), [SUISCAN])), record);
     expect(mine(failing, CONFIG.id)).toEqual([`reviewed-programs ${CONFIG.id}: ${HOST(SUISCAN)}: its dynamic fields couldn't be listed: UNAVAILABLE`, `reviewed-programs ${CONFIG.id}: only 1 of the 2 providers listed its dynamic fields: the check needs both`]);
     expect(failing.at).toEqual({});
+  });
+
+  it('a listing a provider doesn’t answer (an HTTP error, as the check’s fetch throws it): the check couldn’t run (unavailable), not "differs"; an error it doesn’t know stays failed', async () => {
+    const down = await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? new ProviderDownError('HTTP 503', false) : undefined));
+    expect(down.failures.length).toBeGreaterThan(0);
+    expect(down.failures).toContain(`reviewed-programs ${CONFIG.id}: ${HOST(SUISCAN)}: its dynamic fields couldn't be listed: HTTP 503`);
+    expect(down.verdict).toBe('unavailable');
+    expect(down.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    expect(down.affects.find((a) => a.startsWith(`${CONFIG.id} `))).toMatch(new RegExp(`^${CONFIG.id} wasn’t checked: a provider didn’t answer: `, 'u'));
+    // Sorted by type only: an Error that only says "HTTP 503" is not a provider down.
+    for (const e of [new Error('UNAVAILABLE'), new Error('HTTP 503')]) expect((await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? e : undefined))).verdict, e.message).toBe('failed');
   });
 
   it('a listing that never ends, gives a token twice, overfills a page or lists a field twice fails', async () => {

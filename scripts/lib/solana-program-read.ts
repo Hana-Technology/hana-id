@@ -252,14 +252,24 @@ class Cursor {
 }
 
 /** How a `solana-account` record's data is read. */
-export type SolanaAccountLayout = 'sodax-asset-manager-config' | 'sodax-connection-config' | 'sodax-rate-limit-state' | 'sodax-vault-native' | 'token-account' | 'anchor-idl';
+export type SolanaAccountLayout =
+  | 'sodax-asset-manager-config'
+  | 'sodax-connection-config'
+  | 'sodax-rate-limit-state'
+  | 'sodax-rate-limit-config'
+  | 'sodax-vault-native'
+  | 'sodax-token-account-fee'
+  | 'token-account'
+  | 'anchor-idl';
 
 /** Each layout's 8-byte discriminator (Anchor's account names), hex; the token account has none. */
 const DISCRIMINATORS: Readonly<Record<Exclude<SolanaAccountLayout, 'token-account'>, string>> = Object.freeze({
   'sodax-asset-manager-config': 'ef507117793c1776', // AmConfig
   'sodax-connection-config': '9b0caae01efacc82', // Config
   'sodax-rate-limit-state': 'd8926b5e684bb6b1', // State
+  'sodax-rate-limit-config': 'ace908110faed8b0', // RateLimitConfig: one token's limit
   'sodax-vault-native': '1e9c4ca3fdd3711a', // VaultNative
+  'sodax-token-account-fee': '2fd7e3484345fef5', // TokenAccountCreationFee
   'anchor-idl': '184662bf3a907b9e', // the published interface's account
 });
 
@@ -296,8 +306,16 @@ export function decodeSolanaAccount(layout: SolanaAccountLayout, data: Uint8Arra
       const hubSigners = Array.from({ length: n }, () => c.bytes(128)).join(' ') || 'none';
       return { ...f, hubSigners, authority: c.key(), bump: s(c.u8()), rest: c.rest() };
     }
+    case 'sodax-rate-limit-config': {
+      const f = { ratePerSecond: s(c.u64()), maxAvailable: s(c.u64()) };
+      c.u64(); // last_updated: moves with every payout; left out
+      c.u64(); // available: moves with every payout; left out
+      return { ...f, isInitialized: s(c.bool()), tokenMint: c.key(), bump: s(c.u8()), rest: c.rest() };
+    }
     case 'sodax-vault-native':
       return { bump: s(c.u8()), rest: c.rest() };
+    case 'sodax-token-account-fee':
+      return { token: c.key(), fee: s(c.u64()), rest: c.rest() };
     case 'anchor-idl': {
       const authority = c.key();
       const n = c.u32();

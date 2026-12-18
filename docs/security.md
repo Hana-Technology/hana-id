@@ -8996,12 +8996,13 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   object read below its recorded version (a stale or replayed answer) or an answer out of shape fails, and on Solana
   (piece M6c) the three upgradeable programs' last-deploy slot, upgrade authority, size and code sha256 (held to gate
   1's pins by the record check), the asset manager's and the connection's configs, the rate-limit state the config
-  names, the SOL and USDC vaults (each at the address its seeds give, every field decoded), and the Squads multisig
+  names and each token's limit on payouts under it (the rate and the cap), the SOL and USDC vaults, the USDC
+  account-creation fee (each at the address its seeds give, every field decoded), and the Squads multisig
   (2 of 3, no time lock: its members, permissions and config authority; its vault, every program's upgrade authority,
   derived again offline; its transaction index a notice), each provider on Solana mainnet's genesis hash and fresh, every
-  answer at a slot no older than its head. Not watched on Solana: the per-token rate-limit accounts, and what the
-  rate-limit state's `authority`, an ordinary account rather than the multisig, can change (to be read with the
-  review). All of this is compared with the record, read-only, after checking that both providers are fresh and
+  answer at a slot no older than its head. Not watched on Solana: what the rate-limit state's `authority`, an ordinary
+  account rather than the multisig, can change (to be read with the review; a change to the state fails the check),
+  and the Squads v4 program's own code. All of this is compared with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the

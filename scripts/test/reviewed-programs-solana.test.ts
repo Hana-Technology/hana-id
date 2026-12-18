@@ -10,8 +10,9 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxSolanaNetwork } from '@hana-id/core/decode';
 import { PROGRAMS_EXIT, checkSolanaPrograms, recordNetworkProblems, solanaRecordProblems, solanaRowProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type EvmStorageRecord, type ReviewedProgramRecord, type SolanaAccountRecord, type SolanaProgramRecord, type SolanaSquadsRecord } from '../lib/reviewed-programs-record.ts';
-import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
+import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
 import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
+import { ProviderDownError, rpc } from '../lib/program-rpc.ts';
 import { SOLANA_FIXTURE, type SolanaRaw, type SolanaStubState, solanaReplay, solanaTestRecord, standInCode } from './solana-programs-fixture.ts';
 
 const R = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
@@ -31,6 +32,10 @@ const CONN_CONFIG = acct('sodax-solana-connection-config');
 const LIMIT_STATE = acct('sodax-solana-rate-limit-state');
 const USDC_VAULT = acct('sodax-solana-vault-usdc');
 const IDL = acct('sodax-solana-asset-manager-interface');
+const LIMIT_SOL = acct('sodax-solana-rate-limit-sol');
+const LIMIT_USDC = acct('sodax-solana-rate-limit-usdc');
+const FEE = acct('sodax-solana-usdc-account-fee');
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MS = sol.find((p): p is SolanaSquadsRecord => p.kind === 'solana-squads')!;
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSolanaNetwork => n.kind === 'solana')!;
 const OTHER_KEY = 'So11111111111111111111111111111111111111112';
@@ -220,6 +225,49 @@ describe('solana-account: the configs, the rate-limit state, the vaults', () => 
   });
 });
 
+describe('solana-account: each token’s rate limit and the account-creation fee', () => {
+  // RateLimitConfig: discriminator, rate_per_second u64 @8, max_available u64 @16, last_updated i64 @24, available u64 @32.
+  it('a token’s rate or cap raised fails naming the field; its `available` and `last_updated` moving does not', async () => {
+    const rate = await run(and(fresh, data(LIMIT_USDC.address, (b) => (b[8] = b[8]! + 1))));
+    expect(rate.verdict).toBe('failed');
+    expect(rate.failures.some((f) => f.startsWith(`reviewed-programs ${LIMIT_USDC.id}: fields is {`) && f.includes('"ratePerSecond":"'))).toBe(true);
+    const cap = await run(and(fresh, data(LIMIT_SOL.address, (b) => (b[20] = b[20]! + 1))));
+    expect(cap.failures.some((f) => f.startsWith(`reviewed-programs ${LIMIT_SOL.id}: fields is {`) && f.includes('"maxAvailable":"'))).toBe(true);
+    const moving = await run(
+      and(
+        fresh,
+        data(LIMIT_USDC.address, (b) => {
+          b[24] = b[24]! + 3;
+          b[32] = b[32]! + 5;
+        }),
+      ),
+    );
+    expect(moving.failures).toEqual([]);
+    expect(moving.verdict).toBe('ok');
+  });
+
+  it('a limit gone, of another owner, or the providers disagreeing: fails; a provider down: couldn’t run', async () => {
+    const gone = await run(and(fresh, (s) => s[PN]!.accounts.set(LIMIT_SOL.address, null)));
+    expect(gone.failures).toContain(`reviewed-programs ${LIMIT_SOL.id}: ${HOST(PN)}: ${LIMIT_SOL.address}: no such account`);
+    const split = await run(and(fresh, data(LIMIT_SOL.address, (b) => (b[8] = b[8]! + 1), [SF])));
+    expect(split.failures.some((f) => f.startsWith(`reviewed-programs ${LIMIT_SOL.id}: the two providers disagree (fields: `))).toBe(true);
+    const down = await run(and(fresh, (s) => (s[PN]!.down = true)));
+    expect(down.verdict).toBe('unavailable');
+    expect(down.failures).toContain(`reviewed-programs ${LIMIT_USDC.id}: only 1 of the 2 providers answered: the check needs both`);
+  });
+
+  it('the USDC account-creation fee changed fails (field and hash); the providers disagreeing fails; a provider down: couldn’t run', async () => {
+    const fee = await run(and(fresh, data(FEE.address, (b) => (b[40] = b[40]! + 1))));
+    expect(fee.verdict).toBe('failed');
+    expect(fee.failures.some((f) => f.startsWith(`reviewed-programs ${FEE.id}: fields is {`) && f.includes('"fee":"'))).toBe(true);
+    expect(fee.failures.some((f) => f.startsWith(`reviewed-programs ${FEE.id}: sha256 is `))).toBe(true);
+    const split = await run(and(fresh, data(FEE.address, (b) => (b[40] = b[40]! + 1), [PN])));
+    expect(split.failures.some((f) => f.startsWith(`reviewed-programs ${FEE.id}: the two providers disagree (`))).toBe(true);
+    const down = await run(and(fresh, (s) => (s[SF]!.down = true)));
+    expect(down.failures).toContain(`reviewed-programs ${FEE.id}: only 1 of the 2 providers answered: the check needs both`);
+  });
+});
+
 describe('solana-squads: the multisig', () => {
   const at = (hex: string) => offsetOf(hex, Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[MS.multisig]!.data!, 'base64'));
   const THRESHOLD = 8 + 32 + 32;
@@ -331,13 +379,103 @@ describe('the network: genesis, freshness, the two providers', () => {
   });
 });
 
+describe('the network: what one provider’s answer must be', () => {
+  it('a body that stops arriving is the provider not answering (exit 2), asked twice, never read as an empty answer', async () => {
+    const broken = () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError('terminated')) }), { status: 200 });
+    let asked = 0;
+    const io = {
+      fetch: (async () => {
+        asked++;
+        return broken();
+      }) as unknown as typeof fetch,
+      pause: async () => undefined,
+    };
+    const e = await rpc(io, PN, 'getSlot', []).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ProviderDownError);
+    expect((e as Error).message).not.toContain('an empty answer');
+    expect((e as Error).message).toBe(`${HOST(PN)} getSlot: unreachable while answering`);
+    expect(asked).toBe(2);
+    const r = await run(fresh, (o, m) => (o === SF && m === 'getMultipleAccounts' ? broken() : undefined));
+    expect(r.verdict).toBe('unavailable');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(2);
+    expect(r.down).toEqual([`${HOST(SF)} (Solana)`]);
+    expect(r.failures.some((f) => f.includes('an empty answer'))).toBe(false);
+  });
+
+  it('one provider’s batches far apart in slots fails (one snapshot, not a mix)', async () => {
+    let calls = 0;
+    let states: Record<string, SolanaStubState> = {};
+    const r = await run(
+      (s) => {
+        fresh(s);
+        states = s;
+      },
+      (o, m) => {
+        if (o === PN && m === 'getMultipleAccounts' && ++calls === 2) states[PN]!.answerSlot += 1_000;
+        return undefined;
+      },
+    );
+    expect(r.verdict).toBe('failed');
+    expect(r.failures).toContain(`reviewed-programs Solana: ${HOST(PN)} answered from slots 1000 apart (${SOLANA_FIXTURE.providers[PN]!.slot} to ${SOLANA_FIXTURE.providers[PN]!.slot + 1_000}; at most ${R.networks.solana.maxHeightGap})`);
+  });
+
+  it('the two providers’ answers far apart in slots (their heads close) fails', async () => {
+    const r = await run((s) => {
+      fresh(s);
+      s[SF]!.answerSlot = s[SF]!.slot + 1_000;
+    });
+    expect(r.verdict).toBe('failed');
+    expect(r.failures.some((f) => f.startsWith('reviewed-programs Solana: the providers answered from slots ') && f.endsWith('one is behind'))).toBe(true);
+    expect(r.at).toEqual({});
+  });
+
+  it('an account whose stated size isn’t its data’s fails, never compared', async () => {
+    const r = await run(fresh, (o, m, params) => {
+      if (o !== PN || m !== 'getMultipleAccounts') return undefined;
+      const asked = params[0] as string[];
+      const acc = SOLANA_FIXTURE.providers[PN]!.accounts;
+      return {
+        result: {
+          context: { slot: SOLANA_FIXTURE.providers[PN]!.slot },
+          value: asked.map((a) => {
+            const b = acc[a]?.data === undefined ? standInCode(a, 50) : Buffer.from(acc[a]!.data!, 'base64');
+            return { data: [Buffer.from(b).toString('base64'), 'base64'], executable: false, lamports: 1, owner: SOLANA_SYSTEM_PROGRAM, rentEpoch: 0, space: b.length + 1 };
+          }),
+        },
+      };
+    });
+    expect(r.verdict).toBe('failed');
+    expect(r.failures.some((f) => f.includes('bytes for an account of'))).toBe(true);
+  });
+
+  it('a multisig not owned by Squads v4 fails, though its bytes are the same', async () => {
+    const r = await run(and(fresh, (s) => s[PN]!.accounts.set(MS.multisig, { ...s[PN]!.accounts.get(MS.multisig)!, owner: OTHER_KEY })));
+    expect(r.verdict).toBe('failed');
+    expect(r.failures).toContain(`reviewed-programs ${MS.id}: ${HOST(PN)}: ${MS.multisig}: not a Squads v4 multisig (owner ${OTHER_KEY})`);
+  });
+});
+
 describe('the record’s own Solana rules (offline)', () => {
   const withProgram = (id: string, change: Partial<SolanaProgramRecord>): ReviewedProgramRecord => ({ ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === id ? ({ ...p, ...change } as typeof p) : p)) });
   const withAccount = (id: string, change: (p: SolanaAccountRecord) => SolanaAccountRecord): ReviewedProgramRecord => ({ ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === id ? change(p as SolanaAccountRecord) : p)) });
 
   it('the real record has none, and holds every Solana record the plan’s table names', () => {
     expect(recordNetworkProblems(REVIEWED_PROGRAM_RECORD)).toEqual([]);
-    expect(sol.map((p) => p.kind).sort()).toEqual(['solana-account', 'solana-account', 'solana-account', 'solana-account', 'solana-account', 'solana-account', 'solana-account', 'solana-account', 'solana-program', 'solana-program', 'solana-program', 'solana-squads']);
+    const count = (kind: string) => sol.filter((p) => p.kind === kind).length;
+    expect([count('solana-program'), count('solana-account'), count('solana-squads')]).toEqual([3, 11, 1]);
+    expect(sol.filter((p) => p.kind === 'solana-account').map((p) => (p as SolanaAccountRecord).layout).sort()).toEqual([
+      'anchor-idl',
+      'anchor-idl',
+      'anchor-idl',
+      'sodax-asset-manager-config',
+      'sodax-connection-config',
+      'sodax-rate-limit-config',
+      'sodax-rate-limit-config',
+      'sodax-rate-limit-state',
+      'sodax-token-account-fee',
+      'sodax-vault-native',
+      'token-account',
+    ]);
   });
 
   it('the record and gate 1’s pins agree; a test fails if they ever differ (an upgrade recorded without a new pin, or a pin without the record)', () => {
@@ -384,6 +522,63 @@ describe('the record’s own Solana rules (offline)', () => {
     expect(recordNetworkProblems(noConfig)).toContain(`reviewed-programs Solana: Sodax's connection's config ${ROW.connection.config} isn't recorded (a compared solana-account of layout sodax-connection-config)`);
   });
 
+  it('the config’s owner and the connection’s admin must each be a recorded multisig vault', () => {
+    const owner = withAccount(CONFIG.id, (p) => ({ ...p, fields: { ...p.fields, owner: OTHER_KEY } }));
+    expect(recordNetworkProblems(owner)).toContain(`reviewed-programs ${CONFIG.id}: its owner ${OTHER_KEY} is no recorded multisig vault`);
+    const admin = withAccount(CONN_CONFIG.id, (p) => ({ ...p, fields: { ...p.fields, admin: OTHER_KEY } }));
+    expect(recordNetworkProblems(admin)).toContain(`reviewed-programs ${CONN_CONFIG.id}: its admin ${OTHER_KEY} is no recorded multisig vault`);
+  });
+
+  it('the USDC vault must be a classic token account of the config’s, of its mint, with no delegate and no close authority', () => {
+    const shape = `reviewed-programs ${USDC_VAULT.id}: it isn't recorded as a classic token account of ${USDC_MINT}, owned by the config ${ROW.config}, with no delegate and no close authority`;
+    const changes: ((p: SolanaAccountRecord) => SolanaAccountRecord)[] = [
+      (p) => ({ ...p, owner: OTHER_KEY }),
+      (p) => ({ ...p, fields: { ...p.fields, mint: OTHER_KEY } }),
+      (p) => ({ ...p, fields: { ...p.fields, owner: OTHER_KEY } }),
+      (p) => ({ ...p, fields: { ...p.fields, delegate: OTHER_KEY } }),
+      (p) => ({ ...p, fields: { ...p.fields, closeAuthority: OTHER_KEY } }),
+    ];
+    for (const change of changes) expect(recordNetworkProblems(withAccount(USDC_VAULT.id, change))).toContain(shape);
+  });
+
+  it('the row’s addresses must derive from their seeds (the record side; core derives them too, sodax-solana-deposit.test.ts)', () => {
+    const cases: [Partial<SodaxSolanaNetwork>, string][] = [
+      [{ nativeVault: OTHER_KEY }, `the SOL vault (seed vault_native) derives to ${ROW.nativeVault}`],
+      [{ config: OTHER_KEY }, `the asset manager's config (seed config-seed) derives to ${ROW.config}`],
+      [{ connection: { ...ROW.connection, config: OTHER_KEY } }, `the connection's config (seed config) derives to ${ROW.connection.config}`],
+      [{ assetManager: { ...ROW.assetManager, programData: OTHER_KEY } }, `the asset manager's program data derives to ${ROW.assetManager.programData}`],
+      [{ tokenVaults: { [USDC_MINT]: OTHER_KEY } }, `the token vault of ${USDC_MINT} (seeds vault_seed and the mint) derives to ${ROW.tokenVaults[USDC_MINT]}`],
+    ];
+    for (const [change, what] of cases) expect(solanaRowProblems(REVIEWED_PROGRAM_RECORD, 'solana', { ...ROW, ...change }, SODAX_SOLANA_UPGRADE_PINS)).toContain(`reviewed-programs Solana: ${what}, but Sodax's row names ${OTHER_KEY}`);
+  });
+
+  it('each token’s rate limit and each mint’s account-creation fee must be recorded where its seeds put it, of the right owner and token', () => {
+    const noLimit: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.id !== LIMIT_SOL.id) };
+    expect(recordNetworkProblems(noLimit)).toContain(`reviewed-programs Solana: Sodax's rate limit of SOL (seeds rate_limit and the token) ${LIMIT_SOL.address} isn't recorded (a compared solana-account of layout sodax-rate-limit-config)`);
+    const otherToken = withAccount(LIMIT_USDC.id, (p) => ({ ...p, fields: { ...p.fields, tokenMint: OTHER_KEY } }));
+    expect(recordNetworkProblems(otherToken)).toContain(`reviewed-programs ${LIMIT_USDC.id}: it isn't recorded as the rate limit of ${USDC_MINT} (seeds rate_limit and the token), owned by ${LIMIT.program} and initialized`);
+    const otherOwner = withAccount(LIMIT_SOL.id, (p) => ({ ...p, owner: OTHER_KEY }));
+    expect(recordNetworkProblems(otherOwner).some((p) => p.startsWith(`reviewed-programs ${LIMIT_SOL.id}: it isn't recorded as the rate limit of SOL`))).toBe(true);
+    const off = withAccount(LIMIT_SOL.id, (p) => ({ ...p, fields: { ...p.fields, isInitialized: 'false' } }));
+    expect(recordNetworkProblems(off).some((p) => p.startsWith(`reviewed-programs ${LIMIT_SOL.id}: it isn't recorded as the rate limit of SOL`))).toBe(true);
+    const noFee: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.id !== FEE.id) };
+    expect(recordNetworkProblems(noFee)).toContain(`reviewed-programs Solana: Sodax's account-creation fee of ${USDC_MINT} ${FEE.address} isn't recorded (a compared solana-account of layout sodax-token-account-fee)`);
+    const feeToken = withAccount(FEE.id, (p) => ({ ...p, fields: { ...p.fields, token: OTHER_KEY } }));
+    expect(recordNetworkProblems(feeToken)).toContain(`reviewed-programs ${FEE.id}: it isn't recorded as the asset manager's account-creation fee of ${USDC_MINT}`);
+    // A limit made notice-only is no longer a compared record: it counts as missing.
+    const quiet = withAccount(LIMIT_USDC.id, (p) => ({ ...p, notice: 'a limit' }));
+    expect(recordNetworkProblems(quiet).some((p) => p.includes(`${LIMIT_USDC.address} isn't recorded`))).toBe(true);
+  });
+
+  it('only a published interface may be notice-only: a notice on any other account is a record problem', () => {
+    for (const id of [CONFIG.id, USDC_VAULT.id, LIMIT_STATE.id, FEE.id]) {
+      const r = withAccount(id, (p) => ({ ...p, notice: 'nothing to see' }));
+      const layout = (r.programs.find((p) => p.id === id) as SolanaAccountRecord).layout;
+      expect(solanaRecordProblems(r)).toContain(`reviewed-programs ${id}: only a published interface (layout anchor-idl) may be notice-only; a ${layout} account is compared`);
+    }
+    expect(solanaRecordProblems(REVIEWED_PROGRAM_RECORD)).toEqual([]);
+  });
+
   it('a record on another genesis hash, or none for Solana, fails', () => {
     const other = { ...REVIEWED_PROGRAM_RECORD, networks: { ...REVIEWED_PROGRAM_RECORD.networks, solana: { ...REVIEWED_PROGRAM_RECORD.networks.solana, genesisHash: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' } } };
     expect(recordNetworkProblems(other).some((p) => p.startsWith('reviewed-programs Solana: keyed "solana" on Solana genesis "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"'))).toBe(true);
@@ -407,6 +602,31 @@ describe('the record’s own Solana rules (offline)', () => {
 });
 
 describe('the reader', () => {
+  it('an option tag other than 0 or 1 is out of shape, never read as some', () => {
+    const b = Uint8Array.from(Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[CONFIG.address]!.data!, 'base64'));
+    const at = 8 + 32 + 16 + 4 + 20 + 32 + 32 + 32 + 1; // proposedOwner's tag
+    expect(b[at]).toBe(1);
+    b[at] = 2;
+    expect(() => decodeSolanaAccount('sodax-asset-manager-config', b, 'x')).toThrow('x: an option out of shape');
+    const ms = Uint8Array.from(Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[MS.multisig]!.data!, 'base64'));
+    const rent = 8 + 32 + 32 + 2 + 4 + 8 + 8; // rentCollector's tag
+    expect(ms[rent]).toBe(0);
+    ms[rent] = 2;
+    expect(() => decodeSquadsMultisig({ owner: 'SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf', executable: false, data: ms }, 'm')).toThrow('m: an option out of shape');
+  });
+
+  it('a multisig owned by another program is refused, whatever its bytes', () => {
+    const data = Uint8Array.from(Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[MS.multisig]!.data!, 'base64'));
+    expect(() => decodeSquadsMultisig({ owner: OTHER_KEY, executable: false, data }, 'm')).toThrow(`m: not a Squads v4 multisig (owner ${OTHER_KEY})`);
+  });
+
+  it('decodes a token’s rate limit and the account-creation fee, leaving out what moves', () => {
+    const limit = decodeSolanaAccount('sodax-rate-limit-config', Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[LIMIT_SOL.address]!.data!, 'base64'), 'l');
+    expect(Object.keys(limit)).toEqual(['ratePerSecond', 'maxAvailable', 'isInitialized', 'tokenMint', 'bump', 'rest']);
+    expect(limit.tokenMint).toBe(SOLANA_SYSTEM_PROGRAM);
+    expect(decodeSolanaAccount('sodax-token-account-fee', Buffer.from(SOLANA_FIXTURE.providers[PN]!.accounts[FEE.address]!.data!, 'base64'), 'f')).toEqual({ token: USDC_MINT, fee: '296000', rest: 'none' });
+  });
+
   it('reads a program-data head both ways, and refuses one out of shape', () => {
     const head = programDataHead(AM.lastDeploySlot, AM.upgradeAuthority);
     const acc = { owner: 'BPFLoaderUpgradeab1e11111111111111111111111', executable: false, data: Uint8Array.from([...Buffer.from(head, 'hex'), ...standInCode('x', 100)]) };
@@ -446,6 +666,13 @@ describe('solana-program-keep', () => {
     expect(r.lines.at(-1)).toBe(`sha256 ${AM.codeSha256}  /kept/am.so (${AM.size - SOLANA_PROGRAM_DATA_HEAD_BYTES} bytes written)`);
     expect(r.lines).toContain(`  the record's ${AM.id}: the same code (last deployed in slot ${AM.lastDeploySlot})`);
     expect(new Set(r.seen.map((s) => s.method))).toEqual(new Set(['getGenesisHash', 'getSlot', 'getBlockTime', 'getAccountInfo']));
+  });
+
+  it('a provider on another chain writes nothing (exit 1)', async () => {
+    const r = await keep([AM.program, '--out', '/k'], (s) => (s[SF]!.genesisHash = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'));
+    expect(r.code).toBe(1);
+    expect(r.written).toEqual([]);
+    expect(r.lines).toContain(`FAIL ${HOST(SF)} is on the chain of genesis EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG, not Solana`);
   });
 
   it('new code says so; providers that disagree, a provider down, or an existing file write nothing', async () => {

@@ -65,7 +65,7 @@ listed on Solana only with its pinned vault (a test holds the reviewed listing a
 its USDC vault member and its hub assets (SOL and Circle's USDC) went in with the reader in piece M6b; its upgrade
 records came in piece M6c (the network keyed `solana`: its genesis hash, two providers of different operators,
 PublicNode and the Solana Foundation, which must both answer and agree, and a 300-slot gap limit; the three programs,
-the configs, the rate-limit state, the two vaults, the Squads multisig, and on Sonic the hub's words for relay id 1 and
+the configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the Squads multisig, and on Sonic the hub's words for relay id 1 and
 Solana's two hub assets; the record check holds the row and gate 1's pins, `SODAX_SOLANA_UPGRADE_PINS`, to the record
 and fails when they differ) and its two entries (`sodax-solana-swap`,
 `sodax-solana-bridge`) in piece M6d. Until then no
@@ -258,12 +258,12 @@ The record watches each of them:
   compared; the asset manager's and the connection's heads and sizes are gate 1's pins too. The accounts the deposit
   runs through (`solana-account`): the asset manager's config (whose hash is gate 1's pin, and which names the
   rate-limit program and state, so those are taken from the config, never from Sodax's SDK), the connection's config,
-  the rate-limit state, the SOL and USDC vaults; each at the address its seeds give, its owner, size and every field
+  the rate-limit state and each token's limit under it, the SOL and USDC vaults, the USDC account-creation fee; each at the address its seeds give, its owner, size and every field
   decoded; fields that move with every deposit (a counter, a balance) are named and left out. The Squads v4 multisig
   (`solana-squads`): threshold, members and permissions, time lock, config authority, rent collector; its vault 0, every
   program's upgrade authority, is derived again offline from the multisig, and every recorded authority must be a
   recorded vault. Its transaction index is a notice, never a failure, as are the published interfaces (Anchor IDL
-  accounts). After an upgrade the old code is gone from the chain, so keep the reviewed code at each review:
+  accounts), the only accounts the record check lets be notice-only. After an upgrade the old code is gone from the chain, so keep the reviewed code at each review:
   `scripts/solana-program-keep.ts <program> --out <file>` writes it and prints its sha256; docs/operations.md "When
   Sodax upgrades a Solana program".
 

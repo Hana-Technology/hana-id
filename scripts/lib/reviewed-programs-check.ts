@@ -89,7 +89,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SolanaAccountRead, SOLANA_TOKEN_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programAccountData, programDataHead, programDataOf, readSolanaAccounts, readSolanaHead, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from './solana-program-read.ts';
+import { type SolanaAccountRead, SOLANA_SYSTEM_PROGRAM, SOLANA_TOKEN_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programAccountData, programDataHead, programDataOf, readSolanaAccounts, readSolanaHead, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from './solana-program-read.ts';
 import { type SuiDynamicFieldRead, type SuiObjectRead, SuiNoAnswerError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const EIP1967_IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
@@ -1434,8 +1434,9 @@ function solanaDerived(row: SodaxSolanaNetwork): { what: string; recorded: strin
  * the asset manager and the connection at the row's program data, each program-data head (kind, last-deploy slot,
  * upgrade authority) and size equal to the pin; the asset manager's config at the row's address with the pin's size and
  * sha256, naming hub 146, the hub asset manager the record watches on Sonic, the row's connection, and a recorded
- * rate-limit program and state; the connection's config on relay id 1; the vaults as the row names them; every account
- * derived again from its seeds; each upgrade authority and owner a recorded multisig's vault.
+ * rate-limit program and state, and each token's limit under that program; the connection's config on relay id 1; the
+ * vaults as the row names them, and each mint's account-creation fee; every account derived again from its seeds; each
+ * upgrade authority and owner a recorded multisig's vault.
  */
 export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, row: SodaxSolanaNetwork, pins: typeof SODAX_SOLANA_UPGRADE_PINS = SODAX_SOLANA_UPGRADE_PINS): string[] {
   const problems: string[] = [];
@@ -1500,6 +1501,32 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
     const state = accts.find((a) => a.address === f.rateLimitConfig && a.layout === 'sodax-rate-limit-state' && a.notice === undefined);
     if (!limit || !state || state.owner !== limit.program) problems.push(`${TAG} ${config.id}: its rate-limit program ${f.rateLimitProgram ?? 'missing'} and state ${f.rateLimitConfig ?? 'missing'} aren't both recorded (the program, and its state owned by it)`);
     else if (state.fields.assetManager !== row.assetManager.program || state.fields.connection !== row.connection.program) problems.push(`${TAG} ${state.id}: it doesn't name the row's asset manager and connection`);
+    // Each token's limit on payouts (seeds "rate_limit" and the token; SOL's is all zero bytes), under the rate-limit
+    // program the config names: recorded, owned by that program, for that token.
+    if (limit) {
+      for (const token of [SOLANA_SYSTEM_PROGRAM, ...Object.keys(row.tokenVaults)]) {
+        let address = '';
+        try {
+          address = solanaPda(['rate_limit', solanaKey(token)], limit.program);
+        } catch (e) {
+          address = `(${(e as Error).message})`;
+        }
+        const what = `rate limit of ${token === SOLANA_SYSTEM_PROGRAM ? 'SOL' : token} (seeds rate_limit and the token)`;
+        const r = account(address, 'sodax-rate-limit-config', what);
+        if (r && (r.owner !== limit.program || r.fields.tokenMint !== token || r.fields.isInitialized !== 'true')) problems.push(`${TAG} ${r.id}: it isn't recorded as the ${what}, owned by ${limit.program} and initialized`);
+      }
+    }
+  }
+  // Each listed mint's account-creation fee (seeds "ta_creation_account_seed" and the mint), the asset manager's.
+  for (const mint of Object.keys(row.tokenVaults)) {
+    let address = '';
+    try {
+      address = solanaPda(['ta_creation_account_seed', solanaKey(mint)], row.assetManager.program);
+    } catch (e) {
+      address = `(${(e as Error).message})`;
+    }
+    const fee = account(address, 'sodax-token-account-fee', `account-creation fee of ${mint}`);
+    if (fee && (fee.owner !== row.assetManager.program || fee.fields.token !== mint)) problems.push(`${TAG} ${fee.id}: it isn't recorded as the asset manager's account-creation fee of ${mint}`);
   }
   const conn = account(row.connection.config, 'sodax-connection-config', "connection's config");
   if (conn) {
@@ -1540,6 +1567,9 @@ export function solanaRecordProblems(record: ReviewedProgramRecord): string[] {
       if (!countOk(p.transactionIndex, 0)) problems.push(`${TAG} ${p.id}: the record's transactionIndex is ${JSON.stringify(p.transactionIndex)}, not a transaction count`);
     }
     if (p.kind === 'solana-account' && p.notice !== undefined && p.notice.trim() === '') problems.push(`${TAG} ${p.id}: a notice-only account must say why in words`);
+    // Only a published interface may be notice-only: nothing reads it, and its key can't touch the code. Any other
+    // account a deposit or payout runs through is compared, its change a failure.
+    if (p.kind === 'solana-account' && p.notice !== undefined && p.layout !== 'anchor-idl') problems.push(`${TAG} ${p.id}: only a published interface (layout anchor-idl) may be notice-only; a ${p.layout} account is compared`);
     if (p.kind === 'solana-account' && (Object.keys(p.fields).length === 0 || (p.sha256 !== undefined && !/^[0-9a-f]{64}$/u.test(p.sha256)))) problems.push(`${TAG} ${p.id}: no field is compared, or its sha256 is out of shape`);
     if (p.kind === 'solana-program' || p.kind === 'solana-account' || p.kind === 'solana-squads') {
       const addresses = p.kind === 'solana-program' ? [p.program, p.programData] : p.kind === 'solana-account' ? [p.address, p.owner] : [p.multisig, ...p.vaults.map((v) => v.address)];

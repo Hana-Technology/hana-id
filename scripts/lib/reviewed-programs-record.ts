@@ -559,6 +559,8 @@ const SOLANA_RATE_LIMIT_STATE = 'DhbJQ5MR47go6B9NVemCeePqtA28DC5EHJGLMt97jeQ6';
 const SOLANA_MULTISIG = 'c76Nx76gEMd82nTvHxpvvVfk3cdtu4g6hyeY51ySTmE';
 const SOLANA_VAULT = '5eJYXYhqxsTgBZmp7CJkoBQpRe2bEWnQZdT3iwaqh715';
 const SOLANA_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const SOLANA_SYSTEM_PROGRAM = '11111111111111111111111111111111';
 /** The one plain key that can rewrite the programs' published interfaces (and nothing else). */
 const SOLANA_INTERFACE_AUTHORITY = 'HEtNFmfHts8Wh3tCjLnx57YsdhH1V8S2wDUL7wZVLmQv';
 
@@ -1622,6 +1624,18 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       sha256: 'e09e637c059aa0e7e7bd62147b2da68084268a5498cb6ff743c3f1c42d5f0b47',
     },
     {
+      // SOL's limit on payouts (`RateLimitConfig`, seeds "rate_limit" and the token, SOL's being all zero bytes) under
+      // the rate-limit program the config names. Its rate and its cap are compared; `available` and `last_updated`
+      // move with every payout and are left out, so the account has no hash here.
+      ...solanaAccount({ id: 'sodax-solana-rate-limit-sol', name: 'Sodax Solana rate limit: SOL', address: '4BEPmfYvT6xio4Pdp62N9NHvRhtshiEUhAtiRfCrrPNQ', owner: SOLANA_RATE_LIMIT, layout: 'sodax-rate-limit-config', size: 82 }),
+      fields: { ratePerSecond: '3491425', maxAvailable: '301659125189', isInitialized: 'true', tokenMint: SOLANA_SYSTEM_PROGRAM, bump: '254', rest: '8 zero bytes' },
+    },
+    {
+      // USDC's limit on payouts, the same way (seeds "rate_limit" and the mint).
+      ...solanaAccount({ id: 'sodax-solana-rate-limit-usdc', name: 'Sodax Solana rate limit: USDC', address: 'E3xNgkoW6xaXgFsL9T5XsoaKrYB625BoWciaJkGD9qPb', owner: SOLANA_RATE_LIMIT, layout: 'sodax-rate-limit-config', size: 82 }),
+      fields: { ratePerSecond: '2777777', maxAvailable: '30000000000', isInitialized: 'true', tokenMint: SOLANA_USDC, bump: '248', rest: '8 zero bytes' },
+    },
+    {
       // The SOL vault (seed "vault_native"): owned by the asset manager; its balance is left out.
       ...solanaAccount({ id: 'sodax-solana-vault-sol', name: 'Sodax Solana SOL vault', address: 'FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY', owner: SOLANA_AM, layout: 'sodax-vault-native', size: 9 }),
       fields: { bump: '255', rest: 'none' },
@@ -1631,7 +1645,15 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       // The USDC vault (seeds "vault_seed" and the mint): a classic token account of the config, no delegate, no close
       // authority. Its balance is left out.
       ...solanaAccount({ id: 'sodax-solana-vault-usdc', name: 'Sodax Solana USDC vault', address: '28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg', owner: SOLANA_TOKEN_PROGRAM, layout: 'token-account', size: 165 }),
-      fields: { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', owner: SOLANA_AM_CONFIG, delegate: 'none', state: 'initialized', isNative: 'none', delegatedAmount: '0', closeAuthority: 'none' },
+      fields: { mint: SOLANA_USDC, owner: SOLANA_AM_CONFIG, delegate: 'none', state: 'initialized', isNative: 'none', delegatedAmount: '0', closeAuthority: 'none' },
+    },
+    {
+      // The fee the asset manager takes from a USDC payout to a wallet with no USDC account yet
+      // (`TokenAccountCreationFee`, seeds "ta_creation_account_seed" and the mint): 0.296 USDC. Not on the deposit path;
+      // a payout to Solana is never a card today, but the multisig can change it with no upgrade, so it is compared.
+      ...solanaAccount({ id: 'sodax-solana-usdc-account-fee', name: 'Sodax Solana USDC account-creation fee', address: 'BceGH9e9ncQ6cSHfuBytk9t86nZ7xBYRZhxEdmh526Rb', owner: SOLANA_AM, layout: 'sodax-token-account-fee', size: 48 }),
+      fields: { token: SOLANA_USDC, fee: '296000', rest: 'none' },
+      sha256: '1ecdeb7fc80ad189202230ebdc4cef58611b64a9cf008aa03aed417998faba2f',
     },
     {
       kind: 'solana-squads',
@@ -1665,11 +1687,12 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
   // was added (20:02Z: Sonic 84,201,864, Base 71,305,190, Stellar 66,032,025, Arbitrum 533,941,660); and again, every
   // record above, when piece F4's five networks were added (the values below). Sui added 2026-12-18 (piece M5c), read
   // again about 02:57Z with the dynamic fields and linked caps, and about 03:36Z with every token's rate limit, its
-  // checkpoint the lower of the two providers'. Solana added 2026-12-18 (piece M6c), about 19:15Z, its slot the lower of
+  // checkpoint the lower of the two providers'. Solana added 2026-12-18 (piece M6c), about 19:15Z, and read
+  // again, every Solana record, with each token's rate limit and the USDC account-creation fee; its slot the lower of
   // the two providers' answers.
   read: {
     date: '2026-12-16',
-    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748, sui: 357_165_550, solana: 482_979_405 },
+    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748, sui: 357_165_550, solana: 482_989_279 },
     by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing, the asset managers\' settings and rate limits included (2026-12-16T22:03Z)',
   },
   sources: [

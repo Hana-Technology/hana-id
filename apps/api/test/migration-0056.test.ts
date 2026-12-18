@@ -1,8 +1,8 @@
 // Migration 0056 (D1141 phase 2, PR 507's review): `evm_sponsor_polls`, the EVM reconciler's receipt reads carried
 // across cron runs. Applied to a database at 0054 holding a send row: the row is untouched, the new table is empty and
 // nothing else in the schema changes; its CHECKs refuse a bad time and a polled list that isn't a JSON array (or is
-// too long); a sweep needs its send row and goes with it. Followed by later migrations (0057 to 0060; the API's
-// deploy now requires 0060, D1162 part B). Applying the migrations again changes nothing.
+// too long); a sweep needs its send row and goes with it. Followed by later migrations (0057 on; the API's deploy
+// requires the last one's name). Applying the migrations again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -78,11 +78,9 @@ describe('migration 0056_evm_sponsor_polls', () => {
   });
 
   it('applying the migrations again changes nothing', async () => {
-    // Up to this file again (the later files have their own tests).
-    const upTo = env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1);
     const before = await schema();
     const kept = (await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results;
-    // Up to this file: later ones (0057 to 0060) change the schema.
+    // Up to this file: later ones (0057 on) change the schema.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(before);
     expect((await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results).toEqual(kept);

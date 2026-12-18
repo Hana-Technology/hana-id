@@ -51,7 +51,8 @@ const send = (s: { t: Tab; sui: string }, over: SuiTokenOver = {}) => s.t.reques
 const checkOff = { code: 4100, message: SUI_TOKEN_REFUSALS.sui_token_check_off, data: { reason: 'sui_token_check_off', chain: 'sui' } };
 
 /** The vault's own gate (vault.ts suiTokenRules) for a build's env: it reads nothing else. */
-const rulesOf = (env: HanaEnv) => (Vault.prototype as unknown as { suiTokenRules: (this: { env: HanaEnv }) => { suiTokenSends?: true } }).suiTokenRules.call({ env });
+const rulesOf = (env: HanaEnv, network: 'testnet' | 'mainnet' = 'testnet') =>
+  (Vault.prototype as unknown as { suiTokenRules: (this: { env: HanaEnv }, r: unknown) => { suiTokenSends?: true } }).suiTokenRules.call({ env }, { method: 'sui_signTransaction', params: { network } });
 
 describe('the gate: token sends only where the window runs the check (vault.ts suiTokenRules)', () => {
   it.each([
@@ -61,6 +62,19 @@ describe('the gate: token sends only where the window runs the check (vault.ts s
     ['sui.preview without the Sui switch (the manifest refuses it; the vault too)', { ...ENV, suiPreview: PREVIEW_ENV.suiPreview } as HanaEnv, {}],
   ])('%s', (_, env, rules) => {
     expect(rulesOf(env)).toEqual(rules);
+  });
+
+  // M3e: a mainnet request's token send needs the window's mainnet check (`suiMainnetPreview`), never testnet's.
+  it.each([
+    ['testnet’s sui.preview only: no mainnet token send', PREVIEW_ENV, {}],
+    ['suiMainnetPreview: mainnet token sends', { ...SUI_ENV, suiMainnetPreview: PREVIEW_ENV.suiPreview } as HanaEnv, { suiTokenSends: true }],
+    ['suiMainnetPreview without the Sui switch', { ...ENV, suiMainnetPreview: PREVIEW_ENV.suiPreview } as HanaEnv, {}],
+  ])('M3e, a mainnet request: %s', (_, env, rules) => {
+    expect(rulesOf(env, 'mainnet')).toEqual(rules);
+  });
+
+  it('M3e: suiMainnetPreview alone gives a testnet request nothing', () => {
+    expect(rulesOf({ ...SUI_ENV, suiMainnetPreview: PREVIEW_ENV.suiPreview } as HanaEnv)).toEqual({});
   });
 });
 

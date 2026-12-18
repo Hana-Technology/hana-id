@@ -503,7 +503,7 @@ describe('signWalletRecords with Sui', () => {
 // dev testnet env) whose env has `sui` and `suiMainnet`; no mainnet request reaches it in M2 (the port takes only
 // testnet). M2g: a testnet request in such a build is also asked of it (the test-send check, below). Hostile cases are
 // marked H.
-describe('Sui mainnet providers (M2e): built only in a demo build, asked by no mainnet request', () => {
+describe('Sui mainnet providers (M2e): built only in a demo build, asked by no mainnet request outside the demo’s rule', () => {
   const MAINNET_PAIR = { grpc: SUI_MAINNET_GRPC, grpcFallback: SUI_MAINNET_GRPC_FALLBACK };
   const WITH_MAINNET: HanaEnv = Object.freeze({ ...SUI_ENV, suiMainnet: MAINNET_PAIR });
   const mainnetView = (t: Tab) => (t.vault as unknown as { suiMainnet: unknown }).suiMainnet;
@@ -569,7 +569,18 @@ describe('Sui mainnet providers (M2e): built only in a demo build, asked by no m
     expect(mainnetView(t)).toBeNull();
   });
 
-  it.each(['mainnet', 'Mainnet', 'devnet', 'sui:mainnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
+  // M3e: `mainnet` itself is a port name now; without the demo's rule it is refused before any fetch
+  // (sui-mainnet-demo.test.ts has every gate). Here a build with the view but no `demoSends` flag:
+  it('H a port request naming mainnet without the env’s demoSends flag: refused (mainnet_not_allowed), no fetch, no popup', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: tx(s) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(s.t.browser.backend.suiCalls).toEqual([]);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it.each(['mainnet-beta', 'Mainnet', 'devnet', 'sui:mainnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
     const s = await session({ env: WITH_MAINNET });
     expect(mainnetView(s.t)).toBeInstanceOf(SuiGrpcView);
     s.t.port.postMessage({ v: 1, id: 'bad-network', method: 'sui_signTransaction', params: { network, transaction: tx(s) } });

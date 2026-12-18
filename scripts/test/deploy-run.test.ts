@@ -8,7 +8,7 @@ import { KeyPair } from '@near-js/crypto';
 import type { Action } from '@near-js/transactions';
 import { parseCli } from '../lib/cli.ts';
 import { scopeRegister, SCOPE_DRY_RUN_LINE } from '../lib/admin-scope.ts';
-import { CARGO_NEAR_MISSING, CARGO_TARGET_DIR_VARS, cargoBuildWasm, cargoNearProblem, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
+import { CARGO_NEAR_MISSING, CARGO_TARGET_DIR_VARS, cargoBuildWasm, cargoBuildWasmAsync, cargoNearProblem, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
 import { signerWasmProblem, wasmFunctionImports } from '../lib/wasm-imports.ts';
 import { keysUpdaterFile, poolKeysFile, readKeysUpdater, readPoolKeys, readRelayerKeys, relayerKeysFile, writeRelayerKeys } from '../lib/keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, type TxSigner } from '../lib/near.ts';
@@ -331,6 +331,44 @@ describe('deploy-contract deploys only a cargo-near build of hana-signer', () =>
     it('fails on a failed build, with nothing left to mistake for it', () => {
       writeFileSync(out, 'old build');
       expect(() => cargoBuildWasm(() => {}, PINNED, { env: {}, wasm: out, run: () => 101 })).toThrow('Wasm build failed (exit 101)');
+      expect(existsSync(out)).toBe(false);
+    });
+
+    // The deploy console's build (cargoBuildWasmAsync): the same checks before and after, the same command.
+    it('the async build: the same command, the old wasm gone first, the one written returned', async () => {
+      writeFileSync(out, 'old build');
+      const lines: string[] = [];
+      const seen: (string | null)[] = [];
+      const path = await cargoBuildWasmAsync((l) => lines.push(l), {
+        env: {},
+        wasm: out,
+        run: async (args) => {
+          seen.push(existsSync(out) ? readFileSync(out, 'utf8') : null);
+          expect(args).toEqual(['near', 'build', 'non-reproducible-wasm', '--no-abi']);
+          writeFileSync(out, 'new build');
+          return 0;
+        },
+      }, PINNED);
+      expect(seen).toEqual([null]);
+      expect(path).toBe(out);
+      expect(lines).toEqual(['  $ cargo near build non-reproducible-wasm --no-abi']);
+    });
+
+    it('the async build refuses as the other does: another cargo-near, a moved target, a failed or stopped build, no wasm', async () => {
+      let ran = 0;
+      const run = (code: number | null, write = false) => async () => {
+        ran++;
+        if (write) writeFileSync(out, 'x');
+        return code;
+      };
+      await expect(cargoBuildWasmAsync(() => {}, { env: {}, wasm: out, run: run(0, true) }, () => 'cargo-near-near 0.23.0')).rejects.toThrow(/cargo-near 0\.23\.0 is installed/u);
+      await expect(cargoBuildWasmAsync(() => {}, { env: {}, wasm: out, run: run(0, true) }, () => null)).rejects.toThrow(CARGO_NEAR_MISSING);
+      await expect(cargoBuildWasmAsync(() => {}, { env: { CARGO_TARGET_DIR: '/a' }, wasm: out, run: run(0, true) }, PINNED)).rejects.toThrow('CARGO_TARGET_DIR is set');
+      expect(ran).toBe(0);
+      writeFileSync(out, 'old build');
+      await expect(cargoBuildWasmAsync(() => {}, { env: {}, wasm: out, run: run(101) }, PINNED)).rejects.toThrow('Wasm build failed (exit 101)');
+      await expect(cargoBuildWasmAsync(() => {}, { env: {}, wasm: out, run: run(null) }, PINNED)).rejects.toThrow('Wasm build failed (exit null)');
+      await expect(cargoBuildWasmAsync(() => {}, { env: {}, wasm: out, run: run(0) }, PINNED)).rejects.toThrow(/Build finished but .*hana_signer\.wasm is missing/u);
       expect(existsSync(out)).toBe(false);
     });
   });

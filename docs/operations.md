@@ -277,7 +277,44 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-15; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-18; the pieces since M4, 2026-11-06)
+
+**2026-12-18: `develop` @ `3ab7bedae124`** (the merge of release PR 563). Every Worker and site runs it. Tagged
+`sandbox-dev-2026-12-18` on this commit (message: "sandbox-dev deploy 2026-12-18: 69 pull requests merged since
+sandbox-dev-2026-12-17"), made and pushed by the deploy. The Tech Lead deployed it, the first release run from the
+deploy console's Deploy button (`pnpm deploy:console`, D1086), which runs `deploy:all sandbox-dev`. This section has
+no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12-15b`, below) and tag
+`sandbox-dev-2026-12-17` (`dc5f521f95cf`).
+
+- **Contract (first, about 03:04 UTC):** the code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (724,329 bytes) is
+  now `FU7KVxU2WYjL3SwvMCtweNjsPtArcnfNMp5hvzSEJEgA` (730,648 bytes), the build `contract:prepare` made at
+  `3ab7bedae124` (Rust's standard allocator, D1150). `state_version` stays 7 (the upgrade's `migrate` is a 7 to 7
+  no-op): no wallet address changed. Council proposal #26 (proposed and approved by `hana-id-council-a-dev1`,
+  approved by `hana-id-council-b-dev1`), executed by `hana-id-relayer-dev1`, transaction
+  `7GjUvGXYk1MvokSSywTyPdZzzpgAeYhKGkimBhnWqc3P`. `contract:verify` passed every check: the code is that build, no
+  pending upgrade, migration flag `unrecorded_wallets false`, balance 2.5881 NEAR free, the 5 relay keys match. One
+  council-b approval was refused once by a NEAR RPC HTTP 429 on the `get_governance` read; nothing was sent, and a
+  retry worked.
+- **Commands:** `corepack pnpm deploy:all sandbox-dev` from the console's Deploy button, started 03:07:50 UTC: every
+  step passed, 4 min 35 s in all. The rollback point it read first: every piece on `dc5f521f95cf`. Order: install,
+  the generated files, the clean-tree check, the rollback point, the migrations, the review read, then the Workers
+  `files`, `api` (then the relay-route check), `pages`, `email-issuer`, `console`, `console-auth`, `admin`, `demo`,
+  `stamps`, `watchdog`; then `check`, `check-watchdog` and `check-near-reviewed` passed: `OK: every piece of
+  sandbox-dev runs 3ab7bedae124`.
+- **Databases:** the ledger's migration 0014 and the API's D1 migrations 0054 to 0060; the steps for the API, the
+  email issuer, the console, the watchdog and the ledger each read "every migration applied".
+- **What it adds** to `dc5f521f95cf`: 69 pull requests (the tag's message). See the PR list of release PR 563; this
+  section does not list them.
+- **Live read afterwards** (public reads, from Claude's side): `envs/sandbox-dev.json` on `develop` has no `solana` or
+  `sui` block; the vault page's policy has no mainnet host; the `/approve` page's `connect-src` is now `https://mainnet.base.org
+  https://arb1.arbitrum.io https://horizon.stellar.org` and the four test-network hosts ("Check after the deploy",
+  "EVM preview").
+- **Owed (not yet done):** the timed passkey sign-in; the Safari approval reload; the EVM preview browser check
+  (Chromium, Firefox and WebKit); the COOP canary; the `sdk-v0.9.0` tag; `floor:refresh`; the Sodax demo's
+  stay-unlocked raise; the Tech Lead's acknowledgement of the watchdog's governance alert for the upgrade.
+- **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
+  stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
+- `envs/sandbox-dev.json` unchanged.
 
 **2026-12-15 (the day's second deploy): `develop` @ `8fcf414a3583`** (`8fcf414a3583965c2a77066a9dfc841763a8c0a8`),
 the merge of PR 405 (`next` @ `a3e64278`, tree `df73906b2507`, into `develop`). Every Worker and site runs it.
@@ -1257,7 +1294,8 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
-**Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below). In a
+**Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below; phase 3
+adds the contract's **Build** and **Check**, "Build and Check from the console" below). In a
 second terminal, from the same checkout:
 
 ```sh
@@ -1307,7 +1345,8 @@ It shows, per testnet env, with a verdict first and details one click away:
   (the shared record, D1051), newest first.
 
 It has no deploy logic of its own: every read is the function the commands use (the one write above is wrangler's
-own, the same as `deploy-check --d1`'s), and the Deploy button runs `deploy:all`'s own functions.
+own, the same as `deploy-check --d1`'s), the Deploy button runs `deploy:all`'s own functions, and Build and Check run
+`contract:prepare`'s and `contract:verify`'s.
 
 **Deploying from the console** (D1094, phase 2). The **Deploy** box runs the same steps as `pnpm deploy:all <env>`
 through the same `deployAll`, with three differences: its question is asked on the page, its text goes to the page
@@ -1338,7 +1377,7 @@ before its upload, and nothing after it runs. The box:
   that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
   console's terminal does that).
 
-How it is kept safe (`apps/deploy-console/src/server.ts`, `src/deploy.ts`): the three actions (`POST
+How it is kept safe (`apps/deploy-console/src/server.ts`, `src/deploy.ts`): the deploy's three actions (`POST
 /api/deploy/start`, `/answer`, `/stop`) need the session cookie, an `Origin` of the console's own address and a
 `Sec-Fetch-Site` of `same-origin` (when sent; never `none`, so not from a link or a typed address), an `Origin`
 exactly `http://<the Host it was sent to>`, `content-type:
@@ -1367,6 +1406,56 @@ token, oversized body, GET on an action), `test/deploy.test.ts` (tokens, stale a
 input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
 rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
 terminal path unchanged).
+
+**Build and Check from the console** (phase 3, piece P1; the Tech Lead's 2026-12-18 choice). Under the Contract
+section, two buttons that use no key and send nothing:
+
+- **Build** runs `contract:prepare <env>`: the same `contractPrepare` as the terminal, in the console's process. It
+  refuses as in the terminal (a dirty checkout, not at `origin/develop`'s head or a `sandbox-dev-*` tag, no `verify
+  --full` pass, a non-sandbox env, another cargo-near). The build is `cargo near build non-reproducible-wasm --no-abi`
+  with the same checks before and after (`cargoBuildWasmAsync`, `scripts/lib/deploy-run.ts`), run as a child of its own
+  process group with stdin closed; its output goes to the console's terminal, and the page gets "building: <time> so
+  far, <n> crates compiled" every 15 s. It writes `.secrets/<env>/contract-upgrade.json`, as the terminal does.
+  After the build it reads HEAD and its tree again and fails, writing no record, if either moved (the terminal's
+  `contract:prepare` too): the page says "Don't switch branches while it builds." A switch and a switch back within
+  one build (A to B to A) leaves the same HEAD and tree and is not caught.
+- While the Contract section shows an upgrade in flight (a proposal for a build, or a passed one waiting to execute),
+  **Build** asks first: "An upgrade is under way. Build again? It replaces the build the council is voting on. Type
+  `<env>` to build." with **Build** (on once the env name is typed) and **Cancel**. The ask is the page's; the server
+  takes the env only, as for every Build.
+- **Check** runs `contract:verify <env>`: the same `contractVerify`, which writes the same
+  `.secrets/<env>/contract-verified.json` pass `deploy:all` needs (D1157), through the lib's own code. It is a button
+  for now; it will run by itself after the console's Execute, once that exists. It is the primary button once the
+  Contract section shows the upgrade executed.
+- Both are runs of the Deploy box's one slot: their output shows there ("Building", "Checking"), then "Built." or
+  "Build failed: <reason>", "Check passed." or "Check failed: <reason>". One run at a time, as for a deploy: refused
+  while the console runs anything (any env), while a deploy runs in a terminal on this machine, while a contract step
+  runs in a terminal on this machine ("a contract step runs in a terminal now (<env>)"; for Build on **any** env, as
+  every env's steps share the one wasm path, `contracts/hana-signer/target`; for Check on its own env), and under
+  another console's lock. A running Build or Check refuses a deploy ("a contract step runs already (<env>)"). The
+  check is one-way: the terminal's `contract:*` commands don't check the console, so don't start one while the console
+  builds.
+- **Stop** works at any time (not only at a question). Stop ends the build and any read still to come; a step past its
+  last read finishes. The build's whole process group gets SIGTERM, then SIGKILL 5 s later, and Build fails with no
+  record written ("Build failed: stopped from the deploy console", also when Stop lands just after the build ended
+  well). Each NEAR request has a 30 s limit, so Stop never waits longer on a read. Ctrl-C in the console's terminal
+  does the same (the build is in its own group, so the console ends it).
+- Neither asks a question: the console gives them `interactive` false and an `ask` that answers nothing. Their RPC is
+  an allow-list of the reads they make (`chainId`, `account`, `accessKeys`, `view`, `codeSize`, `blockTimeMs`);
+  anything else, a send or a raw `call` included, is refused. The record is the step's own, events only, as from the terminal (`createRecorder(…, { folder:
+  false })`), so they show in the upgrade's legs and History like a terminal run.
+- The signing steps (Propose, Approve, Execute) are not in the console: run them in your terminal.
+
+Guards: `POST /api/contract/build` and `/api/contract/check` are in `ACTION_PATHS` and pass every guard the deploy's
+start does (the session cookie, `Origin`, `Sec-Fetch-Site`, JSON only, 4 KiB, the action token, new after each start).
+Their body is `{ "env": "<env>" }` and nothing else (any other field is refused), the env one of the console's list;
+the deploy's `/api/deploy/start` takes only the deploy's kinds. The console loads the contract-upgrade library only
+when a step runs. Tests: `apps/deploy-console/test/contract-run.test.ts` (the slot against a running deploy and the
+other way round, a terminal's contract step on another env, tokens, the lock, Stop (also after a build that passed),
+the real `contractPrepare` and `contractVerify` against the simulated chain, the same `contract-verified.json` bytes as
+the terminal's, the RPC allow-list, `spawnCargo`'s process group gone after Stop, a grandchild's included),
+`scripts/test/contract-upgrade.test.ts` (HEAD or tree moved during the build), `test/server.test.ts`
+(the new paths guarded like the deploy's: wrong Origin, no token, a stale token) and `test/render.test.ts`.
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
@@ -1968,7 +2057,9 @@ a v1 contract (D154; a v1 contract would first need the v2 code, develop 26fb70a
 tries before it was over did nothing), `execute_upgrade`, reading the code hash and `state_version`, then replacing the
 session-pool relay keys so they could call the new method. The Tech Lead asked for fewer hand-run commands, as D989 did
 for the databases. Now it is five commands, each run by a person in their own terminal, from a clean checkout of the
-commit being deployed (as for `deploy:prepare`), after `corepack pnpm verify --full`:
+commit being deployed (as for `deploy:prepare`), after `corepack pnpm verify --full`. Steps 1 and 5 can also run from
+the deploy console's **Build** and **Check** buttons (the same functions; "Build and Check from the console").
+`contract:prepare` fails, writing no record, if HEAD or its tree moved while it built: don't switch branches meanwhile.
 
 ```sh
 corepack pnpm contract:prepare sandbox-dev                                                  # 1. builds and reads only: one summary, the next command
@@ -2111,6 +2202,26 @@ env whose live code was never noted (sandbox-dev's v7 upgrade predates the recor
 | a key file that names no `public_key`, or whose `account_id` is another account; a key that isn't a full-access key of the signer on chain | ✓ | ✓ | ✓ |
 | asked for the code (the console): a council bond other than `contracts/sputnik/policy.json`'s | ✓ | | |
 | the second provider (`rpcFallback`) shows another proposal, can't be read, isn't testnet, or the manifest has none | | ✓ | |
+
+**A busy RPC no longer refuses a step (reads retry, sends never).** Every NEAR read the scripts make
+(`scripts/lib/near.ts`: the JSON-RPC methods `status`, `block`, `query`, and `tx` as a status read by hash, never with
+a signed transaction; an allow-list) is tried again when the node gives no answer: HTTP 429, 408, 502, 503 or 504, or
+fetch's own network failure (`fetch failed`; not a bad URL). Up to 4 tries, waiting about 1 s, 2 s and 4 s (±20%), or
+the node's `Retry-After` capped at 10 s, all within 20 s of the first try: each try is cut off at whatever is left of
+the 20 s (with the caller's own timeout too, if it set one), and a read cut off by that limit is not tried again
+(`NEAR RPC gave no answer to <method> within 20 s`). Otherwise, after the last try, the error as before. Each retry
+prints one line on stderr, `NEAR node busy (HTTP 429): trying again in 2 s (2 of 4)`; nothing else in the output
+changes. So the HTTP 429 on `get_governance` that once refused a `contract:approve` before it voted now passes after a
+wait. A JSON-RPC error is an answer and is never retried (an unknown account, a view that panics, a node's
+`INTERNAL_ERROR`, any HTTP 400 or 500 with a JSON-RPC body), nor is a read stopped by the caller's own timeout
+(`deploy:all`'s live code-hash read). `fetch-ckd-key`'s own retry of a block read (for a node that trails) no longer
+repeats what the client already retried. A **send** (`send_tx`; any method not on the list) is made exactly once,
+whatever comes back. A 429 on it is a refusal: the step ends with `NEAR rejected transaction <hash>: NEAR RPC HTTP
+429`. A 408, 502, 503, 504 or network failure on it leaves it unknown, so the step waits for the transaction by its
+hash (up to 2 minutes, reads retried) and reports what landed, or `Timed out waiting for transaction <hash>: it may or may not have landed: read the chain before sending again`; then
+read the chain (or run the step again: its checks refuse a vote or proposal already made) before sending anything
+else. This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console alike (both use this
+client); the API's own fallbacks (`apiRpcFallbacks`) are separate.
 
 **Four eyes.** The council needs two approvals from two different members, and the DAO refuses a second vote by the
 same member. These commands keep it so: one vote per run, the member named each time, never a default. On sandbox-dev
@@ -2793,7 +2904,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0060** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0061** now, which comes after it: next
 section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2813,6 +2924,45 @@ never happens for an honest vault. A derivation change before the address freeze
 --remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
 needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
 the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
+
+## Solana and Sui mainnet demo signatures (hot-DB migration 0061, M3b)
+
+**Built 2026-12-17 (`feat/solsui-mainnet-m3b-event`); deployed nowhere yet.** `POST /v1/mainnet-demo/events` takes a
+Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with the demo on and only where the env's
+`solana` / `sui` wallet switch is on (off in every checked-in manifest). The vault's Solana mainnet sends
+are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
+`demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
+seen working (a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked), and until
+the rest of M3 merged and deployed first: M3g's window pieces (Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, the balance line, and the end-to-end mainnet send test). Migration
+`apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
+ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
+differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
+is checked by chain (Solana 32 to 44 characters, Sui exactly 66, the others 42 to 56 as before). Expand-only for every
+row an API writes: the one shape the old table took and the new one refuses is a `key_exported` row naming `solana` or
+`sui` with an address, and the API always writes an export's address as NULL; were such a row there, the copy would
+fail and the whole file roll back with the old table untouched. An API from before it runs on top unchanged.
+
+**If it fails.** `deploy:migrate` applies the file as one transaction, so a failure (the copy check refusing a copy
+that differs, or a row the new CHECKs refuse) leaves the old `user_events` and nothing else; fix the cause and apply
+again. Only a run outside a transaction (statements pasted one by one into `wrangler d1 execute`) can stop part way:
+then, if `user_events` still exists, drop what the run made by hand, `DROP TABLE IF EXISTS events_copy_check;` and
+`DROP TABLE IF EXISTS user_events_new;` (a Time Travel bookmark first), and apply the file again. If `user_events` is
+already gone, don't drop `user_events_new`: it holds the rows; restore from the bookmark.
+
+**Deploy**: `pnpm deploy:prepare <env>` lists it, `pnpm deploy:migrate <env>` applies it (with `ledger-check`'s
+snapshot before and comparison after) before the API: the API of this build **requires 0061**
+(`--require-migrations DB:0061_solana_sui_mainnet_signatures.sql`; since M3b a test reads the newest file in
+`apps/api/migrations/` and fails if the deploy requires any other, so a merge can't keep an older name). It applies after whichever of 0057 to 0060 the env
+has (the open PRs 515, 529, 538 and 539); none of them changes `user_events`. An API ahead of the migration answers
+`503 event_unavailable` for a Solana or Sui report only (the report is best effort, so the signature is untouched);
+every other event is recorded as before.
+
+**Not counted yet**: PR 529's pilot roll-up counts `mainnet_signature` rows for `evm` and `stellar` only, and
+`app_usage_days.pilot_json`'s CHECK takes only those two; a Solana or Sui row is left out of that count (nothing
+breaks). Widening it is a follow-up after both merge.
+
+**Checking it** (after the switch-on only): one demo send of each kind, then the admin app's Users detail (or a
+Support ID lookup) for that user lists each signature as `Solana mainnet` or `Sui mainnet`, with its address and value.
 
 ## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
 
@@ -2843,7 +2993,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
   0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
-  since D1162 part B it requires 0060 ("A share follows its session on the chain").
+  since M3b it requires 0061 ("Solana and Sui mainnet demo signatures"; before it, D1162 part B's 0060, "A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write
@@ -4001,8 +4151,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 (D1100).
 
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
-grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
-https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
+grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://arb1.arbitrum.io
+https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
@@ -5634,7 +5784,7 @@ Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev
 may sign on **Base (8453)** and **Stellar's public network**, nothing else, **at most $9.99 per transaction** (its
 maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
 value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`). It exists only in a
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -5703,6 +5853,22 @@ or the admin console: the app's page, **Signing settings** → "Turn the mainnet
 it can be set, and only for a test app). Each is immediate, an `app_changes` row (`mainnet_demo.on` / `.off`) and a
 `settings_version` bump; open vaults follow within 10 s. `--mainnet-demo` goes alone (no other setting flag in the
 same call).
+
+**Before the Solana and Sui mainnet switch-on: check the swap floor's units against real quotes (M3f, D1174).** The
+floor reads a swap intent's `minOutputAmount` as a whole number of the destination token's smallest unit, at that
+token's listed decimals. Nothing offline proves Sodax encodes it that way for every destination, so before the switch-on
+a person gets one real Sodax quote (a swap built by `@sodax/sdk`, not signed) per destination-decimals class. Then
+`minOutputAmount / 10^decimals` must match the quote's minimum in whole tokens:
+
+| Class | Destination to quote | Decimals |
+|---|---|---|
+| 7 | Stellar USDC or XLM | 7 |
+| 9 | Solana SOL and Sui SUI (one each) | 9 |
+| 18 | ETH on Base or Arbitrum | 18 |
+
+A mismatch (a hub-side 18-decimal amount, for example) would make the floor refuse honest swaps or pass bad ones.
+Don't switch on: fix the reading first. Record each quote's pair, amount and decoded minimum in the switch-on notes
+(`mainnet-readiness.md` row 7.32).
 
 **Seeing the usage.** Each demo signature and each key export is a row in `user_events` (no key, token, signature or
 path): the admin console's **Users** detail and **Support ID lookup** list them under "Key exports and mainnet demo
@@ -7966,7 +8132,8 @@ it; a batch it leaves without room makes the row `deferred`, never `none`). A ba
 or repeated entry, an error entry such as a provider's per-second limit, a receipt of another transaction, not an
 array, an HTTP error) counts as unknown, never as "no receipt": the row stays open. Batches to one read endpoint are
 at least 1 s apart, whichever client sends them (the reconciler builds one per row), counted from the end of the last
-one, failed or not. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
+one, failed or not; they never overlap, even with `gapMs` 0, and a batch cut off before its end holds its endpoint up
+to `timeoutMs + gapMs` (9 s by default). A batch that waits longer than twice that is not sent: the row is `deferred`. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
 `sepolia.base.org` took them but answered past 25 a second with error entries (code -32007); publicnode took 100;
 dRPC's free plan refuses any batch over 3 (HTTP 400). dRPC is only ever a broadcast fallback here (reads go to the
 one read endpoint, `EVM_SPONSOR_RPC_<chainId>`), so **the provider chosen for that secret must take batches of 20, at about 20 entries a second plus a few single
@@ -7977,7 +8144,7 @@ open, and an hourly `evm_relay_stuck` row of their own, beside any other for tha
 playbook's EVM relayer step 5 says to ask an engineer, who checks the provider and the share). Such a row can still settle from the relayer's `mined` verdict or
 inline; it is only never given up as `lost`. Migration 0056's `evm_sponsor_polls` (a row's reads carried over between runs, by
 the first build of phase 2) is no longer written; `pruneEvmSponsorSends` deletes any row left in it (hourly). A receipt found with no read left for its block's time leaves the row open for the next run (never billed
-without the time). 0056 is applied after 0055, and the API's deploy now requires 0060 (D1162 part B; it was 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
+without the time). 0056 is applied after 0055, and the API's deploy now requires 0061 (M3b; it was 0060 for D1162 part B, 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -9890,7 +10057,7 @@ on mainnet only), on **two public providers per network** that must both answer 
 | Avalanche | `api.avax.network/ext/bc/C/rpc` (Ava Labs; its C-Chain path), `avalanche-c-chain-rpc.publicnode.com` | the same reads as on Base: its own Asset Manager `0x5bDD…af86`, the message layer `0x4555…88eD`, the Safe |
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
-| Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and the SUI and USDC rate limits (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout); each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
+| Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`,
 `getLedgerEntries`, and Sui's `GetServiceInfo` and `GetObject`: nothing signs and nothing is sent. On Sui, each
@@ -10118,8 +10285,7 @@ it, the Config's `latest_package_id`). Then:
    answers for the tests once, by hand (read-only, the probes' generic client name):
    `cd scripts && corepack pnpm exec tsx test/fixtures/capture-sui-programs.ts`; the tests only replay them.
 
-**Not watched on Sui yet:** the rate limits of tokens other than SUI and USDC (the table's size is compared, so a
-token added or removed fails; their limits are not read), the code of the connection and rate-limit packages the
+**Not watched on Sui yet:** the code of the connection and rate-limit packages the
 reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched), and the hub's words
 for relay id 21 on Sonic (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`):
 they need a Sonic read. A guard makes them due: once any reviewed entry is on Sui or names a Sui record (piece M5d),

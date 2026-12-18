@@ -152,7 +152,8 @@ alert went out; opening it counts nothing. No export.
 
 **Key exports and mainnet demo signatures (D428, D430).** The Users detail and each Support ID lookup match list the
 user's key exports (`key_exported`, recorded by the API at the export window's sign-in) and their mainnet demo
-signatures (reported by the vault, bound to the user's session), from `user_events`, at most 20 of each kind, kept 24
+signatures (reported by the vault, bound to the user's session; the network named by chain: `EVM chain 8453`, `Stellar
+public network`, `Solana mainnet`, `Sui mainnet`, with the whole address), from `user_events`, at most 20 of each kind, kept 24
 months (the Retention screen's monthly job; an erasure removes them at once; D433), so an empty list says "in the last 24
 months". The app page's **Signing settings** card has the
 mainnet demo switch in a dev testnet env, for a test app only (`POST /api/apps/:app/mainnet-demo`). Its rows put the

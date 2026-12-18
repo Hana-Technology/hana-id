@@ -146,7 +146,7 @@ const cargoEnv = () => ({ ...process.env, PATH: `${join(homedir(), '.cargo', 'bi
 export const CARGO_NEAR_VERSION = '0.22.0';
 
 /** `cargo near --version`'s output (e.g. `cargo-near-near 0.22.0`), or null when cargo-near isn't installed. */
-function cargoNearVersionOutput(): string | null {
+export function cargoNearVersionOutput(): string | null {
   const r = spawnSync('cargo', ['near', '--version'], { env: cargoEnv(), encoding: 'utf8' });
   return r.status === 0 ? `${r.stdout ?? ''}`.trim() : null;
 }
@@ -184,6 +184,27 @@ export interface CargoBuildOptions {
  * `build.target-dir` makes the build leave no wasm here, which is refused too.
  */
 export function cargoBuildWasm(log: (line: string) => void, versionOutput: () => string | null = cargoNearVersionOutput, opts: CargoBuildOptions = {}): string {
+  const b = cargoBuildStart(log, versionOutput, opts);
+  const run = opts.run ?? ((a: readonly string[], e: NodeJS.ProcessEnv) => spawnSync('cargo', a, { cwd: CONTRACT_DIR, env: e, stdio: 'inherit' }).status);
+  return cargoBuildEnd(run(b.args, b.env), b.wasm);
+}
+
+export interface CargoBuildAsyncOptions extends Omit<CargoBuildOptions, 'run'> {
+  /** Runs `cargo <args>` in the contract directory and resolves with its exit status (null: ended by a signal). */
+  run: (args: readonly string[], env: NodeJS.ProcessEnv) => Promise<number | null>;
+}
+
+/**
+ * cargoBuildWasm with the build in a child that doesn't block this process (the deploy console: its page keeps
+ * answering, and its Stop can end the build). The same checks before and after, the same command.
+ */
+export async function cargoBuildWasmAsync(log: (line: string) => void, opts: CargoBuildAsyncOptions, versionOutput: () => string | null = cargoNearVersionOutput): Promise<string> {
+  const b = cargoBuildStart(log, versionOutput, opts);
+  return cargoBuildEnd(await opts.run(b.args, b.env), b.wasm);
+}
+
+/** cargoBuildWasm's checks before the build: the target directory, the pinned cargo-near; the old wasm removed. */
+function cargoBuildStart(log: (line: string) => void, versionOutput: () => string | null, opts: Omit<CargoBuildOptions, 'run'>): { args: string[]; env: NodeJS.ProcessEnv; wasm: string } {
   const env: NodeJS.ProcessEnv = opts.env ?? cargoEnv();
   const wasm = opts.wasm ?? BUILT_WASM;
   const moved = CARGO_TARGET_DIR_VARS.filter((v) => (env[v] ?? '') !== '');
@@ -193,8 +214,11 @@ export function cargoBuildWasm(log: (line: string) => void, versionOutput: () =>
   rmSync(wasm, { force: true });
   const args = ['near', 'build', 'non-reproducible-wasm', '--no-abi'];
   log(`  $ cargo ${args.join(' ')}`);
-  const run = opts.run ?? ((a: readonly string[], e: NodeJS.ProcessEnv) => spawnSync('cargo', a, { cwd: CONTRACT_DIR, env: e, stdio: 'inherit' }).status);
-  const status = run(args, env);
+  return { args, env, wasm };
+}
+
+/** cargoBuildWasm's checks after the build: it passed and left the wasm where it is read. */
+function cargoBuildEnd(status: number | null, wasm: string): string {
   if (status !== 0) throw new Error(`Wasm build failed (exit ${status})`);
   if (!existsSync(wasm)) throw new Error(`Build finished but ${wasm} is missing: is a target directory set elsewhere (build.target-dir in a cargo config)? Build into contracts/hana-signer/target`);
   return wasm;

@@ -529,7 +529,17 @@ describe('Solana mainnet providers (M2d): built only in a demo build, asked by n
     expect(mainnetView(t)).toBeNull();
   });
 
-  it.each(['mainnet', 'mainnet-beta', 'Mainnet', 'testnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
+  // M3d: `mainnet` itself is a port name now; without the demo's rule it is refused before any fetch
+  // (solana-mainnet-demo.test.ts has every gate). Here a build with the view but no `demoSends` flag:
+  it('H a port request naming mainnet without the env’s demoSends flag: refused (mainnet_not_allowed), no fetch, no popup', async () => {
+    const s = await session({ env: WITH_MAINNET });
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: tx(s) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(s.t.browser.backend.solanaCalls).toEqual([]);
+    expect(s.t.opened.filter((w) => w.url.endsWith('/approve'))).toEqual([]);
+  });
+
+  it.each(['mainnet-beta', 'Mainnet', 'testnet'])('H a port request naming %s: dropped as a bad request; no reply, no fetch, no popup, nothing signed', async (network) => {
     const s = await session({ env: WITH_MAINNET });
     expect(mainnetView(s.t)).toBeInstanceOf(SolanaView);
     s.t.port.postMessage({ v: 1, id: 'bad-network', method: 'solana_signTransaction', params: { network, transaction: tx(s) } });

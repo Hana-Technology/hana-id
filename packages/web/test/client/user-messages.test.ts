@@ -43,7 +43,7 @@ const SPONSOR_REASON_LIST = [...new Set(sponsorPairs().map(([r]) => r))];
 const ALL_CODES = [...Object.values(ErrorCode), ...Object.values(RpcCode), ...STRING_ERROR_CODES];
 /** D871's closer sentences: the vault's other NEAR refusals, the sandbox mainnet demo's, the app's setup, email sharing, a stopped sign-in. */
 const D871_REASONS = ['near_key_unknown', 'near_delegate_nonce_used', 'near_delegate_nonce_stale', 'near_delegate_nonce_too_large', 'near_delegate_expiry', 'near_delegate_test_app_action', 'near_delegate_test_app_receiver', 'near_rpc_unavailable', 'near_rpc_single_provider', 'mainnet_demo_over_cap', 'mainnet_demo_unknown_call', 'mainnet_demo_wrong_destination', 'mainnet_demo_unpriced', 'mainnet_demo_prices_stale', 'mainnet_demo_unconfirmed', 'missing_key', 'unknown_app', 'scope_conflict', 'off', 'no_address', 'popup_closed', 'email_consent_declined', 'google_account_mismatch'];
-const REASONS = [...SPONSOR_REASON_LIST, ...Object.keys(NEAR_RELAY_REASONS), ...D871_REASONS, 'mainnet_not_allowed', 'raw_not_allowed_for_test_apps', 'too_many_pending', 'invalid_request', 'raw_sign_off', 'raw_reserved_domain', 'near_network_mismatch', 'near_block_unknown', 'near_relayed_delegate', 'signed_out', 'pending', 'webcrypto_unsupported', 'webcrypto_failed', 'access_denied'];
+const REASONS = [...SPONSOR_REASON_LIST, ...Object.keys(NEAR_RELAY_REASONS), ...D871_REASONS, 'mainnet_not_allowed', 'raw_not_allowed_for_test_apps', 'too_many_pending', 'invalid_request', 'raw_sign_off', 'raw_reserved_domain', 'near_network_mismatch', 'near_block_unknown', 'near_relayed_delegate', 'signed_out', 'pending', 'webcrypto_unsupported', 'webcrypto_failed', 'access_denied', 'mainnet_demo_low_minimum'];
 
 describe('userMessage (D861)', () => {
   it('wallet_check_failed (instant sign-in’s refusal, D982): one wording, the window’s (approved 2026-12-09) without " from the app"', () => {
@@ -235,6 +235,10 @@ describe('userMessage by source, and the closer sentences of D871', () => {
       if (['near_relay_budget_high', 'not_enough_balance', 'rate_limited'].includes(code)) continue;
       expect(userMessageFor(4100, { reason: code }, 'near_relay'), code).not.toBe(generic);
     }
+  });
+
+  it('a mainnet demo swap under its floor (M3f, D1174): the approved wording, exactly, with no value in it', () => {
+    expect(userMessageFor(4100, { reason: 'mainnet_demo_low_minimum', inputUsd: '1.04895', minimumUsd: '0.094405', minimumPercent: '8.99', floorPercent: '80' })).toBe('This swap could return much less than it takes.');
   });
 
   it('the NEAR vault refusals, the sandbox mainnet demo, the app setup and email sharing have closer sentences', () => {

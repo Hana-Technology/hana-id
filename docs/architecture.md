@@ -502,9 +502,10 @@ message.
      Hana's own screen (what Google will ask and why: Hana uses the address to find a wallet and keeps it with the
      account, never sharing it with the app; Continue or Not now, D264, D269), then asks once more without
      `prompt=none`.
-   - **Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING = false` in
-     `packages/web/src/auth/signin-first.ts`, a code constant; with it off the pages neither read nor write the
-     marker and everything in this step is as above).** Under token_first, a browser that has signed in here before
+   - **Sign-in first on a returning browser (D1057; switched on in the code on 2026-12-18, not deployed yet:
+     `SIGNIN_FIRST_FOR_RETURNING = true` in `packages/web/src/auth/signin-first.ts`, a code constant; with it off the
+     pages neither read nor write the marker and everything in this step is as above, which is what the deployed
+     pages do until the next page deploy).** Under token_first, a browser that has signed in here before
      for this Google client uses second_request's order for the login's own request, so the ID token reaches the
      vault without waiting for tokeninfo and the silent second trip (about 1.2 s, measured stages). The marker is
      one `localStorage` entry on the auth origin per Google client id, `hana.signin-first.<clientId>` = `{v: 1, at}`
@@ -522,8 +523,12 @@ message.
      `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
      Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
      is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
-     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
-     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     request; Google's own `access_denied` is taken the same way. Any other answer (`server_error`,
+     `temporarily_unavailable`, `invalid_request`, a malformed one) is relayed as it is and turns the marker into a
+     one-day "not before" (`PAUSE_MS`; a longer one in force is kept): a transient error costs a day of token_first,
+     a lasting one can't make an identity with no wallet meet `email_match_unavailable` on every retry. A token the
+     claim allow-list stops on this order's first leg (`token_has_pii`) turns the marker into a 30-day "not before"
+     too. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
      closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
      limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
      user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
@@ -5341,7 +5346,7 @@ leg's two names first), never the sign-in. That holds in both places a window bu
 callback page's relay and the email page's (an email sign-in after a Google leg adds five names to what the entry
 carried). And an entry parked for the chooser after Cancel at Google no longer carries the cancelled leg's two names
 (`withoutFirstLeg` in `goBack`). The API's own phases are `apps/api`'s half of cut 16.
-A sign-in in D1057's order (sign-in first on a returning browser; built, switched off) adds no mark and no timing
+A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
 `relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear

@@ -1,7 +1,8 @@
 // Sign-in first, email permission second (D1057), end to end on the local stack, with the switch on. The switch is a
-// code constant, off as it ships, so every other spec's pages run today's token_first; here each test's browser context
-// routes the e2e auth origin to the sign-in-first env's pages (src/browser-routes.ts routeSigninFirst; src/stack.ts
-// SIGNIN_FIRST_ENV is E2E_ENV's pages with only SIGNIN_FIRST_FOR_RETURNING changed). The vault is E2E_ENV's.
+// code constant, on as it ships, so every spec's pages run this order on a browser's second Google sign-in; here each
+// test's browser context still routes the e2e auth origin to the sign-in-first env's pages (src/browser-routes.ts
+// routeSigninFirst; src/stack.ts SIGNIN_FIRST_ENV is E2E_ENV's pages with SIGNIN_FIRST_FOR_RETURNING on whatever the
+// source says), so these tests keep the switch on if it is ever turned off again. The vault is E2E_ENV's.
 //
 // A new browser signs in as today (token_first: the email permission on Google's one screen, then the silent ID
 // request) and is marked (the auth origin's localStorage: a version and a time, nothing else). On a marked browser a
@@ -197,7 +198,34 @@ test.describe('a marked browser, another Google account with no wallet and no em
   });
 });
 
-test('a token with the email in it, in the swapped order: refused before anything is relayed (token_has_pii); no email request, nothing on chain', async ({ page, google, requests }, info) => {
+test('a lasting Google error on the silent email request (server_error): an identity with no wallet can’t be checked this once (email_match_unavailable); the browser is back on today’s order for a day, so the next try signs in', async ({ page, google }, info) => {
+  const a = account(info, 'owner3');
+  const b = account(info, 'guest3', { silentAccessError: 'server_error' });
+  google.accounts = [a, b];
+  await onSigninFirst(page);
+  await firstSignin(page, google);
+
+  const before = google.requests.length;
+  const popup = await googleStart(page, 'guest', { index: 1 });
+  expect(await errorOf(page, 'guest')).toEqual({ code: 'api_unavailable', reason: 'email_match_unavailable' });
+  expect(google.kinds.slice(before)).toEqual(['login', 'access']);
+  // A one-day "not before", not 30 days.
+  const m = (await marker(page)) as { v: number; nb: number };
+  expect(m).toEqual({ v: 1, nb: expect.any(Number) });
+  expect(m.nb - Date.now()).toBeGreaterThan(23 * 60 * 60_000);
+  expect(m.nb - Date.now()).toBeLessThanOrEqual(24 * 60 * 60_000);
+  if (!popup.isClosed()) await popup.close();
+
+  // The next try: today's order (Google's one screen asks for the email), and a wallet opens.
+  const again = google.requests.length;
+  const next = await googleStart(page, 'guest-again', { index: 1 });
+  await closeOf(next);
+  expect((await okValue<Wallet>(page, 'guest-again')).evm).toMatch(/^0x/u);
+  expect(google.kinds.slice(again)).toEqual(['token_first', 'id']);
+  await expectOpenidOnlyOnChain(b.sub);
+});
+
+test('a token with the email in it, in the swapped order: refused before anything is relayed (token_has_pii); no email request, nothing on chain; the marker cleared, so the next sign-in is today’s order', async ({ page, google, requests }, info) => {
   const a = account(info, 'clean');
   const leaky = account(info, 'leaky', { emailInIdToken: true });
   google.accounts = [a, leaky];
@@ -213,6 +241,7 @@ test('a token with the email in it, in the swapped order: refused before anythin
   expect(google.kinds.slice(before)).toEqual(['login']);
   expect(loginCount(requests)).toBe(logins);
   expect(await chainView(leaky.sub)).toEqual({ relayed: [], sessions: 0 });
+  expect(await marker(page)).toEqual({ v: 1, nb: expect.any(Number) });
 });
 
 test('a cancel on Google’s chooser in the swapped order goes back to Hana’s choices (D341); Google again is today’s order and signs in', async ({ page, google }, info) => {

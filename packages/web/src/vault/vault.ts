@@ -129,6 +129,8 @@ import {
   type ActivityOutcome,
   SUI_TRANSACTION_REFUSALS,
   type SuiSodaxOptions,
+  type SodaxSuiWholeCoinAmount,
+  approvalContent,
   isWideOwnAddresses,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
@@ -159,7 +161,7 @@ import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
 import type { WalletProof } from '@hana-id/core/identity';
-import { type SuiViews, checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
+import { type SuiViews, checkSolanaNetwork, checkSuiNetwork, readSuiWholeCoin, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
 import { SuiView } from './sui.ts';
 import { SuiGrpcView } from './sui-grpc.ts';
@@ -3540,12 +3542,13 @@ export class Vault {
    * it (core sodaxOwnAddresses gives the Sui or Solana key only then); and, for a Sodax deposit from Sui (`suiDeposit`:
    * the vault's own network check read it as one), that it can't be shown without it. Never throws.
    */
-  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean): WindowOwnAddresses {
-    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() };
+  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean, suiWholeCoin?: SodaxSuiWholeCoinAmount): WindowOwnAddresses {
+    // M5g: a deposit of whole coins is read with the amount both providers gave for exactly its coins.
+    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now(), ...(suiWholeCoin ? { suiWholeCoin } : {}) };
     const narrow = sodaxOwnAddresses(subject, { evm: signing.evm, stellar: signing.stellar }, options);
     const wideWallets = { evm: signing.evm, stellar: signing.stellar, ...(signing.sui !== undefined ? { sui: signing.sui } : {}), ...(signing.solana !== undefined ? { solana: signing.solana } : {}) };
     const read = signing.sui !== undefined || signing.solana !== undefined ? sodaxOwnAddresses(subject, wideWallets, options) : null;
-    return { narrow, wide: read && isWideOwnAddresses(read) ? read : null, needsTakes: suiDeposit };
+    return { narrow, wide: read && isWideOwnAddresses(read) ? read : null, needsTakes: suiDeposit, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
   }
 
   /** The Sui views the network check reads (chain-network.ts). */
@@ -4992,6 +4995,16 @@ export class Vault {
       ...this.suiMainnetRules(),
       ...this.suiSodaxRules(request, mainnetDemo?.nowMs ?? null),
     };
+    // M5g: a Sodax deposit from Sui that hands over whole coins has no amount in its bytes. Under the demo's Sodax option
+    // only, its coins' balances are read first, at the exact versions and digests the bytes name, from both mainnet
+    // providers, which must agree (chain-network.ts readSuiWholeCoin); the subject is then read, valued and capped with
+    // that amount, bound to exactly those coins. Any other request asks nothing here.
+    const sodaxOption = request.method === 'sui_signTransaction' ? suiSodaxOptions(rules, signingAddresses) : undefined;
+    if (sodaxOption && rules.sodaxSui && signingAddresses.sui !== undefined) {
+      const wholeCoin = await readSuiWholeCoin(this.suiViews(), approvalContent(request).bytes, signingAddresses.sui, sodaxOption);
+      if (this.live() !== s) throw sessionEnded(s);
+      if (wholeCoin) rules.sodaxSui = { ...rules.sodaxSui, wholeCoin };
+    }
     const subject = this.subjectOf(request, signingAddresses, rules);
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
@@ -5103,7 +5116,9 @@ export class Vault {
     // M5f: beside that, the wide form (the session's Sui and Solana addresses where the SDK takes them), only for a
     // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
     // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
-    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null);
+    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin);
+    // M5g: a whole coin's amount (only as both providers gave it, and only for a Sodax deposit the network check passed)
+    // goes to the window beside the wide form (windowOwnAddresses), so it can show it and its value against the cap.
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
     if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(subject, 'rejected');
@@ -5139,7 +5154,7 @@ export class Vault {
     const result = signRequest(s.prk, request, subject, demoProof, suiSodax);
     this.countActivity(subject, 'approved');
     this.maybeTouch();
-    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof);
+    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof, suiSodax?.wholeCoin);
     return result;
   }
 
@@ -5290,13 +5305,13 @@ export class Vault {
    * The mainnet demo's usage event (D428): what was signed, on which network, for how much, from which address; never
    * a key, a signature or the transaction's bytes. Best effort: a failure never touches the signature.
    */
-  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null): void {
+  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null, suiWholeCoin?: SodaxSuiWholeCoinAmount): void {
     // The mainnet demo covers Stellar, EVM, (M3d) Solana and (M3e) Sui (never NEAR, D726).
     const chain = subject.chain;
     if (chain !== 'stellar' && chain !== 'evm' && chain !== 'solana' && chain !== 'sui') return;
     // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
     // Sui address is read the same way here, so it is reported.
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) });
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin);
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
     // Solana's (M3d) and Sui's (M3e) were made with the signature, by the same key, not stored with the session.

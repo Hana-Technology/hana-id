@@ -15,7 +15,7 @@
 import type { ApprovalSubject } from './approval.ts';
 import { decodeApprovalRequest } from './decode/request.ts';
 import { type OwnAddresses, isOwnAddresses } from './protocol.ts';
-import { SODAX_SUI, type SodaxAssetListing, type SodaxWallets, readSodaxDeposit } from './sodax-deposit.ts';
+import { SODAX_SUI, type SodaxAssetListing, type SodaxSuiWholeCoinAmount, type SodaxWallets, readSodaxDeposit } from './sodax-deposit.ts';
 import { SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS } from './sodax-networks.ts';
 
 export interface SodaxOwnAddressesOptions {
@@ -23,6 +23,8 @@ export interface SodaxOwnAddressesOptions {
   readonly listing: SodaxAssetListing;
   /** The vault's server-corrected time, which a swap's deadline is checked against. */
   readonly nowMs: number;
+  /** M5g: a Sui deposit of whole coins, the amount the vault read for exactly its coins (both mainnet providers). */
+  readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
 }
 
 /** The kind of the network a read bridge or swap pays out on, by its name. */
@@ -51,7 +53,7 @@ export function sodaxOwnAddresses(subject: ApprovalSubject, wallets: SodaxWallet
     };
     const receivers = { wallets: own };
     const decoded = sui
-      ? decodeApprovalRequest(subject, { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: options.listing, receivers, nowMs: options.nowMs } })
+      ? decodeApprovalRequest(subject, { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: options.listing, receivers, nowMs: options.nowMs, ...(options.suiWholeCoin ? { wholeCoin: options.suiWholeCoin } : {}) } })
       : decodeApprovalRequest(subject);
     const reading = readSodaxDeposit(decoded, subject.address, { listing: options.listing, receivers, nowMs: options.nowMs, fees: 'read' });
     if (reading.kind !== 'swap' && reading.kind !== 'bridge') return null;

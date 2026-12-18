@@ -42,6 +42,7 @@ import {
   approvalDigest,
   consentDigest,
   ownAddressesOf,
+  suiWholeCoinOf,
   parseWindowMessage,
   type FrameSite,
   SUI_MAINNET_CHAIN_IDENTIFIER,
@@ -1081,13 +1082,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ...(env.suiMainnetPreview ? { sui: [env.suiMainnetPreview.grpc, env.suiMainnetPreview.grpcFallback] } : {}),
   });
 
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false): HTMLElement {
+  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false, suiWholeCoin: ReturnType<typeof suiWholeCoinOf> = null): HTMLElement {
     const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
     const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
     // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
     // has bound it to the user's own wallet before this popup opened), and the assessment still checks the hub wallet and
     // a swap's other fields against that address itself, so a recipient appears only once they are verified.
-    const assessed = assessMainnetDemo(input, now(), prices, 'shown');
+    // M5g: a Sui deposit of whole coins is valued with the amount the vault read for exactly its coins (suiWholeCoinOf).
+    const assessed = assessMainnetDemo(input, now(), prices, 'shown', suiWholeCoin ?? undefined);
     const value = assessed.ok
       ? // D974's second pass: it was "…about $X, fees included."
         `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
@@ -1205,7 +1207,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // M5f: a Sodax deposit from Sui is read only for a demo request in a build with Sui and Sui mainnet's view (the
       // vault signs one only there), with the recipient shown, not bound: this page has no binding of its own (the vault
       // bound it to the user's wallets before this window got it; the reviewed card binds it again to `ownAddresses`).
-      const sodaxSui = msg.chain === 'sui' && msg.testApp === true && demoOn(msg) && env.sui && env.suiMainnet ? { sodaxSui: { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: 'shown' as const, nowMs: now() } } : {};
+      // M5g: a deposit of whole coins with the amount the vault read for them (suiWholeCoinOf), which the reader uses only
+      // for exactly the deposit's coins; without it, it is unread, with no Approve.
+      const wholeCoin = suiWholeCoinOf(msg);
+      const sodaxSui = msg.chain === 'sui' && msg.testApp === true && demoOn(msg) && env.sui && env.suiMainnet ? { sodaxSui: { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: 'shown' as const, nowMs: now(), ...(wholeCoin ? { wholeCoin } : {}) } } : {};
       decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now(), ...sodaxSui });
     } catch (err) {
       problem = err instanceof DecodeError ? err.message : 'The request could not be read.';
@@ -1283,7 +1288,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const own = reviewedOn ? ownAddressesOf(msg) : null;
       const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among

@@ -32,7 +32,7 @@
 // coin type that only the other network's token list names is refused offline as `sui_other_network` (the twin of
 // Solana's `solana_other_network`): a testnet request naming mainnet USDC, or the reverse. A type both list passes on
 // each. Defence in depth only: it says nothing about SUI or an unlisted type.
-import { SODAX_SUI, type SodaxDepositReading, type SodaxReceivers, type SodaxSuiReadOptions, type SodaxUnread, readSodaxSuiDeposit } from '../sodax-deposit.ts';
+import { SODAX_SUI, type SodaxDepositReading, type SodaxReceivers, type SodaxSuiReadOptions, type SodaxSuiWholeCoin, type SodaxUnread, readSodaxSuiDeposit } from '../sodax-deposit.ts';
 import { toHex } from '../bytes.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import {
@@ -254,6 +254,9 @@ export function suiTokenSend(tx: SuiTransactionData, me: string, network: SuiChe
   };
 }
 
+/** M5g: a whole-coin deposit's amount, bound to its coins (the vault reads it; the reader checks the binding). */
+export type { SodaxSuiWholeCoinAmount } from '../sodax-deposit.ts';
+
 export interface SuiSodaxOptions extends Omit<SodaxSuiReadOptions, 'fees' | 'receivers'> {
   readonly chainIdentifier: string;
   readonly receivers: SodaxReceivers;
@@ -268,7 +271,7 @@ export type SuiTransactionResult =
   | { readonly ok: true; readonly send: 'sodax'; readonly deposit: SuiSodaxDeposit }
   | { readonly ok: true; readonly send: 'sui'; readonly transfer: SuiPlainSend }
   | { readonly ok: true; readonly send: 'token'; readonly tokenSend: SuiTokenSend }
-  | (Refusal<SuiTransactionRefusalReason> & { readonly unread?: SodaxUnread });
+  | (Refusal<SuiTransactionRefusalReason> & { readonly unread?: SodaxUnread; readonly wholeCoin?: SodaxSuiWholeCoin });
 
 /**
  * Only an explicit option on mainnet adds the Sodax reader. The demo and signer separately require a live
@@ -281,8 +284,8 @@ export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiC
 export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork, options: SuiTransactionOptions = {}): SuiTransactionResult {
   if (network === 'mainnet' && Object.hasOwn(options, 'sodax') && options.sodax) {
     // Keep the ordinary gas and replay checks. Never forward a caller's fee-reading switch to the signing rule.
-    const { chainIdentifier, listing, receivers, nowMs, wholeCoinAmount } = options.sodax;
-    const deposit = readSodaxSuiDeposit(tx, chainIdentifier, me, { listing, receivers, nowMs, wholeCoinAmount });
+    const { chainIdentifier, listing, receivers, nowMs, wholeCoin } = options.sodax;
+    const deposit = readSodaxSuiDeposit(tx, chainIdentifier, me, { listing, receivers, nowMs, ...(wholeCoin !== undefined ? { wholeCoin } : {}) });
     // Another package given Sodax's own Config or connection State is Sodax's code after an upgrade (or before the
     // reviewed version): refused until that version is reviewed and pinned, never re-targeted or read as ours.
     if (deposit.kind === 'not_sodax' && chainIdentifier === SODAX_SUI.chainIdentifier && passesSodaxObjects(tx)) return { ok: false, reason: 'sui_sodax_changed', message: SUI_TRANSACTION_REFUSALS.sui_sodax_changed };
@@ -291,7 +294,10 @@ export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiC
       if (!gas.ok) return gas;
       if (deposit.kind === 'swap' || deposit.kind === 'bridge') return { ok: true, send: 'sodax', deposit };
       if (deposit.kind === 'unread') return { ...refusePhase1('sui_move_call'), unread: deposit };
-      // Neither a deposit without a route nor a whole coin without a checked amount can be signed.
+      // A whole coin without its checked amount can't be signed: refused, naming its coins (the vault reads their
+      // balances from both mainnet providers and reads the deposit again with them).
+      if (deposit.kind === 'whole_coin') return { ...refusePhase1('sui_move_call'), wholeCoin: deposit };
+      // Nor can a deposit without a route.
       return refusePhase1('sui_move_call');
     }
   }

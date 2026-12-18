@@ -5001,7 +5001,13 @@ export class Vault {
     // that amount, bound to exactly those coins. Any other request asks nothing here.
     const sodaxOption = request.method === 'sui_signTransaction' ? suiSodaxOptions(rules, signingAddresses) : undefined;
     if (sodaxOption && rules.sodaxSui && signingAddresses.sui !== undefined) {
-      const wholeCoin = await readSuiWholeCoin(this.suiViews(), approvalContent(request).bytes, signingAddresses.sui, sodaxOption);
+      let bytes: Uint8Array;
+      try {
+        bytes = approvalContent(request).bytes;
+      } catch {
+        throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
+      }
+      const wholeCoin = await readSuiWholeCoin(this.suiViews(), bytes, signingAddresses.sui, sodaxOption);
       if (this.live() !== s) throw sessionEnded(s);
       if (wholeCoin) rules.sodaxSui = { ...rules.sodaxSui, wholeCoin };
     }
@@ -5117,6 +5123,9 @@ export class Vault {
     // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
     // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
     const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin);
+    // M5g: a whole coin's amount goes only beside the wide form. Without it the window couldn't read the deposit and would
+    // wait until the timeout: refused here, before any popup, in the Tech Lead's words.
+    if (suiSodax?.wholeCoin && ownAddresses.wide === null) throw new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
     // M5g: a whole coin's amount (only as both providers gave it, and only for a Sodax deposit the network check passed)
     // goes to the window beside the wide form (windowOwnAddresses), so it can show it and its value against the cap.
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);

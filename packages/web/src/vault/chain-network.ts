@@ -13,7 +13,7 @@
 // transaction): for Solana to a timing race (security.md "Solana, phase 1"), for Sui to a point in time. A build
 // whose manifest names mainnet's providers but whose view refused them at start-up (`mainnetRefused`) fails closed:
 // every test-network request that would be asked is refused as `<chain>_mainnet_check_unavailable`.
-import { ErrorCode, type SodaxSuiWholeCoinAmount, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction, suiTypeText } from '@hana-id/core';
+import { ErrorCode, type SodaxSuiWholeCoinAmount, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, liveSuiDeposit, suiTransaction, suiTypeText } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
@@ -257,7 +257,8 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
 /**
  * M5g: the amount of a Sodax deposit from Sui that hands over whole coins, for the demo's Sodax option (`sodax`, as
  * signing.ts suiSodaxOptions gives it, without an amount): null when the bytes, read with that option, are anything but
- * such a deposit (nothing is asked then: the rules refuse or read it as before). Otherwise the coins the reading names
+ * such a deposit, or when no Sui entry is live (liveSuiDeposit, the bridge's or the swap's: the demo signs nothing on
+ * Sui then); nothing is asked of a provider then, and the rules refuse or read it as before. Otherwise the coins the reading names
  * (`coins`, each id, version and digest) and their total, read from both of Sui mainnet's providers and agreed
  * (SuiGrpcView.wholeCoinTotal: each balance from the coin's own bytes, which must hash to the digest the transaction
  * names). The vault then reads the deposit again with exactly this (SodaxSuiReadOptions.wholeCoin), which binds it to
@@ -278,6 +279,8 @@ export async function readSuiWholeCoin(views: SuiViews, txBytes: Uint8Array, own
   const { wholeCoin: _ignored, ...option } = sodax;
   const checked = suiTransaction(tx, owner, 'mainnet', { sodax: option });
   if (checked.ok || !checked.wholeCoin) return null;
+  // No live, signed Sui entry: nothing on Sui can be signed, so no provider is asked (the rules refuse it).
+  if (!liveSuiDeposit('bridge') && !liveSuiDeposit('swap')) return null;
   const coins = checked.wholeCoin.coins;
   const call = tx.commands.at(-1);
   const t = call?.kind === 'MoveCall' ? call.typeArguments[0] : undefined;

@@ -304,7 +304,7 @@ export class SuiGrpcView {
   /**
    * One provider's total for a whole-coin deposit's coins (`coins`, each named once): each at exactly its version, its
    * BCS hashing to the digest the transaction names and reading as a `Coin<coinType>` of `owner` (core
-   * suiCoinObjectBalance); null when any coin isn't so, or the total is past a u64.
+   * suiCoinObjectBalance); null when any coin isn't so, or the total is 0 or past a u64.
    */
   private static totalOf(read: SuiGrpcRead, coins: readonly SuiObjectRef[], coinType: string, owner: string): bigint | null {
     let total = 0n;
@@ -315,7 +315,7 @@ export class SuiGrpcView {
       if (balance === null) return null;
       total += balance;
     }
-    return total > 0xffff_ffff_ffff_ffffn ? null : total;
+    return total === 0n || total > 0xffff_ffff_ffff_ffffn ? null : total;
   }
 
   /**

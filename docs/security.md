@@ -6020,8 +6020,9 @@ call, so it rests on gates that all fail closed:
   assessment maps the reading.
   **Whole coins (M5g, D1169 point 1).** A deposit that hands Sodax whole coins (Sodax's SDK does when the user's coins
   add up to exactly the amount) has no amount in its bytes. Only under the same demo rules (the Sodax setting above:
-  a live app, a production build or a switched-off app is refused `mainnet_not_allowed` with nothing fetched), `sign()`
-  first reads the coins' balances (`readSuiWholeCoin`, `SuiGrpcView.wholeCoinTotal`): one BatchGetObjects per provider
+  a live app, a production build or a switched-off app is refused `mainnet_not_allowed` with nothing fetched), and only
+  while a Sui entry is live (`liveSuiDeposit`, the bridge's or the swap's: with the build's unsigned entries a whole coin
+  is refused `sui_move_call` with no provider asked), `sign()` first reads the coins' balances (`readSuiWholeCoin`, `SuiGrpcView.wholeCoinTotal`): one BatchGetObjects per provider
   with the `bcs` read mask, at exactly the versions the bytes name. A balance counts only when the provider's bytes
   hash to the coin's digest in the transaction (core `suiCoinObjectBalance`: BLAKE2b-256 of `"Object::"` and the
   object's BCS), read as exactly a `Coin<T>` of the deposit's coin type at that version, with that id, owned by the
@@ -6030,11 +6031,13 @@ call, so it rests on gates that all fail closed:
   built in, not left as a follow-up. Both providers must give the same total; exactly one vouching is asked once
   more after a second, as the coin check is. A provider without the coin at that version, with other bytes (another
   balance, owner or type), or the two disagreeing: `sui_coin_unknown` (the mainnet coin words); one down or giving no
-  bytes: `sui_rpc_unavailable`; both before any popup. Then the subject is read with `{ coins, amount }`: valued and
+  bytes: `sui_rpc_unavailable`; both before any popup. A total of 0 is refused too (`sui_coin_unknown`). Then the subject is read with `{ coins, amount }`: valued and
   capped by the demo (over $9.99: `mainnet_demo_over_cap`), the coin check runs again, the window is sent the amount
   as `suiWholeCoin` beside the wide `ownAddresses` (its validator takes it only on a Sui transaction with them; the
   window's reader again uses it only for exactly the deposit's coins, else the request is unreadable with no
-  Approve), and the signer reads it again with the same bound amount. The early check lets a whole coin without its
+  Approve), and the signer reads it again with the same bound amount. A whole coin whose wide form can't be read (so
+  the window couldn't be sent its amount, and would wait until the timeout) is refused before any popup with the
+  approved "Reload this page and try again." (`sui_reload`). The early check lets a whole coin without its
   amount go on only when it defers the demo decision to `sign()`. Tests through the port:
   `packages/web/test/vault/sui-whole-coin-vault.test.ts` (signed with the amount shown and capped; the providers
   disagreeing; a provider missing the version; another coin's bytes; a provider down or without bytes; over the cap;

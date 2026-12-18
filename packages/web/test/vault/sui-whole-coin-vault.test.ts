@@ -10,6 +10,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { approvalSubject } from '../../src/vault/signing.ts';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
 import { sodaxHubWalletOf } from '../../../core/src/sodax-deposit.ts';
+import * as ownAddresses from '../../../core/src/sodax-own-addresses.ts';
 import BUILT from '../../../core/test/fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
 import { bridgeOf, coin, withDigest } from '../../../core/test/sui-coin-object.ts';
 import { Browser, ENV, type Google, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
@@ -197,6 +198,32 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
     expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+});
+
+describe('a whole-coin deposit, refused before any provider or popup', () => {
+  it('H the entries as the build has them (unsigned): sui_move_call, no provider asked, no popup', async () => {
+    const s = await session();
+    const d = deposit(s);
+    holds(s, d);
+    const reply = await s.t.request('sui_signTransaction', params(d.bytes));
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'sui_move_call', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it('H the window’s wide form can’t be read (while the signing read passed): refused before any popup, sui_reload', async () => {
+    live('sodax-sui-bridge');
+    const real = ownAddresses.sodaxOwnAddresses;
+    // Only the wide read fails (the call given the session's Sui address); the narrow one is real.
+    vi.spyOn(ownAddresses, 'sodaxOwnAddresses').mockImplementation((subject, wallets, options) => (wallets.sui !== undefined ? null : real(subject, wallets, options)));
+    const s = await session();
+    const d = deposit(s);
+    holds(s, d);
+    const reply = await s.t.request('sui_signTransaction', params(d.bytes));
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: 'Reload this page and try again.', data: { reason: 'sui_reload', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(vi.mocked(ownAddresses.sodaxOwnAddresses)).toHaveBeenCalled();
   });
 });
 

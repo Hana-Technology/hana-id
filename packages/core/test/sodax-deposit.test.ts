@@ -125,9 +125,7 @@ describe('the fixtures are the SDK’s own requests', () => {
     expect(MAINNET_DEMO.evm[8453]!.sodaxAssetManager).toBe(AM_BASE);
     expect(MAINNET_DEMO.stellar.sodaxAssetManager).toBe(AM_STELLAR);
     expect(MAINNET_DEMO.sodaxIntents).toBe(SODAX.intents);
-    // The demo's bridge is the reader's, with Sui's member still delivery-only for the demo (it reads nothing signed on
-    // Sui until piece M5e).
-    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, usdc: SODAX.bridge.usdc.filter((m) => m.chain !== 'sui'), payoutUsdc: [...SODAX.bridge.payoutUsdc, ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')], hubWalletFactory: SODAX.hubWalletFactory });
+    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, hubWalletFactory: SODAX.hubWalletFactory });
   });
 
   it('carries a partner fee as Sodax does: the approval is the whole deposit, the intent’s input is the deposit less the fee', () => {

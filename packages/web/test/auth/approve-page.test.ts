@@ -170,7 +170,7 @@ const keyClick = (b: Element | null, key = 'Enter') => {
   b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
 };
 const send = (m: unknown, origin = ENV.vaultOrigin, source: unknown = vault) => win.message(m, origin, source);
-const results = () => vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.t !== 'hana:approve-hello');
+const results = () => vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.t !== 'hana:approve-hello' && m.t !== 'hana:approve-takes');
 /** Waits out the guard: 1 s, then a mouse move. */
 const arm = () => {
   vi.advanceTimersByTime(GUARD_DELAY_MS);
@@ -303,6 +303,13 @@ describe('/approve', () => {
 
   it('says hello to its opener on vaultOrigin', () => {
     expect(vault.postMessage).toHaveBeenCalledWith({ v: 1, t: 'hana:approve-hello' }, ENV.vaultOrigin);
+  });
+
+  it('M5f: says it takes the wide ownAddresses immediately before its hello, and nothing else first', () => {
+    const sent = vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    const hello = sent.findIndex((m) => m.t === 'hana:approve-hello');
+    expect(sent.slice(0, hello + 1)).toEqual([{ v: 1, t: 'hana:approve-takes', own: 2 }, { v: 1, t: 'hana:approve-hello' }]);
+    expect(parseWindowMessage(sent[0], ['hana:approve-takes'])).not.toBeNull();
   });
 
   it('ignores requests from another origin or another window', () => {

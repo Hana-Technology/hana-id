@@ -42,8 +42,10 @@ import {
   approvalDigest,
   consentDigest,
   ownAddressesOf,
+  suiWholeCoinOf,
   parseWindowMessage,
   type FrameSite,
+  SUI_MAINNET_CHAIN_IDENTIFIER,
 } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
@@ -651,6 +653,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       return false;
     }
   };
+  /**
+   * The hello, right after hana:approve-takes (one window's messages arrive in order): this window takes the wide
+   * `ownAddresses` (the user's Sui and Solana addresses, M5f). An older vault ignores the first message.
+   */
+  const sayHello = (): void => {
+    post({ t: 'hana:approve-takes', own: 2 });
+    post({ t: 'hana:approve-hello' });
+  };
   /** Whether the vault window is gone: the opener closed, or (partner mode) its vault frame no longer there. */
   const vaultGone = (): boolean => {
     try {
@@ -1072,13 +1082,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ...(env.suiMainnetPreview ? { sui: [env.suiMainnetPreview.grpc, env.suiMainnetPreview.grpcFallback] } : {}),
   });
 
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false): HTMLElement {
+  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false, suiWholeCoin: ReturnType<typeof suiWholeCoinOf> = null): HTMLElement {
     const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
     const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
     // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
     // has bound it to the user's own wallet before this popup opened), and the assessment still checks the hub wallet and
     // a swap's other fields against that address itself, so a recipient appears only once they are verified.
-    const assessed = assessMainnetDemo(input, now(), prices, 'shown');
+    // M5g: a Sui deposit of whole coins is valued with the amount the vault read for exactly its coins (suiWholeCoinOf).
+    const assessed = assessMainnetDemo(input, now(), prices, 'shown', suiWholeCoin ?? undefined);
     const value = assessed.ok
       ? // D974's second pass: it was "…about $X, fees included."
         `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
@@ -1193,7 +1204,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       if (msg.chain === 'sui' && !env.sui) throw new DecodeError('unsupported', 'Sui is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
-      decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });
+      // M5f: a Sodax deposit from Sui is read only for a demo request in a build with Sui and Sui mainnet's view (the
+      // vault signs one only there), with the recipient shown, not bound: this page has no binding of its own (the vault
+      // bound it to the user's wallets before this window got it; the reviewed card binds it again to `ownAddresses`).
+      // M5g: a deposit of whole coins with the amount the vault read for them (suiWholeCoinOf), which the reader uses only
+      // for exactly the deposit's coins; without it, it is unread, with no Approve.
+      const wholeCoin = suiWholeCoinOf(msg);
+      const sodaxSui = msg.chain === 'sui' && msg.testApp === true && demoOn(msg) && env.sui && env.suiMainnet ? { sodaxSui: { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: 'shown' as const, nowMs: now(), ...(wholeCoin ? { wholeCoin } : {}) } } : {};
+      decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now(), ...sodaxSui });
     } catch (err) {
       problem = err instanceof DecodeError ? err.message : 'The request could not be read.';
     }
@@ -1270,7 +1288,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const own = reviewedOn ? ownAddressesOf(msg) : null;
       const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among
@@ -1611,14 +1629,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     win.document.addEventListener('visibilitychange', onVisibility);
     if (opened.mode === 'vault') {
       loadingView();
-      post({ t: 'hana:approve-hello' });
+      sayHello();
       idleClose();
     } else {
       // Blank at first: a request covered by the app's accepted policy (or refused) closes this window before it says
       // anything. Nothing on it can be approved until the vault sends a request.
       d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true' } }));
       loadingTimer = setTimeout(loadingView, LOADING_DELAY_MS);
-      post({ t: 'hana:approve-hello' });
+      sayHello();
       idleClose(ADOPT_TIMEOUT_MS);
     }
   }

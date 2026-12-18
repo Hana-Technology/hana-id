@@ -1880,9 +1880,9 @@ against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keep
 whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
 `suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
 `length_not_canonical`, `length_past_end` or `bytes_after_end`): what the Sodax Sui deposit reader reads
-(`readSodaxSuiDeposit`, below), which no signing rule reads and nothing calls yet. A rule that pins a shared object a
-Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). One shape is signed (`suiPlainSend`, the same function in the
-vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
+(`readSodaxSuiDeposit`, below). A rule that pins a shared object a
+Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). For a plain SUI send (`suiPlainSend` in the vault,
+window and signer), the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
 amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
@@ -1944,7 +1944,7 @@ bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖
 transaction's base58 id), ready for `executeTransaction`.
 
 **Token sends (phase 3a, D1122; built; signed only where phase 3b's check runs, below, which is off in every env).** The vault, the window and
-the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`): a transaction with a Move call, a coin object
+the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`). In its default rule, `suiSendTransaction`, a transaction with a Move call, a coin object
 or a `FundsWithdrawal` among its inputs goes to `suiTokenSend`, anything else to `suiPlainSend` as above. The decoder
 now keeps every Move call's type arguments (`typeArguments`, canonical `SuiTypeTag`s; `suiTypeText` prints them as Sui
 does, `0x` and 64 hex characters, `::module::Name`, `<…>` joined by ", ") and refuses a module, function or type name
@@ -2241,22 +2241,20 @@ only when it is exact again (a coin spent in another tab meanwhile turns it ambe
 A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
 docs/operations.md) checks it on testnet by hand.
 
-### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163; nothing uses it yet)
+### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163)
 
-Core names both mainnets so later pieces can check that a provider is on one; nothing can ask for, approve or sign a
-mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
+Core names both mainnets for the provider checks. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
 `SUI_MAINNET_CHAIN_IDENTIFIER` (`4btiuiMP…`, exported now) sit beside the test networks' in frozen maps,
 `SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
-`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
-`isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
-request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
-(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
+`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). The port now recognizes `mainnet` on both
+networks for staff demo sends (M3d and M3e). The SDK gates
+(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and the public SDK still uses the test networks. `suiTransaction` refuses a
 testnet request's mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
 `signSolanaTransfer`'s network only picks the token list: Solana's network gates are the port and the vault's provider
 check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour, and the signers' rule lines as a tripwire (gate 6
 rewritten in M3c, below).
 
-**The rules take a required network; Solana and Sui sends are valued (M3c, D1172; nothing reaches it yet).** Every
+**The rules take a required network; Solana and Sui sends are valued (M3c, D1172).** Every
 Solana and Sui rule and signer takes the network with no default and throws a TypeError without one:
 `solanaTransaction`, `solanaTokenSend`, `buildSolanaTokenSend`, `signSolanaTransfer(seed, bytes, network)`,
 `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and `signSuiTransfer(seed, bytes, network)`. The decoder
@@ -2549,8 +2547,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
    id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
    and SUI and Circle's USDC are in `SODAX_HUB_ASSETS` (Circle's mainnet USDC on the token list). As a destination it
-   counts exactly as before (only when the receivers can receive on Sui), and the demo's bridge still names it a
-   delivery-only member. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
+   counts exactly as before (only when the receivers can receive on Sui), and the demo now lists it as a source too. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
    unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
    live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
    of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
@@ -2558,26 +2555,54 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
-   caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
-   `readSodaxDeposit` still reads a Sui request as `not_sodax`. Since piece M5d Sui has its two reviewed entries
-   (`sodax-sui-swap`, `sodax-sui-bridge`, unsigned, both waiting on piece M5e; `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
+   caller must treat as refused until it reads the balances and reads it again with `wholeCoin: { coins, amount }`,
+   used only when `coins` is exactly the deposit's (id, version, digest, in order). Since M5g the vault does (below).
+   M5g: in `sign()`, under the demo's Sodax option only, `readSuiWholeCoin` (chain-network.ts) asks both mainnet
+   providers for the coins at their versions with the `bcs` read mask; `SuiGrpcView.wholeCoinTotal` counts a balance
+   only from bytes that hash to the coin's digest in the transaction (core `suiCoinObjectBalance`) and needs both
+   totals equal (one re-ask when exactly one vouches). The amount goes into `SubjectRules.sodaxSui.wholeCoin`, so the
+   subject, the demo's value and cap, the coin check, the window's `ownAddresses` and the signer all read the deposit
+   with it; the window gets it as `suiWholeCoin` (protocol.ts `SuiWholeCoinField`, decimal strings) beside the wide
+   `ownAddresses`. The decoded request carries it (`wholeCoin`) so `readSodaxDeposit` reads it alike; the demo's
+   assessment never takes it from there, only from its own parameter.
+   In M5e, core's `suiTransaction` accepts a third shape only with a trusted `sodax` option on mainnet. The
+   approval decoder's `sodaxSui` option produces `sui_tx` with `send: 'sodax'` for a swap or bridge. The
+   whole-request reader and the demo read the transaction again with their own listings and receivers. Each
+   route needs its own live Sui source entry for the demo and signer. The signer checks the key's address and
+   refuses the window's display-only mode. No change to address derivation.
+   In M5f the vault supplies the option only in the staff demo (`SubjectRules.sodaxSui`, set by `suiSodaxRules`: a
+   demo build with `sui`, Sui mainnet's view and the Sui mainnet rule, the staff switch on or the decision deferred to
+   `sign()`), with the session's own wallets as receivers (`suiSodaxOptions`). `checkSuiNetwork` reads the deposit
+   with the same option and asks both mainnet providers for every coin it spends beside the gas coins; only the option
+   that check returns reaches `signRequest`, which passes it to `signSuiTransfer`. Another package given Sodax's pinned
+   Config or connection State is refused `sui_sodax_changed` ("Sodax changed this program since Journear checked it.").
+   The window decodes a Sui deposit only for a demo request in a dev testnet build with `sui` and `sui.mainnet`, with
+   the recipient shown (the vault bound it), and shows the demo banner; the reviewed card ("Swap on Sodax" or "Move USDC
+   to {network}") needs the entry live and the vault's wide `ownAddresses`. The window posts `hana:approve-takes
+   { own: 2 }` right before each hello; `OwnAddresses` gains optional `sui` and `solana` (a `sui_tx` only with
+   `sui` equal to its address). The vault sends that wide form only to a window that said so and only beside a request
+   that needs it (signed on Sui, or paying out on Sui or Solana); any other window gets today's `{evm, stellar}`
+   reading, and a Sodax deposit from Sui is never sent to it (`sui_reload`, "Reload this page and try again."). Both
+   Sui entries stay unsigned and waiting on M5f until the Tech Lead signs.
+   Sui has two reviewed entries (`sodax-sui-swap`, `sodax-sui-bridge`, both unsigned, the swap also waiting on
+   S1, `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
    a destination and Solana as a payout network. In the reviewed reading a swap paying out on Sui or Solana the user's
    own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
-   the generic red (no Sui or Solana address reaches it until piece M5f); a card on Sui needs Sui's
+   the generic red unless a window that takes the wide form gets the user's Sui or Solana address (M5f); a card on Sui needs Sui's
    entry of the reading live and the user's own Sui address; Solana never has a card. The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
    `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
    multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
    (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
-   the payout at the book's live price by symbol, M3f), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values
+   the payout at the book's live price by symbol (M3f). The USDC bridge lists Sui as a spoke and Solana for payout only. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
    ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
-   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   networks). Since M5f a window that posts `hana:approve-takes` also receives the user's Sui or Solana address in `ownAddresses` beside a payout there (the wide form, below). The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -4545,7 +4570,12 @@ read the field, with their switch on ("Reviewed program calls").
 
 - **The field**: `ownAddresses: { evm, stellar }` on `hana:approve-request` (`packages/core/src/protocol.ts`
   `OwnAddresses`), the session's own EVM address (EIP-55) and Stellar account (G…). Not on the consent screen, not in
-  the approval digest, never sent to the partner page or its SDK.
+  the approval digest, never sent to the partner page or its SDK. Since M5f its wide form adds `sui` (canonical) and
+  `solana`: only to a window that posted `hana:approve-takes { own: 2 }` right before its hello, and only beside a
+  request that needs it (a Sodax swap or bridge signed on Sui, where `sui` must equal the request's address, or one
+  paying out on Sui or Solana; `sodaxOwnAddresses` adds only that key). Any other window gets today's `{evm, stellar}`
+  reading byte for byte, and a Sodax deposit from Sui is never sent to it (`vault/approvals.ts`: `reload`, 4100
+  `sui_reload`).
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks

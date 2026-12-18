@@ -5873,7 +5873,8 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
 
 ### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, read by piece C's reviewed calls)
 
-The vault sends `ownAddresses: { evm, stellar }` on `hana:approve-request` beside a request its own reading takes as a
+The vault sends `ownAddresses: { evm, stellar }` (since M5f, to a window that posted `hana:approve-takes`, the wide
+form with the user's Sui or Solana address where the request needs it) on `hana:approve-request` beside a request its own reading takes as a
 Sodax swap or bridge to the user's own wallets (`docs/architecture.md` "The user's own addresses for the Sodax
 rows"). The reviewed program calls (piece C, below) use them to prove, from the window's own decoding, that a swap
 pays the user; only with their switch on and an entry signed does anything on screen read them.
@@ -6000,9 +6001,78 @@ call, so it rests on gates that all fail closed:
   whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
   that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
   listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
-- **The Sui deposit reader (piece M5b, stage A2 of D1137; no caller).** `readSodaxSuiDeposit` reads a Sodax deposit on Sui
-  mainnet from the signed bytes alone and is called by nothing: no entry, signing rule or window reads it, and the
-  whole-request reader still returns `not_sodax` for a Sui request. It pins one immutable package (version 11; any
+- **Sodax deposits from Sui (M5e, M5f, D1169).** Since M5f the vault passes the opt-in setting only under the staff
+  demo's rules (`suiSodaxRules`: a demo build with `sui`, Sui mainnet's view and the Sui mainnet rule; the staff switch
+  confirmed fresh in `sign()`, or the decision deferred there by the early check), with the session's own wallets as
+  receivers, never `'shown'`. A live app, a production build, an env without `sui.mainnet` or its `demoSends` flag,
+  and a switched-off app are refused `mainnet_not_allowed` before any provider is asked. `checkSuiNetwork` reads the
+  deposit with the same setting and asks both mainnet providers for every coin it spends beside the gas coins (one
+  disagreeing: `sui_coin_unknown`; one down: `sui_rpc_unavailable`, both before any popup); only the setting that check
+  returns reaches the signer, so nothing signs a deposit without the two-provider check. A Move call into another
+  package that is given Sodax's pinned Config or connection State is `sui_sodax_changed` (D1169 point 2: refused until
+  the new version is reviewed and pinned; never re-targeted). The window reads a deposit only for a demo request in a
+  dev testnet build with `sui` and `sui.mainnet`, with the recipient shown; its card needs the vault's wide
+  `ownAddresses`, which go only to a window that posted `hana:approve-takes { own: 2 }` right before its hello, and only
+  beside a request that needs them. A window that didn't is never sent a Sui deposit (`sui_reload`); every other request
+  goes to it exactly as before. A deposit the reader reads but can't accept (a payout to another wallet, a hub wallet
+  that isn't the user's, an unlisted asset) is refused before any provider or popup with the demo's own reason and
+  words (`mainnet_demo_wrong_destination`, `mainnet_demo_unpriced`, `mainnet_demo_unknown_call`), as the demo's
+  assessment maps the reading.
+  **Whole coins (M5g, D1169 point 1).** A deposit that hands Sodax whole coins (Sodax's SDK does when the user's coins
+  add up to exactly the amount) has no amount in its bytes. Only under the same demo rules (the Sodax setting above:
+  a live app, a production build or a switched-off app is refused `mainnet_not_allowed` with nothing fetched), and only
+  while a Sui entry is live (`liveSuiDeposit`, the bridge's or the swap's: with the build's unsigned entries a whole coin
+  is refused `sui_move_call` with no provider asked), `sign()` first reads the coins' balances (`readSuiWholeCoin`, `SuiGrpcView.wholeCoinTotal`): one BatchGetObjects per provider
+  with the `bcs` read mask, at exactly the versions the bytes name. A balance counts only when the provider's bytes
+  hash to the coin's digest in the transaction (core `suiCoinObjectBalance`: BLAKE2b-256 of `"Object::"` and the
+  object's BCS), read as exactly a `Coin<T>` of the deposit's coin type at that version, with that id, owned by the
+  user, nothing after its end. The digest is in the signed bytes and fixes the whole object, so a provider can't
+  change the amount, only fail to give it: the digest check costs one hash and a small fixed-layout read, so it is
+  built in, not left as a follow-up. Both providers must give the same total; exactly one vouching is asked once
+  more after a second, as the coin check is. A provider without the coin at that version, with other bytes (another
+  balance, owner or type), or the two disagreeing: `sui_coin_unknown` (the mainnet coin words); one down or giving no
+  bytes: `sui_rpc_unavailable`; both before any popup. A total of 0 is refused too (`sui_coin_unknown`). Then the subject is read with `{ coins, amount }`: valued and
+  capped by the demo (over $9.99: `mainnet_demo_over_cap`), the coin check runs again, the window is sent the amount
+  as `suiWholeCoin` beside the wide `ownAddresses` (its validator takes it only on a Sui transaction with them; the
+  window's reader again uses it only for exactly the deposit's coins, else the request is unreadable with no
+  Approve), and the signer reads it again with the same bound amount. A whole coin whose wide form can't be read (so
+  the window couldn't be sent its amount, and would wait until the timeout) is refused before any popup with the
+  approved "Reload this page and try again." (`sui_reload`). The early check lets a whole coin without its
+  amount go on only when it defers the demo decision to `sign()`. Tests through the port:
+  `packages/web/test/vault/sui-whole-coin-vault.test.ts` (signed with the amount shown and capped; the providers
+  disagreeing; a provider missing the version; another coin's bytes; a provider down or without bytes; over the cap;
+  a live app; the switch off; a ref whose id, version or digest differs and an amount for other coins refused), the
+  window in `packages/web/test/auth/approve-sui-sodax.test.ts`, core in `packages/core/test/sui-whole-coin.test.ts`
+  (the real coin of a recorded deposit, read-only from Sui mainnet, hashes to its digest; every one-bit change is
+  refused). Mutations checked: dropping the ref binding and reading one provider only each fail tests. A Sui Sodax deposit has no window-side check that holds Approve and no test run: its
+  amount, asset, hub wallet and receivers are bound offline from the signed bytes (by the vault, the window's own
+  reading and the signer), and its coins by the vault's two-provider check before the popup.
+  **Accepted gap (an upgrade that keeps the old package callable).** The offline rules can refuse only a call into a
+  package other than the pinned one. If Sodax publishes a new version but leaves `Config.version` at 7, a deposit
+  built against the old, pinned package still passes every check here and still runs on chain. The control is the
+  upgrade watch (M5c, `check-reviewed-programs`, docs/operations.md "Sodax upgrade watch": before each deploy and daily while an entry is live): it fails on
+  the package's `UpgradeCap` version, the Config's fields (`latest_package_id`, `version`, `hub_asset_manager`,
+  `hub_nid`, `owner`), the connection State's fields (validators and threshold), the rate limits' state and each
+  recorded dynamic field (the executor, each token's limit), and then a release pulls the entry (docs/operations.md
+  "When Sodax upgrades its Sui package"). Since PR 587 the watch also lists every dynamic field of each shared object
+  (Config, connection State, rate limits' state) on both providers and compares it with the record, so a new one (a
+  second executor, say), a removed one or a changed one fails the check; for the Config's executor, the asset
+  manager's `AdminCap` moving (`moveFails`) stays the backstop (the upgrade watch's paragraph has the details).
+  Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
+  with a test list making the entries live), `approvals-takes.test.ts`, `sui-sodax-gates.test.ts` (each gate on its own), `packages/web/test/auth/approve-sui-sodax.test.ts`,
+  `packages/core/test/own-addresses-wide.test.ts`. Without the setting,
+  `suiTransaction`, the approval decoder and `signSuiTransfer` refuse these Move calls as before. With it, only
+  mainnet can yield a swap or USDC bridge. The normal sender, gas, reservation and expiry checks still apply.
+  The demo reads the transaction again using its priced listing, clock and session wallets. The deposit and the
+  entire SUI gas budget count toward $9.99. A stale fixed price on either blocks signing, and a swap needs at
+  least 80% of the deposit value back when both prices are live. The source entry for that exact reading must
+  pass `liveReviewedCalls` on the pinned chain and package. Both entries still wait on M5f in the build as well as
+  their review: the Tech Lead lifts that wait when signing. An unsigned or waiting entry gives
+  `mainnet_demo_unknown_call`. A bridge review cannot enable swaps. A deposit with no hub calls has no entry.
+  The signer independently checks the bytes against the key's address, rejects display-only `'shown'` receivers
+  and checks the live entry again. Provider checks and valuation remain the vault's job. Both entries are unsigned.
+  The gate tests in `packages/core/test/sui-sodax-demo.test.ts` use local test reviews only.
+- **The Sui deposit reader.** `readSodaxSuiDeposit` reads the mainnet transaction. It pins one immutable package (version 11; any
   other version, or the same bytes on another chain, is `not_sodax`), the `Config` and connection `State` by id,
   initial shared version and `&mut` access (`mutable === true` only: `Immutable` and `NonExclusiveWrite` are refused),
   so a look-alike Config naming another hub can't be passed; one of three exact command lists with every input used
@@ -6010,8 +6080,11 @@ call, so it rests on gates that all fail closed:
   signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
   rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
   hub asset manager, which the multisig can change with no upgrade: the upgrade watch compares both, piece M5c), and a whole
-  coin's amount (`whole_coin`, never guessed, and refused by any caller until it is read again with an amount: piece
-  M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
+  coin's amount. With no amount it returns `whole_coin`, naming its coins (id, version, digest). Only a trusted caller
+  can supply `wholeCoin: { coins, amount }` for a second read: the amount (a u64 above 0) is used only when `coins` is
+  exactly the deposit's coins, each id, version and digest, in order (fewer, more, reordered or another deposit's:
+  `unknown_call`), because the hub calls are attacker-chosen and that amount is their only bound. A split always uses
+  its own amount (the option is ignored for it). Since M5g the vault supplies it (below). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
   deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
   (`packages/core/test/sodax-m5b-differential.test.ts`). The upgrade watch reads Sui since piece M5c, and Sui has its
@@ -6019,11 +6092,11 @@ call, so it rests on gates that all fail closed:
   M5d changes in the reviewed reading (`packages/core/test/reviewed-programs-sui.test.ts`): Sui is a destination of
   every entry (so every entry's upgrade records name Sui's, and the record holds the hub's words for relay id 21, a
   guard failing the check without them), and a swap paying out on Sui or Solana whose receiver can't be bound to the
-  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. Today the
-  window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so every payout
-  there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
-  explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
-  one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
+  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. A window that
+  doesn't take the wide `ownAddresses` is never given a Sui or Solana address, so every payout there, the user's own or
+  an attacker's, shows the generic red "Journear can't check what this does" (not explainable, no card;
+  `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Since M5f the vault sends one to a window that
+  takes it, beside a payout on Sui or Solana it reads as the user's own; then a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
   user's own Sui address, and Solana, with no entry, never has a card.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
@@ -6079,7 +6152,7 @@ after unregister, disconnect or a user change. What differs:
 
 - **The app's transaction is built here.** dapp-kit hands over a `Transaction` (its `toJSON()`); the wallet sets the
   sender to the user only if unset, then builds it with the app's own `@mysten/sui` against `grpcUrl`. The built bytes then go
-  through core's `suiTransaction` rule (what the vault runs), and only a plain SUI or token send reaches the vault,
+  through core's `suiSendTransaction` (the default branch of the vault's `suiTransaction`), and only a plain SUI or token send reaches the vault,
   which decodes and checks the same bytes again before its window. A wrong or hostile node, or a tampered
   `@mysten/sui`, can only change the bytes the rule and the vault see, not get anything past them. The node's chain
   identifier must be Sui testnet's, checked once; a node of another network stays refused. The check and each build
@@ -8069,7 +8142,7 @@ or Sui (stage A1, D1137), to the session's own address there; nothing is signed 
 | Earlier funds in the user's Sodax hub wallet are spent by a crafted deposit | A deposit's hub calls must be exactly `approve(intents, g ≤ amount)` on the deposited asset's hub asset and `createIntent` with that input and an amount ≤ g, or exactly the four calls of a USDC ⇄ USDC bridge (D476): `approve(sodaUSDC, amount)` and `deposit(srcHub, amount)` of exactly the deposited amount, `withdraw(dstHub, amount × 10^(18−srcDecimals))` and the hub asset manager's `transfer(dstHub, recipient, delivered, 0x)` with delivered the exact conversion, every `value` 0. So the bridge can spend only the deposit: it withdraws exactly the shares its deposit minted and delivers exactly what that withdrawal yields, as long as the vault charges no fee: `tokenInfo` read zero deposit and withdrawal fees for both hub assets on 2026-11-09 (D476), to read again before enabling. A non-zero fee would make it revert and strand the funds, or draw that fee from earlier sodaUSDC or destination hub-asset balance The Solana and Sui members were read on 2026-12-16 (recorded in `sodax-networks.ts`). | `packages/core/src/sodax-deposit.ts` (`hubCalls`, `checkBridgeCalls`; internal, reached only through `readSodaxDeposit` and the per-chain readers, which check the contract and network first) |
 | A page sends a bridge to someone else | The bridge's recipient must be canonical for the destination (20 bytes on Base and Arbitrum; 44 bytes on Stellar with the `00000012` account prefix; exactly 32 bytes on Solana and Sui) and equal to the session's own address on that chain, compared in the encoded form the hub receives; the vault passes the session's addresses (`{ wallets }`: EVM and Stellar always, Solana and Sui only when the session has them) and refuses before any popup. The popup holds only the signing chain's address, so it shows the recipient from the bytes instead (a popup-only `'shown'` mode that doesn't bind; without either a bridge is refused). EURC, ETH and XLM are refused: both hub assets must be the pinned USDC pair and differ. The deposit's spoke `to`, the hub wallet the funds reach first, must be exactly the signing address's own hub wallet, computed offline from the signing address (the vault and the popup both check it, so the popup names a recipient only once it's verified; D476, issue (r)). This binds a request of the bridge's shape only: a plain send, or a Sodax swap or plain deposit whose spoke `to` is another hub wallet, can still move up to the cap elsewhere, as before | `packages/core/src/sodax-deposit.ts` `checkBridgeCalls`, `ownRecipient`; `vault/signing.ts` |
 | A page sends a swap or a deposit to someone else | Every Sodax deposit the demo signs, on Base, Arbitrum and Stellar (a swap's two hub calls, a bridge's four, an empty-data deposit), must have exactly the signing address's own hub wallet as its spoke `to`, computed offline. A swap's intent must be the user's own: `creator` the own hub wallet, `srcChain` and `srcAddress` the signing chain and address, `dstChain` a demo chain with `dstAddress` canonical for it and equal to the session's own address there, `solver` zero, `data` empty, `outputToken` a listed asset of the destination chain, `allowPartialFill` false, and `deadline` non-zero and at most an hour ahead, so an intent can't lock the funds with no expiry (the demo won't sign a cancel). The vault refuses before any popup (`mainnet_demo_wrong_destination`, or `mainnet_demo_unknown_call` for the solver, data, output asset, partial fill and deadline). The popup checks everything but the other chain's address, which it doesn't hold, and names the recipient only once its checks pass (D492). The minimum output is enforced only when the vault's book has live prices for both the deposited and the output asset (M3f, D1174): a minimum worth under 80% of the deposit (the deposit rounded up, the minimum rounded down, exact integer micros) is refused before any popup (`mainnet_demo_low_minimum`, the values in `data` only), so a compromised page can then take at most a fifth of a swap's value through its minimum. With either price on the fixed table (a feed outage, a stale book) there is no floor: a compromised page can make a swap worth almost nothing to the user, under the $9.99 cap. The popup shows the minimum in every case (`Minimum you receive: …`, from its own decoding, with the pinned decimals and symbol) so the user can see it before approving. Residual: a live price clamped to its band end (a market outside the band) still counts as live, so that side is valued at the band's end and the ratio isn't the market's. An input clamped down, or an output clamped up, loosens the floor; the opposite tightens it and can refuse an honest swap. The loss stays bounded by the $9.99 cap | `packages/core/src/sodax-deposit.ts` `checkSpokeHubWallet`, `checkSwapIntent`, through `mainnet-demo.ts` (`demoSwapFloor`, `liveSwapFloor`); D492, D1174 |
-| A swap or bridge pays out on Solana or Sui to someone else (stage A1, D1137) | Solana (relay id 1) and Sui (relay id 21) are payout-only networks (`SODAX_PAYOUT_NETWORKS`): never a signing network, no asset manager, no reviewed entry; SOL, SUI and their USDC carry the fixed table's price since M3a (D1167); that field isn't read, but a swap's minimum-output floor values a Solana or Sui payout at the book's live price by symbol (M3f, D1174), never toward the cap. A swap's `dstChain` must be 1 or 21 with `outputToken` one of the network's listed hub assets (SOL and Circle's USDC on Solana, SUI and Circle's USDC on Sui, `MAINNET_DEMO.solana` and `.sui`; a hub asset of the other network or any other token is `mainnet_demo_unknown_call`); a bridge's withdrawal and delivery must both be that network's sodaUSDC member (`SODAX_USDC_VAULT_PAYOUT_MEMBERS`), never a bridge's source. The recipient must be exactly 32 bytes (Sodax's `encodeAddress`: the Solana public key, the Sui address) and equal to the session's own Solana or Sui address, parsed strictly (`parseSolanaAddress`, `parseSuiAddress`: a second spelling never matches). The network counts as a destination only when the session has that address: the vault passes it only in a build with that chain's switch on, to an SDK of `SOLANA_SDK_MIN` / `SUI_SDK_MIN` or later (`signingAddresses`), so without it every request reads exactly as before (`mainnet_demo_wrong_destination`, "a swap to a chain the demo doesn't list"; a test pins all 34 captured requests against the earlier reader). The deposit is on Base, Arbitrum or Stellar, so the cap, the prices and the hub wallet and intent checks are theirs. The signature event re-reads the request with the same addresses. A partner app's card and the window's `ownAddresses` don't change: the reviewed listing has no Solana or Sui. **Open:** the Solana USDC mint `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` and the Sui USDC coin type `0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC` are from @sodax/types 2.4.0 and the hub's assetInfo; not yet checked against Circle's page by a person (the Tech Lead). As on the other demo routes, a swap's minimum output is held to 80% of the deposit's value when both prices are live (SOL and SUI included, M3f, D1174), and otherwise only bounded by the $9.99 cap and shown in the popup. Who pays Sodax's token-account creation fee on a first USDC payout to Solana is still open (plan risk 7), so the bridge popup's "The same amount arrives" may overstate it for Solana until Sodax answers | `packages/core/src/sodax-deposit.ts` (`listedNetworks`, `ownRecipient`), `sodax-networks.ts`, `mainnet-demo.ts`; `vault/vault.ts` `reportDemoSignature` |
+| A swap or bridge pays out on Solana or Sui to someone else (stage A1, D1137) | Solana (relay id 1) is payout-only for Sodax. Sui (relay id 21) also has two unsigned source entries. SOL, SUI and their USDC carry the fixed table's price since M3a (D1167); a swap's minimum-output floor values a Solana or Sui payout at the book's live price by symbol (M3f, D1174), never toward the cap. A swap's `dstChain` must be 1 or 21 with `outputToken` one of the network's listed hub assets (SOL and Circle's USDC on Solana, SUI and Circle's USDC on Sui, `MAINNET_DEMO.solana` and `.sui`; a hub asset of the other network or any other token is `mainnet_demo_unknown_call`); a bridge's withdrawal and delivery must both be that network's sodaUSDC member, distinct from the source. The recipient must be exactly 32 bytes (Sodax's `encodeAddress`: the Solana public key, the Sui address) and equal to the session's own Solana or Sui address, parsed strictly (`parseSolanaAddress`, `parseSuiAddress`: a second spelling never matches). The network counts as a destination only when the session has that address: the vault passes it only in a build with that chain's switch on, to an SDK of `SOLANA_SDK_MIN` / `SUI_SDK_MIN` or later (`signingAddresses`), so without it every request reads exactly as before (`mainnet_demo_wrong_destination`, "a swap to a chain the demo doesn't list"; a test pins all 34 captured requests against the earlier reader). The deposit is on Base, Arbitrum or Stellar, so the cap, the prices and the hub wallet and intent checks are theirs. The signature event re-reads the request with the same addresses. The reviewed listing includes both, but the window's `ownAddresses` still lacks both. **Open:** the Solana USDC mint `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` and the Sui USDC coin type `0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC` are from @sodax/types 2.4.0 and the hub's assetInfo; not yet checked against Circle's page by a person (the Tech Lead). As on the other demo routes, a swap's minimum output is held to 80% of the deposit's value when both prices are live (SOL and SUI included, M3f, D1174), and otherwise only bounded by the $9.99 cap and shown in the popup. Who pays Sodax's token-account creation fee on a first USDC payout to Solana is still open (plan risk 7), so the bridge popup's "The same amount arrives" may overstate it for Solana until Sodax answers | `packages/core/src/sodax-deposit.ts` (`listedNetworks`, `ownRecipient`), `sodax-networks.ts`, `mainnet-demo.ts`; `vault/vault.ts` `reportDemoSignature` |
 | Arbitrum in the demo before its review is signed (piece F3, D1143) | Accepted for the staff demo: Arbitrum signs as Base does, under the same switch, $9.99 cap, price table and checks, its hub wallet and intents bound with relay id 23 as Base's with 30, every request asked in the popup. The review of Arbitrum's Sodax entries gates only a partner app's card (`isLiveReviewedCall`), which the demo never shows. What the review would add (the upgrade check, the second read of the programs) isn't there for the demo, on Arbitrum as on Base | `packages/core/src/mainnet-demo.ts` (`MAINNET_DEMO.evm[42161]`), `reviewed-programs.ts` |
 | The fee understates an L2's L1 cost | The cap counts `gas × maxFeePerGas` (or `gasPrice`). On Arbitrum that bounds the whole cost: Nitro charges the L1 data cost as gas (`gasUsedForL1`, inside `gasUsed` ≤ the gas limit) at the effective price ≤ `maxFeePerGas`; read on 2026-12-17 from `arb1.arbitrum.io` (28 receipts, L1 at most 5.2% of gas used, every one within its limit × max fee). Base's OP-stack L1 fee is charged outside the gas limit and is not counted, as before | `packages/core/src/mainnet-demo.ts` (the `fee` line, `maxFeeWei`) |
 | A bridge's funds get stuck | Accepted for the demo (D476), under the $9.99 cap: unlike a swap there is no solver refund path. A hub revert (for example no destination liquidity) leaves the funds in the user's hub wallet, where key export applies, since `sodax.recovery.withdrawHubAsset` (a `sendMessage` to the connection contract) stays refused; this assumes the hub wallet runs the four calls atomically, which is the SDK's comment, not verified. A missing Stellar trustline or an unfunded destination account fails after the hub transfer, so key export likely can't help and recovery depends on Sodax re-delivering (unconfirmed). Only the sample page blocks a missing trustline; the vault doesn't check the destination account. On Solana (stage A1), a first SOL payout below the rent minimum, or a USDC payout to a wallet with no token account, may fail the same way (who creates the token account and pays for it is a question for Sodax, plan risk 7; unconfirmed, so the popup's "The same amount arrives" may overstate it for Solana). A Sodax redeploy of a pinned address fails closed (bridges are refused) | `MAINNET_DEMO.sodaxBridge` (the shared reader's `SODAX.bridge`); D476 |

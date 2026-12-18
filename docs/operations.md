@@ -10369,15 +10369,28 @@ Config's `dynamicFields`), and accepts the new version in a reviewed PR. A lower
 State, rate limits) and the dynamic fields move with deposits, deliveries or payouts: only a version below the record
 fails.
 
+### Release note: M5f and M5g ship together
+
+**M5f must never deploy without M5g.** The vault and window part of Sodax deposits from Sui (M5f) and the whole-coin
+amount (M5g) go to each environment in the same deploy. M5g's vault sends a whole coin's amount to the window as
+`suiWholeCoin`, and an M5f window's validator refuses that unknown field, dropping the request (it would wait until the
+timeout). Shipping both at once means no window says `hana:approve-takes { own: 2 }` without also taking
+`suiWholeCoin`, so there is no `own: 3` version bump.
+
 ### When Sodax upgrades its Sui package
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
-to a new version reads as not Sodax's, and the approval window refuses it, with no one acting. The watch tells a person
-first: `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+to a new version fails the core signing rule; in the staff demo (M5f) a call into another package that is given
+Sodax's pinned Config or connection State is refused with "Sodax changed this program since Journear checked it."
+(`sui_sodax_changed`). The demo and signer also need a live source review for the pinned package. Both Sui entries
+are unsigned and still wait on M5f in the build (the vault and window part, now built: the wait is lifted when an
+entry is signed). The offline check can
+only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
+old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
 
-1. Tell the Tech Lead. Nothing needs switching off for safety (the refusal is automatic), but Sui deposits stay
-   refused until a re-review is pinned and released.
+1. Tell the Tech Lead. Keep Sui deposits off until a new review is pinned and released. Never retarget a
+   deposit to an earlier package.
 2. Find the new package id: the cap's `package` in the `FAIL` line.
 3. Run the diff tool (read-only, both providers):
 

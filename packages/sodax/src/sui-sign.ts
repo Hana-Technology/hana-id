@@ -3,7 +3,7 @@
 //
 //   1. the exact bytes that would be signed: the app's transaction (Wallet Standard hands the wallet JSON, not bytes)
 //      built with the app's own @mysten/sui against a node of the network, the sender set to the user;
-//   2. core's own rule on them, the one the vault runs (suiTransaction for a transaction, classifySuiMessage for a
+//   2. core's own rule on them, the one the vault runs (suiSendTransaction for a transaction, classifySuiMessage for a
 //      personal message). A refusal throws 4100 with the rule's own `reason` and words, before any request;
 //   3. otherwise `hana.sui`, where the vault decides again, shows its window and signs.
 //
@@ -17,7 +17,7 @@
 //
 // The Sui library is described here by the few members used (SuiLibrary), never by @mysten/sui's own types: those
 // stay in sui-peer.ts, out of every published declaration, so a partner's TypeScript never needs @mysten/sui.
-import { ErrorCode, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, base64Decode, classifySuiMessage, decodeSuiTransactionData, suiAddress, suiTransaction, suiTransactionSignedBy } from '@hana-id/core';
+import { ErrorCode, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, base64Decode, classifySuiMessage, decodeSuiTransactionData, suiAddress, suiSendTransaction, suiTransactionSignedBy } from '@hana-id/core';
 import type { HanaClient, SuiSignPersonalMessageResult, SuiSignTransactionParams } from '@hana-id/web';
 import { HanaError, RpcCode } from '@hana-id/web';
 import { unlessAborted } from './http.ts';
@@ -158,7 +158,7 @@ export function checkSuiTransaction(bytes: Uint8Array, address: string, network:
   } catch {
     return; // Malformed: the vault refuses it in its own words.
   }
-  const checked = suiTransaction(data, address, network);
+  const checked = suiSendTransaction(data, address, network);
   if (!checked.ok) throw new HanaError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
 }
 

@@ -74,7 +74,7 @@ function views(per: Record<string, Provider>, which: { devnet?: boolean; mainnet
 }
 const honest = { [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } };
 
-async function refusal(p: Promise<void>): Promise<VaultError> {
+async function refusal(p: Promise<unknown>): Promise<VaultError> {
   try {
     await p;
   } catch (e) {

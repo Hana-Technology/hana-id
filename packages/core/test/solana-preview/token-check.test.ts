@@ -4,7 +4,7 @@
 // a busy recipient, one failing, one unavailable, the slot gap, the one retry).
 import { describe, expect, it } from 'vitest';
 import { agreeTokenReads, recipientKind, tokenKeyIndex, tokenVerdict, W } from '../../src/solana-preview/token-check.ts';
-import { sameTokenCheck, solanaTokenCheckHolds } from '../../src/solana-preview/token-view.ts';
+import { sameTokenCheck, solanaTokenCheckHolds, solanaTokenSetupOverMax } from '../../src/solana-preview/token-view.ts';
 import type { SolanaAccountRead, SolanaTokenCheck, SolanaTokenProviderRead } from '../../src/solana-preview/types.ts';
 import {
   AMOUNT,
@@ -366,5 +366,18 @@ describe('fixture sanity', () => {
   it('the exact fixture moves the amount', () => {
     const r = tokenRead({ existing: true });
     expect(ok(r).after[W.destination]).toEqual(acct(TOKEN_RENT, TOKEN, tokenData({ owner: TO, amount: THEIR_TOKENS + AMOUNT })));
+  });
+});
+
+describe('solanaTokenSetupOverMax (the mainnet demo counts 2,039,280 lamports for every setup fee)', () => {
+  const exact = (setupFee: bigint): SolanaTokenCheck => ({ kind: 'exact', setupFee, opened: setupFee > 0n, recipient: 'wallet' });
+  it('true only for an exact send whose agreed fee is above the count', () => {
+    expect(solanaTokenSetupOverMax(exact(2_039_281n))).toBe(true);
+    expect(solanaTokenSetupOverMax(exact(2_039_280n))).toBe(false);
+    expect(solanaTokenSetupOverMax(exact(754_475n))).toBe(false);
+    expect(solanaTokenSetupOverMax(exact(0n))).toBe(false);
+    expect(solanaTokenSetupOverMax(null)).toBe(false);
+    expect(solanaTokenSetupOverMax({ kind: 'would_fail', recipient: 'wallet' })).toBe(false);
+    expect(solanaTokenSetupOverMax({ kind: 'not_exact', recipient: 'wallet' })).toBe(false);
   });
 });

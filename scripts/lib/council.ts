@@ -11,6 +11,9 @@ import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 const ACCOUNT = /^(?=.{2,64}$)(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/u;
 
+/** Whether `v` is a NEAR account name (the pattern key file names are checked against). */
+export const isNearAccount = (v: unknown): v is string => typeof v === 'string' && ACCOUNT.test(v);
+
 export function councilDir(env: string, root?: string): string {
   return join(secretsDir(env, root), 'council');
 }

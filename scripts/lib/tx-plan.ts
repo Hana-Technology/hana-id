@@ -44,8 +44,11 @@ export const TX_CODE_FORMAT = 'hana-id/tx-plan/v1';
 /** Hex characters in the code (as deploy:all's code, `codeInQuestion`). */
 export const TX_CODE_HEX = 6;
 
+/** Thrown before any transaction is built or sent: the step stopped and nothing was sent. */
+export class NothingSent extends Error {}
+
 /** Thrown before any transaction is sent, when what would be sent is no longer the plan (nothing was sent). */
-export class PlanChanged extends Error {}
+export class PlanChanged extends NothingSent {}
 
 /** A deep copy of `plan` that nothing can change (what hooks and sends are given). */
 export function frozenPlan(plan: TxPlan): TxPlan {
@@ -77,9 +80,15 @@ export function canonicalTx(env: string, network: string, plan: TxPlan): string 
   ]);
 }
 
-/** `<env>-<6 hex>` of SHA-256 of the transaction's fields: the code a person types to send exactly this transaction. */
-export function txCode(env: string, network: string, plan: TxPlan): string {
-  return `${env}-${createHash('sha256').update(canonicalTx(env, network, plan)).digest('hex').slice(0, TX_CODE_HEX)}`;
+/**
+ * `<env>-<6 hex>` of SHA-256 of the transaction's fields: the code a person types to send exactly this transaction.
+ * `runNonce`, a random value of one run of a step, goes into the code only (never into the transaction), so a code
+ * typed for an earlier run of the same step is refused in a later one.
+ */
+export function txCode(env: string, network: string, plan: TxPlan, runNonce?: string): string {
+  const h = createHash('sha256').update(canonicalTx(env, network, plan));
+  if (runNonce !== undefined) h.update(`\n${runNonce}`);
+  return `${env}-${h.digest('hex').slice(0, TX_CODE_HEX)}`;
 }
 
 /** A plan action for a JSON call: `args` stringified once, here, and sent as those bytes. */
@@ -105,6 +114,21 @@ export function txActions(plan: TxPlan, input?: (a: TxPlanCodeCall) => Uint8Arra
     }
     return actionCreators.functionCall(a.method, Buffer.from(a.args, 'utf8'), BigInt(a.gas), BigInt(a.deposit));
   });
+}
+
+/**
+ * The key the send signs with: `load()` (the existing loaders), then assertPlanKey. A key that can't be loaded throws
+ * NothingSent, one that isn't the plan's PlanChanged: both before anything is built or sent.
+ */
+export function loadPlanKey<K extends Pick<LoadedKey, 'accountId' | 'publicKey'>>(plan: TxPlan, load: () => K): K {
+  let key: K;
+  try {
+    key = load();
+  } catch (e) {
+    throw new NothingSent(`could not load the key for ${plan.signer}: ${(e as Error).message.slice(0, 300)}`);
+  }
+  assertPlanKey(plan, key);
+  return key;
 }
 
 /** Throws PlanChanged unless the loaded key is the plan's signer and public key (the key file changed after the plan). */

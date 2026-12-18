@@ -15,7 +15,7 @@ import { actionCreators } from '@near-js/transactions';
 import { CliError } from './cli.ts';
 import { OWNER_METHODS, type OwnerMethod, SCOPE_OWNER_CALLS, type ScopeOwnerCall } from './contract.ts';
 import { councilKeysOnDisk, loadMemberKey } from './council.ts';
-import { loadLegacyCredential } from './keys.ts';
+import { type LoadedKey, loadLegacyCredential } from './keys.ts';
 import { explorerTx, type NearRpc, type ReceiptLogs, TGAS } from './near.ts';
 import {
   ADD_PROPOSAL_GAS,
@@ -190,11 +190,13 @@ export async function castVoteTx(
   action: VoteAction,
   deps: OwnerTxDeps,
   plan?: TxPlan,
+  /** The key, already loaded and checked against `plan` (loadPlanKey); default: loadMemberKey here. */
+  loaded?: LoadedKey,
 ): Promise<{ status: string; logs: ReceiptLogs[] }> {
   if (plan && JSON.stringify(plan) !== JSON.stringify(votePlan(dao, id, member, action, plan.publicKey))) {
     throw new PlanChanged(`the plan given is not ${member}'s ${action} on #${id} of ${dao}`);
   }
-  const key = loadMemberKey(m, member, deps);
+  const key = loaded ?? loadMemberKey(m, member, deps);
   const tx = plan ?? votePlan(dao, id, member, action, key.publicKey);
   assertPlanKey(tx, key);
   const { hash, receiptLogs } = await deps.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, tx.receiver, txActions(tx));

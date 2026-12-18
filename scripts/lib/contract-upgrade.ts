@@ -26,6 +26,7 @@
 // path only; the key is read by the same code paths the other scripts sign with (council.ts loadMemberKey, keys.ts
 // loadLegacyCredential), at signing time. Dev envs on testnet only (sandbox*): elsewhere new code is only a published
 // reproducible build (D86, D457), which deploy-contract --wasm takes.
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -33,7 +34,7 @@ import { isDevEnv, type Manifest, parseManifest, repoRoot } from '@hana-id/env';
 import { gitIn, type Stamp } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type ContractConfig, type GovernanceView, sameSet } from './contract.ts';
-import { councilKeyFile, councilPublicKey, loadMemberKey } from './council.ts';
+import { councilKeyFile, councilPublicKey, isNearAccount, loadMemberKey } from './council.ts';
 import { NO_DOTENV_SCAN, askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
 import { POOL_METHODS } from './deploy-plan.ts';
 import { cargoBuildWasm, GAS_EXECUTE_UPGRADE } from './deploy-run.ts';
@@ -60,7 +61,7 @@ import {
   type SputnikPolicy,
   votesNeeded,
 } from './sputnik.ts';
-import { assertPlanKey, canonicalTx, frozenPlan, jsonCall, PlanChanged, type TxPlan, txActions, txCode } from './tx-plan.ts';
+import { canonicalTx, frozenPlan, jsonCall, loadPlanKey, NothingSent, PlanChanged, type TxPlan, txActions, txCode } from './tx-plan.ts';
 import { signerWasmProblem } from './wasm-imports.ts';
 
 export const CONTRACT_UPGRADE_USAGE = `Usage (testnet dev envs only; docs/operations.md "Upgrading the contract"):
@@ -197,14 +198,14 @@ export interface UpgradeDeps {
   /**
    * What the question asks to type (deploy console phase 3, the Tech Lead's 2026-12-18 choice): `env` (default, the CLI)
    * the env name; `code` the code of the transaction (txCode: `<env>-<6 hex>` of its signer, public key, receiver and
-   * actions). Either way, after the answer the chain is read and judged again and the transaction's code worked out
+   * actions, and a random value of the run, so a code from an earlier run is refused). Either way, after the answer the chain is read and judged again and the transaction's code worked out
    * again: a different code is refused ("The plan changed. Read it again.") before any key is loaded.
    */
   confirmWith?: 'env' | 'code';
   /**
    * Called once the first reading passes, before the question (and on --dry-run), with exactly what would be signed:
    * a deep-frozen copy of the plan, its code and the key file's path. Public values only. It can't change what is
-   * signed (the send is compared in full with the plan at the question); a hook that throws, or tries to change its
+   * signed (the send uses its own frozen copy, compared in full after the answer); a hook that throws, or tries to change its
    * frozen argument, stops the step before the question (nothing is sent).
    */
   onPlan?: (p: ShownTx) => void;
@@ -751,7 +752,7 @@ function start(step: 'propose' | 'approve' | 'execute', argv: readonly string[],
   if (!dryRun) ev.start({ type: 'run-started', command: `contract:${step}`, env, head: null, flags: [] });
   // Up front, before anything is read: the step can only go on after the env name is typed.
   if (!dryRun && !(deps.interactive ?? (() => process.stdin.isTTY === true))()) {
-    return refuse(`there is no terminal to ask on, and this step asks you to type ${env} before it sends anything: run it in your own terminal (or add --dry-run to see the plan)`);
+    return refuse(`there is no terminal to ask on, and this step asks you to type ${deps.confirmWith === 'code' ? 'the code it shows' : env} before it sends anything: run it in your own terminal (or add --dry-run to see the plan)`);
   }
   const git = deps.git ?? gitIn(repoRoot);
   const head = git(['rev-parse', '--verify', 'HEAD']);
@@ -795,7 +796,7 @@ function memberKey(m: Manifest, member: string, secretsRoot?: string): { publicK
   const keyPath = memberKeyPath(m, member, secretsRoot);
   const k = councilPublicKey(m.name, member, secretsRoot);
   if (!k) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}` };
-  if (k.accountId !== member) return { refusal: `the key file ${rel(keyPath)} is for ${typeof k.accountId === 'string' ? k.accountId : 'no account'} (its account_id), not ${member}` };
+  if (k.accountId !== member) return { refusal: `the key file ${rel(keyPath)} is for ${k.accountId === undefined ? 'no account' : isNearAccount(k.accountId) ? k.accountId : 'another account'} (its account_id), not ${member}` };
   if (!k.publicKey) return { refusal: `the key file ${rel(keyPath)} names no public_key for ${member}: the step shows the key it signs with before it asks` };
   return { publicKey: k.publicKey };
 }
@@ -846,7 +847,8 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
   // The transaction as the question shows it, in full: what is compared after the answer and just before the send.
   const shown = frozenPlan(first.tx);
   const canonicalAtQuestion = canonicalTx(env, m.network, shown);
-  const code = txCode(env, m.network, shown);
+  // A random value of this run goes into the code only: a code typed for an earlier run of this step is refused here.
+  const code = txCode(env, m.network, shown, randomBytes(16).toString('hex'));
   // The hook gets its own frozen copy: it can't change what is signed.
   deps.onPlan?.(Object.freeze({ step: st.step, tx: frozenPlan(shown), code, keyFile: first.keyFile }));
   log('');
@@ -879,9 +881,8 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
   }
   const sending = ev.step('send', 'send', 'one transaction');
   try {
-    const planToSend = frozenPlan(shown);
-    if (canonicalTx(env, m.network, planToSend) !== canonicalAtQuestion) throw new PlanChanged('the transaction to send is not the one shown at the question');
-    const exit = await send(planToSend);
+    // `shown` is frozen: the plan compared after the answer is the one sent.
+    const exit = await send(shown);
     const o = st.outcome ?? (exit === 0 ? { verdict: 'pass' as const, why: '' } : { verdict: 'fail' as const, why: 'see the terminal' });
     sending(exit === 0 ? 'pass' : 'fail', o.why || undefined);
     ev.end({ verdict: o.verdict, exit, ...(o.why ? { why: o.why } : {}) });
@@ -892,6 +893,13 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
       sending('fail', 'The plan changed. Read it again.');
       ev.end({ verdict: 'refused', exit: 1, why: 'The plan changed. Read it again.' });
       log(`\nREFUSED: The plan changed. Read it again. (${e.message.slice(0, 300)})\n\nNothing was sent.`);
+      return 1;
+    }
+    if (e instanceof NothingSent) {
+      // Thrown before the transaction was built or sent (its key could not be loaded).
+      sending('fail', 'stopped before sending: nothing was sent');
+      ev.end({ verdict: 'refused', exit: 1, why: 'stopped before sending: the key could not be loaded; nothing was sent' });
+      log(`\nREFUSED: ${e.message.slice(0, 400)}\n\nNothing was sent.`);
       return 1;
     }
     // A fixed sentence: the error names the transaction (its hash), which the record never holds (D1093).
@@ -998,8 +1006,7 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
       };
     });
   return confirmAndSend(st, deps, judge, async (plan) => {
-    const key = loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home });
-    assertPlanKey(plan, key);
+    const key = loadPlanKey(plan, () => loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home }));
     const { hash: tx, value } = await st.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, plan.receiver, txActions(plan));
     log(`  sent: ${explorerTx(tx)}`);
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
@@ -1132,7 +1139,8 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
       };
     });
   return confirmAndSend(st, deps, judge, async (plan) => {
-    const r = await castVoteTx(m, dao, id, member, 'VoteApprove', { rpc: st.rpc, log: (l) => log(`  ${l.trim()}`), secretsRoot: deps.secretsRoot, home: deps.home }, plan);
+    const key = loadPlanKey(plan, () => loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home }));
+    const r = await castVoteTx(m, dao, id, member, 'VoteApprove', { rpc: st.rpc, log: (l) => log(`  ${l.trim()}`), secretsRoot: deps.secretsRoot, home: deps.home }, plan, key);
     if (r.status === 'InProgress') {
       const p = await st.rpc.view<DaoProposal>(dao, 'get_proposal', { id });
       const have = approvers(p);
@@ -1222,8 +1230,7 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
       log(`\nREFUSED: ${rel(record.wasm.path)} changed while the question waited (code hash ${codeHashOf(code)}). Nothing was sent. Run contract:prepare again.`);
       return 1;
     }
-    const key = loadLegacyCredential(m.relayer, m.network, deps.home);
-    assertPlanKey(plan, key);
+    const key = loadPlanKey(plan, () => loadLegacyCredential(m.relayer, m.network, deps.home));
     // Built from the plan before the send (PlanChanged if the bytes are not the plan's code hash): never "may have been sent".
     const actions = txActions(plan, () => code);
     let sendError: string | null = null;

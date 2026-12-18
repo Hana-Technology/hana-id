@@ -1984,24 +1984,29 @@ file it signs with (by its path only), asks you to type the env name, reads the 
 sends **one** transaction. There is no `--yes`: without a terminal (an assistant's shell, a pipe) a step refuses before
 it reads anything. `--dry-run` does every check and shows the plan, asks nothing and sends nothing (no terminal needed).
 
-**The transaction's plan and its code** (deploy console phase 3, 2026-12-18). Each step that signs works out, beside
-the lines it prints, a plan of the one transaction (`TxPlan`, `scripts/lib/tx-plan.ts`): the signer account, the public
-key of the key file it will load, the receiver, and each action's method, arguments as JSON, gas and deposit; for
-`execute_upgrade` the wasm by its code hash, not its bytes. The public key is the key file's `public_key` field: the
-file is opened for its `public_key`; the secret key is parsed only inside the send. Before the question the step
-refuses unless that key is a full-access key of the signer on chain (`view_access_key_list`), and a key file whose
-`account_id` names another account is refused by name. The send builds its transaction from that plan, so what is shown
-is what is sent. The plan's code is `<env>-<6 hex>` (as `deploy:all`'s code) of a SHA-256 of only those fields
-(`txCode`): no balance or other line that moves between readings. After your answer the chain is read and judged again,
-and the transaction is compared in full with the one shown at the question (all its fields, not only the 6-hex code);
-if it differs (the bond changed, the key file was replaced), the step refuses, "The plan changed. Read it again.",
-before any key is loaded. Just before the send the same full comparison is made again; the key it then loads must be
-the plan's public key, and execute's wasm must still hash to the plan's, else the same refusal and nothing is sent. The
-CLI is unchanged: it asks for the env name, as before, and prints no code. The deploy console will ask for the code
-instead (the lib's `confirmWith: 'code'`). Then propose also refuses a council bond other than
-`contracts/sputnik/policy.json`'s (the CLI shows the bond and goes on, as before). `onPlan` gives the console a frozen
-copy of the plan, the code and the key file's path, never a key: a hook can't change what is signed (one that tries
-stops the step, nothing sent).
+**The transaction's plan and its code** (deploy console phase 3, 2026-12-18; D1182). Each step that signs works out,
+beside the lines it prints, a plan of the one transaction (`TxPlan`, `scripts/lib/tx-plan.ts`): the signer account, the
+public key of the key file it will load, the receiver, and each action's method, arguments as JSON, gas and deposit;
+for `execute_upgrade` the wasm by its code hash, not its bytes. The public key is the key file's `public_key` field:
+only `councilPublicKey` and `legacyCredentialPublicKey` open the file at plan time, and they return public fields only;
+the secret key is parsed only inside the send. The key in the plan is for display and early refusal; what binds the
+transaction is the signer account, the receiver and the actions. Before the question the step refuses unless that key
+is a full-access key of the signer on chain (`view_access_key_list`), and a key file whose `account_id` names another
+account is refused (the name is printed only when it is a NEAR account name). The send builds its transaction from that
+plan, so what is shown is what is sent. The plan's code is `<env>-<6 hex>` (as `deploy:all`'s code) of a SHA-256 of
+only those fields and a random value of the run (`txCode`): no balance or other line that moves between readings, and
+a code typed for an earlier run of the same step is refused. After your answer the chain is read and judged again, and
+the transaction is compared in full with the one shown at the question (all its fields, not only the 6-hex code); if
+it differs (the bond changed, the key file was replaced), the step refuses, "The plan changed. Read it again.", before
+any key is loaded. The send is given that same frozen plan. The key it then loads must be the plan's public key, and
+execute's wasm must still hash to the plan's, else the same refusal; a key that can't be loaded is refused too ("could
+not load the key"). Either way nothing is sent, and the step says so. The CLI is unchanged: it asks for the env name,
+as before, and prints no code. The deploy console will ask for the code instead (the lib's `confirmWith: 'code'`).
+Then propose also refuses a council bond other than `contracts/sputnik/policy.json`'s (the CLI shows the bond and goes
+on, as before). `onPlan` gives the console a frozen copy of the plan, the code and the key file's path, never a key: a
+hook can't change what is signed (one that tries stops the step, nothing sent). The console runs the judge only on a
+person's action, in a console started with `--sign`, never on a page refresh, and ties each answer to its run token
+and question id.
 
 **Only sandbox envs owned by their council** (`sandbox*`, testnet, `ownerKind: "sputnik"`). Any other env is refused:
 outside dev envs new code is only a published reproducible build (D86, D457), which these commands don't make; use

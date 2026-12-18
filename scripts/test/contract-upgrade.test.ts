@@ -1333,7 +1333,7 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(h.shown[2]!.tx).toEqual({ signer: B, publicKey: pk(2), receiver: DAO, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteApprove","memo":null}', gas: '300000000000000', deposit: '0' }] });
     expect(h.shown[3]!.tx).toEqual({ signer: m.relayer, publicKey: pk(0), receiver: m.signer, actions: [{ method: 'execute_upgrade', argsCodeHash: hash, gas: '300000000000000', deposit: '0' }] });
     expect(h.shown.map((x) => x.keyFile)).toEqual([councilFile(A), councilFile(A), councilFile(B), relayerFile()]);
-    expect(h.shown.map((x) => x.code)).toEqual(h.shown.map((x) => txCode(ENV, 'testnet', x.tx)));
+    for (const x of h.shown) expect(x.code).toMatch(/^sandbox-dev-[0-9a-f]{6}$/u);
     // No secret key, and not the wasm's bytes, in anything shown.
     const all = JSON.stringify(h.shown);
     for (const x of secretFragments(secrets)) expect(all).not.toContain(x);
@@ -1480,16 +1480,51 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(proposals()[0]!.votes).toEqual({});
   });
 
-  it('a stale answer from an earlier plan is refused: the code of a first reading does not send a later one', async () => {
+  it('a stale answer from an earlier run is refused: the same plan in two runs gives two codes, and the first run’s code stops the second', async () => {
     await prepare();
+    const h = planHook();
     let first = '';
-    const r1 = await propose(A, { answer: (q) => ((first = codeInQuestion(q)!), 'no'), deps: { confirmWith: 'code' } });
+    const r1 = await propose(A, { answer: (q) => ((first = codeInQuestion(q)!), 'no'), deps: { confirmWith: 'code', ...h.deps } });
     expect(r1.code).toBe(1);
-    newMemberKey(A);
-    const r2 = await propose(A, { answer: first, deps: { confirmWith: 'code' } });
+    let second = '';
+    const r2 = await propose(A, { answer: (q) => ((second = codeInQuestion(q)!), first), deps: { confirmWith: 'code', ...h.deps } });
+    expect(h.shown[0]!.tx).toEqual(h.shown[1]!.tx); // the same transaction
+    expect(second).not.toBe(first);
     expect(r2.code).toBe(1);
     expect(r2.out).toContain('Stopped: nothing was sent.');
     expect(r2.sent).toEqual([]);
+    // The run nonce goes into the code only: with the same nonce, the same plan gives the same code.
+    expect(txCode(ENV, 'testnet', h.shown[0]!.tx, 'n')).toBe(txCode(ENV, 'testnet', h.shown[1]!.tx, 'n'));
+    expect(txCode(ENV, 'testnet', h.shown[0]!.tx, 'n')).not.toBe(txCode(ENV, 'testnet', h.shown[0]!.tx, 'm'));
+  });
+
+  it('confirmWith code: without a terminal it refuses, naming the code, not the env name', async () => {
+    await prepare();
+    const r = await propose(A, { tty: false, deps: { confirmWith: 'code' } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('this step asks you to type the code it shows before it sends anything');
+    expect(r.out).not.toContain(`asks you to type ${ENV}`);
+    expect(r.sent).toEqual([]);
+  });
+
+  it.each([['propose'], ['execute']] as const)('%s: a key file gone between the second reading and the send says "Nothing was sent", never "may have been sent"', async (which) => {
+    await prepare();
+    if (which === 'execute') {
+      await propose(A);
+      await approve(0, A);
+      await approve(0, B);
+      chain.now += DELAY + EXECUTE_MARGIN_MS;
+    }
+    const before = chain.sent.length;
+    const onEvent: OnEvent = (e) => {
+      if (e.type === 'step-ended' && e.step === 'check-again') rmSync(which === 'propose' ? councilFile(A) : relayerFile());
+    };
+    const r = which === 'propose' ? await propose(A, { deps: { onEvent } }) : await execute({ deps: { onEvent } });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/REFUSED: could not load the key for [a-z0-9.-]+: No /u);
+    expect(r.out).toContain('Nothing was sent.');
+    expect(r.out).not.toContain('may have been sent');
+    expect(chain.sent.length).toBe(before);
   });
 
   it('the CLI (env name) refuses a plan that changed after the question as well, and sends nothing', async () => {
@@ -1630,6 +1665,17 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(r.code).toBe(1);
     expect(r.out).toContain(`which is not a full-access key of ${m.relayer} on chain`);
     expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+
+  it('a council key file’s account_id is echoed only when it is a NEAR account name', async () => {
+    await prepare();
+    const j = JSON.parse(readFileSync(councilFile(A), 'utf8')) as Record<string, string>;
+    writeFileSync(councilFile(A), JSON.stringify({ ...j, account_id: 'Evil\u001b[2J name with spaces' }), { mode: 0o600 });
+    const r = await propose(A);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`is for another account (its account_id), not ${A}`);
+    expect(r.out).not.toContain('Evil');
     expect(r.sent).toEqual([]);
   });
 

@@ -1,0 +1,3 @@
+# Verified on 2026-12-18: `test/api-privacy-0x-flake`
+
+- `docs/security.md`: no change; test-only fix. The browser-counted approvals' "Nothing about a person" (no address in the row or the request log) and the partner console's "never the internal id `hu_…`" still hold: `apps/api/test/vault-activity.test.ts` now checks for "0x" plus 40 or more hex digits (not a bare "0x", which a generated app id holds by chance) in both, and `apps/api/test/wallet-directory.test.ts` for a whole `hu_` id (not a bare "hu_", which a User ID can hold), checked by five passing runs and a mutation that stores an EVM address (the test fails) (not merged, not deployed)

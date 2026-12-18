@@ -194,6 +194,22 @@ describe('a Solana mainnet send in the staff demo (everything on)', () => {
     expect(demoEvents(s.t)).toHaveLength(0);
   });
 
+  it('H the staff switch turned off while the popup is up: refused after Approve (mainnet_not_allowed), not asked again of the providers, no event', async () => {
+    const s = await session();
+    const reply = s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    const before = mainnetCalls(s.t).length;
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    expect((await reply).error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(mainnetCalls(s.t)).toHaveLength(before);
+    await sleepReal(20);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  });
+
   it('H never auto-approved: a Solana transaction is never an auto-approve kind, and a demo request is never eligible', () => {
     // vault.ts sign(): `eligible = !demo && !NEVER_AUTO_APPROVED_KINDS.has(subject.kind)`; either alone is enough.
     expect(NEVER_AUTO_APPROVED_KINDS.has('solana_tx')).toBe(true);

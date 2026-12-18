@@ -102,6 +102,34 @@ describe('the mainnet demo in the vault', () => {
     expect(await crypto.subtle.verify({ name: 'Ed25519' }, key, Uint8Array.from(b.signature as number[]), message)).toBe(true);
   });
 
+  // PR 565's review: the staff switch is confirmed again after Approve, for every chain's demo request (the popup can
+  // stay up for minutes). Base here; Sui and Solana in their own files.
+  it('H the staff switch turned off while a Base send’s popup is up: refused after Approve (mainnet_not_allowed), nothing signed, no event', async () => {
+    const s = await session();
+    const reply = s.t.request('eth_signTransaction', { tx: send() });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    expect((await reply).error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 8453 } });
+    await sleepReal(20);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  });
+
+  it('the staff switch still on after the popup: the read is fresh, nothing more is asked, and it signs', async () => {
+    const s = await session();
+    const reply = s.t.request('eth_signTransaction', { tx: send() });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    const reads = s.t.browser.backend.calls.filter((c) => c.path === '/v1/app').length;
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, send())).toBe(s.evm);
+    expect(s.t.browser.backend.calls.filter((c) => c.path === '/v1/app').length).toBe(reads);
+  });
+
   it('on, for a page on sdk-v0.8.0 (its hello says 0.8.0): told Base alone, which its check takes, and a Base send is signed', async () => {
     const s = await session({ sdk: '0.8.0' });
     expect(s.t.events.filter((e) => e.event === 'mainnetDemo').map((e) => (e.data as { evmChains: number[] }).evmChains)).toEqual([[8453]]);

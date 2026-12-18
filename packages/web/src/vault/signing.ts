@@ -139,6 +139,12 @@ export interface SubjectRules {
    * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
    * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana (M3e: or Sui) mainnet request past the
    * any-app rule there, with the chain's `solanaMainnet` / `suiMainnet` still required; sign() never sets it.
+   *
+   * Invariant: set only for a test app. refuseEarly sets it only in a demo build (a test app in a dev testnet env), and
+   * then passes `testApp: false` on purpose, so the D39 block waits for sign() instead of refusing for want of the
+   * staff switch; `testApp` can't also be required here without breaking that deferral. Every path it opens is run
+   * again in full by sign() with `testApp` and `mainnetDemo` before anything is signed, and the chain's mainnet rule it
+   * still needs is itself set only in a demo build.
    */
   mainnetDeferred?: true;
 }

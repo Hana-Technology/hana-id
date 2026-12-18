@@ -63,7 +63,9 @@ The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `
 2. **The app has it on, freshly confirmed.** `GET /v1/app` answered `mainnetDemo: true` within the last 10 s
    (`POLICY_FRESH_MS`, as raw signing); older, it is re-read; a re-read that fails refuses (`api_unavailable`,
    `mainnet_demo_unconfirmed`). The API serves `true` only when the D1 column is on, the scope is `test`, and the
-   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s.
+   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s. It is confirmed again
+   after Approve, before the key is used (every chain's demo request; usually free, the read still fresh): off by
+   then, `mainnet_not_allowed`; unconfirmable, `mainnet_demo_unconfirmed`. Nothing is signed or reported.
 3. **The network is one of the two.** EVM chain 8453, or Stellar's `Public Global Stellar Network ; September 2015`.
    Every other mainnet stays refused (`mainnet_not_allowed`).
 4. **The price table is in date.** `MAINNET_DEMO.validUntilMs` (45 days after its review) hasn't passed by the

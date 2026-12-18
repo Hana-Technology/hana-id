@@ -1274,7 +1274,7 @@ export class Vault {
       } catch (e) {
         // Fail closed, as Solana's: testnet requests with a coin are refused (`sui_mainnet_check_unavailable`).
         this.suiMainnetRefused = true;
-        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet requests are refused until they are fixed.`);
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet and mainnet requests are refused until they are fixed.`);
       }
     }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
@@ -5058,6 +5058,15 @@ export class Vault {
     if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
+    // A mainnet demo request (every chain's): the staff switch is confirmed again now, after the popup, which can stay
+    // up for minutes. Usually free (the read before the popup is still fresh). Switched off meanwhile: refused as a
+    // switched-off demo is before the popup (approvalSubject); unconfirmable: mainnet_demo_unconfirmed. Nothing signed.
+    if (demo) {
+      const still = await this.freshMainnetDemo();
+      if (this.live() !== s) throw sessionEnded(s);
+      const mainnet = mainnetOfRequest(request);
+      if (!still) throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+    }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
     // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet
     // request is asked again too (both mainnet providers still vouch for its blockhash). A refusal here signs nothing

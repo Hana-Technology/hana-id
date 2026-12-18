@@ -141,15 +141,66 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
     expect(seen).not.toContain(b.walletProof.signature.join(','));
   });
 
-  it('the no-coins binding: a send paid from the address balance alone (mainnet’s reservation, no coin object) is checked by both providers’ chain identifier and signs', async () => {
+  it('the no-coins binding: a send paid from the address balance alone (mainnet’s reservation, no coin object, a bounded expiry naming mainnet) is checked by both providers’ chain identifier and signs', async () => {
     const s = await session();
-    const bytes = plain(s, { coins: [reservation(s.sui, 2_000_000_000n, SUI_MAINNET_CHAIN_IDENTIFIER)] });
+    const bytes = plain(s, { coins: [reservation(s.sui, 2_000_000_000n, SUI_MAINNET_CHAIN_IDENTIFIER)], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER });
     const { reply } = await approved(s, { network: 'mainnet', transaction: base64Encode(bytes) });
     expect(verifies((reply.result as { signature: string }).signature, bytes, s.sui)).toBe(true);
     // Nothing to look up: both providers still proved they are on mainnet (no answer stands in for a missing one); the
     // reservation was bound to mainnet offline by the rule run for the subject's network.
     for (const p of [SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK]) expect(mainnetMethods(s.t, p)).toEqual(['GetServiceInfo']);
     expect(s.t.browser.backend.suiCalls).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof suiSend>[1]]>([
+    ['no expiration', {}],
+    ['an expiry of three epochs', { validDuring: SUI_MAINNET_CHAIN_IDENTIFIER, epochs: [10n, 12n] }],
+  ])('H replay: a reservation-only mainnet send with %s is refused offline (sui_no_gas_payment), no provider, no popup', async (_name, over) => {
+    const s = await session();
+    const bytes = plain(s, { coins: [reservation(s.sui, 2_000_000_000n, SUI_MAINNET_CHAIN_IDENTIFIER)], ...over });
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(bytes) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'sui_no_gas_payment', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it('H sponsored gas (another gas owner) on mainnet: refused offline (sui_sponsored), no provider, no popup', async () => {
+    const s = await session();
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s, { gasOwner: `0x${'05'.repeat(32)}` })) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'sui_sponsored', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it('H one mainnet provider disagrees (says the coin is someone else’s): asked again, still split, refused before any popup', async () => {
+    const s = await session();
+    holds(s.t, `0x${'05'.repeat(32)}`, [GAS, TOKEN], [SUI_MAINNET_GRPC_FALLBACK]);
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'sui_gas_unknown', chain: 'sui', network: 'mainnet' } });
+    // Both were asked twice (the re-ask after exactly one vouched), and the split stood.
+    for (const p of [SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK]) expect(mainnetMethods(s.t, p)).toEqual(['GetServiceInfo', 'BatchGetObjects', 'GetServiceInfo', 'BatchGetObjects']);
+    expect(popups(s.t)).toHaveLength(0);
+  });
+
+  it.each([
+    ['switched off', (t: Tab) => {
+      t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };
+    }, { code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } }],
+    ['unconfirmable', (t: Tab) => {
+      t.browser.backend.overrides.set('/v1/app', async () => new Response('{"error":"down","code":"config_unavailable"}', { status: 503 }));
+    }, { code: 'api_unavailable', data: { reason: 'mainnet_demo_unconfirmed' } }],
+  ] as const)('H the staff switch %s while the popup is up: confirmed again after Approve, nothing signed, no event', async (_name, change, error) => {
+    const s = await session();
+    const reply = s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    change(s.t);
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    expect((await reply).error).toMatchObject(error);
+    await sleepReal(20);
+    expect(demoEvents(s.t)).toHaveLength(0);
   });
 
   it('H the no-coins binding, the other way: testnet’s reservation in a mainnet request is refused offline (sui_other_network), no provider, no popup', async () => {
@@ -165,7 +216,7 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
   it('H with no mainnet provider up, a reservation-only mainnet send is refused (sui_rpc_unavailable): the binding is offline, the network proof is not skipped', async () => {
     const s = await session();
     s.t.browser.backend.suiMainnetDown.add(SUI_MAINNET_GRPC_FALLBACK);
-    const bytes = plain(s, { coins: [reservation(s.sui, 2_000_000_000n, SUI_MAINNET_CHAIN_IDENTIFIER)] });
+    const bytes = plain(s, { coins: [reservation(s.sui, 2_000_000_000n, SUI_MAINNET_CHAIN_IDENTIFIER)], validDuring: SUI_MAINNET_CHAIN_IDENTIFIER });
     const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(bytes) });
     expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'sui_rpc_unavailable', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);

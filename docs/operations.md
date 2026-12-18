@@ -10174,12 +10174,14 @@ fails.
 ### When Sodax upgrades its Sui package
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
-to a new version reads as not Sodax's, and the approval window refuses it, with no one acting. The watch tells a person
-first: `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+to a new version fails the core signing rule. The demo and signer also need a live source review for the
+pinned package. Both Sui entries are unsigned and the vault has yet to opt in (M5e). The offline check can
+only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
+old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
 
-1. Tell the Tech Lead. Nothing needs switching off for safety (the refusal is automatic), but Sui deposits stay
-   refused until a re-review is pinned and released.
+1. Tell the Tech Lead. Keep Sui deposits off until a new review is pinned and released. Never retarget a
+   deposit to an earlier package.
 2. Find the new package id: the cap's `package` in the `FAIL` line.
 3. Run the diff tool (read-only, both providers):
 

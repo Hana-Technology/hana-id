@@ -147,7 +147,7 @@ between $35 and $300 and between $0.30 and $3.00) under the table's same review 
 enables nothing: a Solana or Sui mainnet request is signed only under the staff demo's rule (M3d, M3e) after the Tech
 Lead's switch-on (the plan's section 4 gates). The SDK's page is still told only ETH, XLM, USDC and EURC (below).
 
-**Solana and Sui sends valued (M3c, D1172; nothing reaches it yet):** core values a request that claims Solana or Sui
+**Solana and Sui sends valued (M3c, D1172):** core values a request that claims Solana or Sui
 mainnet under the same $9.99 cap, each with the largest fee it can pay (`mainnet-demo.ts` `assessSolana`,
 `assessSui`). A plain SOL send counts its fee (5,000 lamports: one signature, and a compute-budget instruction is
 refused, so no priority fee) and the SOL; a USDC send on Solana the fee, the USDC and the setup fee counted at
@@ -167,6 +167,14 @@ manifest sets the flag). Since M3e the same for Sui mainnet, with `sui.mainnet.d
 mainnet sends in the staff demo"). `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
 A Solana mainnet signature's event (`chain` `solana`, `network` `mainnet`, `kind` `solana_tx`) carries a wallet proof
 made by the same key in the same derivation as the signature, not a stored one.
+
+**Sodax deposits from Sui (M5e, D1169).** Core can assess a mainnet SUI or USDC swap and a USDC bridge from
+Sui. The exact source reading must have a signed review with no outstanding hold. Both entries are unsigned
+and the swap still waits on S1. The demo counts the full deposit and the entire SUI gas budget toward $9.99,
+applies the same price expiry and live 80% swap floor, and checks the destination against the session's wallets.
+The signer refuses display-only receivers. The vault and window do not enable this shape yet (M5f). Deposits
+of whole coins await matching balances at their exact versions from two providers (M5g). The rule and test-app
+note stay unchanged pending the first signed entry.
 
 The two Stellar asset contract ids are checked in a unit test against `Asset.contractId(pubnet passphrase)`, so they
 can't drift from the classic assets they wrap. Sodax addresses (asset managers, intents contract

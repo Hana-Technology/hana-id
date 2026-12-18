@@ -45,3 +45,34 @@ export function setSdkVersion(root: string, version: string): string[] {
   }
   return written;
 }
+
+/** A release version: plain x.y.z (what an `sdk-v<x.y.z>` tag names; no prerelease). */
+export const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+
+/**
+ * The one version the four SDK packages say, read through `read` (a path under the repository root, its text or null):
+ * each package.json's `name` and `version`, and its `VERSION` constant. All must agree and be x.y.z; otherwise why not.
+ */
+export function readSdkVersion(read: (path: string) => string | null): { version: string } | { problem: string } {
+  const seen: string[] = [];
+  for (const pkg of SDK_PACKAGES) {
+    const text = read(join(pkg.dir, 'package.json'));
+    let json: { name?: unknown; version?: unknown } | null = null;
+    try {
+      json = text === null ? null : (JSON.parse(text) as { name?: unknown; version?: unknown });
+    } catch {
+      json = null;
+    }
+    if (!json || typeof json !== 'object') return { problem: `${pkg.dir}/package.json can't be read` };
+    if (json.name !== pkg.name) return { problem: `${pkg.dir}/package.json is not ${pkg.name}` };
+    if (typeof json.version !== 'string') return { problem: `${pkg.name} has no version` };
+    seen.push(`${pkg.name} ${json.version}`);
+    const src = read(join(pkg.dir, pkg.versionFile));
+    const constant = src === null ? null : (/^export const VERSION = '([^']*)';$/mu.exec(src)?.[1] ?? null);
+    if (constant !== json.version) return { problem: `${pkg.name}'s VERSION (${constant ?? 'none'}) is not its package.json's ${json.version}` };
+  }
+  const versions = [...new Set(seen.map((s) => s.split(' ')[1]!))];
+  if (versions.length !== 1) return { problem: `The four packages' versions differ: ${seen.join(', ')}` };
+  if (!RELEASE_VERSION.test(versions[0]!)) return { problem: `${versions[0]} is not a release version (x.y.z)` };
+  return { version: versions[0]! };
+}

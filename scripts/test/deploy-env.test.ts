@@ -4,7 +4,8 @@
 // resume; every refusal before anything runs; a pending migration or a reviewed contract out of place stops it before
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
 // --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ import { manifestPath, parseManifest, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { strictDeployLine } from '@hana-id/env/local-build';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Stamp } from '../verify-stamp.mjs';
+import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import {
   type Cmd,
@@ -58,6 +59,9 @@ import {
   signalStatus,
   spawnRunner,
   deployTag,
+  gitWriteEnv,
+  gitWriteIn,
+  tagPushArgv,
   nextDeployTag,
   tagEvent,
   tagMessage,
@@ -262,7 +266,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
     gitWrite: (args) => {
       writes.push(args);
-      return o.write?.(args) ?? { status: 0, output: args[0] === 'push' ? `To https://github.com/Hana-Technology/hana-id.git\n * [new tag]         ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)} -> ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)}\n` : '' };
+      return o.write?.(args) ?? { status: 0, output: args[0] === 'push' ? `To https://github.com/Hana-Technology/hana-id.git\n * [new tag]         ${args.at(-1)!.split(':')[0]!.slice('refs/tags/'.length)} -> ${args.at(-1)!.split(':')[0]!.slice('refs/tags/'.length)}\n` : '' };
     },
     ...(o.noEvents ? {} : { onEvent: o.onEvent ?? ((e: RunEvent) => events.push(e)) }),
   };
@@ -1718,6 +1722,53 @@ describe('deploy:env: the real runner (on node -e only)', () => {
 });
 
 describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; printed only before, D989)', () => {
+  it('the push carries the deploy tag only, even with push.followTags=true and another annotated tag here (a real git)', () => {
+    const dir = testTempDir('tagpush-');
+    const g = (cwd: string, ...a: string[]) => {
+      const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...a], { cwd, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const bare = join(dir, 'origin.git');
+    const work = join(dir, 'work');
+    const hooks = join(dir, 'no-hooks');
+    mkdirSync(hooks);
+    g(dir, 'init', '-q', '--bare', '-b', 'develop', bare);
+    g(dir, 'init', '-q', '-b', 'develop', work);
+    for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com'], ['core.hooksPath', hooks], ['tag.gpgSign', 'false'], ['push.followTags', 'true']]) g(work, 'config', k!, v!);
+    g(work, 'commit', '-q', '--allow-empty', '-m', 'one');
+    g(work, 'remote', 'add', 'origin', bare);
+    g(work, 'push', '-q', '--no-follow-tags', 'origin', 'develop');
+    g(work, 'tag', '-a', 'stray-annotated', '-m', 'not for origin');
+    const head = g(work, 'rev-parse', 'HEAD');
+    const out = deployTag({ git: gitIn(work), write: gitWriteIn(work), env: ENV, head, now: T0 });
+    expect(out.join('\n')).toContain('Deploy tag: pushed to origin');
+    expect(g(bare, 'tag', '-l')).toBe(`sandbox-dev-${localDay(T0)}`);
+    expect(tagPushArgv('x')).toEqual(['push', '--no-follow-tags', 'origin', 'refs/tags/x:refs/tags/x']);
+  });
+
+  it("git writes never prompt: GIT_TERMINAL_PROMPT=0 and ssh in batch mode, unless GIT_SSH_COMMAND is the person's", () => {
+    const quiet = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never' };
+    expect(gitWriteEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', ...quiet, GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' });
+    expect(gitWriteEnv({ GIT_SSH_COMMAND: 'ssh -i k', GIT_TERMINAL_PROMPT: '1', GIT_ASKPASS: '/bin/helper' })).toEqual({ GIT_SSH_COMMAND: 'ssh -i k', ...quiet });
+    // core.sshCommand: kept, in batch mode.
+    expect(gitWriteEnv({}, 'ssh -i ~/.ssh/deploy')).toEqual({ ...quiet, GIT_SSH_COMMAND: 'ssh -i ~/.ssh/deploy -o BatchMode=yes' });
+    expect(gitWriteEnv({ GIT_SSH_COMMAND: 'mine' }, 'ssh -i x')).toMatchObject({ GIT_SSH_COMMAND: 'mine' });
+  });
+
+  it.skipIf(process.env.GIT_SSH_COMMAND !== undefined)('gitWriteIn reads core.sshCommand from the repository and keeps it, in batch mode (a real git)', () => {
+    const dir = testTempDir('sshcmd-');
+    const work = join(dir, 'work');
+    spawnSync('git', ['init', '-q', work]);
+    const bin = join(dir, 'fake-ssh.sh');
+    // A stand-in ssh that notes its arguments and fails: git runs it for an ssh URL.
+    writeFileSync(bin, `#!/bin/sh\necho "$@" > ${join(dir, 'args.txt')}\nexit 1\n`, { mode: 0o755 });
+    spawnSync('git', ['config', 'core.sshCommand', bin], { cwd: work });
+    const r = gitWriteIn(work)(['ls-remote', 'git@example.invalid:x/y.git']);
+    expect(r.status).not.toBe(0);
+    expect(readFileSync(join(dir, 'args.txt'), 'utf8')).toMatch(/^-o BatchMode=yes /u);
+  });
+
   const today = localDay(T0);
   /** `git log` since the last tag, as GitHub's merges write it. */
   const LOG = [
@@ -1731,7 +1782,7 @@ describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; print
     const h = await harness([ENV, '--yes'], { git: { log: LOG } });
     expect(h.code).toBe(0);
     const name = `sandbox-dev-${today}`;
-    expect(h.writes.map((w) => w.slice(0, 4))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', name, HEAD], ['push', 'origin', `refs/tags/${name}:refs/tags/${name}`]]);
+    expect(h.writes.map((w) => w.slice(0, 4))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', name, HEAD], ['push', '--no-follow-tags', 'origin', `refs/tags/${name}:refs/tags/${name}`]]);
     expect(h.writes.flat().some((a) => a === '--force' || a === '-f' || a.startsWith('+'))).toBe(false);
     expect(h.out).toContain(`Deploy tag: made ${name} on ${HEAD.slice(0, 12)}: "sandbox-dev deploy ${today}: 3 pull requests merged since sandbox-dev-2026-12-02"`);
     expect(h.out).toContain(`Deploy tag: pushed to origin (git push origin ${name}):\n    To https://github.com/Hana-Technology/hana-id.git\n    * [new tag]         ${name} -> ${name}`);

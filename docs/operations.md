@@ -277,7 +277,44 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-15; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-18; the pieces since M4, 2026-11-06)
+
+**2026-12-18: `develop` @ `3ab7bedae124`** (the merge of release PR 563). Every Worker and site runs it. Tagged
+`sandbox-dev-2026-12-18` on this commit (message: "sandbox-dev deploy 2026-12-18: 69 pull requests merged since
+sandbox-dev-2026-12-17"), made and pushed by the deploy. The Tech Lead deployed it, the first release run from the
+deploy console's Deploy button (`pnpm deploy:console`, D1086), which runs `deploy:all sandbox-dev`. This section has
+no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12-15b`, below) and tag
+`sandbox-dev-2026-12-17` (`dc5f521f95cf`).
+
+- **Contract (first, about 03:04 UTC):** the code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (724,329 bytes) is
+  now `FU7KVxU2WYjL3SwvMCtweNjsPtArcnfNMp5hvzSEJEgA` (730,648 bytes), the build `contract:prepare` made at
+  `3ab7bedae124` (Rust's standard allocator, D1150). `state_version` stays 7 (the upgrade's `migrate` is a 7 to 7
+  no-op): no wallet address changed. Council proposal #26 (proposed and approved by `hana-id-council-a-dev1`,
+  approved by `hana-id-council-b-dev1`), executed by `hana-id-relayer-dev1`, transaction
+  `7GjUvGXYk1MvokSSywTyPdZzzpgAeYhKGkimBhnWqc3P`. `contract:verify` passed every check: the code is that build, no
+  pending upgrade, migration flag `unrecorded_wallets false`, balance 2.5881 NEAR free, the 5 relay keys match. One
+  council-b approval was refused once by a NEAR RPC HTTP 429 on the `get_governance` read; nothing was sent, and a
+  retry worked.
+- **Commands:** `corepack pnpm deploy:all sandbox-dev` from the console's Deploy button, started 03:07:50 UTC: every
+  step passed, 4 min 35 s in all. The rollback point it read first: every piece on `dc5f521f95cf`. Order: install,
+  the generated files, the clean-tree check, the rollback point, the migrations, the review read, then the Workers
+  `files`, `api` (then the relay-route check), `pages`, `email-issuer`, `console`, `console-auth`, `admin`, `demo`,
+  `stamps`, `watchdog`; then `check`, `check-watchdog` and `check-near-reviewed` passed: `OK: every piece of
+  sandbox-dev runs 3ab7bedae124`.
+- **Databases:** the ledger's migration 0014 and the API's D1 migrations 0054 to 0060; the steps for the API, the
+  email issuer, the console, the watchdog and the ledger each read "every migration applied".
+- **What it adds** to `dc5f521f95cf`: 69 pull requests (the tag's message). See the PR list of release PR 563; this
+  section does not list them.
+- **Live read afterwards** (public reads, from Claude's side): `envs/sandbox-dev.json` on `develop` has no `solana` or
+  `sui` block; the vault page's policy has no mainnet host; the `/approve` page's `connect-src` is now `https://mainnet.base.org
+  https://arb1.arbitrum.io https://horizon.stellar.org` and the four test-network hosts ("Check after the deploy",
+  "EVM preview").
+- **Owed (not yet done):** the timed passkey sign-in; the Safari approval reload; the EVM preview browser check
+  (Chromium, Firefox and WebKit); the COOP canary; the `sdk-v0.9.0` tag; `floor:refresh`; the Sodax demo's
+  stay-unlocked raise; the Tech Lead's acknowledgement of the watchdog's governance alert for the upgrade.
+- **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
+  stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
+- `envs/sandbox-dev.json` unchanged.
 
 **2026-12-15 (the day's second deploy): `develop` @ `8fcf414a3583`** (`8fcf414a3583965c2a77066a9dfc841763a8c0a8`),
 the merge of PR 405 (`next` @ `a3e64278`, tree `df73906b2507`, into `develop`). Every Worker and site runs it.
@@ -4010,8 +4047,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 (D1100).
 
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
-grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
-https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
+grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://arb1.arbitrum.io
+https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.

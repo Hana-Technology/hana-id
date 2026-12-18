@@ -239,8 +239,9 @@ export interface ChainSnapshot extends ChainViews {
    * run's, so it shows new code whose `pending_upgrade` the watchdog never saw (proposed and executed between two runs)
    * or that never had one (a `DeployContract` with a full-access key, sandbox-dev only). It can't show code swapped and
    * swapped back between two runs, and it trusts the RPC: one that keeps answering the old hash hides the change.
+   * Null: the views read but this read failed (`code_hash_unread`): nothing is compared and the stored hash is kept.
    */
-  signerCodeHash: string;
+  signerCodeHash: string | null;
 }
 
 export interface ChainReader {

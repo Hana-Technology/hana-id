@@ -84,7 +84,7 @@ let page: ReturnType<typeof startApprovePage>;
 const primary = () => document.querySelector<HTMLButtonElement>('button.primary');
 /** Delivers a vault message as the browser would: a structured clone, from the opener, on vaultOrigin. */
 const deliver = (m: unknown) => win.message(structuredClone(m), ENV.vaultOrigin, vaultWindow);
-const answers = () => vaultWindow.received.filter((m) => (m as { t: string }).t !== 'hana:approve-hello');
+const answers = () => vaultWindow.received.filter((m) => (m as { t: string }).t !== 'hana:approve-hello' && (m as { t: string }).t !== 'hana:approve-takes');
 const approveWithGuard = () => {
   vi.advanceTimersByTime(GUARD_DELAY_MS);
   win.dispatch('pointermove');

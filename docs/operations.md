@@ -10502,15 +10502,28 @@ the code of the Squads v4 program the multisig runs on. Since Sodax's Solana ent
 is in Solana's two entries and in every entry that delivers on Solana, so a Solana failure names them all (while
 `REVIEWED_SODAX_SOLANA_PAYOUTS` is on; off, only Solana's own two).
 
+### Release note: M5f and M5g ship together
+
+**M5f must never deploy without M5g.** The vault and window part of Sodax deposits from Sui (M5f) and the whole-coin
+amount (M5g) go to each environment in the same deploy. M5g's vault sends a whole coin's amount to the window as
+`suiWholeCoin`, and an M5f window's validator refuses that unknown field, dropping the request (it would wait until the
+timeout). Shipping both at once means no window says `hana:approve-takes { own: 2 }` without also taking
+`suiWholeCoin`, so there is no `own: 3` version bump.
+
 ### When Sodax upgrades its Sui package
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
-to a new version reads as not Sodax's, and the approval window refuses it, with no one acting. The watch tells a person
-first: `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+to a new version fails the core signing rule; in the staff demo (M5f) a call into another package that is given
+Sodax's pinned Config or connection State is refused with "Sodax changed this program since Journear checked it."
+(`sui_sodax_changed`). The demo and signer also need a live source review for the pinned package. Both Sui entries
+are unsigned and still wait on M5f in the build (the vault and window part, now built: the wait is lifted when an
+entry is signed). The offline check can
+only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
+old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
 
-1. Tell the Tech Lead. Nothing needs switching off for safety (the refusal is automatic), but Sui deposits stay
-   refused until a re-review is pinned and released.
+1. Tell the Tech Lead. Keep Sui deposits off until a new review is pinned and released. Never retarget a
+   deposit to an earlier package.
 2. Find the new package id: the cap's `package` in the `FAIL` line.
 3. Run the diff tool (read-only, both providers):
 
@@ -11487,8 +11500,9 @@ This table only says what each kind means:
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
 | `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| `code_hash_unread` | The signer's code hash (`view_account`) failed while its views read: every protective step still ran on the views, but new code wasn't checked this run. The stored hash is kept, so the next run that reads the hash compares with it (`governance_change`, `code_hash`, if the code changed meanwhile). Raised at the first such run, like `passkey_config_unavailable`; resolved by the next run that reads the hash. Persisting while other reads work: the RPC is failing (or refusing) that one read | [`governance-change`](playbooks.md#governance-change) |
 | info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
-| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
+| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one, or no run since it was first stored read the hash): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,

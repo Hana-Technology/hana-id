@@ -1913,6 +1913,14 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
       };
     case 'sui_tx':
+      if (decoded.send === 'sodax') {
+        return {
+          alerts: NO_ALERTS,
+          network: null,
+          visible: [],
+          details: [d.h('h3', {}, 'Sui transaction'), facts(d, [row(d, 'Max fee', suiMaxFee(d, decoded.tx.gas.budget)), row(d, 'Transaction ID', mono(d, decoded.digest))])],
+        };
+      }
       return {
         alerts: NO_ALERTS,
         network: null,

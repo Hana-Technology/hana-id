@@ -27,3 +27,9 @@ allowBuilds:
   utf-8-validate: false
   # packages/core tests: @solana/spl-token's buffer-layout-utils; its pure-JS fallback is enough (no native build).
   bigint-buffer: false
+
+# Security floors for transitive packages (dev and e2e only; none reaches shipped code). Scoped to the vulnerable
+# ranges so other majors are untouched. ws: GHSA-37g9-w4hg-h9qr; semver: GHSA-rfgr-cjwv-66j6.
+overrides:
+  'ws@>=8.0.0 <8.23.0': ^8.23.0
+  'semver@>=7.0.0 <7.8.6': ^7.8.6

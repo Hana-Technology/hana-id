@@ -1962,7 +1962,7 @@ transferred, the shape `coinWithBalance` builds), `sui_token_no_amount` (a whole
 `tokenSend` (`{from, to, coinType, coinPackage, coinName, amount, coins, gasBudget, gasPrice, gasCoins, reservation,
 feeFromBalance}`; a plain send is `send: 'sui'` with `transfer`, the only one the phase 2 test run reads). The window:
 "{App} wants to send 25 USDC to {recipient}" and "This is the real USDC token ({type})." for a type on
-`KNOWN_TOKENS.sui` (testnet: Circle's USDC; mainnet: none), or "25,000,000 units of an unlisted token" and the
+`KNOWN_TOKENS.sui` (testnet and mainnet: Circle's USDC; the mainnet one is checked against Circle's page, D1175), or "25,000,000 units of an unlisted token" and the
 unlisted line, with the amber copy line ("This is not the USDC Journear knows ({type}). It may be a copy.",
 `suiImitatedSymbol`) for an unlisted type whose module or struct name, `_` taken out, has a listed symbol's shape; one "What changes" row
 to the recipient; the fee "Up to {gas budget} SUI"; no big "Sends" figure; in the fold To, Token (the whole type),
@@ -2262,7 +2262,7 @@ refused offline: `solana_other_network` ("This token is on another Solana networ
 or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
 signer is still no Solana network gate: the same plain SOL bytes sign to the same signature under either name.
 `KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does: Solana's sourced from @sodax/types 2.4.0
-and the hub, not yet checked against Circle's page by a person; Sui's from Circle's page (M5b, read by an agent). The demo's valuation (`mainnet-demo.ts`
+and the hub; Sui's from Circle's page (M5b, read by an agent); the Tech Lead checked both against Circle's page on 2026-12-18 and both match (D1175). The demo's valuation (`mainnet-demo.ts`
 `assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
@@ -2637,7 +2637,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
    ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
-   networks). Since M5f a window that posts `hana:approve-takes` also receives the user's Sui or Solana address in `ownAddresses` beside a payout there (the wide form, below). The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   networks). The reviewed listing has Sui since M5d (its two entries unsigned, so a partner app's card doesn't change) and Solana only as a payout network until M6b adds its entries. Since M5f a window that posts `hana:approve-takes` also receives the user's Sui or Solana address in `ownAddresses` beside a payout there (the wide form, below). The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window

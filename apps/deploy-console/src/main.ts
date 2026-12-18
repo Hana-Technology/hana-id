@@ -1,9 +1,10 @@
 // `pnpm deploy:console [env] [--port <n>]` (D1086, D1094): the deploy console, a page on 127.0.0.1 for the operator of
-// this checkout: status, and a Deploy button that runs deploy:all's steps (./deploy.ts). It prints one link (with this
+// this checkout: status, a Deploy button that runs deploy:all's steps (./deploy.ts), and the contract's Build and Check
+// (contract:prepare, contract:verify: ./contract-run.ts). It prints one link (with this
 // start's token) and runs until Ctrl-C. See ./server.ts for what keeps the port safe, and docs/operations.md "Deploy
 // console" for what it shows and does.
 import { randomBytes } from 'node:crypto';
-import { consoleActions, consoleData, deployRunning, ignoreOutputErrors, onStopSignals } from './data.ts';
+import { consoleActions, consoleData, contractRunning, deployRunning, ignoreOutputErrors, onStopSignals } from './data.ts';
 import { deployController, nextActions } from './deploy.ts';
 import { readRuns } from './runs.ts';
 import { consoleEnvs, consoleManifest } from './envs.ts';
@@ -34,8 +35,8 @@ async function main(): Promise<number> {
   }
   const token = randomBytes(32).toString('base64url');
   const data = consoleData();
-  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), next: (e) => nextActions(readRuns(e, { tags: [] }).latest) });
-  const actions = consoleActions(controller);
+  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), contractRunningElsewhere: (e) => contractRunning(e), next: (e) => nextActions(readRuns(e, { tags: [] }).latest) });
+  const actions = consoleActions(controller, { envs: () => envs });
   let started;
   try {
     started = await startConsoleServer({ token, port: args.port ?? DEFAULT_PORT, data, actions });

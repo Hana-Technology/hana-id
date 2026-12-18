@@ -19,23 +19,34 @@
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
 //   - The COOP check (the COOP canary: ./release.ts) is a run of this same slot, with the same lock, token and record
 //     rules. It changes nothing on the env, and can be stopped at any time (Stop ends the canary's process group).
+//   - Build and Check (contract:prepare, contract:verify: ./contract-run.ts) are runs of this same slot, with the same
+//     lock, token and record rules; neither uses a key. They can be stopped at any time (Stop ends the build).
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { type DeployAllDeps, codeInQuestion, deployAll } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunResult, SELECTABLE, deployEnv, spawnRunner } from '@hana-id/scripts/lib/deploy-env.ts';
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
-import { type Recorder, type RunCommand, createRecorder, redact } from '@hana-id/scripts/lib/run-record.ts';
+import { type Recorder, type RunCommand, createRecorder, isContractCommand, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
 import { type CoopRunResult, type ReleaseKind, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
+import { type ContractKind, CONTRACT_KIND_COMMAND, CONTRACT_KINDS, isContractKind } from './contract-kinds.ts';
+import type { ContractRunDeps, runContractStep } from './contract-run.ts';
 import { processAlive } from './runs.ts';
 import { tokenMatches } from './server.ts';
 
 /** The deploy buttons' kinds (POST /api/deploy/start). */
 export const RUN_KINDS = ['deploy', 'resume', 'checks'] as const;
-/** Every kind of run in the console's one slot: the deploy's, and the COOP check (POST /api/release/coop). */
-export type RunKind = (typeof RUN_KINDS)[number] | ReleaseKind;
-export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...RELEASE_KINDS];
+/**
+ * Every kind of run in the console's one slot: the deploy's, the release steps (POST /api/release/…) and Build and
+ * Check (POST /api/contract/build|check).
+ */
+export type RunKind = (typeof RUN_KINDS)[number] | ReleaseKind | ContractKind;
+export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...RELEASE_KINDS, ...CONTRACT_KINDS];
+/** The runs Stop ends at any time (their child's process group), not only at a question. */
+const stopsAnyTime = (kind: RunKind): boolean => isReleaseKind(kind) || isContractKind(kind);
+/** What a run is called in a refusal ("a deploy runs already"). */
+const runLabel = (kind: RunKind): string => (isReleaseKind(kind) ? 'a COOP check' : isContractKind(kind) ? 'a contract step' : 'a deploy');
 
 /** The lock file of a console's run, in .secrets/<env>/. */
 export const LOCK_FILE = 'deploy-console.lock';
@@ -70,9 +81,9 @@ export interface RunStateView {
   error: string | null;
   /** The run record's id (.secrets/<env>/runs/<id>.jsonl), once open. */
   recordId: string | null;
-  /** Whether Stop is offered now: at a question, or any time in the COOP check (until Stop was pressed). */
+  /** Whether Stop is offered now: at a question, or any time in a release step, Build and Check (until Stop was pressed). */
   stoppable: boolean;
-  /** How a COOP check ended, as data (its result line), once it has. */
+  /** How a release step ended, as data (its result line), once it has. */
   result: CoopRunResult | null;
 }
 
@@ -98,11 +109,11 @@ interface Run {
   exit: number | null;
   error: string | null;
   recorder: Recorder | null;
-  /** Stop was pressed (the COOP check). */
+  /** Stop was pressed (a release step, Build and Check). */
   stopping: boolean;
-  /** Ends the running canary now, while it runs (the COOP check). */
+  /** Ends the running child now, while one runs (a release step, Build). */
   abort: (() => void) | null;
-  /** How a COOP check ended. */
+  /** How a release step ended. */
   result: CoopRunResult | null;
 }
 
@@ -134,6 +145,12 @@ export interface ControllerDeps {
   releaseRun?: typeof runRelease;
   /** Stand-ins for tests, for runRelease. */
   releaseDeps?: ReleaseRunDeps;
+  /** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env (a terminal's). */
+  contractRunningElsewhere?: (env: string) => boolean;
+  /** Runs Build and Check (default runContractStep). */
+  contractRun?: typeof runContractStep;
+  /** Stand-ins for tests, for runContractStep. */
+  contractDeps?: ContractRunDeps;
 }
 
 /**
@@ -243,6 +260,8 @@ export interface DeployController {
   start: (body: unknown, token: string | undefined) => ActionResult;
   /** The COOP check (coop-canary): the body names the env only. */
   startRelease: (kind: ReleaseKind, body: unknown, token: string | undefined) => ActionResult;
+  /** Build (contract-prepare) or Check (contract-verify): the body names the env only. */
+  startContract: (kind: ContractKind, body: unknown, token: string | undefined) => ActionResult;
   answer: (body: unknown, token: string | undefined) => ActionResult;
   stop: (body: unknown, token: string | undefined) => ActionResult;
   /** The console is stopping: a waiting question is answered "no", and the run stops before its next step. */
@@ -288,7 +307,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     exit: r.exit,
     error: r.error,
     recordId: r.recorder?.id() ?? null,
-    stoppable: !r.done && (isReleaseKind(r.kind) ? !r.stopping : r.question !== null),
+    stoppable: !r.done && (stopsAnyTime(r.kind) ? !r.stopping : r.question !== null),
     result: r.result,
   });
 
@@ -304,8 +323,12 @@ export function deployController(deps: ControllerDeps): DeployController {
   /** Starts a run in the one slot, once nothing else runs (here, in a terminal, or in another console). */
   function begin(kind: RunKind, env: string, from: string | null): ActionResult {
     if (interrupted) return refuse(409, 'the console is stopping');
-    if (active) return refuse(409, `${isReleaseKind(active.kind) ? 'a COOP check' : 'a deploy'} runs already (${active.env})`);
+    if (active) return refuse(409, `${runLabel(active.kind)} runs already (${active.env})`);
     if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
+    // Build writes the one wasm path every env's steps read (contracts/hana-signer/target): a contract step running in a
+    // terminal on any env refuses it; Check reads only its own env's record.
+    const contractBusy = kind === 'contract-prepare' ? deps.envs().find((e) => deps.contractRunningElsewhere?.(e)) : isContractKind(kind) && deps.contractRunningElsewhere?.(env) ? env : undefined;
+    if (contractBusy !== undefined) return refuse(409, `a contract step runs in a terminal now (${contractBusy})`);
     const file = lockFile(env);
     if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
     const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null, result: null };
@@ -317,8 +340,9 @@ export function deployController(deps: ControllerDeps): DeployController {
   }
 
   async function launch(r: Run, release: () => void): Promise<void> {
-    const command: RunCommand = isReleaseKind(r.kind) ? RELEASE_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
-    const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c)))(command);
+    const command: RunCommand = isReleaseKind(r.kind) ? RELEASE_KIND_COMMAND[r.kind] : isContractKind(r.kind) ? CONTRACT_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
+    // The contract steps' records are events only, as from the terminal (scripts/contract-upgrade.ts).
+    const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c, isContractCommand(c) ? { folder: false } : {})))(command);
     r.recorder = rec;
     const log = (line: string) => {
       echo(line);
@@ -364,6 +388,23 @@ export function deployController(deps: ControllerDeps): DeployController {
             },
           },
           deps.releaseDeps,
+        );
+      } else if (isContractKind(r.kind)) {
+        // Loaded when a step runs: the console starts without the contract-upgrade library.
+        code = await (deps.contractRun ?? (await import('./contract-run.ts')).runContractStep)(
+          r.kind,
+          r.env,
+          {
+            log,
+            onEvent: rec.onEvent,
+            stopped: () => r.stopping || interrupted,
+            onAbort: (f) => {
+              r.abort = f;
+              // Stop pressed just before the build started: end it at once.
+              if (f && (r.stopping || interrupted)) f();
+            },
+          },
+          deps.contractDeps,
         );
       } else if (r.kind === 'deploy') {
         code = await (deps.deployAll ?? deployAll)([r.env], { ...common, strictWorkers: true, envDeps: { ...extra.envDeps, logDir: rec.logDir, run: envRun } });
@@ -424,6 +465,17 @@ export function deployController(deps: ControllerDeps): DeployController {
       return begin(kind, env, null);
     },
 
+    startContract: (kind, body, token) => {
+      if (!tokenMatches(token, actionToken)) return refuse(403, 'reload the page and try again');
+      if (!isContractKind(kind)) return refuse(400, 'unknown action');
+      const b = obj(body);
+      const env = b.env;
+      if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
+      // The env is all it takes: no flag, step or member from the page.
+      if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
+      return begin(kind, env, null);
+    },
+
     answer: (body, token) => {
       const b = obj(body);
       const r = active;
@@ -443,12 +495,12 @@ export function deployController(deps: ControllerDeps): DeployController {
       const r = active;
       if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
       if (b.id !== r.id) return refuse(409, 'that deploy is not running');
-      // The COOP check stops at any time: the canary's process group is ended.
-      if (isReleaseKind(r.kind)) {
+      // The COOP check, Build and Check stop at any time: the reads refuse from now on, and the child's processes are ended.
+      if (stopsAnyTime(r.kind)) {
         if (!r.stopping) {
           r.stopping = true;
           r.lines.push('deploy console: Stop pressed. Stopping…');
-          echo('deploy console: Stop pressed in the page: stopping the COOP check.');
+          echo(`deploy console: Stop pressed in the page: stopping ${isReleaseKind(r.kind) ? 'the COOP check' : 'the step'}.`);
           r.abort?.();
         }
         return { ok: true };
@@ -462,7 +514,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       interrupted = true;
       if (active) {
         settle(active, '');
-        // The canary is in its own process group: the terminal's Ctrl-C doesn't reach it.
+        // The canary or the build is in its own process group: the terminal's Ctrl-C doesn't reach it.
         active.abort?.();
       }
     },

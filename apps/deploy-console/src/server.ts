@@ -10,11 +10,11 @@
 //     The server logs no request, so the token is nowhere else;
 //   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
 //     method but GET and HEAD gets 405, except a POST to the actions (ACTION_PATHS: the deploy's start, answer and
-//     stop, and the COOP check);
+//     stop, the release steps and the contract's Build and Check);
 //   - a POST must also name this origin (Origin, required) and, when the browser says, come from it (Sec-Fetch-Site
 //     same-origin), be JSON (application/json, which a form or another site's simple request can't send), at most 4 KiB,
 //     and carry a token in x-deploy-console-token that only this origin's page can read: the console's action token to
-//     start (a new one after each start; the COOP check is a start), the run's own token to answer or stop. The deploy layer (./deploy.ts) checks
+//     start (a new one after each start; a release step, Build and Check are starts), the run's own token to answer or stop. The deploy layer (./deploy.ts) checks
 //     the tokens, that the answer is to the question waiting and its plan's code, one run at a time, and the env from
 //     the fixed list; the page's input never reaches a shell (every command is an argv array);
 //   - a strict CSP (scripts, styles and fonts from this origin only; no inline script; no frames), nosniff, no
@@ -53,8 +53,8 @@ export interface ConsoleData {
   log: (env: string, run: string, log: string) => Promise<string[]>;
 }
 
-/** The actions: the only POSTs, each with a JSON body and a token. The COOP check is a run of the deploy's one slot. */
-export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop'] as const;
+/** The actions: the only POSTs, each with a JSON body and a token. The release steps, Build and Check are runs of the deploy's one slot. */
+export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop', '/api/contract/build', '/api/contract/check'] as const;
 type ActionPath = (typeof ACTION_PATHS)[number];
 /** The header carrying an action's token. */
 export const TOKEN_HEADER = 'x-deploy-console-token';
@@ -69,6 +69,10 @@ export interface ConsoleActions {
   stop: (body: unknown, token: string | undefined) => ActionResult;
   /** The COOP check in the one slot (the action token, like start). */
   coop: (body: unknown, token: string | undefined) => ActionResult;
+  /** contract:prepare in the one slot (the action token, like start). */
+  build: (body: unknown, token: string | undefined) => ActionResult;
+  /** contract:verify in the one slot (the action token, like start). */
+  check: (body: unknown, token: string | undefined) => ActionResult;
 }
 
 /** Each action path's action. */
@@ -77,6 +81,8 @@ const ACTION_OF: Readonly<Record<ActionPath, keyof Omit<ConsoleActions, 'state'>
   '/api/deploy/answer': 'answer',
   '/api/deploy/stop': 'stop',
   '/api/release/coop': 'coop',
+  '/api/contract/build': 'build',
+  '/api/contract/check': 'check',
 };
 
 export interface GuardRequest {

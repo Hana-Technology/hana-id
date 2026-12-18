@@ -216,19 +216,32 @@ export function deployRunning(env: string, o: { root?: string; alive?: (pid: num
   return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
-/** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
-export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
+/** Whether a contract step is recorded as running on the env (from this machine's run records). */
+const anyContractRunning = (runs: { upgrades: readonly { running: boolean }[] }): boolean => runs.upgrades.some((u) => u.running);
+
+/** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env. */
+export function contractRunning(env: string, o: { root?: string; alive?: (pid: number) => boolean } = {}): boolean {
+  return anyContractRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
+}
+
+/** The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
+export function consoleActions(controller: DeployController, o: { root?: string; envs?: () => string[] } = {}): ConsoleActions {
   return {
     state: (env) => {
-      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const runs = read(env);
       const s = controller.state(env);
+      // A contract step in a terminal on any env: Build writes the wasm path they all share.
+      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (o.envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
       // The COOP check's noted pass (its commit and time), for the Release box.
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest), coopPass: coopPassView(env, o.root) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: nextActions(runs.latest), coopPass: coopPassView(env, o.root) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
     coop: (body, token) => controller.startRelease('coop-canary', body, token),
+    build: (body, token) => controller.startContract('contract-prepare', body, token),
+    check: (body, token) => controller.startContract('contract-verify', body, token),
   };
 }
 

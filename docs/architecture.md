@@ -2549,7 +2549,20 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
    multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
-   (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   (`capture-sodax-sui-sdk.mjs`). **Solana as a Sodax source (M6, in pieces; still a payout network only).** Piece M6a
+   adds the pure pieces a Solana deposit will be read with, in `packages/core/src/solana/sodax.ts`, and nothing calls
+   them: `decodeSolanaComputeBudgetData` (`SetComputeUnitLimit`, 5 bytes, at most 1,400,000; `SetComputeUnitPrice`, 9
+   bytes; any other Compute Budget instruction refused), `solanaComputeBudget` (exactly a limit then a price, no
+   accounts) with `solanaMaxFeeLamports` (5,000 a signature + ⌈limit × price ÷ 1,000,000⌉, bigint, never short),
+   `decodeSodaxSolanaTransferData` and `sodaxSolanaTransferCall` (the asset manager's Anchor `transfer`: exactly 76
+   bytes, amount above 0, a 20-byte `to`, a 32-byte hash; the program the caller pins and exactly eleven accounts),
+   `solanaProgramDataAddress` (the upgradeable loader's address for a program's code, which the upgrade check will
+   read; no user address involved) and `sodaxSolanaHubMessage` (the RLP `[token, from, to, amount, hash]` the asset
+   manager hands the connection). Each refusal has a reason (`SodaxSolanaCodecReason`), nothing throws on hostile
+   bytes. `packages/core/test/solana-sodax-codec.test.ts` checks them against three real deposits whose recorded
+   signatures verify (`fixtures/sodax-solana-m6a-samples.json`: the fee each paid, and the `send_message` bytes the
+   chain recorded), against `@solana/web3.js`, and with the hostile cases and a seeded fuzz.
+   `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
    the payout at the book's live price by symbol, M3f), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is

@@ -6016,6 +6016,17 @@ call, so it rests on gates that all fail closed:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
   (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
   watch leave Sui out until pieces M5c and M5d.
+- **The Solana deposit codec (piece M6a; no caller).** `packages/core/src/solana/sodax.ts` decodes the parts of a
+  Sodax deposit on Solana mainnet and nothing calls it yet: Solana is still a payout network only, and nothing signed on
+  Solana is read as a Sodax deposit. Strict: the compute-budget pair is exactly a limit (at most 1,400,000) then a price
+  with no accounts, any other order, a missing or doubled one, or another Compute Budget instruction (`RequestHeapFrame`)
+  refused; `transfer` is exactly 76 bytes with length fields of exactly 20 and 32 and an amount above 0, under the
+  program the caller pins, with exactly eleven accounts. The fee they allow is counted in exact bigint arithmetic and
+  never below what the cluster charges (it saturates at u64's maximum). Which address belongs in each of the eleven
+  seats, the details' hash and the two live checks are later pieces; this code alone proves none of what a deposit must.
+  Tests: real deposits with verified signatures, `@solana/web3.js` as the independent encoder, truncated and malformed
+  data, extra accounts, other programs, duplicates, overflow, and a seeded fuzz in which an accepted one-byte change is
+  only ever in the amount, `to` or hash (`packages/core/test/solana-sodax-codec.test.ts`).
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

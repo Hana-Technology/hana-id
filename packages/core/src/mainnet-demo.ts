@@ -166,7 +166,16 @@ export const MAINNET_DEMO = Object.freeze({
    * Sodax's USDC ⇄ USDC bridge, as the shared reader pins it (sodax-deposit.ts SODAX, from @sodax/sdk's packaged
    * config): Sui is a source under a live entry, Solana a payout member only.
    */
-  sodaxBridge: Object.freeze({ ...SODAX.bridge, hubWalletFactory: SODAX.hubWalletFactory }),
+  sodaxBridge: Object.freeze({
+    vault: SODAX.bridge.vault,
+    hubAssetManager: SODAX.bridge.hubAssetManager,
+    /** Sodax's hub wallet factory on Sonic, which a user's hub wallet derives from (sodaxHubWallet). */
+    hubWalletFactory: SODAX.hubWalletFactory,
+    // Solana's member is a spoke member of the reader's since piece M6b (its deposit reader), but the demo reads nothing
+    // signed on Solana yet: for the demo it stays a member it may deliver to only, as in stage A1.
+    usdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain !== 'solana')),
+    payoutUsdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain === 'solana')) as readonly SodaxBridgeAsset<'solana' | 'sui'>[],
+  }),
   evm: Object.freeze({
     8453: Object.freeze({
       chainId: 8453,

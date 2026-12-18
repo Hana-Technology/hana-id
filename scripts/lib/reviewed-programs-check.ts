@@ -1360,16 +1360,18 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
  */
 /**
- * A network the watch records: every Sodax network (EVM, Stellar and, since piece M5c, Sui). For Sui the record holds
- * the package, the Config and State, the rate limits' state, the caps and the multisig, and since piece M5d (Sui's
- * entries) the hub's words for relay id 21 on Sonic (relayMode, spokeAssetManager, assets for SUI and USDC, the
- * validator set) and Sui's two hub assets, held below like every other network's.
+ * A network the watch records: EVM, Stellar and, since piece M5c, Sui. For Sui the record holds the package, the
+ * Config and State, the rate limits' state, the caps and the multisig, and since piece M5d (Sui's entries) the hub's
+ * words for relay id 21 on Sonic (relayMode, spokeAssetManager, assets for SUI and USDC, the validator set) and Sui's
+ * two hub assets, held below like every other network's. Solana became a Sodax network in piece M6b (its deposit
+ * reader, with no caller and no entry); its records come with piece M6c, so until then the watch neither expects nor
+ * reads them, nor the hub words of its two hub assets.
  */
-export type WatchedSodaxNetwork = SodaxNetwork;
-/** The Sodax networks the watch records today (all of them). */
-export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS;
-/** The hub assets whose hub words the record holds: every one of the table. */
-export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS;
+export type WatchedSodaxNetwork = Exclude<SodaxNetwork, { readonly kind: 'solana' }>;
+/** The Sodax networks the watch records today (WatchedSodaxNetwork). */
+export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS.filter((n): n is WatchedSodaxNetwork => n.kind !== 'solana');
+/** The hub assets whose hub words the record holds: those of the networks the watch records. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => WATCHED_SODAX_NETWORKS.some((n) => n.id === h.network));
 
 /**
  * Sui's `spokeAssetManager[relay]` on the hub: a long Solidity `bytes` holding the UTF-8 text

@@ -11,7 +11,7 @@ import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
-import { SODAX, SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS, SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_PAYOUT_MEMBERS, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { SODAX, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { checksumEvmAddress, parseSolanaAddress, parseSuiAddress, solanaAddress } from '../src/addresses.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
 import { OTHER, USER } from './stellar-fixtures.ts';
@@ -109,21 +109,23 @@ const rewrite = (o: { withdraw?: Hex; withdrawn?: bigint; deliver?: Hex; deliver
 const base = (name: string, o: Parameters<typeof rewrite>[0]) => evmSubject(baseCallsWith(named(BRIDGES, name), rewrite(o)));
 
 describe('the reviewed config for Solana and Sui as payout networks', () => {
-  it('names Solana (relay 1), payout only, and Sui (relay 21), a spoke network since piece M5b: Sui has its two unsigned entries (piece M5d), Solana none', () => {
-    expect(SODAX_PAYOUT_NETWORKS).toEqual([{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }]);
-    expect(Object.isFrozen(SODAX_PAYOUT_NETWORKS) && SODAX_PAYOUT_NETWORKS.every((n) => Object.isFrozen(n))).toBe(true);
-    // Solana is not a spoke network: nothing signed there is read. Sui is (its reader has no caller yet: piece M5b).
-    expect(SODAX_NETWORKS.some((n) => (n.id as string) === 'solana')).toBe(false);
+  it('names Solana (relay 1) and Sui (relay 21), spoke networks since pieces M6b and M5b: Sui has its two unsigned entries (piece M5d), Solana none', () => {
+    // Both are spoke networks whose readers the demo doesn't call (pieces M5b and M6b): for the demo they stay payout
+    // networks only (below).
+    expect(SODAX_NETWORKS.find((n) => n.id === 'solana')).toMatchObject({ kind: 'solana', name: 'Solana', relayChainId: 1 });
     expect(SODAX_NETWORKS.find((n) => n.id === 'sui')).toMatchObject({ kind: 'sui', name: 'Sui', relayChainId: 21 });
-    expect(SODAX_HUB_ASSETS.some((h) => (h.network as string) === 'solana')).toBe(false);
-    // No entry names Solana; Sui has its two, unsigned (piece M5d).
+    expect(SODAX_HUB_ASSETS.filter((h) => h.network === 'solana').map((h) => [h.symbol, h.hubAsset.toLowerCase()])).toEqual([
+      ['SOL', SOL_HUB.toLowerCase()],
+      ['USDC', SOL_USDC_HUB.toLowerCase()],
+    ]);
+    // No entry names Solana (until pieces M6c and M6d); Sui has its two, unsigned (piece M5d).
     expect(REVIEWED_PROGRAMS.some((e) => e.id.includes('solana') || e.code.some((c) => c.includes('solana')))).toBe(false);
     expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'sui').map((e) => [e.id, e.review])).toEqual([
       ['sodax-sui-swap', null],
       ['sodax-sui-bridge', null],
     ]);
-    // Relay ids are one network each, across both tables.
-    const relays = [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS].map((n) => n.relayChainId);
+    // Relay ids are one network each.
+    const relays = SODAX_NETWORKS.map((n) => n.relayChainId);
     expect(new Set(relays).size).toBe(relays.length);
   });
 
@@ -144,13 +146,13 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
         expect(checksumEvmAddress(Buffer.from(a.sodaxHubAsset!.slice(2), 'hex')).toLowerCase()).toBe(a.sodaxHubAsset!.toLowerCase());
       }
     }
-    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's (Sui's a spoke
-    // member since piece M5b).
-    expect(SODAX_USDC_VAULT_PAYOUT_MEMBERS).toEqual([{ network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 }]);
+    // The two USDC hub assets are the vault's members there, 6 decimals each, and no other network's (spoke members
+    // since pieces M5b and M6b).
+    expect(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network === 'solana')).toEqual([{ network: 'solana', hubAsset: SOL_USDC_HUB, decimals: 6 }]);
     expect(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network === 'sui')).toEqual([{ network: 'sui', hubAsset: SUI_USDC_HUB, decimals: 6 }]);
-    for (const m of SODAX_USDC_VAULT_PAYOUT_MEMBERS) {
-      expect(m.hubAsset).toBe(checksumEvmAddress(Buffer.from(m.hubAsset.slice(2), 'hex')));
-      expect(SODAX_USDC_VAULT_MEMBERS.some((x) => x.hubAsset.toLowerCase() === m.hubAsset.toLowerCase())).toBe(false);
+    for (const hub of [SOL_USDC_HUB, SUI_USDC_HUB]) {
+      expect(hub).toBe(checksumEvmAddress(Buffer.from(hub.slice(2), 'hex')));
+      expect(SODAX_USDC_VAULT_MEMBERS.filter((x) => x.hubAsset.toLowerCase() === hub.toLowerCase())).toHaveLength(1);
     }
     expect(MAINNET_DEMO.sodaxBridge.payoutUsdc.map((m) => [m.chainName, m.relayChainId, m.hubAsset])).toEqual([
       ['Solana', 1, SOL_USDC_HUB],
@@ -479,8 +481,9 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b); the demo uses the same members', () => {
-    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b) and Solana’s (piece M6b); the demo’s sources add Sui’s, not Solana’s', () => {
+    expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21, 1]);
     expect(MAINNET_DEMO.sodaxBridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    expect(MAINNET_DEMO.sodaxBridge.payoutUsdc.map((m) => m.relayChainId)).toEqual([1]);
   });
 });

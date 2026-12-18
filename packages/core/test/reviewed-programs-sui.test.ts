@@ -22,7 +22,7 @@ import {
   reviewNotePath,
   sodaxReviewedReading,
 } from '../src/reviewed-programs.ts';
-import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_SOLANA_PAYOUT_LISTING, sodaxListingOf } from '../src/sodax-hub-assets.ts';
+import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
 import { SODAX_NETWORKS } from '../src/sodax-deposit.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
 import { verifiedContract } from '../src/verified-contracts.ts';
@@ -122,21 +122,23 @@ describe('the reviewed listing (piece M5d): Sui from the hub-asset table, Solana
     expect(Object.isFrozen(REVIEWED_SODAX_LISTING.sui) && Object.isFrozen(REVIEWED_SODAX_LISTING.sui!.tokens)).toBe(true);
   });
 
-  it('lists Solana as the mainnet demo does (SOL, and Circle’s USDC by mint), payout only: no Sodax network and no entry', () => {
-    expect(REVIEWED_SODAX_LISTING.solana).toBe(SODAX_SOLANA_PAYOUT_LISTING);
+  it('lists Solana as the mainnet demo does (SOL, and Circle’s USDC by mint), from the hub-asset table since piece M6b, with no entry yet', () => {
+    const solana = REVIEWED_SODAX_LISTING.solana!;
     const strip = (a: { symbol: string; decimals: number; sodaxHubAsset?: string }) => ({ symbol: a.symbol, decimals: a.decimals, sodaxHubAsset: a.sodaxHubAsset?.toLowerCase() });
-    expect(strip(SODAX_SOLANA_PAYOUT_LISTING.native)).toEqual(strip(MAINNET_DEMO.solana.native));
-    expect(Object.keys(SODAX_SOLANA_PAYOUT_LISTING.tokens)).toEqual(Object.keys(MAINNET_DEMO.solana.tokens));
-    for (const [mint, a] of Object.entries(MAINNET_DEMO.solana.tokens)) expect(strip(SODAX_SOLANA_PAYOUT_LISTING.tokens[mint]!)).toEqual(strip(a));
-    expect(SODAX_NETWORKS.some((n) => (n.id as string) === 'solana')).toBe(false);
+    expect(strip(solana.native)).toEqual(strip(MAINNET_DEMO.solana.native));
+    expect(Object.keys(solana.tokens)).toEqual(Object.keys(MAINNET_DEMO.solana.tokens));
+    for (const [mint, a] of Object.entries(MAINNET_DEMO.solana.tokens)) expect(strip(solana.tokens[mint]!)).toEqual(strip(a));
+    expect(solana.native).toMatchObject({ network: 'solana', token: 'native' });
+    expect(SODAX_NETWORKS.find((n) => n.id === 'solana')?.kind).toBe('solana');
     expect(REVIEWED_PROGRAMS.some((e) => (e.network as string) === 'solana')).toBe(false);
-    expect(Object.isFrozen(SODAX_SOLANA_PAYOUT_LISTING) && Object.isFrozen(SODAX_SOLANA_PAYOUT_LISTING.tokens)).toBe(true);
+    expect(Object.isFrozen(solana) && Object.isFrozen(solana.tokens)).toBe(true);
   });
 
-  it('a table with no Sui row has no `sui` (and still Solana’s payout listing)', () => {
+  it('a table with no Sui row has no `sui`, and one with no Solana row no `solana`', () => {
     const listing = sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui'));
     expect(Object.hasOwn(listing, 'sui')).toBe(false);
-    expect(listing.solana).toBe(SODAX_SOLANA_PAYOUT_LISTING);
+    expect(listing.solana).toEqual(REVIEWED_SODAX_LISTING.solana);
+    expect(Object.hasOwn(sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network !== 'solana')), 'solana')).toBe(false);
   });
 });
 

@@ -469,8 +469,8 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
 "solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }
 ```
 
-`solana.mainnet` (optional, M2b, D1164, D1137, D1173; **off in every env**; nothing signs for mainnet yet: the port still
-takes only `devnet`, M3 opens mainnet). The mainnet providers. Nested in `solana`, so it can exist only where the
+`solana.mainnet` (optional, M2b, D1164, D1137, D1173; **off in every env**; nothing signs for mainnet without
+`demoSends`, below). The mainnet providers. Nested in `solana`, so it can exist only where the
 block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is refused.
 
 - `rpc` (required) and `rpcFallback`: the public, key-free mainnet endpoints the vault will ask whether a transaction
@@ -497,6 +497,10 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
   `/approve`'s CSP names those. Without the sub-block every field, var and policy is exactly as before. `gen-wrangler`
   refuses more than 4 origins in either var (the most the vault page reads).
 - A top-level `mainnet` key is refused, with a message pointing here and to `sui.mainnet`.
+- `demoSends` (optional, M3d, only `true`): lets the staff mainnet demo sign Solana mainnet sends in this env (a demo
+  build; each app still needs the staff switch). Absent, every Solana mainnet request is refused before any popup.
+  **Not set anywhere.** Set it only at the Tech Lead's switch-on, after the test-send check (D1165) is deployed to the
+  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, the balance line, and the end-to-end mainnet send test) and, for Sui, M3e (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui, read from M3e on.
 
 The staff demo's shape (D1173, sandbox-dev; not in any manifest yet):
 

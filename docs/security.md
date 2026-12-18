@@ -4501,8 +4501,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   needs both to call the blockhash valid, refuses (unavailable) two answers more than `SOLANA_MAX_SLOT_GAP` (32)
   slots apart (each slot is the provider's own word, so this stops an honest node that lags, not a lying one; the
   defence against a liar is that both must prove mainnet and vouch), and asks both once more after 1.2 s when exactly one says no (never turning two noes into a pass); it
-  is built only in a demo build whose env has `solana.mainnet`, and the port still takes only `devnet`, so no mainnet
-  request reaches it. **The test-send check (M2g) narrows the one-lying-provider gap in a demo build to a timing
+  is built only in a demo build whose env has `solana.mainnet`. Since M3d the port takes `mainnet` too, and a mainnet
+  request reaches the view only under the staff mainnet demo ("Solana mainnet sends in the staff demo (M3d)", below). **The test-send check (M2g) narrows the one-lying-provider gap in a demo build to a timing
   race:** with that view built, every devnet request is also asked of mainnet's view about the same recent blockhash,
   at the same time as the devnet providers, and refused before any popup if any mainnet provider calls it current (4100
   `solana_is_mainnet`) or if the view can't answer (down, out of time, out of shape, not on mainnet, a "no" not proved
@@ -8083,10 +8083,12 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   The window's source takes one only for a test app's request in a demo build (`devEnv` on testnet and the request's
   `testApp: true`, the vault's `pk_test_` mark, as the vault's `demoBuild`), checked on every request, its one reading
   standing for both sides of the agreement. A live app, a production build or a mainnet env gets no mainnet view and
-  no one-provider source: its mainnet request is 4200. The one-provider view is built for any `pk_test_` app in a
-  testnet dev env, not only the staff demo's: until M3, no request reaches it (the port takes only devnet), and from M3
-  on the demo's scope rests on the staff switch (`freshMainnetDemo`) and the request's subject being checked before
-  `checkSolanaNetwork` asks the provider. **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
+  no one-provider source: since M3d its mainnet request is refused before any provider is asked (4100
+  `mainnet_not_allowed`, the any-app rule below; `checkSolanaNetwork`'s 4200 stays behind it). The one-provider view is
+  built for any `pk_test_` app in a testnet dev env, not only the staff demo's, so the demo's scope rests on the staff
+  switch (`freshMainnetDemo`) and the request's subject (`subjectOf`) being checked before `checkSolanaNetwork` asks
+  the provider; `packages/web/test/vault/solana-mainnet-demo.test.ts` pins that order (a test app with the switch
+  off never reaches the one provider). **Accepted risk (D1173 point 2):** a compromised or stale PublicNode could fake a Solana
   swap's test run, the only check on swaps out of Solana (D1135), so the cap does not bound it; the loss is limited to
   what the demo wallet holds on Solana. A second independent provider is a must before live apps sign on Solana mainnet
   (`docs/mainnet-readiness.md` row 7.31). Sui is unchanged: two providers.
@@ -8111,10 +8113,34 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
   mainnet view and refused if it is mainnet's or the view can't answer ("Solana, phase 1", "Sui, phase 1"). For
   Solana what is left is a timing race, with one provider or two: a mainnet blockhash fresh enough that a provider up to
   roughly 15-20 s behind the tip (its finalized block under 30 s old) hasn't seen it; the ask again just before signing shrinks it. For Sui the check is a point in time.
-  Before this check, the real bound was the wallet's mainnet balance; the cap M3 will add is not built, and no Solana
-  or Sui valuer exists yet.
+  Before this check, the real bound was the wallet's mainnet balance. The cap values only a request that claims
+  mainnet (M3c's `assessSolana` and `assessSui`; since M3d a Solana mainnet request reaches it), never a test one.
 
-What stays off, each gate enough on its own: (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
+**Solana mainnet sends in the staff demo (M3d, built, off until the Tech Lead's switch-on).** The port, the approval
+context's guard and `mainnetOfRequest` take Solana `mainnet` together (`solsui-mainnet-pins.test.ts` gates 2 and 5;
+Sui's stay shut until M3e). The vault signs one only when all hold, each enough alone to refuse before any popup or
+provider: (1) the env's `solana.mainnet.demoSends` flag (`HanaEnv.solanaMainnetSends`; no manifest sets it, and it
+must not be set before the test-send check is deployed and seen working); (2) the test-send check's view in place for Solana
+(`solanaTestSendWired` checks only that the mainnet view is built and was not refused at start-up; that
+`checkSolanaNetwork` really puts each devnet request to it, `withMainnetCheck`, is pinned by a test in the same build
+whose rule is on: `solana-mainnet-demo.test.ts`, "the rule is set only where the test-send check is live"); (3) the mainnet providers; (4) a demo build
+(a test app in a dev testnet env), so a live app, a production build or a mainnet env is refused whatever its manifest
+says; (5) the staff switch, confirmed fresh. The rule is in `approvalSubject` for every app (`solanaMainnetAllowed`,
+reason `mainnet_not_allowed`, before the bytes are read), so a live app's request never reaches the D39 block's
+test-app-only check. The network is read once, into the approval subject's context, and that value is what the
+providers are asked about, what the window shows (the digest binds it) and what the signer gets; a request whose
+network changed after approval signs nothing. A mainnet request is asked of mainnet's view before the popup and again
+just before the key is used; a view refused at start-up fails closed for it too (`api_unavailable`,
+`solana_mainnet_check_unavailable`). A mainnet USDC send needs the window's mainnet check (`solanaMainnetPreview`),
+else `solana_token_check_off`. Never auto-approved (`solana_tx` is never an auto-approve kind). The report's wallet
+proof of the Solana address is made in the same derivation as the signature (no stored Solana proof); its domain can't
+be a Solana message the vault signs (`SOLANA_MESSAGE_RESERVED_PREFIX`). **What the event proves:** only that the
+session controls the Solana address. The proof is not tied to the transaction or its signature, and the event's
+`usdMicros` is the vault's own word (its valuation), not something the API can check. The window names the network
+"Solana mainnet" (the Tech Lead's words, 2026-12-18; devnet stays "Solana (test network)"), beside the demo's red
+banner, which is unchanged. `demoSends` also waits for the rest of M3 merged and deployed first: M3g's window pieces (Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, the balance line, and the end-to-end mainnet send test) and, for Sui, M3e.
+
+What stayed off in M2, each gate enough on its own (M3d changed (2) and (5) for Solana, above): (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
 schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`
 (`isSolanaNetwork`, `isSuiNetwork` in `packages/core/src/approval.ts`; the request and approval-context validators in
 `protocol.ts` refuse anything else before the vault's signing code or the window's sources run); (3) the SDK version

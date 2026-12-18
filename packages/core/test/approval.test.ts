@@ -143,7 +143,8 @@ describe('approval subject validation', () => {
     ['a raw Sui request', { ...base, kind: 'raw', chain: 'sui', context: {}, bytes: new Uint8Array(32) }],
     ['a Solana kind on Stellar', { ...base, kind: 'solana_tx', context: { solanaNetwork: 'devnet' } }],
     ['a Solana transaction without its network', { ...base, kind: 'solana_tx', chain: 'solana', context: {} }],
-    ['a Solana transaction on mainnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet' } }],
+    // Solana mainnet is a valid context since M3d (the vault decides who may sign one): solsui-mainnet-pins.test.ts.
+    ['a Solana transaction on mainnet-beta', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet-beta' } }],
     ['a Solana transaction on testnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'testnet' } }],
     ['a NEAR network on a Solana transaction', { ...base, kind: 'solana_tx', chain: 'solana', context: { nearNetwork: 'testnet' } }],
     ['a raw Solana request', { ...base, kind: 'raw', chain: 'solana', context: {}, bytes: new Uint8Array(32) }],

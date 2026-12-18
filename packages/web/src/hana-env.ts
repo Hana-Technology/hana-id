@@ -150,4 +150,13 @@ export interface HanaEnv {
    * origins. Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
    */
   readonly suiMainnetPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
+  /**
+   * The env manifest's `solana.mainnet.demoSends` (M3d): the staff mainnet demo may sign Solana mainnet sends in this
+   * build. A build constant. The vault takes it only in a demo build (a test app in a dev testnet env) that also has
+   * `solanaMainnet`'s view and the test-send check wired; each app still needs the staff switch, confirmed fresh.
+   * Absent (every manifest today): every Solana mainnet request is refused before any popup.
+   */
+  readonly solanaMainnetSends?: true;
+  /** As solanaMainnetSends, for `sui.mainnet.demoSends` (read by the vault from M3e on; until then nothing reads it). */
+  readonly suiMainnetSends?: true;
 }

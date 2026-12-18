@@ -1,10 +1,10 @@
 // The vault's network check of a Solana or a Sui transaction, by the network it is checked for (Solana M2d, Sui M2e,
 // D1166), kept out of vault.ts so it can be tested without opening the port.
 //
-// In M2 only the test networks ever reach it: the port takes no other Solana or Sui network (core isSolanaNetwork,
-// isSuiNetwork), the requests' types name devnet and testnet alone, and the mainnet views exist only in a demo build
-// with the manifest's `solana.mainnet` / `sui.mainnet` (none has them). The mainnet branches are here so the checks
-// are written, and tested, once.
+// Since M3d the port takes Solana `mainnet` (core isSolanaNetwork); the vault lets such a request reach this check only
+// under the staff mainnet demo, in a build with the env's `demoSends` flag, the mainnet view and the test-send check
+// (signing.ts solanaMainnetAllowed; vault.ts solanaMainnetRules). Sui's port still takes testnet alone (M3e opens it).
+// The mainnet views exist only in a demo build with the manifest's `solana.mainnet` / `sui.mainnet` (none has them).
 //
 // The test-send check (M2g): in a build with a mainnet view, a Solana devnet or Sui testnet request is also asked of
 // mainnet's providers, at the same time as the test network's (withMainnetCheck): refused if they say it is mainnet's
@@ -73,7 +73,8 @@ export interface SolanaViews {
   /**
    * A demo build whose manifest names `solana.mainnet` but whose view refused the providers at start-up: no view, and
    * the test-send check can't be asked, so a devnet request is refused (`solana_mainnet_check_unavailable`), never let
-   * through unchecked. A mainnet request still gets 4200.
+   * through unchecked. Since M3d a mainnet request is refused the same way (the vault's Solana mainnet rule is never
+   * set then, so it is refused before this as `mainnet_not_allowed`).
    */
   readonly mainnetRefused?: boolean;
 }
@@ -104,6 +105,9 @@ export async function checkSolanaNetwork(views: SolanaViews, messageBytes: Uint8
   const mainnet = network === 'mainnet';
   if (!mainnet && network !== 'devnet') throw new VaultError(ErrorCode.unsupportedMethod, 'Solana is off in this Journear Passport environment');
   const view = mainnet ? views.mainnet : views.devnet;
+  // M3d: a mainnet request in a build whose mainnet view was refused at start-up fails closed as a devnet one does
+  // (the vault's Solana mainnet rule is never set then, so this is a second line, not the first).
+  if (mainnet && !view && views.mainnetRefused === true) throw new VaultError('api_unavailable', REQUEST_NOT_SIGNED, { reason: 'solana_mainnet_check_unavailable', chain: 'solana', network });
   if (!view) throw new VaultError(ErrorCode.unsupportedMethod, mainnet ? 'Solana mainnet is off in this Journear Passport environment' : 'Solana is off in this Journear Passport environment');
   const name = mainnet ? 'Solana mainnet' : 'Solana devnet';
   const extra = mainnet ? { network } : {};
@@ -141,6 +145,15 @@ function solanaTestSend(views: SolanaViews, blockhash: string, network: SolanaNe
 }
 
 /**
+ * M3d's tie to the test-send check (the M3 plan, section 1.6): whether a devnet request in this build would be asked of
+ * Solana mainnet's view (solanaTestSend, the check D1165 added). The vault sets its Solana mainnet rule only when this
+ * is true, so mainnet sends can't be on in a build where a devnet send could pass for one unchecked.
+ */
+export function solanaTestSendWired(views: SolanaViews): boolean {
+  return views.mainnet !== null && views.mainnetRefused !== true && solanaTestSend(views, '11111111111111111111111111111111', 'devnet') !== null;
+}
+
+/**
  * The test-send check asked again just before signing (M2g, M1): after the user approved, right before the key is
  * used. The first check ran before the popup; a mainnet blockhash stays valid for 60-90 s, so one made up to roughly 15-20 s
  * ahead of a lagging provider, unseen then, is seen seconds later. The same refusals, from the same view: 4100
@@ -149,6 +162,10 @@ function solanaTestSend(views: SolanaViews, blockhash: string, network: SolanaNe
  * the view (then nothing changes). The devnet providers aren't asked again: they vouched before the popup.
  */
 export async function recheckSolanaMainnet(views: SolanaViews, messageBytes: Uint8Array, network: SolanaNetworkName): Promise<void> {
+  // M3d: a mainnet request is asked again too, of the same view, as before the popup (both providers vouch for the
+  // blockhash on mainnet; no test-send check, which is a devnet request's): a provider that stopped vouching, or can't
+  // answer, signs nothing. Its refusals are checkSolanaNetwork's for mainnet.
+  if (network === 'mainnet') return checkSolanaNetwork(views, messageBytes, 'mainnet');
   if (network !== 'devnet' || (!views.mainnet && views.mainnetRefused !== true)) return;
   const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
   await withMainnetCheck(async () => undefined, solanaTestSend(views, blockhash, network));

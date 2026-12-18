@@ -288,10 +288,10 @@ export function renderDeploy(d, o = {}) {
     ${ended}${lines(false)}`;
 }
 
-// ---- Release: the COOP check ----
+// ---- Release: the COOP check, the SDK tag, the tarballs ----
 
 /** The release steps' run kinds (src/release.ts RELEASE_KINDS). */
-const RELEASE_KINDS = ['coop-canary'];
+const RELEASE_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
 const isReleaseKind = (k) => RELEASE_KINDS.includes(k);
 
 /** The COOP check's result line by its exit code (src/release.ts COOP_RESULT, COOP_EXIT): the canary's 0, 1, 2, then the console's. */
@@ -322,35 +322,102 @@ export function coopResultLine(r) {
   return { exit, text: [coopResult(exit), extra, res.cleared ? 'The earlier pass is removed.' : ''].filter(Boolean).join(' ') };
 }
 
+/** A size in bytes, as a person reads it. */
+const size = (n) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+
+/** The tarballs and their sums (src/sdk-release.ts TarballFile), with the folder they are in. */
+function tarballTable(folder, files) {
+  if (!folder || !files || !files.length) return '';
+  const rows = files.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td>${esc(size(f.size))}</td><td><code class="sum">${esc(f.sha256)}</code></td></tr>`).join('');
+  return `<p class="sub">Folder: <code>${esc(folder)}</code> <button type="button" class="jp-btn jp-btn-secondary" data-act="copy" data-text="${esc(folder)}">Copy</button></p>
+    <table class="tarballs"><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** The SDK tag's result line (src/sdk-release.ts SdkTagResult). */
+export function sdkTagLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not pushed.' };
+  if (res.outcome === 'pushed') return { kind: 'success', text: `Pushed ${res.tag} on ${short(res.commit ?? '', 7)}.` };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Not pushed. Nothing was tagged.' };
+  return { kind: 'danger', text: `Not pushed: ${res.why ?? 'see the output'}` };
+}
+
+/** The tarballs' result line (src/sdk-release.ts TarballResult). */
+export function tarballLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not built.' };
+  if (res.outcome === 'built') return { kind: 'success', text: res.already ? 'Built already. A rebuild from the tag gives the same sums.' : 'Built. SHA256SUMS checked.' };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Stopped. Nothing was written to the folder.' };
+  return { kind: 'danger', text: `Not built: ${res.why ?? 'see the output'}` };
+}
+
+const RUNNING_TITLE = { 'coop-canary': 'COOP check…', 'sdk-tag': 'Tagging…', 'sdk-tarballs': 'Building tarballs…' };
+const RUNNING_SUB = { 'coop-canary': 'up to 5 min', 'sdk-tag': 'asks before it pushes', 'sdk-tarballs': 'a few minutes' };
+
 /**
- * The Release box: the COOP check's button, the run while it runs (Stop, its output), its result, and the last pass
- * noted for a commit.
+ * The Release box: the COOP check, the SDK tag and the tarballs; a run while it runs (the tag's question, Stop, its
+ * output), its result, the last COOP pass noted for a commit, and the tarballs already built.
  * @param {any} d the deploy state (/api/deploy)
  * @param {{error?: string, sending?: boolean, now?: number}} [o]
  */
 export function renderRelease(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
   if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
-  const r = d.run && d.run.kind === 'coop-canary' ? d.run : null;
+  const r = d.run && isReleaseKind(d.run.kind) ? d.run : null;
   const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>Output</summary><pre class="log" id="release-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
-    const stop = r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
-    return `<div class="row"><div><div class="big">COOP check…</div><div class="sub">${esc(when(r.startedAt))} · up to 5 min</div></div>${statusBadge('running')}</div>${err}${stop}${lines(true)}`;
+    const q = r.question;
+    const ask = q && q.push
+      ? `<div class="jp-alert jp-alert-warning confirm">
+          <p>Pushes <code>${esc(q.push.tag)}</code> on <code title="${esc(q.push.commit)}">${esc(short(q.push.commit, 7))}</code>. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
+          <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
+          <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Push</button>
+          <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+        </div>`
+      : '';
+    const stop = !ask && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">${RUNNING_TITLE[r.kind]}</div><div class="sub">${esc(when(r.startedAt))} · ${RUNNING_SUB[r.kind]}</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
   }
   const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
   const off = busy || o.sending ? ' disabled' : '';
-  const line = r ? coopResultLine(r) : null;
-  const result = line ? `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>` : '';
+  let result = '';
+  if (r && r.kind === 'coop-canary') {
+    const line = coopResultLine(r);
+    result = `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tag') {
+    const line = sdkTagLine(r.result);
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tarballs') {
+    const line = tarballLine(r.result);
+    const res = r.result;
+    // Sums that differ: the folder's and the rebuild's, both shown.
+    const both = res?.existing ? `<p class="sub">In the folder:</p>${tarballTable(res.folder, res.existing)}<p class="sub">From the rebuild:</p>${tarballTable(res.folder, res.files)}` : '';
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>${res?.outcome === 'built' ? tarballTable(res.folder, res.files) : both}`;
+  }
   const p = d.coopPass;
   const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
   const expired = p && (p.expired || !(age >= 0) || age > (p.maxAgeMs ?? 86_400_000));
   const pass = p
     ? `<p class="sub">Last pass: <code title="${esc(p.commit)}">${esc(short(p.commit))}</code> · ${esc(when(p.passedAt))}${expired ? ` · ${badge('warning', 'expired')} (over 24 h: run it again)` : ` · ${esc(duration(age))} ago`}</p>`
     : '<p class="sub">No COOP pass yet.</p>';
-  return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button></div>
-    ${result}${pass}
-    <p class="muted">Run before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>${lines(false)}`;
+  const sdk = d.sdk ?? null;
+  const tagLabel = sdk && sdk.version ? `Tag sdk-v${esc(sdk.version)}` : 'Tag SDK';
+  const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
+  const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
+  // The tarballs already in the release folder (shown when the last run here didn't just show them).
+  // What the folder says it was built from; only a build or rebuild here confirms it.
+  const bf = sdk && sdk.builtFrom;
+  const builtLine = bf
+    ? bf.confirmed
+      ? `<p class="sub">Tarballs built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>):</p>`
+      : `<p class="sub">Folder says: built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>) on ${esc(when(bf.builtAt))}. Not confirmed here yet: Build tarballs rebuilds and compares.</p>`
+    : '';
+  const built = sdk && sdk.files && sdk.files.length && bf && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `${builtLine}${tarballTable(sdk.folder, sdk.files)}` : '';
+  return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>
+    ${result}${pass}${sdkNote}${built}
+    <p class="muted">Run the COOP check before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>
+    <p class="muted">The SDK tag goes on the deployed develop commit, after the deploy's checks and a COOP check pass. The tarballs are built from the tag.</p>${lines(false)}`;
 }
 
 /**
@@ -524,7 +591,7 @@ export function renderContract(c, chainNow, o = {}) {
 // ---- History ----
 
 /** Commands shown by another name in the history. */
-const COMMAND_NAMES = { 'coop-canary': 'COOP check' };
+const COMMAND_NAMES = { 'coop-canary': 'COOP check', 'sdk-tag': 'SDK tag', 'sdk-tarballs': 'SDK tarballs' };
 
 /** @param {any} r runs view */
 export function renderHistory(r) {

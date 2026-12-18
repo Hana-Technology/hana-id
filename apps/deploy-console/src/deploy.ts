@@ -6,7 +6,8 @@
 //     code or the env name, asked through the page), the database changes, then `deploy:env --strict`, its checks and
 //     the tag. An env with two confirmations is asked twice, as in the terminal.
 //   - Resume runs `deployEnv([env, '--strict', '--from', step])`; the checks `deployEnv([env, '--only', <checks>])`.
-//     Each asks for the env name, through the page.
+//     Each asks for the env name, through the page. The step is the server's own (`next`); the page's must match it.
+//     After a deploy that ended without a word, `next` also binds the resume to the run's commit (./resume.ts).
 //   - No step runs on a terminal: every command's stdin is closed. A step that asks for one is refused (`pipedRun`).
 //     wrangler's questions become a stop (`--strict`, and its two pre-checks: a gradual rollout, the web addresses), and
 //     the page shows the terminal command that finishes it. Nothing here answers wrangler.
@@ -109,6 +110,8 @@ interface Run {
   exit: number | null;
   error: string | null;
   recorder: Recorder | null;
+  /** A lost run's resume: the commit and tree deploy:env must find (./resume.ts), or null. */
+  expect: { head: string; tree: string } | null;
   /** Stop was pressed (a release step, Build and Check). */
   stopping: boolean;
   /** Ends the running child now, while one runs (a release step, Build). */
@@ -249,6 +252,14 @@ export function takeLock(file: string, owner: LockOwner, alive: (pid: number) =>
   }
 }
 
+/** Whether a live console other than `pid` holds the lock (a lock naming no owner counts while under LOCK_STALE_MS). */
+export function lockHeld(file: string, pid: number, alive: (pid: number) => boolean, now: () => number = Date.now): boolean {
+  const o = readOwner(file);
+  if (o === null) return false;
+  if (o === 'unread') return !olderThan(file, LOCK_STALE_MS, now());
+  return o.pid !== pid && alive(o.pid);
+}
+
 /** Removes the lock file when it is this console's (its pid and nonce). */
 export function dropLock(file: string, owner: LockOwner): void {
   const o = readOwner(file);
@@ -321,7 +332,7 @@ export function deployController(deps: ControllerDeps): DeployController {
   };
 
   /** Starts a run in the one slot, once nothing else runs (here, in a terminal, or in another console). */
-  function begin(kind: RunKind, env: string, from: string | null): ActionResult {
+  function begin(kind: RunKind, env: string, from: string | null, expect: Run['expect']): ActionResult {
     if (interrupted) return refuse(409, 'the console is stopping');
     if (active) return refuse(409, `${runLabel(active.kind)} runs already (${active.env})`);
     if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
@@ -331,7 +342,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     if (contractBusy !== undefined) return refuse(409, `a contract step runs in a terminal now (${contractBusy})`);
     const file = lockFile(env);
     if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
-    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null, result: null };
+    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, expect, stopping: false, abort: null, result: null };
     active = r;
     last.set(env, r);
     actionToken = random();
@@ -411,7 +422,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       } else {
         const argv = r.kind === 'resume' ? [r.env, '--strict', '--from', r.from!] : [r.env, '--only', CHECK_STEPS.join(',')];
         const { envDeps: ed, ...rest } = common;
-        code = await (deps.deployEnv ?? deployEnv)(argv, { ...rest, ...ed, logDir: rec.logDir, run: envRun });
+        code = await (deps.deployEnv ?? deployEnv)(argv, { ...rest, ...ed, logDir: rec.logDir, run: envRun, ...(r.expect ? { expect: r.expect } : {}) });
       }
     } catch (e) {
       r.error = redact((e as Error)?.message ?? String(e)).slice(0, 300);
@@ -450,8 +461,10 @@ export function deployController(deps: ControllerDeps): DeployController {
       const kind = b.kind as RunKind;
       if (kind === 'resume' ? !isStep(b.from) : b.from !== undefined) return refuse(400, 'unknown step');
       // Resume only from the step the latest deploy offers (never after a strict stop: that is finished in a terminal).
-      if (kind === 'resume' && deps.next(env).resume !== b.from) return refuse(409, 'that step is not one to resume from now: reload the page');
-      return begin(kind, env, kind === 'resume' ? (b.from as string) : null);
+      // The step run is the server's own; the page's only has to be the same.
+      const offer = kind === 'resume' ? deps.next(env) : null;
+      if (offer && (offer.resume === null || offer.resume !== b.from)) return refuse(409, 'that step is not one to resume from now: reload the page');
+      return begin(kind, env, offer?.resume ?? null, offer?.expect ?? null);
     },
 
     startRelease: (kind, body, token) => {
@@ -462,7 +475,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
       // The env is all it takes: no flag or argument from the page.
       if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
-      return begin(kind, env, null);
+      return begin(kind, env, null, null);
     },
 
     startContract: (kind, body, token) => {
@@ -473,7 +486,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
       // The env is all it takes: no flag, step or member from the page.
       if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
-      return begin(kind, env, null);
+      return begin(kind, env, null, null);
     },
 
     answer: (body, token) => {
@@ -528,18 +541,28 @@ export function deployController(deps: ControllerDeps): DeployController {
 /** The deploy commands a console run must not overlap (each changes the env, or the record deploy:all reads). */
 export const DEPLOY_COMMANDS: readonly string[] = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate'];
 
+/** A line of what to do after a lost run: text, a command to copy, or both. */
+export interface RecoveryLine {
+  text?: string;
+  cmd?: string;
+}
+
 /** What the buttons offer after the env's latest deploy run (runs.ts latestDeploy). */
 export interface NextActions {
   /** Resume from this step (deploy:env --strict --from), or null. */
   resume: string | null;
   /** Run the checks again. */
   checks: boolean;
+  /** The latest deploy ended without a word: the line for the page (why no Resume, or under it) and what to do (./resume.ts). */
+  lost?: { line: string; recovery: RecoveryLine[] };
+  /** A lost run's resume: the commit and tree it ran, which deploy:env must find. Never sent to the page. */
+  expect?: { head: string; tree: string };
 }
 
 /**
  * Resume is offered only for a deploy that failed at a step with a plain `deploy:env <env> --from <step>` resume, and
  * never for a strict stop: that one is finished in a terminal, where wrangler asks. The checks, after any deploy that
- * ended.
+ * ended. A deploy that ended without a word (lost) gets its Resume from ./resume.ts (envNext), which reads its record.
  */
 export function nextActions(latest: { command: string; status: string; env: string; resume: string | null; stop?: unknown } | null): NextActions {
   if (!latest || latest.status === 'running') return { resume: null, checks: false };

@@ -61,9 +61,9 @@ import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
-import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
+import { type BalanceFetch, DEMO_BALANCE_TIMEOUT_MS, type DemoBalanceProviders, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
-import { type SolanaWindowSources, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
+import { type SolanaWindowSources, solanaWindowDemoBuild, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
 import { type SuiWindowSources, suiWindowPreview, suiWindowSources } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import { suiTokenCheck } from './preview/sui-token-check.ts';
@@ -1055,7 +1055,24 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   // D1078: `cardShown`: the request's reviewed-call card says where its bridge or swap delivers and its minimum, so the
   // banner leaves out its own two lines for them (they would say it twice). Its warning, value and balance stay.
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false): HTMLElement {
+  /**
+   * The balance line's Solana and Sui mainnet providers: the build's pinned ones for the window's mainnet check. Sui's
+   * pair always; Solana's pair, or its one provider in the staff demo's one-provider build (only a demo app's request
+   * shows the banner), as the window's test run takes them: `testApp` is the request's own flag, never assumed.
+   */
+  const solanaMainnet = env.solanaMainnetPreview;
+  const balanceProviders = (testApp: boolean): DemoBalanceProviders => ({
+    ...(solanaMainnet
+      ? typeof solanaMainnet.rpcFallback === 'string'
+        ? { solana: [solanaMainnet.rpc, solanaMainnet.rpcFallback] }
+        : solanaWindowDemoBuild(env, testApp)
+          ? { solana: [solanaMainnet.rpc] }
+          : {}
+      : {}),
+    ...(env.suiMainnetPreview ? { sui: [env.suiMainnetPreview.grpc, env.suiMainnetPreview.grpcFallback] } : {}),
+  });
+
+  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false): HTMLElement {
     const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
     const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
     // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
@@ -1067,7 +1084,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
       : `${BRAND.company}’s limit is ${cap} each time.`;
     const balance = d.h('p', { class: 'muted demo-balance', attrs: { role: 'status' } }, 'Reading this account’s balance…');
-    void readDemoBalance(network, input.address, balanceFetch, prices).then((b) => {
+    void readDemoBalance(network, input.address, balanceFetch, prices, DEMO_BALANCE_TIMEOUT_MS, balanceProviders(testApp)).then((b) => {
       if (current?.kind !== 'request' || current.msg.id !== id) return;
       if (b.kind === 'unknown') {
         balance.textContent = 'Couldn’t read the balance.';
@@ -1253,7 +1270,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const own = reviewedOn ? ownAddressesOf(msg) : null;
       const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among

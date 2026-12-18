@@ -5,8 +5,8 @@
 // console" for what it shows and does.
 import { randomBytes } from 'node:crypto';
 import { consoleActions, consoleData, contractRunning, deployRunning, ignoreOutputErrors, onStopSignals } from './data.ts';
-import { deployController, nextActions } from './deploy.ts';
-import { readRuns } from './runs.ts';
+import { deployController } from './deploy.ts';
+import { envNext } from './resume.ts';
 import { consoleEnvs, consoleManifest } from './envs.ts';
 import { DEFAULT_PORT, parseArgs, USAGE } from './args.ts';
 import { HOST, TOKEN_PARAM, startConsoleServer } from './server.ts';
@@ -35,7 +35,7 @@ async function main(): Promise<number> {
   }
   const token = randomBytes(32).toString('base64url');
   const data = consoleData();
-  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), contractRunningElsewhere: (e) => contractRunning(e), next: (e) => nextActions(readRuns(e, { tags: [] }).latest) });
+  const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), contractRunningElsewhere: (e) => contractRunning(e), next: (e) => envNext(e) });
   const actions = consoleActions(controller, { envs: () => envs });
   let started;
   try {

@@ -14,8 +14,9 @@ import { deployTags } from './git.ts';
 import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
-import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
+import { DEPLOY_COMMANDS, type DeployController } from './deploy.ts';
 import { coopPassView } from './release.ts';
+import { type EnvNextDeps, envNext, publicNext } from './resume.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -224,17 +225,22 @@ export function contractRunning(env: string, o: { root?: string; alive?: (pid: n
   return anyContractRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
-/** The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
-export function consoleActions(controller: DeployController, o: { root?: string; envs?: () => string[] } = {}): ConsoleActions {
+/**
+ * The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks, and after a
+ * run that ended without a word the line and the terminal steps: ./resume.ts). `o` as envNext's deps, and the envs
+ * whose contract steps Build waits for.
+ */
+export function consoleActions(controller: DeployController, o: EnvNextDeps & { envs?: () => string[] } = {}): ConsoleActions {
+  const { envs, ...nextDeps } = o;
   return {
     state: (env) => {
-      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) });
       const runs = read(env);
       const s = controller.state(env);
       // A contract step in a terminal on any env: Build writes the wasm path they all share.
-      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (o.envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
+      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
       // The COOP check's noted pass (its commit and time), for the Release box.
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: nextActions(runs.latest), coopPass: coopPassView(env, o.root) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)), coopPass: coopPassView(env, o.root) };
     },
     start: controller.start,
     answer: controller.answer,

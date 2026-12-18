@@ -12,6 +12,7 @@ import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import type { DeployAllDeps } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, judgeCommand, showCmd } from '@hana-id/scripts/lib/deploy-env.ts';
 import { workerSecretNames } from '@hana-id/scripts/lib/env-secrets.ts';
+import { apiDeployOutput } from '@hana-id/scripts/test/wrangler-output.ts';
 import { type Recorder, createRecorder } from '@hana-id/scripts/lib/run-record.ts';
 import { describe, expect, it } from 'vitest';
 import { renderRun } from '../public/render.js';
@@ -252,30 +253,51 @@ describe('start: only the page holding the token, a known env and action, one ru
     expect(readdirSync(dir)).toEqual([LOCK_FILE]);
   });
 
-  it('two consoles racing for a dead lock: exactly one gets it', { retry: 0 }, async () => {
+  // Three child processes race in each round. Process start-up is slow under load, so there is no wall-clock gate:
+  // each child starts once, then for each round it gets the lock's path, says it is armed and spins until the go file
+  // exists, so all three call takeLock at the same moment however long they took to start. The timeout covers only
+  // starting three Node processes with tsx, which took more than 5 s on a loaded machine (pnpm verify, load 26 on 16
+  // cores); it does not decide the race.
+  it('two consoles racing for a dead lock: exactly one gets it', { retry: 0, timeout: 30_000 }, async () => {
     const { spawn } = await import('node:child_process');
-    for (let round = 0; round < 5; round++) {
-      const dir = tempDir();
-      const file = join(dir, LOCK_FILE);
-      writeFileSync(file, '999999 deaddeaddead\n', { mode: 0o600 });
-      const script = `import { takeLock } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'deploy.ts'))};
-        const at = Number(process.argv[2]);
-        while (Date.now() < at) {}
-        process.stdout.write(String(takeLock(${JSON.stringify(file)}, { pid: process.pid, nonce: 'n' + process.pid + 'xxxxxxxx' }, (p) => p !== 999999)));`;
-      const at = Date.now() + 1_500;
-      const outs = await Promise.all(
-        [0, 1, 2].map(
-          () =>
-            new Promise<string>((resolve) => {
-              const p = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, String(at)], { cwd: join(import.meta.dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'] });
-              let out = '';
-              p.stdout.on('data', (c: Buffer) => (out += c));
-              p.on('exit', () => resolve(out));
-            }),
-        ),
-      );
-      expect(outs.filter((o) => o === 'true'), JSON.stringify(outs)).toHaveLength(1);
-      expect(outs.filter((o) => o === 'false')).toHaveLength(2);
+    const { createInterface } = await import('node:readline');
+    const script = `import { existsSync } from 'node:fs';
+      import { createInterface } from 'node:readline';
+      import { takeLock } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'deploy.ts'))};
+      const owner = { pid: process.pid, nonce: 'n' + process.pid + 'xxxxxxxx' };
+      process.stdout.write('ready\\n');
+      for await (const line of createInterface({ input: process.stdin })) {
+        const [file, go] = JSON.parse(line);
+        process.stdout.write('armed\\n');
+        while (!existsSync(go)) {}
+        process.stdout.write(String(takeLock(file, owner, (p) => p !== 999999)) + '\\n');
+      }`;
+    const kids = [0, 1, 2].map(() => {
+      const p = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: join(import.meta.dirname, '..'), stdio: ['pipe', 'pipe', 'inherit'] });
+      const lines = createInterface({ input: p.stdout! })[Symbol.asyncIterator]();
+      const next = async () => {
+        const r = await lines.next();
+        if (r.done) throw new Error('a racing child ended early');
+        return r.value;
+      };
+      return { p, next };
+    });
+    try {
+      expect(await Promise.all(kids.map((k) => k.next()))).toEqual(['ready', 'ready', 'ready']);
+      for (let round = 0; round < 5; round++) {
+        const dir = tempDir();
+        const file = join(dir, LOCK_FILE);
+        const go = join(dir, 'go');
+        writeFileSync(file, '999999 deaddeaddead\n', { mode: 0o600 });
+        for (const k of kids) k.p.stdin!.write(`${JSON.stringify([file, go])}\n`);
+        expect(await Promise.all(kids.map((k) => k.next()))).toEqual(['armed', 'armed', 'armed']);
+        writeFileSync(go, '');
+        const outs = await Promise.all(kids.map((k) => k.next()));
+        expect(outs.filter((o) => o === 'true'), JSON.stringify(outs)).toHaveLength(1);
+        expect(outs.filter((o) => o === 'false'), JSON.stringify(outs)).toHaveLength(2);
+      }
+    } finally {
+      for (const k of kids) k.p.kill();
     }
   });
 
@@ -482,6 +504,11 @@ describe('nextActions: which buttons after the latest deploy', () => {
 
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
 const TREE = '266ac008bdae0000000000000000000000000000';
+/** contracts/hana-signer's git tree at HEAD, and the code the signer runs. */
+const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
+/** contract:verify's noted pass for this source and that code (deploy:all asks for it even with the source unchanged, D1157). */
+const PASSED = { format: 'hana-id/contract-verified/v2', env: ENV, commit: '0db0232781b3000000000000000000000000abcd', source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z', signer: loadEnv(ENV).signer, chainId: 'testnet' };
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const DONE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
 const ONE_VERSION = '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n';
@@ -499,6 +526,7 @@ function fakeGit(o: { shown?: string } = {}): GitRun {
     if (k.startsWith('tag --list')) return ok(k.includes('2026-12-17') || k.includes('2026-12-16') || k.includes('2026-12-18') ? '' : 'sandbox-dev-2026-12-11');
     if (k.startsWith('diff ')) return ok('');
     if (k.startsWith('log ')) return ok('');
+    if (k === `rev-parse --verify ${HEAD}:contracts/hana-signer`) return ok(SOURCE);
     if (k.startsWith('show sandbox-dev-2026-12-11:envs/sandbox-dev.json')) return ok(o.shown ?? MANIFEST);
     throw new Error(`unexpected git ${k}`);
   };
@@ -532,14 +560,14 @@ function envOutput(c: Cmd): RunResult {
   if (s.includes('--skip-head')) return { code: 0, output: `OK: every piece of ${ENV} runs 0db0232781b3\n` };
   if (s.includes('deploy-check')) return { code: 0, output: `OK: every piece of ${ENV} runs 6576104a9541 (this checkout)\n` };
   if (s.endsWith('deploy:pages:strict')) return { code: 0, output: DONE + DONE };
-  if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: `  schedule: * * * * *\n${DONE}` };
+  if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: apiDeployOutput({ worker: loadEnv(ENV).cloudflare.workerName }) };
   if (s.endsWith(' run deploy --strict')) return { code: 0, output: DONE };
   if (/ run deploy(?::pages)?$/u.test(s)) throw new Error(`a deploy without --strict ran: ${s}`);
   return { code: 0, output: 'ok\n' };
 }
 
 /** A console on a temp folder's .secrets/, running the real deployAll. */
-function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string } = {}) {
+function realConsole(o: { override?: (shown: string) => RunResult | undefined; shown?: string; verified?: unknown; env?: NodeJS.ProcessEnv; dotEnv?: () => string[] } = {}) {
   const root = tempDir();
   mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
   const disk = new Map<string, string>();
@@ -550,7 +578,9 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
     readManifestText: () => MANIFEST,
     git: fakeGit(o.shown ? { shown: o.shown } : {}),
     readStamp: () => ({ commit: HEAD, tree: TREE, finishedAt: new Date(t - 3_600_000).toISOString(), ms: 1, skipped: [], runs: 1, oldestPassAt: new Date(t - 3_600_000).toISOString(), flaky: [], earlierFailures: [] }),
-    env: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+    env: { CLOUDFLARE_API_TOKEN: CF_TOKEN, ...o.env },
+    // This checkout's .env files are never read (dotEnvScanOf: `null` is the only opt-out), unless a test gives a scan.
+    dotEnv: o.dotEnv ?? null,
     now: () => (t += 1000),
     secretsEnvDir: () => join(root, '.secrets', ENV),
     run: async (c) => {
@@ -559,7 +589,8 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
     },
     writeRecord: (file, value) => disk.set(file, JSON.stringify(value)),
     readRecord: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
-    readVerified: () => undefined,
+    readVerified: () => ('verified' in o ? o.verified : PASSED),
+    liveCodeHash: async () => LIVE,
     envDeps: {
       fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
       sleep: async () => undefined,
@@ -594,6 +625,20 @@ function realConsole(o: { override?: (shown: string) => RunResult | undefined; s
 }
 
 describe('the real deployAll through the console', () => {
+  // D1159: the console's deploy is deploy:all's run, so wrangler's endpoint settings refuse it before any step.
+  it("wrangler's endpoint settings, in the shell or a .env file: refused on the page, named, nothing run", { timeout: 20_000 }, async () => {
+    for (const [o, where] of [[{ env: { WRANGLER_AUTH_URL: 'https://console-secret-8.example/oauth' } }, 'in the shell'], [{ dotEnv: () => ['apps/console/.env:CLOUDFLARE_API_BASE_URL'] }, 'in apps/console/.env']] as const) {
+      const k = realConsole(o);
+      expect(await k.deploy()).toBe(1);
+      const lines = k.c.state(ENV).run!.lines.join('\n');
+      const name = 'env' in o ? 'WRANGLER_AUTH_URL' : 'CLOUDFLARE_API_BASE_URL';
+      expect(lines).toContain(`${name} is set (${where}): it sends wrangler's API calls or login elsewhere; unset it and run again.`);
+      expect(JSON.stringify(k.c.state(ENV))).not.toContain('console-secret-8');
+      expect(k.envRan).toEqual([]);
+      expect(k.prepRan.filter((s) => / migrations apply |secret put/u.test(s))).toEqual([]);
+    }
+  });
+
   it('a whole deploy: the plan on the page, the code asked there, every Worker with --strict after its read, recorded as deploy:all', { timeout: 20_000 }, async () => {
     const k = realConsole();
     expect(await k.deploy()).toBe(0);
@@ -646,6 +691,17 @@ describe('the real deployAll through the console', () => {
     const lines = k.c.state(ENV).run!.lines.join('\n');
     expect(lines).toContain("REFUSED: a Worker's web address or name changed since sandbox-dev-2026-12-11 (https://old-auth.tingtc.workers.dev → https://hana-id-console-auth-sandbox-dev.tingtc.workers.dev, console.authOrigin)");
     expect(lines).toContain('deploy from your terminal, where wrangler asks: corepack pnpm deploy:all sandbox-dev');
+    expect(k.view().latest).toMatchObject({ status: 'refused' });
+  });
+
+  it('the contract unchanged since the tag but no contract:verify pass for its live code (D1157): refused before the question, the page shows why and the commands', { timeout: 20_000 }, async () => {
+    const k = realConsole({ verified: undefined });
+    expect(await k.deploy()).toBe(1);
+    expect(k.envRan).toEqual([]);
+    const lines = k.c.state(ENV).run!.lines.join('\n');
+    expect(lines).toContain('REFUSED: contracts/hana-signer unchanged since sandbox-dev-2026-12-11, but no contract:verify pass shows');
+    expect(lines).toContain('corepack pnpm contract:verify sandbox-dev (it only reads, and notes the pass)');
+    expect(lines).toContain("run deploy:all with --contract-after from a terminal (the deploy console can't pass it)");
     expect(k.view().latest).toMatchObject({ status: 'refused' });
   });
 });

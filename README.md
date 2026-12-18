@@ -266,7 +266,7 @@ The filter prints receivers and method names only: the arguments hold the user's
 design but with no reason to be on your screen. In a browser: <https://testnet.nearblocks.io/address/hana-id-signer-dev1.testnet>
 and <https://testnet.nearblocks.io/address/hana-id-guestbook-dev1.testnet>.
 
-**C. Locally** (no secrets, no testnet). Needs macOS or Linux, Node 22+ (24 tested), Git, `jq`; for the Rust steps
+**C. Locally** (no secrets, no testnet). Needs macOS or Linux, Node 22.12+ (24 tested), Git, `jq`; for the Rust steps
 Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.95.0, the demo contracts' 1.85.1, each
 with `wasm32-unknown-unknown`),
 `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`) and
@@ -531,7 +531,7 @@ Install [gitleaks](https://github.com/gitleaks/gitleaks) first (`brew install gi
 pre-commit hook (`.githooks/pre-commit`) that refuses commits containing secrets, and CI scans the full history
 (`.gitleaks.toml`). Run `pnpm secrets:scan` to scan locally.
 
-Needs Node 22+, pnpm 11, Rust (the toolchain in `contracts/hana-signer/rust-toolchain.toml` with the
+Needs Node 22.12+, pnpm 11, Rust (the toolchain in `contracts/hana-signer/rust-toolchain.toml` with the
 `wasm32-unknown-unknown` target), `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`;
 `deploy-contract` needs exactly that version), and near CLI (near-cli-rs) for creating accounts. Versions: `docs/operations.md` "Prerequisites".
 

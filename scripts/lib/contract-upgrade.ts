@@ -35,7 +35,7 @@ import { gitIn, type Stamp } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type ContractConfig, type GovernanceView, sameSet } from './contract.ts';
 import { councilKeyFile, loadMemberKey } from './council.ts';
-import { askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
+import { NO_DOTENV_SCAN, askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
 import { POOL_METHODS } from './deploy-plan.ts';
 import { cargoBuildWasm, executeUpgradeAction } from './deploy-run.ts';
 import { credentialsDir, KEY_POOLS, type KeyPool, loadLegacyCredential } from './keys.ts';
@@ -123,9 +123,13 @@ export interface VerifiedRecord {
   codeHash: string;
   stateVersion: number;
   verifiedAt: string;
+  /** The signer account the pass read, and the network's chain id its RPC answered (PR 530's review, M1). */
+  signer: string;
+  chainId: string;
 }
 export const VERIFIED_RECORD_FILE = 'contract-verified.json';
-export const VERIFIED_RECORD_FORMAT = 'hana-id/contract-verified/v1';
+/** v2 (2026-12-17): the pass names the signer and the chain id. A v1 pass is refused: run contract:verify again. */
+export const VERIFIED_RECORD_FORMAT = 'hana-id/contract-verified/v2';
 /** The contract's source folder: what a build is made from (its own Cargo.lock and toolchain are in it). */
 export const CONTRACT_SOURCE = 'contracts/hana-signer';
 
@@ -138,12 +142,20 @@ export function contractSourceOf(git: GitRun, rev: string): string | null {
 
 export const verifiedFile = (env: string, secretsRoot?: string): string => join(secretsDir(env, secretsRoot), VERIFIED_RECORD_FILE);
 
-/** Whether a noted pass is for this env and this source (deploy:all, D1051): null when it is, else why not. */
-export function verifiedProblem(v: unknown, o: { env: string; source: string }): string | null {
+/**
+ * Whether a noted pass is for this env, its signer account and network, and this source (deploy:all, D1051, D1157):
+ * null when it is, else why not.
+ */
+export function verifiedProblem(v: unknown, o: { env: string; source: string; signer: string; chainId: string }): string | null {
   if (v === undefined || v === null) return 'no contract:verify pass is noted for this env';
   const r = v as Partial<VerifiedRecord>;
+  const again = `run corepack pnpm contract:verify ${o.env} again to note it as this version does`;
+  if (r && typeof r === 'object' && (r.format as string | undefined) === 'hana-id/contract-verified/v1') return `the noted contract:verify pass is from before passes named the signer account and the network: ${again}`;
   if (r.format !== VERIFIED_RECORD_FORMAT || typeof r.source !== 'string' || typeof r.commit !== 'string' || typeof r.codeHash !== 'string' || typeof r.verifiedAt !== 'string') return 'the noted contract:verify pass is not one this version writes';
+  if (typeof r.signer !== 'string' || typeof r.chainId !== 'string') return `the noted contract:verify pass doesn't name the signer account and the network: ${again}`;
   if (r.env !== o.env) return `the noted contract:verify pass is for ${String(r.env)}, not ${o.env}`;
+  if (r.signer !== o.signer) return `the noted contract:verify pass read ${r.signer}, not this env's signer ${o.signer} (envs/${o.env}.json): ${again}`;
+  if (r.chainId !== o.chainId) return `the noted contract:verify pass read the "${r.chainId}" network, not ${o.chainId}: ${again}`;
   if (r.source !== o.source) return `the last contract:verify pass on ${o.env} (${r.verifiedAt}, a build made at ${r.commit.slice(0, 12)}) was for other contract source than this checkout's`;
   return null;
 }
@@ -539,6 +551,8 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
     skipVerifyReason: undefined,
     stampsSelected: false,
     command: 'contract:prepare',
+    // It runs no wrangler, so no .env file is read for wrangler's endpoint settings (the shell's are still refused).
+    dotEnv: NO_DOTENV_SCAN,
   });
   log(`contract:prepare ${env}: builds the contract and reads the chain; changes nothing on ${env}`);
   const refusals = [...pre.refusals];
@@ -1167,7 +1181,7 @@ async function runContractVerify(argv: readonly string[], deps: UpgradeDeps, ev:
   const source = contractSourceOf(deps.git ?? gitIn(repoRoot), record.commit);
   const vfile = verifiedFile(env, deps.secretsRoot);
   if (source) {
-    (deps.writeVerified ?? writeSecretJson)(vfile, { format: VERIFIED_RECORD_FORMAT, env, commit: record.commit, source, codeHash: hash, stateVersion: record.stateVersionAfter, verifiedAt: iso((deps.now ?? Date.now)()) });
+    (deps.writeVerified ?? writeSecretJson)(vfile, { format: VERIFIED_RECORD_FORMAT, env, commit: record.commit, source, codeHash: hash, stateVersion: record.stateVersionAfter, verifiedAt: iso((deps.now ?? Date.now)()), signer: m.signer, chainId: s.chainId });
     log(`Noted for deploy:all: ${rel(vfile)} (this pass, for the contract source at ${record.commit.slice(0, 12)}).`);
   } else log(`Not noted for deploy:all: git can't read ${CONTRACT_SOURCE} at ${record.commit.slice(0, 12)} here (deploy:all will ask for --contract-after or another contract:verify).`);
   ev.end({ verdict: 'pass', exit: 0, ...(source ? {} : { why: 'not noted for deploy:all: git could not read the contract source at the record\'s commit' }) });

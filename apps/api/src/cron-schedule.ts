@@ -15,6 +15,7 @@
 // | :05                    | + the owner pool's allowance and the NEAR relay account's funds               |
 // | :10                    | + the hourly jobs that read only D1, and the late-outcome prune               |
 // | every other minute     | + the passkey relay outcomes nobody heard (late outcomes)                    |
+// | the same, but :05      | + the passkey removals that came due (removal cut-off, D1162)                |
 //
 // Each job's worst case is its cap: an RPC read counts once per configured endpoint (a failover may ask each), a
 // ledger statement once (Hyperdrive isn't documented as a subrequest: counted to be safe), D1 queries not at all, and
@@ -31,6 +32,7 @@ import { nearBillingRunCalls } from './near/relay-billing.ts';
 import { lateCallBudget } from './passkey/late.ts';
 import { EMAIL_SYNC_MAX_CALLS } from './usage/email-sync.ts';
 import { IDENTITY_SYNC_MAX_CALLS } from './usage/identity-sync.ts';
+import { removalCutoffRunCalls } from './removal-cutoff.ts';
 import { floorRunCalls } from './vault/floor.ts';
 
 /** Outside calls a minute's run may make at most, of the free plan's 50 (D1141: the Tech Lead's 40). */
@@ -63,6 +65,11 @@ export const HOURLY_MINUTE = 10;
 export const isHourlyRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === HOURLY_MINUTE;
 /** Late passkey outcomes: every minute but the issuer-key and billing minutes (8 an hour; D1141 answer 3). */
 export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterHourRun(scheduledTime) && !isBillingRun(scheduledTime);
+/**
+ * The passkey removals that came due (D1162 part A, removal-cutoff.ts): the late outcomes' minutes but the safety
+ * minute, whose worst case has no room for it (51 an hour; a due removal waits 3 minutes at most for its run).
+ */
+export const isRemovalCutoffRun = (scheduledTime: number): boolean => isLateOutcomesRun(scheduledTime) && !isSafetyRun(scheduledTime);
 
 /**
  * EVM sponsorship's relay check with sponsorship off (every env today; D848): the billing copy's ledger statements, its
@@ -73,8 +80,8 @@ export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterH
 export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 
 /**
- * The usage partitions' one statement (usage/partitions.ts ensureUsagePartitions). Not a cap the code enforces: a
- * second statement would show in test/cron-budget.test.ts's measured runs.
+ * The usage partitions' one statement (usage/partitions.ts ensureUsagePartitions), taken from the usage share before it
+ * is sent. test/cron-budget.test.ts's measured runs count it by its SQL and check every statement sent was charged.
  */
 export const USAGE_PARTITION_CALLS = 1;
 
@@ -95,11 +102,14 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: 'sessions_floor', runs: () => true, worst: floorRunCalls },
   { job: 'issuer_keys', runs: isQuarterHourRun, worst: issuerKeysRunCalls },
   { job: 'late_outcomes', runs: isLateOutcomesRun, worst: lateCallBudget },
+  { job: 'removal_cutoff', runs: isRemovalCutoffRun, worst: removalCutoffRunCalls },
   { job: 'near_billing', runs: isBillingRun, worst: nearBillingRunCalls },
   { job: 'evm_relay_check', runs: isBillingRun, worst: () => EVM_RELAY_CHECK_CALLS_OFF },
   { job: 'usage', runs: isUsageRun, worst: () => USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS + ROLLUP_CALLS },
   { job: 'owner_allowance', runs: isSafetyRun, worst: ownerAllowanceRunCalls },
   { job: 'relay_funds', runs: isSafetyRun, worst: relayFundsRunCalls },
+  // No share at all: test/cron-budget.test.ts's measured runs check that a run sends only what its shares counted, so
+  // an outside call added to an hourly D1 job fails there.
   { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },
 ];
 

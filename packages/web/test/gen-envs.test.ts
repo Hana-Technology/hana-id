@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
-import { type Manifest, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
+import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
+import { connectSources, previewOrigins } from '../src/auth/pages.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -631,5 +632,113 @@ describe('the Sui test run in the build (Sui phase 2, `sui.preview`, D1112)', ()
 
   it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
     expect(() => envsModule([{ ...on, name: 'staging' } as Manifest])).toThrow(/sui is for local\*\/sandbox\* envs only/u);
+  });
+});
+
+describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana.mainnet`, `sui.mainnet`)', () => {
+  const solMainnet = { rpc: 'https://solana-rpc.publicnode.com', rpcFallback: 'https://solana-mainnet.gateway.tatum.io' } as const;
+  const suiMainnet = { grpc: 'https://fullnode.mainnet.sui.io', grpcFallback: 'https://rpc-mainnet.suiscan.xyz' } as const;
+  const solana = { network: 'devnet', rpc: 'https://api.devnet.solana.com', mainnet: { ...solMainnet, preview: solMainnet } } as const;
+  const sui = { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql', mainnet: { ...suiMainnet, preview: suiMainnet } } as const;
+  const on = manifest({ solana, sui });
+  const FIELDS = ['solanaMainnet', 'suiMainnet', 'solanaMainnetPreview', 'suiMainnetPreview'] as const;
+
+  it('off: none of the four fields in any env’s page constants (every manifest in envs/; off at merge)', async () => {
+    const all = JSON.stringify(await generated(loadManifests()));
+    for (const f of FIELDS) {
+      for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, `${m.name} ${f}`).not.toHaveProperty(f);
+      expect(all).not.toContain(f);
+    }
+    // The blocks without their sub-blocks give none either.
+    const plain = hanaEnv(manifest({ solana: { network: 'devnet', rpc: solana.rpc }, sui: { network: 'testnet', graphql: sui.graphql } }))!;
+    for (const f of FIELDS) expect(plain).not.toHaveProperty(f);
+  });
+
+  it('on: the four fields, each pair whole; every other constant as without the sub-blocks', async () => {
+    const env = hanaEnv(on)!;
+    expect(env.solanaMainnet).toEqual(solMainnet);
+    expect(env.suiMainnet).toEqual(suiMainnet);
+    expect(env.solanaMainnetPreview).toEqual(solMainnet);
+    expect(env.suiMainnetPreview).toEqual(suiMainnet);
+    // The test-network constants don't carry the mainnet ones.
+    expect(env.solana).toEqual({ network: 'devnet', rpc: solana.rpc });
+    expect(env.sui).toEqual({ network: 'testnet', graphql: sui.graphql });
+    const { solanaMainnet: _a, suiMainnet: _b, solanaMainnetPreview: _c, suiMainnetPreview: _d, ...rest } = env;
+    expect(rest).toEqual(hanaEnv(manifest({ solana: { network: 'devnet', rpc: solana.rpc }, sui: { network: 'testnet', graphql: sui.graphql } })));
+    expect((await generated([on]))['sandbox-dev']?.solanaMainnet).toEqual(solMainnet);
+    expect((await generated([on]))['sandbox-dev']?.suiMainnetPreview).toEqual(suiMainnet);
+  });
+
+  it('the vault pair without a test run gives no preview field', () => {
+    const env = hanaEnv(manifest({ solana: { ...solana, mainnet: solMainnet }, sui: { ...sui, mainnet: suiMainnet } }))!;
+    expect(env.solanaMainnet).toEqual(solMainnet);
+    expect(env.suiMainnet).toEqual(suiMainnet);
+    expect(env).not.toHaveProperty('solanaMainnetPreview');
+    expect(env).not.toHaveProperty('suiMainnetPreview');
+  });
+
+  it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
+    expect(() => envsModule([{ ...on, name: 'staging' } as Manifest])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
+    expect(() => envsModule([{ ...on, name: 'staging', solana: undefined } as Manifest])).toThrow(/sui is for local\*\/sandbox\* envs only/u);
+    expect(() => envsModule([{ ...on, network: 'mainnet' } as unknown as Manifest])).toThrow(/testnet only/u);
+    expect(() => manifest({ name: 'staging', solana })).toThrow();
+    expect(() => manifest({ name: 'staging', sui })).toThrow();
+  });
+
+  it('/approve’s meta list from the page constants equals the auth Worker’s from the manifest (packages/env), with and without the sub-blocks', () => {
+    const header = (m: Manifest) => [...new Set([...evmPreviewOrigins(m.evm?.preview), ...solanaPreviewOrigins(m.solana), ...suiPreviewOrigins(m.sui)])].sort();
+    const testRuns = manifest({
+      solana: { ...solana, preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } },
+      sui: { ...sui, preview: { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' } },
+    });
+    const plain = manifest({ solana: { network: 'devnet', rpc: solana.rpc }, sui: { network: 'testnet', graphql: sui.graphql } });
+    for (const m of [on, testRuns, plain, checkedInSandbox]) expect(previewOrigins(hanaEnv(m)!), m.name).toEqual(header(m));
+    expect(previewOrigins(hanaEnv(on)!)).toEqual(['https://fullnode.mainnet.sui.io', 'https://rpc-mainnet.suiscan.xyz', 'https://solana-mainnet.gateway.tatum.io', 'https://solana-rpc.publicnode.com']);
+    expect(previewOrigins(hanaEnv(plain)!)).toEqual([]);
+    // In /approve's connect-src only, and only with the sub-blocks.
+    expect(connectSources(hanaEnv(on)!, 'approve')).toEqual(expect.arrayContaining(previewOrigins(hanaEnv(on)!)));
+    for (const page of ['login', 'email', 'export', 'home', 'share'] as const) expect(connectSources(hanaEnv(on)!, page).join(' '), page).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
+    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
+  });
+
+  it('an endpoint the vault’s or the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
+    const badSol = { ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpcFallback: 'http://solana-mainnet.example.org' } } } as Manifest;
+    expect(mainnetCheckProblems(badSol)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpcFallback is not an endpoint the vault accepts (https, no path or query).']);
+    expect(() => envsModule([badSol])).toThrow(/solana\.mainnet\.rpcFallback is not an endpoint the vault accepts/u);
+    // N3: a path or a query (where a key could ride) is refused as the schema refuses it.
+    for (const bad of ['https://solana-mainnet.example.org/abc123', 'https://solana-mainnet.example.org/?api-key=x', 'https://solana-mainnet.example.org?', 'https://solana-mainnet.example.org/#k']) {
+      const m = { ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpc: bad } } } as Manifest;
+      expect(mainnetCheckProblems(m), bad).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
+    }
+    expect(mainnetCheckProblems({ ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, rpc: 'https://solana-rpc.publicnode.com/' } } } as Manifest)).toEqual([]);
+    for (const bad of ['http://fullnode.mainnet.sui.io', 'https://fullnode.mainnet.sui.io/v2']) {
+      const m = { ...on, sui: { ...on.sui, mainnet: { ...on.sui!.mainnet!, grpc: bad } } } as Manifest;
+      expect(mainnetCheckProblems(m)).toEqual(['envs/sandbox-dev.json sui.mainnet.grpc is not an endpoint the vault accepts.']);
+      const p = { ...on, sui: { ...on.sui, mainnet: { ...on.sui!.mainnet!, preview: { ...suiMainnet, grpcFallback: bad } } } } as Manifest;
+      expect(suiPreviewProblems(p)).toEqual(['envs/sandbox-dev.json sui.mainnet.preview.grpcFallback is not an endpoint the test run accepts.']);
+      expect(() => envsModule([p])).toThrow(/sui\.mainnet\.preview\.grpcFallback/u);
+    }
+    const badPrev = { ...on, solana: { ...on.solana, mainnet: { ...on.solana!.mainnet!, preview: { ...solMainnet, rpc: 'http://solana-mainnet.example.org/public' } } } } as Manifest;
+    expect(solanaPreviewProblems(badPrev)).toEqual(['envs/sandbox-dev.json solana.mainnet.preview.rpc is not an endpoint the test run accepts.']);
+    expect(mainnetCheckProblems(on)).toEqual([]);
+    expect(solanaPreviewProblems(on)).toEqual([]);
+    expect(suiPreviewProblems(on)).toEqual([]);
+  });
+
+  it('D1173: the staff demo’s one Solana mainnet provider: no rpcFallback key at all in the pages, one origin, and its URL still checked', () => {
+    const one = { rpc: solMainnet.rpc } as const;
+    const m = manifest({ solana: { network: 'devnet', rpc: solana.rpc, mainnet: { ...one, preview: one } } });
+    const env = hanaEnv(m)!;
+    expect(env.solanaMainnet).toEqual(one);
+    expect(env.solanaMainnetPreview).toEqual(one);
+    expect(Object.keys(env.solanaMainnet!)).toEqual(['rpc']);
+    expect(Object.keys(env.solanaMainnetPreview!)).toEqual(['rpc']);
+    expect(previewOrigins(env)).toEqual([solMainnet.rpc]);
+    expect(mainnetCheckProblems(m)).toEqual([]);
+    expect(solanaPreviewProblems(m)).toEqual([]);
+    // Past the schema (a manifest handed to the generators without it): the generators' own check still refuses them.
+    const bad = { ...m, solana: { ...m.solana, mainnet: { rpc: 'https://solana-mainnet.example.org/?api-key=x', preview: { rpc: 'http://solana-mainnet.example.org/public' } } } } as Manifest;
+    expect(mainnetCheckProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
+    expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.preview.rpc is not an endpoint the test run accepts.']);
   });
 });

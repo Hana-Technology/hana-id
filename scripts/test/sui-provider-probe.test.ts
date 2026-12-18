@@ -5,9 +5,10 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '@hana-id/core';
-import { lenField, one, readMessage, varintField } from '@hana-id/core/sui-preview';
+import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '@hana-id/core';
+import { all, lenField, one, readMessage, varintField } from '@hana-id/core/sui-preview';
 import { CliError } from '../lib/cli.ts';
+import { PROBE_USER_AGENT } from '../lib/probe-fetch.ts';
 import { PROBE_BUDGET, PROBE_MIST, PROBE_RECIPIENT, base58Decode, base58Encode, coinsRequest, epochRequest, parseCoins, parseEpoch, pickCoin, plainSendBytes, suiProviderProbe, suiProviderProbeCli } from '../lib/sui-provider-probe.ts';
 
 const A = 'https://fullnode.testnet.sui.example';
@@ -48,7 +49,7 @@ const owner = (a: string) => cat(varintField(1, 1), lenField(2, a));
 /** A SimulateTransaction answer for the send in `tx`: success exactly as the send, or the failure of `kind`. */
 function simulate(tx: Uint8Array, fail?: number): Uint8Array {
   const t = decodeSuiTransactionData(tx);
-  const r = suiPlainSend(t, t.sender);
+  const r = suiPlainSend(t, t.sender, 'testnet');
   if (!r.ok) throw new Error('the probe sent something that is not a plain send');
   const s = r.send;
   const fee = FEE.computation + FEE.storage - FEE.rebate;
@@ -96,9 +97,20 @@ function fakeFetch(per: Record<string, Opts> = {}) {
           const send = decodeSuiTransactionData(tx);
           const ref = send.gas.payment[0]!;
           if (ref.digest !== COIN.digest && !o.staleSucceeds) return 'stale';
-          const amount = suiPlainSend(send, send.sender);
+          const amount = suiPlainSend(send, send.sender, 'testnet');
           if (amount.ok && amount.send.mist >= COIN.balance) return simulate(tx, 8);
           return simulate(tx);
+        }
+        case 'sui.rpc.v2.LedgerService/BatchGetObjects': {
+          // M2e: the vault's check (--vault-origin): COIN at its version is VALIDATOR's; anything else NOT_FOUND.
+          const asked = all<Uint8Array>(readMessage(msg, { 1: { kind: 'message', repeated: true }, 2: { kind: 'message' } }), 1).map((r) => readMessage(r, { 1: { kind: 'string' }, 2: { kind: 'varint' } }));
+          return cat(
+            ...asked.map((a) =>
+              one<string>(a, 1) === COIN.objectId && one<bigint>(a, 2) === COIN.version
+                ? lenField(1, lenField(1, cat(lenField(2, COIN.objectId), varintField(3, COIN.version), lenField(4, COIN.digest), lenField(5, owner(VALIDATOR)))))
+                : lenField(1, lenField(2, cat(varintField(1, 5n), lenField(2, 'not found')))),
+            ),
+          );
         }
         default:
           return 'unimplemented';
@@ -125,7 +137,7 @@ afterAll(() => {
 describe('the probe send', () => {
   it('is a plain send core’s own decoder and rule take: 1 MIST, the budget, the coin, nothing else', () => {
     const bytes = plainSendBytes({ from: VALIDATOR, to: PROBE_RECIPIENT, mist: PROBE_MIST, coin: COIN, price: 1000n, budget: PROBE_BUDGET });
-    const r = suiPlainSend(decodeSuiTransactionData(bytes), VALIDATOR);
+    const r = suiPlainSend(decodeSuiTransactionData(bytes), VALIDATOR, 'testnet');
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.send).toMatchObject({ from: VALIDATOR, to: PROBE_RECIPIENT, mist: 1n, gasBudget: PROBE_BUDGET, gasPrice: 1000n, gasCoins: [{ objectId: COIN.objectId, version: COIN.version, digest: COIN.digest }], reservation: null });
   });
@@ -172,13 +184,16 @@ describe('two good endpoints', () => {
     expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run');
   });
 
-  it('asks only the read-only methods, with the window’s two headers; the discovery reads go to the first endpoint only', async () => {
+  it('asks only the read-only methods, with the window’s two headers and a generic client name; the discovery reads go to the first endpoint only', async () => {
     const h = harness();
     await suiProviderProbe(h.opts);
     const methods = new Set(h.calls.filter((c) => c.kind === 'POST').map((c) => c.method));
     expect([...methods].sort()).toEqual(['sui.rpc.v2.LedgerService/GetEpoch', 'sui.rpc.v2.LedgerService/GetServiceInfo', 'sui.rpc.v2.StateService/ListOwnedObjects', 'sui.rpc.v2.TransactionExecutionService/SimulateTransaction']);
     expect(h.calls.filter((c) => c.origin === B && /GetEpoch|ListOwned/u.test(c.method))).toEqual([]);
-    for (const c of h.calls.filter((x) => x.kind === 'POST' && !x.headers.origin)) expect(c.headers).toEqual({ 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1' });
+    for (const c of h.calls.filter((x) => x.kind === 'POST' && !x.headers.origin)) expect(c.headers).toEqual({ 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1', 'user-agent': PROBE_USER_AGENT });
+    // Every request, the CORS checks' included, names only the generic client: no user, account or machine.
+    for (const c of h.calls) expect(c.headers['user-agent']).toBe(PROBE_USER_AGENT);
+    for (const c of h.calls) expect(Object.keys(c.headers).every((k) => ['content-type', 'x-grpc-web', 'user-agent', 'origin', 'access-control-request-method', 'access-control-request-headers'].includes(k))).toBe(true);
     // The preflight asks for exactly the window's two headers.
     for (const c of h.calls.filter((x) => x.kind === 'OPTIONS')) expect(c.headers['access-control-request-headers']).toBe('content-type,x-grpc-web');
   });
@@ -291,5 +306,92 @@ describe('with --token-from: the token run after the plain run (sui-token-probe.
     const text = h.lines.join('\n');
     expect(text).toContain('--token-from holds no SUI coin of at least 50000000 MIST for the fee');
     expect(text).not.toContain('the token run:');
+  });
+});
+
+// M2e (D1166's Sui note): --vault-origin runs the vault's own network check (sui-vault-probe.ts) on the send's coin.
+describe('with --vault-origin: the vault’s own check after the test run', () => {
+  const VAULT = 'https://vault.example';
+  it('refuses a vault origin that isn’t a bare origin', async () => {
+    for (const bad of ['https://vault.example/', 'vault.example', 'http://vault.example', 'https://vault.example/x']) {
+      await expect(suiProviderProbeCli(['--grpc', A, '--grpc', B, '--origin', ORIGIN, '--vault-origin', bad], () => undefined)).rejects.toThrow(/--vault-origin/u);
+    }
+  });
+
+  it('without it, no vault check is asked or reported (today’s command, unchanged)', async () => {
+    const h = harness();
+    expect(await suiProviderProbe(h.opts)).toBe(0);
+    expect(h.calls.some((c) => c.method.endsWith('BatchGetObjects'))).toBe(false);
+    expect(h.lines.some((l) => l.includes("the vault's check"))).toBe(false);
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run');
+  });
+
+  it('with it, the vault’s check runs on testnet from that origin on the send’s coin, and its failures count', async () => {
+    const h = harness();
+    expect(await suiProviderProbe({ ...h.opts, vaultOrigin: VAULT })).toBe(0);
+    expect(h.lines).toContain(`the vault's check (testnet, from ${VAULT}):`);
+    expect(h.lines.some((l) => l.includes(`the coin ${COIN.objectId} v41 of ${VALIDATOR}: valid`))).toBe(true);
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui test run and the vault’s network check');
+    const batches = h.calls.filter((c) => c.method.endsWith('BatchGetObjects'));
+    expect(batches.length).toBeGreaterThan(0);
+    for (const c of batches) expect(c.headers.origin).toBe(VAULT);
+    // A node that doesn't hold the coin: the vault's check fails the probe.
+    const poor = harness({ [B]: { chainId: SUI_TESTNET_CHAIN_IDENTIFIER, staleSucceeds: false } });
+    const failing = { ...poor.opts, vaultOrigin: VAULT, fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('BatchGetObjects') && String(input).startsWith(B) ? new Response(null, { status: 200, headers: { 'content-type': 'application/grpc-web+proto', 'access-control-allow-origin': '*', 'grpc-status': '14' } }) : poor.opts.fetchImpl(input, init))) as typeof fetch };
+    expect(await suiProviderProbe(failing)).toBe(1);
+    expect(poor.lines.some((l) => l.includes('unavailable (Sui gRPC'))).toBe(true);
+  });
+});
+
+describe('--network mainnet', () => {
+  const mainnet = { [A]: { chainId: SUI_MAINNET_CHAIN_IDENTIFIER }, [B]: { chainId: SUI_MAINNET_CHAIN_IDENTIFIER } };
+
+  it('two mainnet endpoints: the same checks, mainnet’s chain identifier, a mainnet validator’s coin, exit 0', async () => {
+    const h = harness(mainnet);
+    expect(await suiProviderProbe({ ...h.opts, network: 'mainnet' })).toBe(0);
+    const text = h.lines.join('\n');
+    expect(text).toContain(`${A}: mainnet (chain ${SUI_MAINNET_CHAIN_IDENTIFIER})`);
+    expect(text).toContain(`${B}: mainnet (chain ${SUI_MAINNET_CHAIN_IDENTIFIER})`);
+    expect(text).toContain(`(an active mainnet validator’s address)`);
+    expect(text).toContain('both together: the run, agreed in epoch 1315, exactly the send and nothing else');
+    expect(text).toContain('both together, a stale coin: would fail, as it should');
+    expect(text).toContain('both together, a send of the whole coin: would fail, for want of funds, as it should');
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Sui mainnet test run');
+    // Still read-only: the same four methods, nothing that executes.
+    expect([...new Set(h.calls.filter((c) => c.kind === 'POST').map((c) => c.method))].sort()).toEqual(['sui.rpc.v2.LedgerService/GetEpoch', 'sui.rpc.v2.LedgerService/GetServiceInfo', 'sui.rpc.v2.StateService/ListOwnedObjects', 'sui.rpc.v2.TransactionExecutionService/SimulateTransaction']);
+  });
+
+  it('a testnet endpoint (or any other chain) under --network mainnet: stops after the identity check, exit 1', async () => {
+    const h = harness({ [A]: { chainId: SUI_MAINNET_CHAIN_IDENTIFIER } });
+    expect(await suiProviderProbe({ ...h.opts, network: 'mainnet' })).toBe(1);
+    expect(h.lines.join('\n')).toContain(`${B}: chain identifier ${SUI_TESTNET_CHAIN_IDENTIFIER}, not mainnet's ${SUI_MAINNET_CHAIN_IDENTIFIER}: stopping`);
+    expect(h.calls.filter((c) => c.kind === 'POST').map((c) => c.method)).toEqual(['sui.rpc.v2.LedgerService/GetServiceInfo', 'sui.rpc.v2.LedgerService/GetServiceInfo']);
+    expect(h.calls.some((c) => c.kind === 'OPTIONS')).toBe(false);
+  });
+
+  it('the default is testnet: a mainnet endpoint without --network is refused', async () => {
+    const h = harness(mainnet);
+    expect(await suiProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.join('\n')).toContain(`not testnet's ${SUI_TESTNET_CHAIN_IDENTIFIER}: stopping`);
+  });
+
+  it('the CLI: --network testnet or mainnet only; the token run stays testnet only', async () => {
+    const log = () => undefined;
+    for (const bad of ['devnet', 'Mainnet', 'mainnet-beta', '']) await expect(suiProviderProbeCli(['--network', bad, '--grpc', A, '--grpc', B, '--origin', ORIGIN], log)).rejects.toThrow(/--network .*testnet or mainnet/u);
+    await expect(suiProviderProbeCli(['--network', 'mainnet', '--grpc', A, '--grpc', B, '--origin', ORIGIN, '--token-from', VALIDATOR], log)).rejects.toThrow(/--token-from is testnet only/u);
+    await expect(suiProviderProbe({ ...harness().opts, network: 'devnet' as never })).rejects.toThrow(CliError);
+  });
+
+  it('the CLI passes --network on', async () => {
+    const h = harness(mainnet);
+    const lines: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = h.opts.fetchImpl;
+    try {
+      expect(await suiProviderProbeCli(['--network', 'mainnet', '--grpc', A, '--grpc', B, '--origin', ORIGIN], (l) => lines.push(l))).toBe(0);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(lines.at(-1)).toBe('result: both endpoints support the Sui mainnet test run');
   });
 });

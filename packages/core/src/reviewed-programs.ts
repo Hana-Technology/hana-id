@@ -153,12 +153,26 @@ export interface ReviewedProgramCall {
   readonly review: ProgramReview | null;
 }
 
+/**
+ * A network that has entries: EVM and Stellar. Sui became a Sodax network in piece M5b (its deposit reader), with no
+ * entry, no records and no place in any entry's destinations: those come with piece M5d (its entries, `ContractChain`
+ * and records) after M5c (the upgrade watch's Sui records). Until then an entry on Sui is a build that doesn't load.
+ */
+type EntryNetwork = Exclude<SodaxNetwork, { readonly kind: 'sui' }>;
+const entryNetwork = (id: SodaxNetworkId): EntryNetwork => {
+  const n = sodaxNetworkById(id) as SodaxNetwork;
+  if (n.kind === 'sui') throw new Error('Sodax entries: Sui has none yet (piece M5d)');
+  return n;
+};
+/** Whether a network may be an entry's destination: not Sui until its records and entries exist (piece M5d). */
+const hasEntries = (n: SodaxNetwork): n is EntryNetwork => n.kind !== 'sui';
+
 /** A network's chain as the verified list keys it. */
 const chainOfNetwork = (id: SodaxNetworkId): ContractChain => {
-  const n = sodaxNetworkById(id) as SodaxNetwork;
+  const n = entryNetwork(id);
   return Object.freeze(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : { kind: 'stellar', networkPassphrase: n.networkPassphrase });
 };
-const programOf = (id: SodaxNetworkId): string => (sodaxNetworkById(id) as SodaxNetwork).assetManager;
+const programOf = (id: SodaxNetworkId): string => entryNetwork(id).assetManager;
 const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
 const SODAX_SDK = 'https://unpkg.com/@sodax/sdk@2.2.0/dist';
 const SODAX_DEPLOYMENTS = 'https://docs.sodax.com/developers/deployments/mainnet';
@@ -189,7 +203,7 @@ const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, t
  * layer, its validators and its owner Safe.
  */
 const spokeCode = (id: SodaxNetworkId): readonly string[] =>
-  (sodaxNetworkById(id) as SodaxNetwork).kind === 'evm'
+  entryNetwork(id).kind === 'evm'
     ? [`sodax-asset-manager-${id}`, `sodax-asset-manager-settings-${id}`, `sodax-rate-limit-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`]
     : [`sodax-asset-manager-${id}`];
 /** A hub asset token's record: `sodax-hub-asset-{network}-{symbol}`. */
@@ -198,19 +212,22 @@ const hubAssetsOn = (id: SodaxNetworkId): readonly string[] => SODAX_HUB_ASSETS.
 /**
  * The networks a reading from `from` may deliver to, in the table's order: for a swap every other network the
  * hub-asset table has a token on (the reviewed listing's), for the bridge every other network with a vault member.
+ * Sui is left out until its entries exist (hasEntries; the reviewed listing doesn't have it either).
  */
 const destinationsOf = (from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly SodaxNetworkId[] =>
-  SODAX_NETWORKS.filter((n) => n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id))).map((n) => n.id);
+  SODAX_NETWORKS.filter(hasEntries)
+    .filter((n) => n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)))
+    .map((n) => n.id);
 /** An entry's upgrade-watch records: its own network's, the hub's, what it may spend or pay out, and each destination's. */
 function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] {
   const to = destinationsOf(from, reading);
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
-  const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
+  const members = SODAX_USDC_VAULT_MEMBERS.filter((m) => hasEntries(sodaxNetworkById(m.network) as SodaxNetwork)).map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
   return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5 too. */
 function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge'): ReviewedProgramCall {
-  const evm = (sodaxNetworkById(network) as SodaxNetwork).kind === 'evm';
+  const evm = entryNetwork(network).kind === 'evm';
   return Object.freeze({
     id: `sodax-${network}-${reading}` as const,
     partner: 'Sodax' as const,

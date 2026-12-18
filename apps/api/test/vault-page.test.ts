@@ -151,6 +151,46 @@ describe('GET {vaultOrigin}/vault', () => {
     }
   });
 
+  it('M2b (D1164): the mainnet pairs’ origins join connect-src only with the vars; the widest list the schema allows fits', async () => {
+    const app = await seedApp();
+    const savedSolana = env.SOLANA_RPC_ORIGINS;
+    const savedSui = env.SUI_GRAPHQL_ORIGINS;
+    const NONE = `${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com`;
+    try {
+      // Without the vars: no Solana or Sui origin, mainnet or not.
+      delete env.SOLANA_RPC_ORIGINS;
+      delete env.SUI_GRAPHQL_ORIGINS;
+      expect(csp(await vaultPage(app.key))).toBe(NONE);
+      // Two devnet and two mainnet providers (gen-wrangler's sorted list), and Sui's two testnet and two mainnet: all eight.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', 'https://solana-devnet.fallback.test', 'https://solana-mainnet.gateway.test', 'https://solana-rpc.mainnet.test']);
+      env.SUI_GRAPHQL_ORIGINS = JSON.stringify(['https://fullnode.mainnet.sui.test', 'https://graphql.testnet.sui.test', 'https://rpc-mainnet.suiscan.test', 'https://sui-testnet.fallback.test']);
+      expect(csp(await vaultPage(app.key))).toBe(
+        `${NONE} https://api.devnet.solana.test https://solana-devnet.fallback.test https://solana-mainnet.gateway.test https://solana-rpc.mainnet.test https://fullnode.mainnet.sui.test https://graphql.testnet.sui.test https://rpc-mainnet.suiscan.test https://sui-testnet.fallback.test`,
+      );
+      // Over the cap (four each, which no manifest can exceed and gen-wrangler refuses): the rest are dropped, never a
+      // looser policy, and the cut is logged.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test', 'https://e.test']);
+      delete env.SUI_GRAPHQL_ORIGINS;
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://a.test https://b.test https://c.test https://d.test`);
+      const cut = errors.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('chain_origins_truncated'));
+      expect(cut).toHaveLength(1);
+      expect(JSON.parse(cut[0]!)).toMatchObject({ event: 'vault_page', outcome: 'error', code: 'chain_origins_truncated', removed: 1 });
+      // At the cap: nothing logged.
+      errors.mockClear();
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test']);
+      await vaultPage(app.key);
+      expect(errors.mock.calls.some((c) => String(c[0]).includes('chain_origins_truncated'))).toBe(false);
+      errors.mockRestore();
+      // A wildcard or a path among the mainnet ones: that one is dropped, the rest stay.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', '*', 'https://solana-rpc.mainnet.test/rpc', 'https://solana-mainnet.gateway.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${NONE} https://api.devnet.solana.test https://solana-mainnet.gateway.test`);
+    } finally {
+      env.SOLANA_RPC_ORIGINS = savedSolana;
+      env.SUI_GRAPHQL_ORIGINS = savedSui;
+    }
+  });
+
   it('adds the email issuer to connect-src when the env has one (the vault calls google-match, batch 8b)', async () => {
     const app = await seedApp();
     const saved = env.EMAIL_ISSUER_URL;

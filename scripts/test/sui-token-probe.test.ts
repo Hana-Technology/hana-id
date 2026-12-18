@@ -35,7 +35,7 @@ function testnet(name: string, o: Testnet = {}): SuiGrpcTransport & { methods: s
   const methods: string[] = [];
   const coins = o.noUsdc ? [] : [COIN_1, COIN_2];
   const simulate = (tx: Uint8Array): Uint8Array => {
-    const r = suiTransaction(decodeSuiTransactionData(tx), FROM);
+    const r = suiTransaction(decodeSuiTransactionData(tx), FROM, 'testnet');
     // SUI as the type (our rule refuses it; the probe sends it raw): the argument isn't a Coin<SUI>.
     const raw = decodeSuiTransactionData(tx);
     const call = raw.commands.at(-1);

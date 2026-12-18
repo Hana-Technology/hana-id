@@ -83,6 +83,9 @@ describe('@hana-id/core', () => {
       // Workspace only (D1023): a passkey removal's date and wait lines, one rule for the notice mail and Passport Home.
       // Not in publishConfig.exports.
       './removal-text': './src/removal-text.ts',
+      // Workspace only (D1144): the browser-counted approvals' report layout, for the API's report check (no DOM types).
+      // Not in publishConfig.exports (activity.test.ts).
+      './activity': './src/activity.ts',
     });
     for (const path of Object.values(pkg.exports)) expect(existsSync(new URL(`../${path}`, import.meta.url))).toBe(true);
   });

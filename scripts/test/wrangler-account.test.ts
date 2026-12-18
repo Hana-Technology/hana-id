@@ -84,7 +84,8 @@ describe("each wrangler runner names the manifest's account", () => {
     answer = { status: 0, stdout: '[{"results":[{"n":1}],"success":true}]', stderr: '' };
     expect(d1Execute(sandbox, 'SELECT 1 AS n', { remote: true }, { env: {}, requireConfig: () => undefined })).toEqual([{ n: 1 }]);
     expect(d1Execute(sandbox, 'SELECT 1 AS n', { remote: false }, { env: {}, requireConfig: () => undefined })).toEqual([{ n: 1 }]);
-    expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT, undefined]);
+    // The local run adds no account: wrangler inherits the shell's (stubbed empty here), its log settings pinned (PR 528).
+    expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT, '']);
     expect(spawned[0]!.env?.WRANGLER_SEND_METRICS).toBe('false');
   });
 
@@ -115,7 +116,7 @@ describe("each wrangler runner names the manifest's account", () => {
 // PR 273's re-check: "no Worker on this account" only when wrangler says so; anything else is "couldn't check".
 describe("the Worker-on-its-account check's reasons", () => {
   const W = 'hana-id-api-sandbox-dev';
-  // wrangler 4.151.1's words for a Worker the account doesn't have (`secret list`), as it prints them: in colour.
+  // wrangler 4.172.1's words for a Worker the account doesn't have (`secret list`), as it prints them: in colour.
   const NOT_FOUND = `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${W}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n  Otherwise, check that the Worker name is correct and you're logged into the right account.\n`;
   const check = (output: string, newWorker = false) => () =>
     requireWorkerOnAccount({ worker: W, cwd: '/tmp', account: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, field: 'envs/sandbox-dev.json cloudflare.accountId', newWorker, list: () => ({ status: 1, output }) });

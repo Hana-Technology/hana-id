@@ -401,9 +401,63 @@ describe('AdminRpc.purgeUsageDays (the per-app usage roll-up: 25 months, and 30 
   it('an env without migration 0054 has nothing to purge: zeros, not a failure', async () => {
     await db().exec('ALTER TABLE app_usage_days RENAME TO app_usage_days_away');
     try {
-      expect(await purge()).toEqual({ ok: true, expired: 0, deletedApps: 0 });
+      expect(await purge()).toEqual({ ok: true, expired: 0, deletedApps: 0, activityExpired: 0, activityDeletedApps: 0 });
     } finally {
       await db().exec('ALTER TABLE app_usage_days_away RENAME TO app_usage_days');
+    }
+  });
+});
+
+describe('AdminRpc.purgeUsageDays: the browser-counted approvals (app_activity_days: 25 months, and 30 days after an app’s deletion; D1144)', () => {
+  const day = async (modifier: string) => (await db().prepare("SELECT date('now', ?1) AS d").bind(modifier).first<{ d: string }>())!.d;
+  const month = async (modifier: string) => (await db().prepare("SELECT strftime('%Y-%m', 'now', ?1) AS m").bind(modifier).first<{ m: string }>())!.m;
+  async function activity(app: { id: string; org: string }, periods: string[]): Promise<void> {
+    for (const p of periods) {
+      await db()
+        .prepare('INSERT INTO app_activity_days (app_id, org_id, period, approvals_json) VALUES (?1, ?2, ?3, ?4)')
+        .bind(app.id, app.org, p, JSON.stringify({ 'evm:evm_tx': [2, 0, 0, 0] }))
+        .run();
+    }
+  }
+  const daysOf = async (appId: string) => (await db().prepare('SELECT period FROM app_activity_days WHERE app_id = ?1 ORDER BY period').bind(appId).all<{ period: string }>()).results.map((r) => r.period);
+  const purge = (o: { before?: number; deletedBefore?: number; limit?: number } = {}) =>
+    adminRpc().purgeUsageDays({ ...system(), before: o.before ?? now(), deletedBefore: o.deletedBefore ?? now(), limit: o.limit ?? 500 }) as Promise<{ ok: boolean; activityExpired: number; activityDeletedApps: number }>;
+
+  it('deletes days and months older than 25 months, never a younger one even when `before` is now; in batches of `limit`', async () => {
+    const app = await orgApp();
+    const dayPast = (await db().prepare("SELECT date('now', '-25 months', '-1 day') AS d").first<{ d: string }>())!.d;
+    const keep = [await day('-25 months'), await day('-24 months'), await day('-1 day'), await month('-25 months'), await month('-0 months')];
+    await activity(app, [dayPast, await day('-26 months'), await day('-30 months'), await month('-26 months'), ...keep]);
+    expect(await purge({ limit: 2 })).toMatchObject({ ok: true, activityExpired: 2, activityDeletedApps: 0 });
+    expect(await purge()).toMatchObject({ ok: true, activityExpired: 2, activityDeletedApps: 0 });
+    expect(await daysOf(app.id)).toEqual([...keep].sort());
+    // A `before` later than 25 months ago is clamped.
+    expect(await purge({ before: now() + 10 * DAY })).toMatchObject({ activityExpired: 0 });
+    expect(await daysOf(app.id)).toEqual([...keep].sort());
+  });
+
+  it('deletes every row of an app deleted 30 days ago; never one deleted 60 seconds short of that, even when `deletedBefore` is now', async () => {
+    const t = now();
+    const gone = await orgApp();
+    const nearly = await orgApp();
+    const live = await orgApp();
+    for (const a of [gone, nearly, live]) await activity(a, [await day('-2 days'), await day('-0 days')]);
+    await deleteAppAt(gone.id, t - 30 * DAY - 60_000);
+    await deleteAppAt(nearly.id, t - 30 * DAY + 60_000);
+    expect(await purge({ deletedBefore: t - 40 * DAY })).toMatchObject({ ok: true, activityDeletedApps: 0 });
+    expect(await purge({ limit: 1 })).toMatchObject({ ok: true, activityDeletedApps: 1 });
+    expect(await purge()).toMatchObject({ ok: true, activityDeletedApps: 1 });
+    expect(await daysOf(gone.id)).toEqual([]);
+    expect(await daysOf(nearly.id)).toHaveLength(2);
+    expect(await daysOf(live.id)).toHaveLength(2);
+  });
+
+  it('an env without migration 0057: zeros for it, and the roll-up’s purge still runs', async () => {
+    await db().exec('ALTER TABLE app_activity_days RENAME TO app_activity_days_away');
+    try {
+      expect(await purge()).toMatchObject({ ok: true, activityExpired: 0, activityDeletedApps: 0 });
+    } finally {
+      await db().exec('ALTER TABLE app_activity_days_away RENAME TO app_activity_days');
     }
   });
 });

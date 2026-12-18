@@ -818,7 +818,7 @@ describe('a dev env on custom domains in another account (D404)', () => {
 
   it('refuses a CLOUDFLARE_ACCOUNT_ID in the shell that names another account', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ffffffffffffffffffffffffffffffff');
-    expect(() => wranglerConfig(customDomainManifest(), LOCAL_D1_ID)).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+ but cloudflare.accountId/u);
+    expect(() => wranglerConfig(customDomainManifest(), LOCAL_D1_ID)).toThrow(/^(?!.*f{32})CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than cloudflare\.accountId \(/u);
   });
 
   it('refuses an apiUrl with a path on a Custom Domain (a Custom Domain is a whole hostname)', () => {

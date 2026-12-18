@@ -227,7 +227,8 @@ export function buildSuiTokenSend(p: SuiTokenSendInput): SuiTokenSendBuild {
     // raw decoder error.
     throw new TypeError(SUI_TOKEN_SEND_ERRORS.shape);
   }
-  const checked = suiTransaction(data, from);
+  // Testnet's rule: the writer's expiration names Sui testnet's chain (above), the only network it builds for.
+  const checked = suiTransaction(data, from, 'testnet');
   if (!checked.ok) return checked;
   // A Move call always goes to the token rule; a plain send here would be this writer's bug.
   if (checked.send !== 'token') throw new Error('The Sui token-send writer built something else');

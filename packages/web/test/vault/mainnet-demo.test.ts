@@ -452,7 +452,7 @@ describe('the mainnet demo in the vault', () => {
     describe('a swap’s minimum (M3f)', () => {
       const swapWithMinimum = (s: { evm: string; stellar: string }, minOutput?: bigint) =>
         send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, minOutput === undefined ? {} : { minOutput }) });
-      const LOW_FLASH = 'Refused: this swap could return much less than it takes (mainnet demo)';
+      const LOW_FLASH = 'Refused: this swap could return much less than it takes.';
 
       it('under 80% of the deposit at live prices: refused before any popup, the values in data only', async () => {
         const s = await withPrices(LIVE);

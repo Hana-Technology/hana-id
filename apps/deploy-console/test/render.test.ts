@@ -116,12 +116,16 @@ describe('renderContract', () => {
     expect(upgradeLegs(c, BLOCK + 60_000).find((l: { key: string }) => l.key === 'Execute')!.state).toBe('now');
   });
   it('executed: verify next; a blocked next deploy is said', () => {
-    const html = renderContract(contract({ build: { codeHash: 'x', from: 'executed' }, source: { line: 'changed, NOT VERIFIED', blocked: true, at: 'origin/develop' } }), BLOCK);
+    const html = renderContract(contract({ build: { codeHash: 'x', from: 'executed' }, source: { line: 'changed, NOT VERIFIED', blocked: true, why: 'An earlier release put the contract upgrade off.\nWhat to run:\n  - first: <contract:prepare>', needsCargo: false, at: 'origin/develop' } }), BLOCK);
     expect(html).toContain('Upgraded: verify next');
-    expect(html).toContain('The next deploy:all on origin/develop would refuse');
+    // One line each (PR 530's review, N1), escaped.
+    expect(html).toContain('The next deploy:all on origin/develop would refuse: An earlier release put the contract upgrade off.<br>What to run:<br>  - first: &lt;contract:prepare&gt;</p>');
+    const cargo = renderContract(contract({ source: { line: 'needs a cargo check (runs at deploy)', blocked: false, why: null, needsCargo: true, at: 'origin/develop' } }), BLOCK);
+    expect(cargo).toContain('needs a contract upgrade: needs a cargo check (runs at deploy).');
+    expect(cargo).not.toContain('would refuse');
   });
   it('escapes chain values', () => {
-    noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: false, at: EVIL } }), BLOCK));
+    noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: true, why: `${EVIL}\n${EVIL}`, needsCargo: true, at: EVIL } }), BLOCK));
     expect(renderContract({ error: EVIL }, BLOCK)).toContain('&lt;img');
   });
 });

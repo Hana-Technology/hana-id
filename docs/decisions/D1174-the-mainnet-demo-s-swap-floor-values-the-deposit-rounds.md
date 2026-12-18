@@ -20,7 +20,7 @@
      before. An output price that is fixed means no floor, and nothing is stale, because the output is not something
      the request moves.
   6. The refusal is 4100 `mainnet_demo_low_minimum` before any window, and the launcher flashes "Refused: this swap
-     could return much less than it takes (mainnet demo)". The values are in `data` only: `inputUsd` and `minimumUsd`
+     could return much less than it takes." (the Tech Lead's 2026-12-18 wording, with no "(mainnet demo)" suffix). The values are in `data` only: `inputUsd` and `minimumUsd`
      (exact dollars, `usdMicrosToString`), `minimumPercent` (rounded down, two decimals) and `floorPercent` (`"80"`).
      The SDK's `userMessage` is the approved line and carries no number. The popup reads the same bytes at the same
      book, so it refuses them too. It never sees them, because the vault refuses first.
@@ -29,6 +29,6 @@
 - **Rejected.** Valuing the intent's `inputAmount`: it would let a deposit larger than the swap's input through
   against a smaller base. Rounding both sides the same way: a fraction of a micro could tip a swap just under 80%
   through. Checking before the cap: an over-cap swap would be told about its minimum first, and the cap's refusal
-  (with its value) would change for existing callers. A separate wording for the flash: it says the approved line in
-  the launcher's "Refused: …" form.
+  (with its value) would change for existing callers. A "(mainnet demo)" suffix on the flash, as the other demo flashes have: the
+  Tech Lead's 2026-12-18 wording drops it.
 - Address impact: **none**.

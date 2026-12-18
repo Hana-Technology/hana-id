@@ -39,6 +39,15 @@ export const EVM_RPC_CHAIN_CHECK_TTL_MS = 10 * 60_000;
 export const EVM_RPC_CHAIN_CHECK_RETRY_MS = 30_000;
 /** Fetches per client unless the caller says otherwise. */
 export const EVM_RPC_DEFAULT_MAX_REQUESTS = 45;
+/**
+ * Receipts read in one JSON-RPC batch (`receiptsBatch`), and the least time between two batches to one read endpoint
+ * (per isolate, whichever client sends them: the reconciler builds one client per row). A provider may count each
+ * entry of a batch as a request: Base's public endpoint answers past 25 a second with an error entry (code -32007), so
+ * 20 a second leaves room for the few single reads (balance, chain ID, a block's time) of the same second; publicnode
+ * took 100. dRPC's free plan refuses any batch over 3 (HTTP 400): it is only ever a broadcast fallback here, never
+ * the read endpoint. A refused or partial batch is never read as "no receipt". A test may set `gapMs` to 0.
+ */
+export const evmReceiptBatch = { size: 20, gapMs: 1_000 };
 const MAX_NODE_MESSAGE_CHARS = 300;
 const MAX_ERROR_DATA_CHARS = 2 + 4096;
 const MAX_LOGS = 256;
@@ -192,10 +201,17 @@ const verifiedChains = new Map<string, { chainId: number; at: number }>();
 /** Endpoint URL → when its chain-ID check last failed, per isolate. */
 const failedChecks = new Map<string, number>();
 
-/** Forgets the per-isolate chain checks (tests). */
+/**
+ * Read endpoint URL → the earliest time its next receipt batch may go, per isolate (taken before the wait, so two
+ * callers at once queue one after the other; moved on when a batch ends, failed or not).
+ */
+const nextBatchAt = new Map<string, number>();
+
+/** Forgets the per-isolate chain checks and receipt batch times (tests). */
 export function forgetVerifiedChains(): void {
   verifiedChains.clear();
   failedChecks.clear();
+  nextBatchAt.clear();
 }
 
 /** A JSON-RPC error that says the node is busy, limited or behind (no answer about the chain). */
@@ -327,6 +343,56 @@ export class SponsorChain {
     return this.read('eth_getTransactionReceipt', [hash], (r) => (r === null ? null : parseReceipt(r, hash)));
   }
 
+  /**
+   * The receipts of up to evmReceiptBatch.size transactions in ONE JSON-RPC batch to the read endpoint (one fetch, one
+   * call of the budget): each hash's receipt, or null while it is not mined, in the order asked. All or nothing: an
+   * answer that isn't exactly one well-formed entry per hash (a missing, repeated or unknown id, an error entry such as
+   * a provider's per-second limit, a receipt of another transaction, a wrong length, not an array) throws, so a caller
+   * never reads a partial answer as "no receipt". Waits until evmReceiptBatch.gapMs have passed since the last batch to
+   * this read endpoint from any client of this isolate.
+   */
+  async receiptsBatch(hashes: readonly Hex[]): Promise<(EvmReceipt | null)[]> {
+    if (hashes.length === 0) return [];
+    if (hashes.length > evmReceiptBatch.size) throw new Error('too many hashes for one batch');
+    for (const h of hashes) if (!HASH_RE.test(h)) throw new Error('hash must be 32 bytes of 0x hex');
+    const checked = await this.checkChain(this.readUrl);
+    if (checked !== 'ok') throw new EvmRpcError(checked);
+    // This endpoint's slot: no sooner than gapMs after its last batch ended, from any client of this isolate.
+    const at = Math.max(Date.now(), nextBatchAt.get(this.readUrl) ?? 0);
+    nextBatchAt.set(this.readUrl, at + evmReceiptBatch.gapMs);
+    const wait = at - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const ids = hashes.map(() => ++this.id);
+    let body: unknown;
+    try {
+      body = await this.postRaw(
+        this.readUrl,
+        hashes.map((h, i) => ({ jsonrpc: '2.0', id: ids[i], method: 'eth_getTransactionReceipt', params: [h] })),
+      );
+    } finally {
+      // The gap counts from the batch's end, whether it was answered, failed or refused.
+      nextBatchAt.set(this.readUrl, Math.max(nextBatchAt.get(this.readUrl) ?? 0, Date.now() + evmReceiptBatch.gapMs));
+    }
+    if (!Array.isArray(body) || body.length !== hashes.length) throw new EvmRpcError('unavailable');
+    const byId = new Map<number, unknown>();
+    for (const e of body as unknown[]) {
+      if (typeof e !== 'object' || e === null || Array.isArray(e)) throw new EvmRpcError('bad_response');
+      const x = e as { jsonrpc?: unknown; id?: unknown; result?: unknown; error?: unknown };
+      if (x.jsonrpc !== '2.0' || typeof x.id !== 'number' || !ids.includes(x.id) || byId.has(x.id)) throw new EvmRpcError('bad_response');
+      // An error entry (a provider's per-entry rate limit among them): this hash wasn't read.
+      if ((x.error !== undefined && x.error !== null) || !('result' in x)) throw new EvmRpcError('unavailable');
+      byId.set(x.id, x.result);
+    }
+    try {
+      return hashes.map((h, i) => {
+        const r = byId.get(ids[i]!);
+        return r === null ? null : parseReceipt(r, h);
+      });
+    } catch {
+      throw new EvmRpcError('bad_response');
+    }
+  }
+
   /** Any read from the trusted endpoint; `parse` turns the result into a value or throws (`bad_response`). */
   async read<T>(method: string, params: unknown[], parse: (result: unknown) => T): Promise<T> {
     const checked = await this.checkChain(this.readUrl);
@@ -412,6 +478,37 @@ export class SponsorChain {
       return 'wrong_chain';
     }
     return 'ok';
+  }
+
+  /** One POST of `payload` (a batch), charged once: the parsed body; `unavailable` for no usable answer. */
+  private async postRaw(url: string, payload: unknown): Promise<unknown> {
+    if (this.used >= this.maxRequests) throw new EvmRpcError('unavailable');
+    charge(this.budget);
+    this.used++;
+    let text: string | null;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(payload),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (res.status !== 200) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new EvmRpcError('unavailable');
+      }
+      text = await readLimited(res, EVM_RPC_MAX_RESPONSE_BYTES);
+    } catch (e) {
+      if (e instanceof EvmRpcError) throw e;
+      throw new EvmRpcError('unavailable');
+    }
+    if (text === null) throw new EvmRpcError('unavailable');
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      throw new EvmRpcError('unavailable');
+    }
   }
 
   private async post(url: string, method: string, params: unknown[]): Promise<Answer> {

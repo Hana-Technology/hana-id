@@ -267,6 +267,8 @@ export interface PartnerOptions {
    * only for the approval popup (Safari blocking a window.open after an await), so login still opens its popup.
    */
   blockPopups?: boolean | 'approve';
+  /** The page notes the SDK's port to the vault, for raw port requests (`portRequest`, partner/app.ts `rawPort=1`). */
+  rawPort?: boolean;
   coop?: string;
   /** D982: the page asks for unconfirmed addresses (`createHana({unconfirmedAddresses: 'read-only'})`). */
   unconfirmed?: boolean;
@@ -277,6 +279,7 @@ export interface PartnerOptions {
 export function partnerUrl(app: App, o: PartnerOptions = {}): string {
   const q = new URLSearchParams({ pk: app.pk });
   if (o.blockPopups) q.set('blockPopups', o.blockPopups === 'approve' ? 'approve' : '1');
+  if (o.rawPort) q.set('rawPort', '1');
   if (o.coop) q.set('coop', o.coop);
   if (o.unconfirmed) q.set('unconfirmed', '1');
   if (o.announce === false) q.set('announce', '0');

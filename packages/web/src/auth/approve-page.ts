@@ -601,7 +601,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * request is read at all). Devnet's from the build's `env.solanaPreview`, built at once as before; mainnet's from
    * `env.solanaMainnetPreview`, built only when a mainnet request first asks. A network without its providers, or any
    * other name, has none: nothing of the test run runs, and a token send's check holds Approve ("couldn't check").
-   * Only devnet reaches a window today (core approval.ts isSolanaNetwork), so the mainnet source is never built.
+   * Since M3d a mainnet request can reach a window (core approval.ts isSolanaNetwork), only from the staff mainnet demo.
    */
   const solanaSources: SolanaWindowSources | null = env.solana ? solanaWindowSources(env, balanceFetch as PreviewFetch, { devnet: deps.solanaTestRun, mainnet: deps.solanaMainnetTestRun }) : null;
   /** The Sui test run's sources (Sui phase 2, D1112; by network since M2f), as Solana's: testnet's at once, mainnet's when first asked. */

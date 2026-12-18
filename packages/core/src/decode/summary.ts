@@ -432,17 +432,25 @@ const sentence = (t: SummaryText): SummaryText => {
 /** A SOL amount (lamports, 9 decimals) as the summary shows it. */
 export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(lamports, 9, dir)} SOL`;
 
-/** The Solana network as the window names it (phase 1: devnet, the only one signed for). */
+/** The Solana network as the window names it: devnet (phase 1). */
 export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
+
+/** Solana mainnet as the window names it (the Tech Lead's words, 2026-12-18); the demo's red banner says it is real money. */
+export const SOLANA_MAINNET_LABEL = 'Solana mainnet';
+
+/** The window's network row for a Solana transaction, by the network its approval context names. */
+export const solanaNetworkLabel = (network: SolanaTokenNetwork): string => (network === 'mainnet' ? SOLANA_MAINNET_LABEL : SOLANA_DEVNET_LABEL);
 
 /** A SUI amount (MIST, 9 decimals) as the summary shows it. */
 export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
 
-/** The Sui network as the window names it (phase 1: testnet, the only one signed for). */
+/** The Sui network as the window names it: testnet (phase 1). */
 export const SUI_TESTNET_LABEL = 'Sui (test network)';
-/** A Sui mainnet send's network row (the staff mainnet demo's, approved 2026-12-18). */
+
+/** Sui mainnet as the window names it (the Tech Lead's words, 2026-12-18); the demo's red banner says it is real money. */
 export const SUI_MAINNET_LABEL = 'Sui mainnet';
-/** The Sui network row for a send on `network`: testnet's unchanged, mainnet's named plainly. */
+
+/** The window's network row for a Sui transaction, by the network its approval context names. */
 export const suiNetworkLabel = (network: SuiTokenNetwork): string => (network === 'mainnet' ? SUI_MAINNET_LABEL : SUI_TESTNET_LABEL);
 
 /** A NEAR amount as the summary shows it. */
@@ -2655,7 +2663,7 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
         headline: [APP, ' wants to send ', strong(solDisplay(t.lamports)), ' to ', code(t.to, 'to')],
         lines: [],
         fee: [strong(solDisplay(t.feeLamports))],
-        network: [SOLANA_DEVNET_LABEL],
+        network: [solanaNetworkLabel(decoded.network)],
         warnings: [],
         explainable: true,
       };
@@ -2690,7 +2698,7 @@ function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork)
     headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
     lines: [token ? realTokenLine(t.mint, token) : unlistedLine(t.amount, t.mint)],
     fee: [strong(solDisplay(t.feeLamports))],
-    network: [SOLANA_DEVNET_LABEL],
+    network: [solanaNetworkLabel(network)],
     warnings: [],
     explainable: true,
   };

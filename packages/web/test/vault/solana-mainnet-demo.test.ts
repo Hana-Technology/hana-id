@@ -255,6 +255,8 @@ describe('every gate of the M3 plan’s section 4, alone, refuses a Solana mainn
   it.each<[string, HanaEnv]>([
     ['a production build (not a dev env), every flag forged on, one provider', Object.freeze({ ...ON_ONE, devEnv: false })],
     ['a mainnet env, every flag forged on, one provider', Object.freeze({ ...ON_ONE, network: 'mainnet' }) as unknown as HanaEnv],
+    ['a production build (`devEnv: false`), every flag forged on, the pair', Object.freeze({ ...ON, devEnv: false })],
+    ['a mainnet env (`network: \'mainnet\'`), every flag forged on, the pair', Object.freeze({ ...ON, network: 'mainnet' }) as unknown as HanaEnv],
   ])('gate 4: %s', async (_name, env) => {
     const s = await session({ env });
     expect((s.t.vault as unknown as { solanaMainnet: unknown }).solanaMainnet).toBeNull();
@@ -268,6 +270,22 @@ describe('every gate of the M3 plan’s section 4, alone, refuses a Solana mainn
     const s = await session({ env: ON_ONE, demo: false });
     expect((s.t.vault as unknown as { solanaMainnet: unknown }).solanaMainnet).toBeInstanceOf(SolanaView);
     await refusedFirst(s);
+  });
+});
+
+describe('the rule is set only where the test-send check is live (the M3 plan, section 1.6)', () => {
+  // Fails if checkSolanaNetwork stops putting a devnet request to mainnet's view (withMainnetCheck) in the very build
+  // whose Solana mainnet rule is on: the tie (solanaTestSendWired) checks the view is there, this checks it is asked.
+  it.each([
+    ['the pair', ON],
+    ['one provider (D1173)', ON_ONE],
+  ] as const)('%s: the rule is on, and a devnet request whose blockhash mainnet calls current is refused before any popup (solana_is_mainnet)', async (_name, env) => {
+    const s = await session({ env });
+    expect((s.t.vault as unknown as { solanaMainnetRules(): unknown }).solanaMainnetRules()).toEqual({ solanaMainnet: true });
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_MAINNET_RPC, new Set([base58.encode(DEVNET_HASH)]));
+    const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(plain(s.from, 10_000_000n, DEVNET_HASH)) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'solana_is_mainnet', chain: 'solana' } });
+    expect(popups(s.t)).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,5 @@
 ### D1179. Sui mainnet sends in the staff demo: the any-app rule, one network value, the test-send tie, the proof at signing
-- Date 2026-12-18 · Status: **engineering choice while building M3e** (the M3 plan's sections 1.6 and 4, the Sui twin of D1177; the Tech Lead's D1170 answers and the 2026-12-18 network-row wording; switch-on stays the Tech Lead's) · Branch: `feat/solsui-mainnet-m3e-vault-sui`
+- Date 2026-12-18 · Status: **engineering choice while building M3e** (the M3 plan's sections 1.6 and 4, the Sui twin of D1177; the Tech Lead's D1170 answers and D1178's network-row wording; switch-on stays the Tech Lead's) · Branch: `feat/solsui-mainnet-m3e-vault-sui`
 - **Decision.**
   1. **The port opens Sui `mainnet`** (`isSuiNetwork`, the approval context's guard and `mainnetOfRequest` together;
      `solsui-mainnet-pins.test.ts` gates 2 and 5 rewritten on purpose for Sui, the agreement test now covers both
@@ -18,8 +18,8 @@
   6. **A mainnet USDC send needs `suiMainnetPreview`** (the window's mainnet check), else `sui_token_check_off`.
   7. **The event's wallet proof is made at signing**, in the same `withChainKey` call; it shows address control and is
      not tied to the transaction.
-  8. **The window's network row** for a Sui mainnet send reads "Sui mainnet" (`SUI_MAINNET_LABEL`); testnet's is
-     unchanged.
+  8. **The window's network row** for a Sui mainnet send reads "Sui mainnet" (D1178; `SUI_MAINNET_LABEL`,
+     `suiNetworkLabel`, for the plain and the token send); testnet's is unchanged.
 - **Why.** The plan's narrowest change that makes a Sui mainnet send signable in the staff demo and nowhere else,
   mirroring Solana's exactly so one review covers both; each section 4 gate refuses alone (hand mutations in the PR).
   The D1175 "another wallet" line is not used on Sui: the signing rule refuses another sender (`sui_other_sender`)

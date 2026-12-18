@@ -502,9 +502,10 @@ message.
      Hana's own screen (what Google will ask and why: Hana uses the address to find a wallet and keeps it with the
      account, never sharing it with the app; Continue or Not now, D264, D269), then asks once more without
      `prompt=none`.
-   - **Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING = false` in
-     `packages/web/src/auth/signin-first.ts`, a code constant; with it off the pages neither read nor write the
-     marker and everything in this step is as above).** Under token_first, a browser that has signed in here before
+   - **Sign-in first on a returning browser (D1057; switched on in the code on 2026-12-18, not deployed yet:
+     `SIGNIN_FIRST_FOR_RETURNING = true` in `packages/web/src/auth/signin-first.ts`, a code constant; with it off the
+     pages neither read nor write the marker and everything in this step is as above, which is what the deployed
+     pages do until the next page deploy).** Under token_first, a browser that has signed in here before
      for this Google client uses second_request's order for the login's own request, so the ID token reaches the
      vault without waiting for tokeninfo and the silent second trip (about 1.2 s, measured stages). The marker is
      one `localStorage` entry on the auth origin per Google client id, `hana.signin-first.<clientId>` = `{v: 1, at}`
@@ -522,8 +523,12 @@ message.
      `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
      Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
      is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
-     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
-     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     request; Google's own `access_denied` is taken the same way. Any other answer (`server_error`,
+     `temporarily_unavailable`, `invalid_request`, a malformed one) is relayed as it is and turns the marker into a
+     one-day "not before" (`PAUSE_MS`; a longer one in force is kept): a transient error costs a day of token_first,
+     a lasting one can't make an identity with no wallet meet `email_match_unavailable` on every retry. A token the
+     claim allow-list stops on this order's first leg (`token_has_pii`) turns the marker into a 30-day "not before"
+     too. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
      closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
      limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
      user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
@@ -1550,7 +1555,8 @@ wallet, so check who is asking each time."). Code: `packages/web/src/auth/shared
   shown quoted in the partner-words box (it is the partner's text, set apart from Journear's sentence), the marks
   inside the box with the name, so they sit tight against it (2026-11-25).
 - Path: `GET /v1/app` → `otherApps: {count, names}` on the vault's own read only (`Origin: VAULT_ORIGIN`), one D1
-  statement a read, field left out on a failed read → the vault keeps the latest answer that had it
+  statement a read, field left out on a failed read → the vault keeps the newest-sent answer that had it (by send order, never by
+  clock)
   (`vault/other-apps.ts`, names cut by Passport Home's `homeAppName`) → `hana:auth-params` (the login popup, which hands
   it to the email step in its sessionStorage context) and each `hana:approve-request` / `hana:consent-request`, only
   when `count` ≥ 1. The vault keeps the last answer that named other apps in the vault origin's localStorage
@@ -5060,7 +5066,8 @@ the result's `sendableAddresses` has them and all of these hold at the moment of
 `{enabled: false}` at once and nothing is read), its SDK is 0.6.0 or later (`UNCONFIRMED_SDK_MIN`), and the
 newest-sent `GET /v1/app` said `instantSignin: true` and `earlyAddresses: true` (`earlySwitches(app).page`) within 10 s on
 the larger of two clocks (the server-corrected clock and the monotonic one, as `consentConfirmed`); only `true` counts.
-Answers apply in the order their reads were sent, so an older `true` never overwrites a newer `false`. An answer older
+Answers apply in the order their reads were sent (by send order, `readApp`'s `seq`, never by clock: two reads sent in
+the same tick are still ordered), so an older `true` never overwrites a newer `false`. An answer older
 than 10 s is read again before the send, at most once per 2 s (`EARLY_REREAD_MS`; a failed read is off until then),
 and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. So
 that the send rarely waits for that read (0.4 to 0.8 s on sandbox-dev, paid by almost every passkey sign-in), it is
@@ -5123,7 +5130,8 @@ staff turn it off per environment with `early-close:off` (GET /v1/app's `earlyCl
 in `early-wire.ts` before the `leave` slot is reserved and before its banners read; migration 0043, D990). A page
 already open follows a change: a sign-in whose vault's newest GET /v1/app answer is POLICY_FRESH_MS (10 s) old or more
 re-reads it in the background as it starts (`reReadForSignin` in `vault.ts`, after the sign-in has taken its step-2
-answer; never awaited), and the chain step takes the newest answer (`earlyCloseNow`), the earlier one if the re-read
+answer; never awaited), and the chain step takes the newest-sent answer (`earlyCloseNow`; by send order, never by
+clock), the earlier one if the re-read
 failed or hasn't answered. The re-read is its own read (`readApp`, the same apply path as `appConfig`): the saved
 answer stays in place while it runs, so a sign-in started meanwhile takes it at once, and only a re-read that succeeds
 replaces it, when nothing newer has begun or settled. A failed or timed-out one changes nothing. At most one runs. Everything else the sign-in reads stays on its step-2 answer.
@@ -5371,7 +5379,7 @@ leg's two names first), never the sign-in. That holds in both places a window bu
 callback page's relay and the email page's (an email sign-in after a Google leg adds five names to what the entry
 carried). And an entry parked for the chooser after Cancel at Google no longer carries the cancelled leg's two names
 (`withoutFirstLeg` in `goBack`). The API's own phases are `apps/api`'s half of cut 16.
-A sign-in in D1057's order (sign-in first on a returning browser; built, switched off) adds no mark and no timing
+A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
 `relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
@@ -5773,7 +5781,7 @@ fails at the path read (`security.md` "Sign-in step 4", residual risks).
 **The staff switch.** `env_settings` name `late_match`, on by default (migration 0045; no row is on, a row with 0 is
 off). GET /v1/app sends `lateMatch: false` on the vault's read only when it is off; the vault takes only an exact
 `false` as off (`lateMatchOn`). A page already open follows a change the way D990's switch does: the sign-in's
-background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest answer read when the token
+background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest-sent answer (by send order) read when the token
 arrives and again at the decision (`lateMatchNow`). Off: the sign-in is exactly as before D995 (nothing asked of the
 providers for it, the match awaited with `link: true`, the banners read at the chain step). Commands: `admin <env>
 late-match:off --reason "<why>" [--yes]` and `late-match:on` (`docs/operations.md` "Sign-in step 4: the email match

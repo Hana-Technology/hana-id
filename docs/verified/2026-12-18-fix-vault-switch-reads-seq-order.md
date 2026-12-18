@@ -1,0 +1,3 @@
+# Verified on 2026-12-18: `fix/vault-switch-reads-seq-order`
+
+- `docs/architecture.md`: "The page", the early close (D990) and sign-in step 4 (D995) switches, and "The shared-wallet line": GET /v1/app answers for the instant sign-in, early-close and late-match switches, the other apps and the partner labels apply by send order (`readApp`'s `seq`), never by clock, so two reads sent in the same tick are still ordered; a consent's answers stay ordered by clock (a register's answer is ordered against them) with send order settling two reads in the same tick; checked against `packages/web/src/vault/vault.ts` (not merged, not deployed)

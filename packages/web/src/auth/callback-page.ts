@@ -17,11 +17,13 @@
 // - sign-in first on a returning browser (D1057, auth/signin-first.ts; the entry says `signinFirst`): the second_request
 //   order chosen per sign-in. The login's openid ID token is relayed with `access: 'follow'` (an app without email
 //   login's too), then the silent email request; its access token goes to slot 1 and refreshes the browser's marker.
-//   Google needing the user for that request (SILENT_ERRORS) clears the marker for 30 days and shows nothing:
-//   slot 1 says "not given" (`access_denied`) and the window goes on to the follow-up mode, so a user with a wallet
-//   signs in as usual and only an identity with no wallet sees the vault's D264 screen. A cancel on its first Google
-//   screen goes back to the login's choices (D341). token_first's silent ID request answering sets the marker too;
-//   with SIGNIN_FIRST_FOR_RETURNING off nothing reads or writes it;
+//   Google needing the user for that request (SILENT_ERRORS, or Google's own `access_denied`) clears the marker for
+//   30 days and shows nothing: slot 1 says "not given" (`access_denied`) and the window goes on to the follow-up mode,
+//   so a user with a wallet signs in as usual and only an identity with no wallet sees the vault's D264 screen. Any
+//   other answer to it is relayed as it is and puts the browser back on today's order for a day (PAUSE_MS). A cancel
+//   on its first Google screen goes back to the login's choices (D341); a first-leg token stopped by the claim
+//   allow-list clears the marker for 30 days. token_first's silent ID request answering sets the marker too; with
+//   SIGNIN_FIRST_FOR_RETURNING off nothing reads or writes it;
 // - case B's "Link and continue" (the email step stored it): the token carries `caseB {linkTicket, emailSub}` (D139);
 // - a proof the vault asked for (a link method's, `leg: 'proof'`) goes to its own follow-up slot;
 // then, instead of closing, the window goes to /login/email's follow-up mode, which reads the vault's next notice
@@ -74,7 +76,7 @@ import {
   unverifiedSub,
 } from './google.ts';
 import { type TakenLogin, ZeroedKeyError, fitRelayTimings, liveFollowSlot, refuseZeroedKey, storeLoginEntry, takeLogin, withoutFirstLeg, zeroTaken } from './login-storage.ts';
-import { SIGNIN_FIRST_FOR_RETURNING, clearReturning, markReturning, markerStorage } from './signin-first.ts';
+import { SIGNIN_FIRST_FOR_RETURNING, clearReturning, markReturning, markerStorage, pauseReturning } from './signin-first.ts';
 import { BTN, alert } from './ui.ts';
 import { LOAD_FAILED_TEXT } from './load-watch.ts';
 import { type PageWindow, isFramed } from './page-window.ts';
@@ -582,21 +584,27 @@ async function tokenFirstId(deps: CallbackRun, fragment: Exclude<CallbackFragmen
   return relayLeg(deps, { ...fragment, state: slot }, taken, scriptStart);
 }
 
-/** D1057: sets or clears the returning-browser marker for `clientId`, only with the switch on. Never throws. */
-function keepMarker(deps: CallbackRun, clientId: string | undefined, how: 'set' | 'clear'): void {
+/**
+ * D1057: sets the returning-browser marker for `clientId`, clears it (NOT_BEFORE_MS) or pauses it (PAUSE_MS), only
+ * with the switch on. Never throws.
+ */
+function keepMarker(deps: CallbackRun, clientId: string | undefined, how: 'set' | 'clear' | 'pause'): void {
   if (!(deps.signinFirst ?? SIGNIN_FIRST_FOR_RETURNING) || !clientId) return;
   const now = deps.now ?? (() => Date.now());
   const markers = deps.markers === undefined ? markerStorage(deps.win) : deps.markers;
   if (how === 'set') markReturning(markers, clientId, now());
-  else clearReturning(markers, clientId, now());
+  else if (how === 'clear') clearReturning(markers, clientId, now());
+  else pauseReturning(markers, clientId, now());
 }
 
 /**
  * D1057: a returning browser's silent email request (the login's ID token is already relayed). Its access token goes
  * to slot 1 and refreshes the marker. Google needing the user (SILENT_ERRORS: no grant for this account, a Google
- * session that refuses silent requests) clears the marker (today's order until NOT_BEFORE_MS) and is told to the vault
- * as "not given" (`access_denied`) with no screen here; any other answer (a transient `server_error`, a malformed one)
- * is relayed as it is and leaves the marker alone, so one bad answer from Google doesn't cost a month. The
+ * session that refuses silent requests) or refusing (its own `access_denied`) clears the marker (today's order until
+ * NOT_BEFORE_MS) and is told to the vault as "not given" (`access_denied`) with no screen here; any other answer (a
+ * transient `server_error`, an `invalid_request`, a malformed one) is relayed as it is and pauses the marker (today's
+ * order until PAUSE_MS): one bad answer from Google doesn't cost a month, and a lasting one isn't met on every
+ * sign-in (an identity with no wallet would otherwise get `email_match_unavailable` on each retry). The
  * vault signs in a user with a wallet or an account as usual (D255) and shows only an identity with no wallet its
  * "Your Google email address is needed" screen (D264), in the follow-up mode this window goes on to. Never Hana's
  * explainer: the wallet may already be loading, and the window must not wait for an answer the sign-in doesn't need.
@@ -606,10 +614,11 @@ function signinFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFragment
     keepMarker(deps, taken.clientId, 'set');
     return relayLeg(deps, fragment, taken, scriptStart);
   }
-  if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error)) {
+  if (fragment.kind === 'error' && (SILENT_ERRORS.has(fragment.error) || fragment.error === GOOGLE_CANCEL)) {
     keepMarker(deps, taken.clientId, 'clear');
     return relayLeg(deps, { kind: 'error', state: fragment.state, error: GOOGLE_CANCEL }, taken, scriptStart);
   }
+  keepMarker(deps, taken.clientId, 'pause');
   return relayLeg(deps, fragment, taken, scriptStart);
 }
 
@@ -647,7 +656,11 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
   if (fragment.kind === 'token') {
     const claims = unverifiedClaims(fragment.idToken);
     const claim = claims ? disallowedClaim(claims) : null;
-    if (claim !== null) return stopLogin(deps, taken, fragment.state, 'token_has_pii', claim);
+    if (claim !== null) {
+      // A returning browser's first leg (sign-in first): its next sign-ins are today's order, for 30 days.
+      if (taken.signinFirst && !taken.leg && !taken.task) keepMarker(deps, taken.clientId, 'clear');
+      return stopLogin(deps, taken, fragment.state, 'token_has_pii', claim);
+    }
   }
   let payload: RelayPayload | null = payloadFor(fragment, taken);
   // second_request: the login's own token says an access token follows, in slot 1 (never with a link task's proof, a

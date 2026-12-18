@@ -4,20 +4,21 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnv, type Manifest, manifestPath } from '@hana-id/env';
-import { contractVerify, recordFile, type UpgradeDeps, verifiedFile } from '@hana-id/scripts/lib/contract-upgrade.ts';
+import { contractPrepare, contractVerify, recordFile, type UpgradeDeps, type UpgradeRpc, verifiedFile } from '@hana-id/scripts/lib/contract-upgrade.ts';
+import { writeCouncilKey } from '@hana-id/scripts/lib/council.ts';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { CARGO_NEAR_VERSION } from '@hana-id/scripts/lib/deploy-run.ts';
 import { codeHashOf } from '@hana-id/scripts/lib/near.ts';
 import type { Recorder, RunEvent } from '@hana-id/scripts/lib/run-record.ts';
 import { councilPolicy, readPin } from '@hana-id/scripts/lib/sputnik.ts';
 import { SimChain } from '@hana-id/scripts/test/sim-chain.ts';
-import { fcEntry, fullEntry, NEAR, NOW, tempRoots } from '@hana-id/scripts/test/sim-fixtures.ts';
+import { fcEntry, fullEntry, keychainKey, NEAR, NOW, secretFragments, tempRoots } from '@hana-id/scripts/test/sim-fixtures.ts';
 import { fakeSignerWasm } from '@hana-id/scripts/test/wasm-fixture.ts';
 import type { Stamp } from '@hana-id/scripts/verify-stamp.mjs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderDeploy } from '../public/render.js';
-import { type ContractKind, type ContractRunContext, NO_SEND, READ_METHODS, RPC_TIMEOUT_MS, STOPPED, consoleRpc, runContractStep, spawnCargo, stoppableRpc } from '../src/contract-run.ts';
-import { LOCK_FILE, deployController } from '../src/deploy.ts';
+import { type CheckRpc, type ContractKind, type ContractRunContext, NO_SEND, type PendingCheck, READ_METHODS, RPC_TIMEOUT_MS, STOPPED, type SignRunDeps, checkSend, consoleRpc, hashInError, runContractStep, runSigningStep, spawnCargo, stoppableRpc } from '../src/contract-run.ts';
+import { LOCK_FILE, NOT_SURE, deployController } from '../src/deploy.ts';
 import { tempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -544,5 +545,321 @@ describe('spawnCargo: no terminal, its own process group, progress for the page,
       }
     };
     await until(gone, 5_000);
+  });
+});
+
+// ---- Propose, Approve and Execute: the library's own signing steps, asked for the code through the page ----
+
+describe('Propose, Approve and Execute from the console (the simulated chain, test keys in temp folders)', () => {
+  const [A, B, C] = m.council!.members as [string, string, string];
+  let keys: ReturnType<typeof keychainKey>[];
+  let lockDir: string;
+
+  beforeEach(async () => {
+    keys = [];
+    // Test keys only, in this test's temp folders: each member's council key file and the relayer's keychain key.
+    const scratch = tempRoots().home;
+    for (const member of m.council!.members) {
+      const k = keychainKey(scratch, member);
+      writeCouncilKey(ENV, member, k, roots.secretsRoot);
+      chain.accounts.get(member)!.keys.push(fullEntry(k));
+      keys.push(k);
+    }
+    const rk = keychainKey(roots.home, m.relayer);
+    chain.accounts.get(m.relayer)!.keys.push(fullEntry(rk));
+    keys.push(rk);
+    chain.stateVersionAfterUpgrade = 5;
+    writeFileSync(wasmPath, wasm);
+    // contract:prepare's record of this build (the lib's own step).
+    expect(await contractPrepare([ENV], { ...extra(), build: () => wasmPath, log: () => undefined, interactive: () => false })).toBe(0);
+    lockDir = tempDir();
+  });
+
+  /** The two providers the unclear-send check reads, over the simulated chain: `known` says which know a hash. */
+  const simCheck = (o: { known?: (url: string, hash: string) => boolean | 'no-answer'; urls?: string[] } = {}): ((url: string) => CheckRpc) => (url) => {
+    o.urls?.push(url);
+    const r = chain.rpc();
+    const k = (hash: string) => (o.known ? o.known(url, hash) : chain.sent.length > 0);
+    // A provider with no answer gives none to any read.
+    const read = <F extends (...a: never[]) => Promise<unknown>>(f: F) => ((...a: Parameters<F>) => (k('') === 'no-answer' ? Promise.reject(new Error('NEAR RPC HTTP 429')) : f(...a))) as F;
+    return {
+      chainId: read(r.chainId),
+      account: read(r.account),
+      accessKeys: read(r.accessKeys),
+      view: read(r.view),
+      codeSize: read(r.codeSize),
+      blockTimeMs: read(r.blockTimeMs),
+      txKnown: async (hash: string) => {
+        const got = k(hash);
+        if (got === 'no-answer') throw new Error('NEAR RPC HTTP 429');
+        return got;
+      },
+    } as unknown as CheckRpc;
+  };
+
+  function controller(o: { signDeps?: Partial<SignRunDeps>; checkDelaysMs?: number[] } = {}) {
+    let n = 0;
+    const out: string[] = [];
+    const c = deployController({
+      sign: true,
+      envs: () => [ENV],
+      runningElsewhere: () => false,
+      contractRunningElsewhere: () => false,
+      next: () => ({ resume: null, checks: false }),
+      recorder: ((): Recorder => ({ onEvent: () => undefined, log: () => undefined, logDir: () => '/nowhere', id: () => null, finish: () => undefined })) as never,
+      lockDir: () => lockDir,
+      alive: () => false,
+      random: () => `tok${++n}`.padEnd(43, 'x'),
+      echo: (l) => out.push(l),
+      signDeps: { readManifestText: () => MANIFEST, extra: extra(), checkRpc: simCheck(), ...o.signDeps },
+      contractDeps: { extra: extra() },
+      checkDelaysMs: o.checkDelaysMs ?? [5],
+    });
+    return { c, out };
+  }
+  type Ctl = ReturnType<typeof controller>['c'];
+  const press = (c: Ctl, kind: 'contract-propose' | 'contract-approve' | 'contract-execute', body: Record<string, unknown>) => c.startSigning(kind, { env: ENV, ...body }, c.state(ENV).token);
+  async function question(c: Ctl) {
+    await until(() => c.state(ENV).run?.question !== null && c.state(ENV).run?.question !== undefined);
+    return { run: c.state(ENV).run!, q: c.state(ENV).run!.question! };
+  }
+  const answer = (c: Ctl, code: string | null, typed: string) => {
+    const r = c.state(ENV).run!;
+    return c.answer({ id: r.id, question: r.question?.id, code, answer: typed }, r.token ?? undefined);
+  };
+  const ended = (c: Ctl) => until(() => c.state(ENV).run?.done === true && c.state(ENV).busy === null);
+  /** Nothing secret ever reaches the page. */
+  const noSecrets = (c: Ctl) => {
+    const page = JSON.stringify(c.state(ENV));
+    for (const f of secretFragments(keys)) expect(page).not.toContain(f);
+  };
+
+  it('the whole upgrade: Propose, two Approves, Execute (then Check by itself); one transaction per typed code', async () => {
+    const { c } = controller();
+    // Propose as A: the plan and its code on the page, before anything is signed.
+    expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });
+    let { q } = await question(c);
+    expect(q.code).toMatch(new RegExp(`^${ENV}-[0-9a-f]{6}$`, 'u'));
+    expect(q.sign).toMatchObject({ code: q.code, signedBy: A, to: m.council!.dao, call: 'add_proposal', deposit: '0.1000 NEAR', gas: expect.stringMatching(/ Tgas$/u) });
+    expect(q.sign!.key).toBe(keys[0]!.getPublicKey().toString());
+    expect(q.sign!.keyFile).toContain(`council/${A}.json`);
+    expect(chain.sent).toHaveLength(0);
+    noSecrets(c);
+    expect(answer(c, q.code, q.code!)).toEqual({ ok: true });
+    await ended(c);
+    expect(c.state(ENV).run).toMatchObject({ kind: 'contract-propose', exit: 0, send: 'sent' });
+    expect(c.state(ENV).run!.lines).toContain('Sent.');
+    expect(chain.sent.map((t) => [t.signer, t.receiver])).toEqual([[A, m.council!.dao]]);
+
+    // Approve as B, then C: the proposal number from the chain, checked on both providers by the step.
+    for (const [member, n] of [[B, 2], [C, 3]] as const) {
+      expect(press(c, 'contract-approve', { member, proposal: 0 })).toMatchObject({ ok: true });
+      ({ q } = await question(c));
+      expect(q.sign).toMatchObject({ signedBy: member, call: 'act_proposal', args: '{"id":0,"action":"VoteApprove","memo":null}', deposit: '0.0000 NEAR' });
+      expect(answer(c, q.code, q.code!)).toEqual({ ok: true });
+      await ended(c);
+      expect(c.state(ENV).run, c.state(ENV).run!.lines.join('\n')).toMatchObject({ exit: 0, send: 'sent' });
+      expect(chain.sent).toHaveLength(n);
+    }
+    expect(chain.governance!.pending_upgrade?.code_hash).toBe(codeHashOf(wasm));
+
+    // Execute before the wait ends: refused by the step, nothing sent. Never by itself afterwards either.
+    expect(press(c, 'contract-execute', {})).toMatchObject({ ok: true });
+    await ended(c);
+    expect(c.state(ENV).run).toMatchObject({ exit: 1, send: 'not-sent', question: null });
+    expect(chain.sent).toHaveLength(3);
+    chain.now += 70_000;
+    await tick();
+    expect(chain.sent).toHaveLength(3);
+    expect(c.busy()).toBe(false);
+
+    // Execute after it: the relayer signs; the live code is the new one; Check runs by itself.
+    expect(press(c, 'contract-execute', {})).toMatchObject({ ok: true });
+    ({ q } = await question(c));
+    expect(q.sign).toMatchObject({ signedBy: m.relayer, to: m.signer, call: 'execute_upgrade', args: `the wasm, code hash ${codeHashOf(wasm)}` });
+    expect(answer(c, q.code, q.code!)).toEqual({ ok: true });
+    await until(() => c.state(ENV).run?.kind === 'contract-verify' && c.state(ENV).run?.done === true);
+    expect(chain.sent).toHaveLength(4);
+    expect(chain.accounts.get(m.signer)!.codeHash).toBe(codeHashOf(wasm));
+    noSecrets(c);
+  });
+
+  it('one send per code: a second answer, or a second send in the same run, is refused', async () => {
+    const { c } = controller();
+    expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });
+    const { q } = await question(c);
+    expect(answer(c, q.code, q.code!)).toEqual({ ok: true });
+    // The question is gone the moment it is answered.
+    expect(answer(c, q.code, q.code!)).toMatchObject({ ok: false });
+    await ended(c);
+    expect(chain.sent).toHaveLength(1);
+
+    // A step that tried to send twice: the second never reaches the chain.
+    const lines: string[] = [];
+    let second: unknown;
+    const twice = (async (argv: readonly string[], d: UpgradeDeps) => {
+      const rpc = d.rpc!(m.rpc) as UpgradeRpc;
+      d.onPlan!(Object.freeze({ step: 'approve' as const, tx: { signer: B, publicKey: keys[1]!.getPublicKey().toString(), receiver: m.council!.dao, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteApprove"}', gas: '200000000000000', deposit: '0' }] }, code: `${ENV}-abcdef`, keyFile: 'x' }));
+      expect(await d.ask!(`Type the code (${ENV}-abcdef) to send it: `)).toBe(`${ENV}-abcdef`);
+      const { txActions } = await import('@hana-id/scripts/lib/tx-plan.ts');
+      const act = txActions({ signer: B, publicKey: '', receiver: m.council!.dao, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteApprove"}', gas: '200000000000000', deposit: '0' }] });
+      await rpc.sendTx({ accountId: B, keyPair: keys[1]! }, m.council!.dao, act);
+      second = await rpc.sendTx({ accountId: B, keyPair: keys[1]! }, m.council!.dao, act).catch((e: Error) => e);
+      return 0;
+    }) as unknown as typeof contractPrepare;
+    const out = await runSigningStep('contract-approve', ENV, { member: B, proposal: 0 }, { log: (l) => lines.push(l), onEvent: () => undefined, onPlan: () => undefined, ask: async (_q, code) => code }, { readManifestText: () => MANIFEST, extra: extra(), approve: twice });
+    expect((second as Error).constructor.name).toBe('NothingSent');
+    expect((second as Error).message).toMatch(/one transaction per code/u);
+    expect(chain.sent).toHaveLength(2);
+    expect(out.send).toBe('sent');
+  });
+
+  it('a stale or other-run code is refused, and a wrong typed code sends nothing', async () => {
+    const { c } = controller();
+    expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });
+    const first = (await question(c)).q;
+    // Stop at the question: nothing sent.
+    const r1 = c.state(ENV).run!;
+    expect(c.stop({ id: r1.id }, r1.token ?? undefined)).toEqual({ ok: true });
+    await ended(c);
+    expect(c.state(ENV).run).toMatchObject({ send: 'not-sent', exit: 1 });
+
+    // Try again: a new run, a new code (a random value of the run goes into it), for the same transaction.
+    expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });
+    const second = (await question(c)).q;
+    expect(second.code).not.toBe(first.code);
+    expect(second.sign!.args).toBe(first.sign!.args);
+    // The code the page showed in the earlier run: refused before the step sees it.
+    expect(answer(c, first.code, first.code!)).toEqual({ ok: false, status: 409, why: 'the plan changed since you read it: read the new one' });
+    expect(c.state(ENV).run!.question?.id).toBe(second.id);
+    // This run's question, but the earlier code typed: the step stops, nothing sent.
+    expect(answer(c, second.code, first.code!)).toEqual({ ok: true });
+    await ended(c);
+    expect(c.state(ENV).run).toMatchObject({ send: 'not-sent', exit: 1 });
+    expect(chain.sent).toHaveLength(0);
+  });
+
+  it('"Not sure yet": Try again is off until the transaction is checked by its hash, on both providers', async () => {
+    // The node took the transaction but gave no answer: NearRpc's timeout, naming the hash.
+    const real = chain.rpc();
+    const flaky = () => ({ ...real, sendTx: async (...a: Parameters<typeof real.sendTx>) => {
+      const r = await real.sendTx(...a);
+      throw new Error(`Timed out waiting for transaction ${r.hash}: it may or may not have landed: read the chain before sending again`);
+    } });
+    const urls: string[] = [];
+    let fallbackAnswers = false;
+    // Neither provider answers at first (the env's rpc lags: no transaction, no effect yet); then rpcFallback knows it.
+    const known = (url: string) => (url === m.rpc || !fallbackAnswers ? ('no-answer' as const) : true);
+    const { c } = controller({ signDeps: { extra: { ...extra(), rpc: flaky }, checkRpc: simCheck({ known, urls }) } });
+    expect(press(c, 'contract-approve', { member: B, proposal: 99 })).toMatchObject({ ok: true });
+    await ended(c);
+    // (proposal 99 doesn't exist: refused, nothing sent; now the real one)
+    expect(c.state(ENV).run).toMatchObject({ send: 'not-sent' });
+    // Propose first, so there is a proposal to vote on.
+    expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });
+    let { q } = await question(c);
+    expect(answer(c, q.code, q.code!)).toEqual({ ok: true });
+    await ended(c);
+    expect(c.state(ENV).run).toMatchObject({ send: 'unsure' });
+    expect(c.state(ENV).unsure).toBe(true);
+    expect(c.state(ENV).run!.lines).toContain(NOT_SURE);
+    // Try again (and any other signing step on this env) waits.
+    for (const [kind, body] of [['contract-propose', { member: A }], ['contract-approve', { member: B, proposal: 0 }], ['contract-execute', {}]] as const) expect(press(c, kind, body)).toEqual({ ok: false, status: 409, why: NOT_SURE });
+    await until(() => urls.includes(m.rpcFallback!) && urls.filter((u) => u === m.rpcFallback).length >= 3);
+    expect(c.state(ENV).unsure).toBe(true);
+    // The second provider answers: settled as sent; Try again is on again.
+    fallbackAnswers = true;
+    await until(() => c.state(ENV).unsure === false);
+    expect(c.state(ENV).run).toMatchObject({ send: 'sent' });
+    expect(c.state(ENV).run!.lines.at(-1)).toBe('Sent.');
+    expect(chain.sent).toHaveLength(1);
+    expect(press(c, 'contract-approve', { member: B, proposal: 0 })).toMatchObject({ ok: true });
+    ({ q } = await question(c));
+    expect(q.sign!.signedBy).toBe(B);
+  });
+
+  it('the unclear-send check: either provider knowing the hash or showing the effect is "Sent."; both saying no is "Not sent."', async () => {
+    const pending = (o: Partial<PendingCheck> = {}): PendingCheck => ({ kind: 'contract-approve', env: ENV, hash: 'hashX', signer: B, codeHash: codeHashOf(wasm), proposal: 0, member: B, ...o });
+    const urls: string[] = [];
+    const deps = (known: (url: string) => boolean | 'no-answer'): SignRunDeps => ({ readManifestText: () => MANIFEST, checkRpc: simCheck({ known, urls }) });
+    // The effect on chain: the proposal (Propose), the member's vote (Approve), the live code (Execute).
+    expect(await checkSend(pending({ kind: 'contract-propose', proposal: null, member: A }), deps(() => false))).toBe('not-sent');
+    expect(new Set(urls)).toEqual(new Set([m.rpc, m.rpcFallback]));
+    // No proposal to read the vote on: not settled.
+    expect(await checkSend(pending(), deps(() => false))).toBe('unsure');
+    expect(await runSigningStep('contract-propose', ENV, { member: A }, { log: () => undefined, onEvent: () => undefined, onPlan: () => undefined, ask: async (_q, code) => code }, { readManifestText: () => MANIFEST, extra: extra() })).toMatchObject({ send: 'sent', exit: 0 });
+    expect(await checkSend(pending({ kind: 'contract-propose', proposal: null, member: A }), deps(() => false))).toBe('sent');
+    expect(await checkSend(pending(), deps(() => false))).toBe('not-sent');
+    expect(await checkSend(pending(), deps((u) => u === m.rpcFallback))).toBe('sent');
+    expect(await checkSend(pending(), deps((u) => (u === m.rpc ? false : 'no-answer')))).toBe('unsure');
+    chain.accounts.get(m.signer)!.codeHash = codeHashOf(wasm);
+    expect(await checkSend(pending({ kind: 'contract-execute', signer: m.relayer, member: null, proposal: null }), deps(() => false))).toBe('sent');
+    // A provider that says it is another chain counts for nothing.
+    const mainnet = (url: string) => ({ ...simCheck({ known: () => true })(url), chainId: async () => 'mainnet' }) as CheckRpc;
+    expect(await checkSend(pending(), { readManifestText: () => MANIFEST, checkRpc: mainnet })).toBe('unsure');
+  });
+
+  it('the page shows a public key, never anything with a secret key\'s length', async () => {
+    const { shownPublicKey } = await import('../src/contract-run.ts');
+    const pub = keys[0]!.getPublicKey().toString();
+    expect(shownPublicKey(pub)).toBe(pub);
+    // An ed25519 secret key (64 bytes) where the public key should be: blanked.
+    expect(shownPublicKey(keys[0]!.toString())).not.toContain(keys[0]!.toString().slice(8, 30));
+    expect(shownPublicKey('ed25519:short')).toBe('ed25519:short');
+  });
+
+  it('a send error that names no transaction (before it was signed) is "Not sent."; one naming it is "Not sure yet"', async () => {
+    expect(hashInError('Timed out waiting for transaction 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin: it may or may not have landed')).toBe('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin');
+    expect(hashInError('NEAR rejected transaction abc123: InvalidNonce')).toBe('abc123');
+    expect(hashInError('Transaction hash7 failed: boom')).toBe('hash7');
+    expect(hashInError('Key ed25519:xyz is not an access key of a.testnet')).toBeNull();
+    expect(hashInError('NEAR RPC HTTP 429')).toBeNull();
+    const before = (async () => {
+      throw new Error('NEAR RPC HTTP 429');
+    }) as never;
+    const real = chain.rpc();
+    const out = await runSigningStep('contract-propose', ENV, { member: A }, { log: () => undefined, onEvent: () => undefined, onPlan: () => undefined, ask: async (_q, code) => code }, { readManifestText: () => MANIFEST, extra: { ...extra(), rpc: () => ({ ...real, sendTx: before }) } });
+    expect(out).toEqual({ exit: 1, send: 'not-sent', check: null });
+  });
+
+  it('the judge runs only on a press: reading the state, however often, never starts a step', async () => {
+    const ran: string[] = [];
+    const c = deployController({
+      sign: true,
+      envs: () => [ENV],
+      runningElsewhere: () => false,
+      next: () => ({ resume: null, checks: false }),
+      lockDir: () => lockDir,
+      echo: () => undefined,
+      signRun: async (kind) => (ran.push(kind), { exit: 0, send: 'sent', check: null }),
+      signDeps: { readManifestText: () => MANIFEST },
+    });
+    for (let i = 0; i < 50; i++) c.state(ENV);
+    expect(ran).toEqual([]);
+    expect(c.state(ENV)).toMatchObject({ sign: true, unsure: false, run: null });
+  });
+
+  it('the page names the env, a member from the manifest and a proposal number, nothing else', () => {
+    const { c } = controller();
+    for (const [kind, body, why] of [
+      ['contract-propose', {}, 'send env, member only'],
+      ['contract-propose', { member: 'someone.testnet' }, 'unknown council member'],
+      ['contract-propose', { member: A, proposal: 1 }, 'send env, member only'],
+      ['contract-approve', { member: B }, 'send env, member, proposal only'],
+      ['contract-approve', { member: B, proposal: '0' }, 'unknown proposal'],
+      ['contract-approve', { member: B, proposal: -1 }, 'unknown proposal'],
+      ['contract-approve', { member: B, proposal: 1.5 }, 'unknown proposal'],
+      ['contract-approve', { member: m.relayer, proposal: 0 }, 'unknown council member'],
+      ['contract-execute', { member: A }, 'send env only'],
+      ['contract-execute', { wasm: '/tmp/x.wasm' }, 'send env only'],
+    ] as const) expect(press(c, kind, body), `${kind} ${JSON.stringify(body)}`).toEqual({ ok: false, status: 400, why });
+    expect(c.startSigning('contract-execute', { env: 'sandbox-other' }, c.state(ENV).token)).toEqual({ ok: false, status: 400, why: 'unknown env' });
+    expect(c.startSigning('contract-execute', { env: ENV }, 'guess')).toEqual({ ok: false, status: 403, why: 'reload the page and try again' });
+    expect(chain.sent).toHaveLength(0);
+  });
+
+  it('off while a step runs in a terminal: "A step is running in a terminal."', () => {
+    const c = deployController({ sign: true, envs: () => [ENV], runningElsewhere: () => false, contractRunningElsewhere: () => true, next: () => ({ resume: null, checks: false }), lockDir: () => lockDir, echo: () => undefined, signDeps: { readManifestText: () => MANIFEST } });
+    expect(c.startSigning('contract-execute', { env: ENV }, c.state(ENV).token)).toEqual({ ok: false, status: 409, why: 'A step is running in a terminal.' });
   });
 });

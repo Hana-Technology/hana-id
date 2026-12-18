@@ -8533,11 +8533,11 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   that can't be loaded or isn't the plan's stops the step with nothing sent. Only `councilPublicKey` and
   `legacyCredentialPublicKey` open a key file at plan time, returning public fields only (D1182); the secret key is
   parsed only inside the send. The key in the plan is for display and early refusal: the binding is the signer account,
-  the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console (P3) runs the judge
-  only on a person's action with `--sign`, never on a page refresh. A lying primary RPC (the env's `rpc`, which every
+  the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console runs the judge
+  only on a person's press in a console started with `--sign`, never on a page refresh (below). A lying primary RPC (the env's `rpc`, which every
   send goes through) can hold a signed transaction and land it later, within the block-hash window (about a day); it
   can't change it, since the transaction is signed. The steps' "may have been sent" check after a failed send reads that
-  same RPC; the console's "not sure yet" check by transaction hash (P3) should read `rpcFallback` too. The build deletes any wasm an earlier
+  same RPC; the console's "not sure yet" check by transaction hash reads `rpcFallback` too (below). The build deletes any wasm an earlier
   build left and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an old file is never recorded as this commit's.
   What it does not give: an independent check of the code (on sandbox-dev the approver checks against the proposer's own
   record and wasm on the same machine; on another machine the non-reproducible build gives another hash, the approval
@@ -8548,6 +8548,57 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   which stops accidents, not a pseudo-terminal wrapper). On sandbox-dev every council key is on one machine, so two
   different people approving is a rule the people keep, not one the tool can check (`operations.md` "Upgrading the
   contract", "Four eyes").
+- Signing from the deploy console (D1180, D1182; `apps/deploy-console/src/contract-run.ts` `runSigningStep`,
+  `src/sign-gate.ts`; built 2026-12-18, not merged). The console's **Propose**, **Approve as …** and **Execute** run
+  the same `contractPropose`, `contractApprove` and `contractExecute` in the console's process, asked for the
+  transaction's code (`confirmWith: 'code'`): no second signing path, and every refusal above is the console's too.
+  What it adds, and what keeps it to the sandbox:
+  - **Off unless started with `--sign`.** Without it the three routes answer "Signing is off. Start with `--sign`."
+    before the env is looked at, and no step runs, so no key path is touched. A console left running only watches.
+  - **The judge runs only on a press.** The page's 30 s refresh reads the chain through the read-only view
+    (`readContract`); the plan (which opens the key file for its `public_key`, D1182) is made only by a step a POST
+    started. The key itself is read inside the send, held for that one transaction, and never reaches a route.
+  - **The console's own gate** (`signGate`, kept in the console's code so it holds if the library changes), before
+    the step: the env name `sandbox*` and the manifest's own name that env (a renamed copy is refused), `network:
+    "testnet"` read before the schema and after it, `ownerKind: "sputnik"` with the council DAO as owner, every account
+    the manifest names for these steps ending `.testnet`, and an `rpcFallback`; then both providers' `chainId` read as
+    testnet. A refused env answers "Sandbox envs only." and nothing else runs. Before the question, the plan is checked
+    again (`txGate`): one call of the step's method (`add_proposal`, `act_proposal`, `execute_upgrade`), signed by a
+    council member or (Execute) the relayer, to the DAO or (Execute) the signer, every account in it, base64 call
+    arguments decoded, ending `.testnet`, no deposit on Approve or Execute (Propose's bond is the pinned policy's: the library's check). Just before the send, again, with the sending
+    provider's `chainId` read once more. This sits beside the library's own `testnetManifest`/`envProblem`, and
+    `loadMemberKey`'s testnet-only rule.
+  - **The page picks almost nothing.** The body is the env from the console's list, a council member from the
+    manifest (Propose, Approve; a key is never chosen for the person) and, for Approve, a proposal number, which the
+    step checks on both providers to be exactly this build's call. Any other field is refused. The routes pass every
+    guard of the deploy's start (127.0.0.1, Host, `Origin`, `Sec-Fetch-Site`, JSON only, 4 KiB, the session cookie, the
+    action token new after each start) and run in the one run slot, refused while any step runs in a terminal on this
+    machine ("A step is running in a terminal.").
+  - **One transaction per typed code.** The page shows "What is signed" (signer, public key and key file path, never
+    its contents; receiver, call, arguments, deposit, gas) and the code `<env>-<6 hex>`, which mixes in a random value
+    of the run. The answer must name the run, its question and that code: an earlier run's code is refused before the
+    step sees it, and a wrong code typed stops the step with nothing sent. The RPC the step gets passes one `sendTx`
+    per run, only for the plan shown; a second is refused before it is built (`NothingSent`).
+  - **No key in the browser.** The public key is shown only when it has a public key's length (ed25519 43 or 44
+    base58 characters, secp256k1 87 or 88); every other string passes `redact`. No key, signature or transaction goes
+    into the run record (D1093).
+  - **Sends are never retried.** After a send the step says "Sent." (the provider answered with the transaction),
+    "Not sent." (nothing was signed: no send call, or an error from before signing, which names no transaction), or
+    "Not sure yet. Checking…" (signed and sent, no clear answer: the error names its hash). Then the console looks the
+    hash up (`tx`, a retried read) and reads the effect (Propose: an open proposal of this build by the member;
+    Approve: the member's vote; Execute: the live code hash) on **both** `rpc` and `rpcFallback`: "Sent." if either
+    shows the transaction or its effect, "Not sent." only if both answer that they know no such transaction and show no
+    effect; otherwise it checks again (10 s, 30 s, then every 60 s). Until then Propose, Approve and Execute on that env
+    are refused ("Not sure yet. Checking…"). Try again runs the whole step again: new reads, new judge, new code. A
+    transaction still in flight and Try again's would use the same key nonce, so only one lands; a stuck transaction
+    that lands between Try again's second judge and its nonce read is caught by the DAO for a vote (one per member)
+    and the contract for an execute (nothing pending), but could leave a second proposal (and bond) for Propose.
+  - **Nothing executes by itself.** Execute turns on once the chain's clock passes the wait, and a person presses it
+    and types the code. After an Execute that went through, Check (`contract:verify`, no key) runs by itself.
+  - What it does not stop: script in the console's page (a browser extension with access to every site) can read the
+    code on the page and press Send, casting the vote or the execute the person is about to cast, sooner than meant.
+    It can't choose another receiver, deposit, env or mainnet, or read a key. The code shown on the page (D1180 3A) is
+    what allows this; a browser profile with no extensions avoids it.
 - Watchdog (D82, D86): its own service, key and Cloudflare account. It cancels a pending key Google doesn't publish,
   deletes the updater key that proposed one (not when it is Google's own material from the last 24 h, a retirement race:
   D153), and pauses only when such a key is active on chain; everything else is

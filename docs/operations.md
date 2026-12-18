@@ -1295,11 +1295,13 @@ pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed 
 real env yet.
 
 **Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below; phase 3
-adds the contract's **Build** and **Check**, "Build and Check from the console" below). In a
+adds the contract's **Build** and **Check**, "Build and Check from the console" below, and, started with `--sign`, its
+**Propose**, **Approve** and **Execute**, "Propose, Approve and Execute from the console" below). In a
 second terminal, from the same checkout:
 
 ```sh
 corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
+corepack pnpm deploy:console sandbox-dev --sign   # the same, with Propose, Approve and Execute on (sandbox envs only)
 ```
 
 It shows, per testnet env, with a verdict first and details one click away:
@@ -1425,8 +1427,8 @@ section, two buttons that use no key and send nothing:
   takes the env only, as for every Build.
 - **Check** runs `contract:verify <env>`: the same `contractVerify`, which writes the same
   `.secrets/<env>/contract-verified.json` pass `deploy:all` needs (D1157), through the lib's own code. It is a button
-  for now; it will run by itself after the console's Execute, once that exists. It is the primary button once the
-  Contract section shows the upgrade executed.
+  and also runs by itself after the console's Execute went through. It is the primary button once the Contract
+  section shows the upgrade executed.
 - Both are runs of the Deploy box's one slot: their output shows there ("Building", "Checking"), then "Built." or
   "Build failed: <reason>", "Check passed." or "Check failed: <reason>". One run at a time, as for a deploy: refused
   while the console runs anything (any env), while a deploy runs in a terminal on this machine, while a contract step
@@ -1444,7 +1446,7 @@ section, two buttons that use no key and send nothing:
   an allow-list of the reads they make (`chainId`, `account`, `accessKeys`, `view`, `codeSize`, `blockTimeMs`);
   anything else, a send or a raw `call` included, is refused. The record is the step's own, events only, as from the terminal (`createRecorder(…, { folder:
   false })`), so they show in the upgrade's legs and History like a terminal run.
-- The signing steps (Propose, Approve, Execute) are not in the console: run them in your terminal.
+- The signing steps (Propose, Approve, Execute) are in the console only when it was started with `--sign` (next).
 
 Guards: `POST /api/contract/build` and `/api/contract/check` are in `ACTION_PATHS` and pass every guard the deploy's
 start does (the session cookie, `Origin`, `Sec-Fetch-Site`, JSON only, 4 KiB, the action token, new after each start).
@@ -1456,6 +1458,54 @@ the real `contractPrepare` and `contractVerify` against the simulated chain, the
 the terminal's, the RPC allow-list, `spawnCargo`'s process group gone after Stop, a grandchild's included),
 `scripts/test/contract-upgrade.test.ts` (HEAD or tree moved during the build), `test/server.test.ts`
 (the new paths guarded like the deploy's: wrong Origin, no token, a stale token) and `test/render.test.ts`.
+
+**Propose, Approve and Execute from the console** (phase 3, piece P3; D1180, D1182). Start the console with `--sign`
+(`corepack pnpm deploy:console sandbox-dev --sign`); without it the console only watches, and the Contract section says
+"Signing is off. Start with `--sign`." The buttons sign the sandbox council's contract-upgrade transactions with the
+keys on this machine (the council members' `.secrets/<env>/council/<member>.json`, the relayer's
+`~/.near-credentials/testnet/<relayer>.json`), through the same `contractPropose`, `contractApprove` and
+`contractExecute` as the terminal, asked for the transaction's code instead of the env name. Every refusal of the
+terminal's steps (table in "Upgrading the contract") is the console's too. Sandbox envs only: any other env answers
+"Sandbox envs only." before anything is read but its manifest (`apps/deploy-console/src/sign-gate.ts`; `docs/security.md`
+"Signing from the deploy console").
+
+- Under the Contract section, by where the upgrade stands: a build not proposed yet offers **Propose as council-a**,
+  **… council-b**, **… council-c** (one per member: a key is never picked for you); a proposal offers **Approve as
+  council-x** for each member who has not voted on it, its number taken from the chain, and says "Needs one more
+  approval." when one more is needed; a passed proposal offers **Execute**, off with "Execute from <time> (chain
+  time)." until the chain's clock passes the wait, then "Ready to execute.". The page reads the chain at once after
+  each press and once when the wait ends, besides its 30 s refresh. Execute never runs by itself.
+- A press starts the step in the Deploy box. It reads and judges the chain, then shows **What is signed** (Signed by,
+  Key: the public key and the key file's path, never its contents; To, Call, Arguments, Deposit, Gas) and "Signs one
+  transaction. Type `<env>-<6 hex>` to send." **Send** turns on once that code is typed. After your answer the step
+  reads and judges again and refuses if the transaction changed ("The plan changed. Read it again."), then sends one
+  transaction. **Stop** at the question ends it with nothing sent.
+- One transaction per code. The code mixes in a random value of the run, so a code from an earlier run (another tab,
+  a Stop and a new press) is refused ("the plan changed since you read it: read the new one"), and a wrong code typed
+  stops the step with nothing sent.
+- After the send the Deploy box says **Sent.**, **Not sent.** (with the refusal) or **Not sure yet. Checking…** (the
+  transaction was signed and sent, and no clear answer came). Not sure yet is checked by the transaction's hash and its
+  effect on chain on both NEAR providers (`rpc` and `rpcFallback`): at once, after 10 s, 30 s, then every minute, until
+  it reads Sent. or Not sent. Meanwhile Propose, Approve and Execute on that env are refused ("Not sure yet.
+  Checking…"). **Try again** (shown after a step that did not go through) presses the same button again: new reads, a
+  new plan, a new code to type. Sends are never retried by themselves.
+- After an Execute that went through, the Deploy box says "Live: new code. Checking…" and runs **Check**
+  (`contract:verify`) by itself: "Check passed." or "Check failed: <reason>".
+- Like Build and Check: one run at a time in the one slot, refused while the console runs anything or a step runs in a
+  terminal on this machine ("A step is running in a terminal."; a contract step on any env, as they share the wasm),
+  and under another console's lock. Each run writes the step's own run record, as from the terminal.
+
+Guards: `POST /api/contract/propose`, `/api/contract/approve` and `/api/contract/execute` pass every guard of the
+deploy's start (the session cookie, `Origin`, `Sec-Fetch-Site`, JSON only, 4 KiB, the action token). Their bodies are
+`{ "env" }` (Execute), `{ "env", "member" }` (Propose) and `{ "env", "member", "proposal" }` (Approve), the member one
+of the manifest's council, nothing else. The answer goes to `/api/deploy/answer` with the run's token, the question's id
+and its code. The plan is made only by a press, never by the page's refresh, so the key file is opened only then (its
+`public_key` for the plan; the key itself inside the send). Tests: `apps/deploy-console/test/sign-gate.test.ts` (a
+mainnet, a stage-like and a renamed manifest, among others, refused before any step or read; the transaction checks;
+`--sign` off refuses every press before the env is read), `test/contract-run.test.ts` (the whole upgrade against the
+simulated chain with test keys in temp folders, one send per code, a stale or other-run code refused, "Not sure yet"
+blocking Try again until the check reads both providers, the check's verdicts), `test/server.test.ts` (the three paths
+guarded) and `test/render.test.ts`.
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
@@ -2058,7 +2108,9 @@ tries before it was over did nothing), `execute_upgrade`, reading the code hash 
 session-pool relay keys so they could call the new method. The Tech Lead asked for fewer hand-run commands, as D989 did
 for the databases. Now it is five commands, each run by a person in their own terminal, from a clean checkout of the
 commit being deployed (as for `deploy:prepare`), after `corepack pnpm verify --full`. Steps 1 and 5 can also run from
-the deploy console's **Build** and **Check** buttons (the same functions; "Build and Check from the console").
+the deploy console's **Build** and **Check** buttons (the same functions; "Build and Check from the console"), and
+steps 2 to 4, in a console started with `--sign`, from its **Propose**, **Approve** and **Execute** ("Propose, Approve
+and Execute from the console").
 `contract:prepare` fails, writing no record, if HEAD or its tree moved while it built: don't switch branches meanwhile.
 
 ```sh

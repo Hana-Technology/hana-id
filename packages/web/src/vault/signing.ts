@@ -141,7 +141,7 @@ export interface SubjectRules {
    * any-app rule there, with the chain's `solanaMainnet` / `suiMainnet` still required; sign() never sets it.
    *
    * Invariant: set only for a test app. refuseEarly sets it only in a demo build (a test app in a dev testnet env), and
-   * then passes `testApp: false` on purpose, so the D39 block waits for sign() instead of refusing for want of the
+   * then passes `testApp: false` on purpose, so the test-app mainnet check waits for sign() instead of refusing for want of the
    * staff switch; `testApp` can't also be required here without breaking that deferral. Every path it opens is run
    * again in full by sign() with `testApp` and `mainnetDemo` before anything is signed, and the chain's mainnet rule it
    * still needs is itself set only in a demo build.

@@ -8978,7 +8978,10 @@ Fixed:
   contract upgrade puts this build on sandbox-dev (`operations.md` "Upgrading the signer to the standard allocator").
   hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
-  updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
+  updates (automatic PRs) off. Open decision: zod 3 → 4 (D451). Since 2026-12-18 `pnpm-workspace.yaml` `overrides`
+  lift dev-only ws (to 8.23.1, alert #68) and semver (to 7.8.6, alert #71); alert #53 (zod < 4.6.6) stays open for the
+  zod 3 copies in `apps/e2e`'s wallet kit (no zod 3 patch; our schemas use zod 4.6.7) (`operations.md` "Dependency
+  advisories").
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook
   (`docs/operations.md` "`VAULT_KEK`"). Relay errors no longer echo RPC or fetch error text (sweep question 14).
 

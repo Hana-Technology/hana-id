@@ -202,8 +202,8 @@ export interface OwnerAccount {
   policy: unknown;
 }
 
-/** Everything one run reads from the chain. */
-export interface ChainSnapshot {
+/** Every view one run reads from the signer and the owner (everything but the signer's code hash). */
+export interface ChainViews {
   keyChanges: KeyChange[];
   /** Google's issuer: active kids (null: the issuer isn't configured). */
   issuer: IssuerView | null;
@@ -230,10 +230,15 @@ export interface ChainSnapshot {
   governance: GovernanceView;
   /** The owner account (null when `get_config` names none). */
   owner: OwnerAccount | null;
+}
+
+/** One run's chain read: the views (`ChainReader.snapshot`) and the signer's code hash, read apart. */
+export interface ChainSnapshot extends ChainViews {
   /**
-   * The signer account's own `view_account` code hash: the contract code running now. It changes on every code
-   * deployment, also one that left no `pending_upgrade` the watchdog saw (a proposal executed between two runs) or that
-   * never had one (a `DeployContract` with a full-access key, sandbox-dev only).
+   * The signer account's own `view_account` code hash: the contract code running at that read. Diffed against the last
+   * run's, so it shows new code whose `pending_upgrade` the watchdog never saw (proposed and executed between two runs)
+   * or that never had one (a `DeployContract` with a full-access key, sandbox-dev only). It can't show code swapped and
+   * swapped back between two runs, and it trusts the RPC: one that keeps answering the old hash hides the change.
    */
   signerCodeHash: string;
 }
@@ -241,8 +246,13 @@ export interface ChainSnapshot {
 export interface ChainReader {
   /** The RPC's `chain_id` (`testnet`). */
   chainId(): Promise<string>;
-  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, the passkey addresses, governance, the signer's code hash, the owner. */
-  snapshot(): Promise<ChainSnapshot>;
+  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, the passkey addresses, governance, the owner. */
+  snapshot(): Promise<ChainViews>;
+  /**
+   * The signer account's code hash (`view_account`, final finality). Read apart from `snapshot()`, so new code whose
+   * views no longer answer (or answer in another shape) is still alerted.
+   */
+  signerCodeHash(): Promise<string>;
   /**
    * The relayer account's balance and its pool keys' allowances (`view_account`, `view_access_key_list`; read-only).
    * An account that doesn't exist reads as `exists: false` with no balance and no keys; other failures throw.

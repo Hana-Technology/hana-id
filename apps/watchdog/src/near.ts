@@ -4,7 +4,7 @@ import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { actionCreators, createTransaction, encodeTransaction, Signature, SignedTransaction } from '@near-js/transactions';
 import { baseDecode, baseEncode } from '@near-js/utils';
 import { GOOGLE_PROVIDER } from '@hana-id/jwks';
-import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, IssuerKey, IssuerView, KeyChange, LinkThresholds, LinkStatsView, LinkWindow, OwnerAccount, PasskeyConfigView, SelfIssuedView, TxResult, WatchdogMethod } from './chain.ts';
+import type { ChainReader, ChainViews, ChainWriter, ConfigView, GovernanceView, IssuerKey, IssuerView, KeyChange, LinkThresholds, LinkStatsView, LinkWindow, OwnerAccount, PasskeyConfigView, SelfIssuedView, TxResult, WatchdogMethod } from './chain.ts';
 import { WATCHDOG_METHODS } from './chain.ts';
 import { EMAIL_PROVIDER } from './pins.ts';
 import { BODY_LIMITS, readJsonCapped } from './http.ts';
@@ -177,17 +177,17 @@ export class NearChain implements ChainReader {
     return typeof status.chain_id === 'string' ? status.chain_id : '';
   }
 
-  async snapshot(): Promise<ChainSnapshot> {
-    const [keyChanges, issuer, config, governance, emailIssuer, signerAccount] = await Promise.all([
+  // Each read is at `finality: 'final'` on its own, not pinned to one block: a change between two reads of a run is
+  // seen at the next run. Pinning them (one `block` call, then `block_id`) would cost a subrequest and make a lagging
+  // fallback RPC fail on an unknown block.
+  async snapshot(): Promise<ChainViews> {
+    const [keyChanges, issuer, config, governance, emailIssuer] = await Promise.all([
       this.rpc.view<KeyChange[]>(this.signer, 'get_key_changes', {}),
       this.rpc.view<IssuerView | null>(this.signer, 'get_issuer', { provider: GOOGLE_PROVIDER }),
       this.rpc.view<ConfigView>(this.signer, 'get_config', {}),
       this.rpc.view<GovernanceView>(this.signer, 'get_governance', {}),
       this.rpc.view<IssuerView | null>(this.signer, 'get_issuer', { provider: EMAIL_PROVIDER }),
-      // The signer's own code: an upgrade shows here even when its pending_upgrade came and went between two runs.
-      this.rpc.call<{ code_hash?: unknown }>('query', { request_type: 'view_account', finality: 'final', account_id: this.signer }),
     ]);
-    if (typeof signerAccount?.code_hash !== 'string' || signerAccount.code_hash === '') throw new RpcError('Unexpected view_account shape', false);
     const issuerKeys = await this.optionalView<IssuerKey[] | null>('get_issuer_keys', { provider: GOOGLE_PROVIDER });
     // A pre-v3 contract has no get_self_issued: it reads as "no email issuer is self-issued", never as an error.
     const selfIssued = await this.optionalView<SelfIssuedView | null>('get_self_issued', { provider: EMAIL_PROVIDER });
@@ -201,7 +201,7 @@ export class NearChain implements ChainReader {
     // The passkey addresses (contract v6), isolated like the link stats: a failing, malformed or (on a v6+ contract)
     // missing view only marks the passkey diff, never the snapshot, so no cancel or pause depends on it.
     let passkey: PasskeyConfigView | null = null;
-    let passkeyProblem: ChainSnapshot['passkeyProblem'] = null;
+    let passkeyProblem: ChainViews['passkeyProblem'] = null;
     try {
       const read = await this.optionalView<PasskeyConfigView>('get_passkey_config', {});
       if (!read.exists) passkeyProblem = typeof governance.state_version === 'number' && governance.state_version >= 6 ? 'missing' : null;
@@ -214,7 +214,7 @@ export class NearChain implements ChainReader {
     // Isolated: a failing or malformed answer (a later upgrade, a shape mismatch) only marks the link check, never
     // the snapshot, so no Google or email cancel or pause depends on it.
     let linkStats: { value: LinkStatsView | null; exists: boolean } = { value: null, exists: false };
-    let linkStatsProblem: ChainSnapshot['linkStatsProblem'] = null;
+    let linkStatsProblem: ChainViews['linkStatsProblem'] = null;
     try {
       linkStats = await this.optionalView<LinkStatsView>('get_link_stats', {});
       if (linkStats.value !== null && !validLinkStats(linkStats.value)) {
@@ -226,7 +226,13 @@ export class NearChain implements ChainReader {
     }
     const owner = typeof config.owner === 'string' ? await this.ownerAccount(config.owner) : null;
     const email = { issuer: emailIssuer, issuerKeys: emailKeys.value, selfIssued: selfIssued.value, hasSelfIssuedView: selfIssued.exists };
-    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, passkey, passkeyProblem, config, governance, owner, signerCodeHash: signerAccount.code_hash };
+    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, passkey, passkeyProblem, config, governance, owner };
+  }
+
+  async signerCodeHash(): Promise<string> {
+    const account = await this.rpc.call<{ code_hash?: unknown }>('query', { request_type: 'view_account', finality: 'final', account_id: this.signer });
+    if (typeof account?.code_hash !== 'string' || account.code_hash === '') throw new RpcError('Unexpected view_account shape', false);
+    return account.code_hash;
   }
 
   /** A view that older contract code may not have: `exists: false` (value null) on MethodNotFound; other errors throw. */

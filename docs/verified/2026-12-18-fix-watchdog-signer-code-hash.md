@@ -1,7 +1,7 @@
 # Verified on 2026-12-18: `fix/watchdog-signer-code-hash`
 
-- `apps/watchdog/README.md`: step 2 (the signer's own `view_account`) and step 7 (critical `code_hash`, the baseline on an older snapshot, the dev-env limit: new code always seen at the next run, the pending phase under a 5-min delay still not) against `src/near.ts`, `src/diff.ts`, `src/run.ts` and their tests (not merged, not deployed)
-- `docs/operations.md`: the `governance_change` row of the watchdog alert table and the v5 upgrade step 3's watchdog line (the pending upgrade seen only when a run falls inside the delay; the new code always) against `src/diff.ts` (not merged, not deployed)
-- `docs/governance-spec.md`: watchdog step 6 now diffs the signer's code hash, with the baseline rule, against `src/diff.ts` (not merged, not deployed)
-- `docs/contract-interface.md`: the monitoring hand-off's pending-upgrade row names the watchdog's `pending_upgrade` and `code_hash` alerts, against `src/diff.ts` (not merged, not deployed)
-- `docs/playbooks.md`: regenerated from `packages/playbooks/src/alerts.ts` (`governance-change`: the `code_hash` field and its step) (not merged, not deployed)
+- `apps/watchdog/README.md`: step 2 (the signer's `view_account`, read apart from the views) and step 7 (critical `code_hash` for a hash other than the last run's, paged once also when the views fail, info `code_hash_baseline` for a snapshot without one, the limits: the dev-env pending phase, code swapped back inside one gap, an RPC answering the old hash, an unread hash) against `src/near.ts`, `src/diff.ts`, `src/run.ts`, `src/checks.ts` and their tests (not merged, not deployed)
+- `docs/operations.md`: the `governance_change` row and the new info `code_hash_baseline` row of the watchdog alert table, and the v5 upgrade step 3's watchdog line, against `src/run.ts` and `src/diff.ts` (not merged, not deployed)
+- `docs/governance-spec.md`: watchdog step 6 diffs the signer's code hash against the last run's, read apart from the views, with the baseline rule and the limits, against `src/run.ts` and `src/diff.ts` (not merged, not deployed)
+- `docs/contract-interface.md`: the monitoring hand-off's pending-upgrade row names the watchdog's `pending_upgrade` and `code_hash` alerts and the swap-back limit, against `src/diff.ts` (not merged, not deployed)
+- `docs/playbooks.md`: regenerated from `packages/playbooks/src/alerts.ts` (`governance-change`: `code_hash`, `views: "unread"`, its limits and step; new `code-hash-baseline`) (not merged, not deployed)

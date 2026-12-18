@@ -2,8 +2,9 @@
 //   critical: an upgrade proposal (and its cancel or execution), owner or pending owner, withdrawal, watchdog,
 //             updater-key, delay or console-audience change, pause and unpause (also one between two runs:
 //             unpaused_at_ms), the session floor; also mpc, ckd_domain_id and state_version, which only an upgrade
-//             can change; the signer account's own code (`code_hash`, `view_account`: every code deployment, also one
-//             whose pending_upgrade came and went between two runs, or a full-access key's DeployContract with none);
+//             can change; a signer code hash other than the last run's (`code_hash`, `view_account`: also new code
+//             whose pending_upgrade came and went between two runs, or a full-access key's DeployContract with none;
+//             run.ts pages it too when the views fail, and raises `code_hash_baseline` for a snapshot without one);
 //             and the owner account's code or policy (the council DAO's members and vote rules, D81).
 //             Also the owner's immediate issuer actions, which leave no pending state: `set_issuer` (the watched
 //             issuer created, dropped or its iss values changed: field `issuer`) and `remove_issuer_key` (an active

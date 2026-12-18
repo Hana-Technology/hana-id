@@ -2,7 +2,7 @@
 // fake clock and a scripted JWKS. Nothing here reaches the network.
 import { type Jwk, rsaThumbprint } from '@hana-id/jwks';
 import { env } from 'cloudflare:workers';
-import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, KeyChange, LinkStatsView, LinkWindow, PasskeyConfigView, TxResult, WatchdogMethod } from '../src/chain.ts';
+import type { ChainReader, ChainViews, ChainWriter, ConfigView, GovernanceView, KeyChange, LinkStatsView, LinkWindow, PasskeyConfigView, TxResult, WatchdogMethod } from '../src/chain.ts';
 import type { AlertMessage, Notifier, Pager, Sender, SendResult } from '../src/channels.ts';
 import type { Channel } from '../src/checks.ts';
 import { type IdentityResponse, p256Thumbprint } from '../src/identity.ts';
@@ -154,7 +154,9 @@ export class StubChain implements ChainReader {
   config = baseConfig();
   governance = baseGovernance();
   /** The signer account's own code hash (`view_account`): a new deployment changes it. */
-  signerCodeHash = 'SignerCode11111111111111111111111111111111111';
+  codeHash = 'SignerCode11111111111111111111111111111111111';
+  /** The views fail (new code broke one) while the code hash still reads. */
+  failViews = false;
   /** The owner account: a council DAO with the 2-of-3 policy. */
   owner: { code_hash: string; policy: unknown } = { code_hash: 'DAOcode1111111111111111111111111111111111111', policy: councilPolicy() };
   /** Contract v3 (false: v2, no get_self_issued and no `unrecorded_wallets` in get_config). */
@@ -191,9 +193,15 @@ export class StubChain implements ChainReader {
     return this.chain;
   }
 
-  async snapshot(): Promise<ChainSnapshot> {
+  async signerCodeHash(): Promise<string> {
+    if (this.failReads) throw new Error('rpc down');
+    return this.codeHash;
+  }
+
+  async snapshot(): Promise<ChainViews> {
     this.reads++;
     if (this.failReads) throw new Error('rpc down');
+    if (this.failViews) throw new Error('view failed');
     const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
     const kids = [...this.active.keys()].sort();
     const emailKids = [...this.emailActive.keys()].sort();
@@ -219,7 +227,6 @@ export class StubChain implements ChainReader {
       config,
       governance: clone(this.governance),
       owner: { account_id: this.config.owner, ...clone(this.owner) },
-      signerCodeHash: this.signerCodeHash,
     };
   }
 

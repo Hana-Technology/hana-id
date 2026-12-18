@@ -482,12 +482,14 @@ setting (manifest `rpc` and `rpcFallback`), never through the API. Each run:
 6. Diff `get_config` / `get_governance` / the signer's and the owner's accounts against the last run: any change of the owner DAO's
    code or policy, `unpaused_at_ms` (a pause and unpause between two runs), `sessions_valid_from_ms`, any `pending_upgrade` (D84), `pending_owner`,
    `pending_withdrawal`, watchdog or updater-key change, delay change, console-audience change, `paused` or
-   unpause, new code on the signer account (`code_hash` from its `view_account`) → critical alert with the values.
-   Alert only; no action. The code hash catches every deployment, also an upgrade whose `pending_upgrade` was
-   proposed and executed between two runs (a dev env with `governance_delay_ms` under 5 min, where the pending phase
-   itself can go unseen) and a `DeployContract` signed with a full-access key (sandbox-dev, `allowSignerFullAccessKey`),
-   which makes no `pending_upgrade` at all. A snapshot stored before the watchdog read it takes that run's hash as the
-   baseline (no alert).
+   unpause, a signer code hash (`code_hash` from its `view_account`) that differs from the last run's → critical
+   alert with the values. Alert only; no action. The code hash shows an upgrade whose `pending_upgrade` was proposed
+   and executed between two runs (a dev env with `governance_delay_ms` under 5 min, where the pending phase itself can
+   go unseen) and a `DeployContract` signed with a full-access key (sandbox-dev, `allowSignerFullAccessKey`), which
+   makes no `pending_upgrade` at all. It is read apart from the views, so new code that breaks a view still pages
+   (once: only the hash is written back). A snapshot stored before the watchdog read it takes that run's hash as the
+   baseline (info `code_hash_baseline`). Limits: code swapped and swapped back between two runs; an RPC that keeps
+   answering the old hash; a run that can't read the hash compares nothing (the next one that reads it does).
 7. Ping an external dead-man's switch (a heartbeat URL on a third provider); a missing heartbeat alerts critical by
    itself.
 8. Write the run (time, result, each check's outcome, actions taken) to its D1 for the status endpoint.

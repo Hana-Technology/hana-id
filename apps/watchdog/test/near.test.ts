@@ -175,15 +175,17 @@ describe('NearChain', () => {
     await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).rejects.toBeInstanceOf(RpcError);
   });
 
-  it("reads the signer account's own code hash at final finality; an unreadable one fails the snapshot", async () => {
-    const calls = stubRpc(contract());
-    const s = await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot();
-    expect(s.signerCodeHash).toBe(SIGNER_CODE);
+  it("reads the signer account's own code hash at final finality, apart from the views; an unreadable one throws", async () => {
+    const calls = stubRpc(contract({ over: { get_governance: new TypeError('down') } }));
+    const chain = new NearChain(new Rpc([PRIMARY]), SIGNER);
+    // New code whose get_governance fails: the views fail, the code hash still reads.
+    await expect(chain.snapshot()).rejects.toBeInstanceOf(RpcError);
+    expect(await chain.signerCodeHash()).toBe(SIGNER_CODE);
     expect(calls.filter((c) => c.params.request_type === 'view_account').map((c) => c.params)).toEqual([{ request_type: 'view_account', finality: 'final', account_id: SIGNER }]);
     for (const bad of [{ result: { amount: '1' } }, { result: { amount: '1', code_hash: '' } }, { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_ACCOUNT' } } }]) {
       vi.restoreAllMocks();
       stubRpc(contract({ over: { view_account: bad } }));
-      await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot(), JSON.stringify(bad)).rejects.toBeInstanceOf(RpcError);
+      await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).signerCodeHash(), JSON.stringify(bad)).rejects.toBeInstanceOf(RpcError);
     }
   });
 

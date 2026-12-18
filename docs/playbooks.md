@@ -40,6 +40,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [The watchdog's confirmation of a Google key failed](#confirm-failed) | warning | `confirm_failed` |
 | [Key change confirmed, executed or cancelled (info)](#key-change-lifecycle) | info | `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` |
 | [A scheduled config change came into force (info)](#config-matured) | info | `config_matured` |
+| [The signer's code hash recorded as a baseline (info)](#code-hash-baseline) | info | `code_hash_baseline` |
 | [The watchdog's first run (info)](#watchdog-first-run) | info | `first_run` |
 | [Relayer running out of funds (balance or a pool key's allowance)](#relayer-out-of-funds) | critical | `relayer_balance_critical`, `relayer_allowance_critical`, `relayer_pool_empty`, `relayer_balance_low`, `relayer_allowance_low` |
 | [Email signer policy differs from the pins](#signer-policy-mismatch) | critical | `signer_policy_mismatch`, `signer_policy_transition` |
@@ -410,7 +411,7 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
 
 - Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).
 - Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`, `code_hash`.
-- `code_hash`: the signer account runs other code. Normally the run after an executed upgrade; on a dev env whose `governance_delay_ms` is under 5 min it can be the first sign of the upgrade (its `pending_upgrade` came and went between two runs). With no council upgrade at all it was a `DeployContract` signed with the signer's full-access key (sandbox-dev only).
+- `code_hash`: the signer's code hash differs from the last run's. Normally the run after an executed upgrade; on a dev env whose `governance_delay_ms` is under 5 min it can be the first sign of the upgrade (its `pending_upgrade` came and went between two runs). With no council upgrade at all it was a `DeployContract` signed with the signer's full-access key (sandbox-dev only). `details.views: "unread"`: the hash was read but the views failed (new code that broke one), so nothing else was diffed this run. Not seen: code swapped and swapped back between two runs, or an RPC that keeps answering the old hash.
 - Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.
 
 **Impact**
@@ -956,6 +957,37 @@ A delay decrease (the passkey removal wait included) or a console-audience, shar
 - `get_config()` matches the manifest.
 
 **Refs:** [`docs/contract-interface.md#delays`](contract-interface.md#delays), D86 (`docs/decisions.md`) · **See also:** [unexpected-owner-action](#unexpected-owner-action)
+
+<a id="code-hash-baseline"></a>
+
+### The signer's code hash recorded as a baseline (info)
+
+`code-hash-baseline` · info · alert kinds: `code_hash_baseline`
+
+The watchdog's last stored snapshot had no signer code hash, so this run's hash became the baseline without a comparison.
+
+**Signals**
+
+- Info `code_hash_baseline` with `details.code_hash`.
+
+**Impact**
+
+- Expected once, at the first run of the watchdog build that reads the code hash. Code deployed before that run is not compared: it is taken as the starting point.
+
+**Steps**
+
+1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer".
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
+   curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
+   ```
+
+**Verify**
+
+- Later runs raise no `code_hash_baseline`; a later code change pages `governance_change` (`code_hash`).
+
+**Refs:** [`docs/operations.md#watchdog-alerts-runbook`](operations.md#watchdog-alerts-runbook) · **See also:** [governance-change](#governance-change), [watchdog-compromised](#watchdog-compromised)
 
 <a id="watchdog-first-run"></a>
 

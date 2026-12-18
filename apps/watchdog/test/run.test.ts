@@ -791,8 +791,8 @@ describe('governance diff (step 6): alert only', () => {
   it('alerts critical on new signer code whose pending_upgrade came and went between two runs, and calls nothing', async () => {
     const w = await initialized();
     // Proposed and executed between two runs: pending_upgrade null both times, state_version unchanged.
-    const before = w.chain.signerCodeHash;
-    w.chain.signerCodeHash = 'FU7KVxU2111111111111111111111111111111111111';
+    const before = w.chain.codeHash;
+    w.chain.codeHash = 'FU7KVxU2111111111111111111111111111111111111';
     await w.run();
     expect(w.writer.calls).toEqual([]);
     const [g] = await alertsOf(w.store, 'governance_change');
@@ -805,14 +805,57 @@ describe('governance diff (step 6): alert only', () => {
     expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
   });
 
-  it('takes the code hash of a snapshot stored before it was recorded as the baseline', async () => {
+  it('takes the code hash of a snapshot stored before it was recorded as the baseline (info), then diffs against it', async () => {
     const w = await initialized();
+    expect(await alertsOf(w.store, 'code_hash_baseline')).toEqual([]); // a first run is not a re-baseline
     const { signerCodeHash: _c, ...older } = (await w.store.getMeta<Record<string, unknown>>('snapshot'))!;
     await w.store.setMeta('snapshot', older);
-    w.chain.signerCodeHash = 'FU7KVxU2111111111111111111111111111111111111';
+    w.chain.codeHash = 'FU7KVxU2111111111111111111111111111111111111';
     await w.run();
     expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    const [b] = await alertsOf(w.store, 'code_hash_baseline');
+    expect(b?.severity).toBe('info');
+    expect(b?.details).toEqual({ code_hash: 'FU7KVxU2111111111111111111111111111111111111' });
     expect((await w.store.getMeta<Record<string, unknown>>('snapshot'))?.signerCodeHash).toBe('FU7KVxU2111111111111111111111111111111111111');
+    // The run after: the same code raises nothing more; other code pages once.
+    await w.run();
+    expect(await alertsOf(w.store, 'code_hash_baseline')).toHaveLength(1);
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    w.chain.codeHash = 'Third11111111111111111111111111111111111111111';
+    await w.run();
+    const changes = await alertsOf(w.store, 'governance_change');
+    expect(changes.map((g) => g.details.changes)).toEqual([[{ field: 'code_hash', before: 'FU7KVxU2111111111111111111111111111111111111', after: 'Third11111111111111111111111111111111111111111' }]]);
+  });
+
+  it('pages once on new code that breaks a view: the hash is read apart from the views', async () => {
+    const w = await initialized();
+    const before = w.chain.codeHash;
+    w.chain.codeHash = 'Broken1111111111111111111111111111111111111111';
+    w.chain.failViews = true; // e.g. get_governance errors on the new code
+    await w.run();
+    expect(w.writer.calls).toEqual([]);
+    const [g] = await alertsOf(w.store, 'governance_change');
+    expect(g?.severity).toBe('critical');
+    expect(g?.title).toBe('Governance change: code_hash');
+    expect(g?.details).toEqual({ changes: [{ field: 'code_hash', before, after: 'Broken1111111111111111111111111111111111111111' }], views: 'unread' });
+    expect(channelsOf(w, 'governance_change')).toEqual(['email', 'pager', 'slack']);
+    // Only the hash was written back: no page again while the views keep failing, nor once they read again.
+    const stored = (await w.store.getMeta<Record<string, unknown>>('snapshot'))!;
+    expect(stored.signerCodeHash).toBe('Broken1111111111111111111111111111111111111111');
+    await w.run();
+    w.chain.failViews = false;
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
+  });
+
+  it('raises nothing for the code hash when the views fail on unchanged code, or the hash itself is unread', async () => {
+    const w = await initialized();
+    w.chain.failViews = true;
+    await w.run();
+    w.chain.failViews = false;
+    w.chain.failReads = true;
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
   });
 
   it("alerts critical on the owner's immediate remove_issuer_key, which leaves no pending state", async () => {

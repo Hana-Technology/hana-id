@@ -18,7 +18,7 @@
 // so every path is tested against stubs.
 import { GOOGLE_PROVIDER, type Jwk, rsaThumbprint, sameRsaKey } from '@hana-id/jwks';
 import { type DeliveryReport, deliverAlerts, deliveryDetail } from './alerts.ts';
-import type { ChainReader, ChainSnapshot, ChainWriter, KeyChange, WatchdogMethod } from './chain.ts';
+import type { ChainReader, ChainSnapshot, ChainViews, ChainWriter, KeyChange, WatchdogMethod } from './chain.ts';
 import type { Notifier } from './channels.ts';
 import { ALERT_KINDS, type AlertKind, CHANNELS, CHECK_IDS, type CheckId, NEW_KID_CANCEL_LEAD_MS } from './checks.ts';
 import { maybeSendDigest } from './digest.ts';
@@ -368,12 +368,21 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
     // ---- step 2: the chain, through its own RPC ----
     let snap: ChainSnapshot | null = null;
     let networkOk = false;
+    let codeHash: string | null = null;
+    let chainId: string | null = null;
     {
-      let chainId: string | null = null;
       let failures = (await store.getMeta<number>(META.rpcFailures)) ?? 0;
       try {
         chainId = await d.chain.chainId();
-        const s = await d.chain.snapshot();
+        // The code hash first and apart: new code whose views fail is still alerted (signerCodeWithoutViews).
+        try {
+          codeHash = await d.chain.signerCodeHash();
+        } catch {
+          codeHash = null;
+        }
+        const views = await d.chain.snapshot();
+        if (codeHash === null) throw new Error('signer code hash unread');
+        const s: ChainSnapshot = { ...views, signerCodeHash: codeHash };
         failures = 0;
         run.evaluate('wrong_network');
         if (chainId !== cfg.network) {
@@ -574,6 +583,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
       // ---- step 6: governance diff (alert only) ----
       run.check('governance_diff', 'ok');
       await passkeyConfigRead(run, s);
+      if (prev && prev.signerCodeHash === undefined) await codeHashBaseline(run, runId, s.signerCodeHash);
       const diff = diffChain(prev, s, d.now(), selfPrev);
       if (diff.critical.length) {
         await run.event('governance_change', `governance_change:${runId}`, `Governance change: ${diff.critical.map((c) => c.field).join(', ')}`, { changes: diff.critical });
@@ -606,6 +616,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
       await store.setMeta(META.selfChanges, self);
     } else {
       for (const id of ['signer_policy', 'links', 'exit_clients', 'identity_on_chain', 'governance_diff', 'unexecuted_changes'] as const) run.check(id, 'skipped', 'no chain read');
+      if (prev && codeHash !== null && chainId === cfg.network) await signerCodeWithoutViews(run, runId, prev, codeHash);
     }
     // ---- relayer funds (alert only) ----
     let relayerRead = true;
@@ -878,8 +889,8 @@ export type CancelOutcome = 'cancelled' | 'gone' | 'executed' | 'unknown' | 'fai
  * a cancel by someone else (`gone`) from an execution (`executed`: an Add's kid is active, a Remove's kid isn't).
  * Returns the fresh snapshot too, so the run judges the active keys on what is on chain now.
  */
-async function cancelOutcome(run: Run, c: KeyChange): Promise<{ outcome: 'gone' | 'executed' | 'unknown'; fresh: ChainSnapshot | null }> {
-  let fresh: ChainSnapshot | null = null;
+async function cancelOutcome(run: Run, c: KeyChange): Promise<{ outcome: 'gone' | 'executed' | 'unknown'; fresh: ChainViews | null }> {
+  let fresh: ChainViews | null = null;
   try {
     fresh = await run.d.chain.snapshot();
   } catch {
@@ -1023,6 +1034,26 @@ async function checkActiveKeys(run: Run, s: ChainSnapshot, jwks: Map<string, Jwk
 }
 
 /** Info alerts for changes that left the queue without this watchdog: executed after the delay, or cancelled. */
+/** Info: a stored snapshot without the signer's code hash (an older build's): this hash is the baseline from now. */
+async function codeHashBaseline(run: Run, runId: number, hash: string): Promise<void> {
+  await run.event('code_hash_baseline', `code_hash_baseline:${runId}`, 'Signer code hash recorded as the baseline', { code_hash: hash });
+}
+
+/**
+ * The views failed but the code hash was read: new code that breaks a view (or answers in another shape) must not
+ * hide itself. A hash other than the last run's pages `governance_change` (`code_hash`) once: only that field of the
+ * stored snapshot is updated, so the next run (with or without its views) compares with the new code.
+ */
+async function signerCodeWithoutViews(run: Run, runId: number, prev: StoredSnapshot, hash: string): Promise<void> {
+  if (prev.signerCodeHash === hash) return;
+  if (prev.signerCodeHash === undefined) await codeHashBaseline(run, runId, hash);
+  else {
+    const changes = [{ field: 'code_hash', before: prev.signerCodeHash, after: hash }];
+    await run.event('governance_change', `governance_change:${runId}`, 'Governance change: code_hash', { changes, views: 'unread' });
+  }
+  await run.d.store.setMeta(META.snapshot, { ...prev, signerCodeHash: hash } satisfies StoredSnapshot);
+}
+
 async function queueExits(run: Run, prev: StoredSnapshot | null, s: ChainSnapshot): Promise<void> {
   if (!prev) return;
   const current = new Set(s.keyChanges.map((c) => c.id));

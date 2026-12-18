@@ -13,8 +13,9 @@
 // | solana:signMessage | one message from the connected account: core's message rule, then `hana.solana.signMessage`. Returns `{ signedMessage, signature, signatureType: 'ed25519' }` |
 //
 // Left out on purpose: `solana:signAndSendTransaction` (Journear only signs; the wallet adapter sends through the app's
-// own connection) and `solana:signIn`. Journear signs only a plain SOL send or a token send, so every Sodax action on
-// Solana (a deposit, a message to the hub) is refused by the rule before any window.
+// own connection) and `solana:signIn`. The wallet signs only a plain SOL send or a token send, so every Sodax action on
+// Solana (a deposit, a message to the hub) is refused by the rule before any window; a deposit in words that name the
+// provider's signAndSendSodaxDeposit (a wallet is never handed the details a deposit needs).
 //
 // Registering hands the wallet object to every script on the page, so `unregister` is the boundary: after it, every
 // feature refuses (4900) and `accounts` is empty, whoever still holds the object or registered it elsewhere. A request
@@ -125,7 +126,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  *
  * Every signature goes through Journear's approval window, and only a plain SOL send or a token send is signed: any
  * other transaction (every Sodax swap, deposit or message on Solana) is refused before the window opens (4100, with
- * `data.reason`). "Disconnect" in a wallet list forgets the account there; it doesn't sign the user out.
+ * `data.reason`). A Sodax deposit is signed only through createSodaxSolanaProvider's signAndSendSodaxDeposit. "Disconnect" in a wallet list forgets the account there; it doesn't sign the user out.
  */
 export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSolanaWalletConfig): SodaxSolanaWalletRegistration {
   if (!isObject(hana) || !isObject(hana.solana) || typeof hana.login !== 'function' || typeof hana.on !== 'function' || typeof hana.removeListener !== 'function') {

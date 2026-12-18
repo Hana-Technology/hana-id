@@ -2754,6 +2754,18 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `'shown'` reading never lets Approve on: only the check does, and the vault values the deposit again with the
    session's own wallets before the key. Tests: `packages/web/test/auth/approve-solana-sodax.test.ts`,
    `apps/e2e/tests/mainnet-demo-solana-deposit.spec.ts`.
+   Piece M6i is the add-on's side: `createSodaxSolanaProvider(…).signAndSendSodaxDeposit({ tx, relayData })`
+   (`packages/sodax/src/solana-provider.ts`, mainnet only) takes Sodax's raw-mode result, checks the shape, the user's
+   `from`, that `relayData.address` is the user's hub wallet (core's `sodaxHubWallet`, relay id 1; the vault's check of
+   the deposit's `to` stays the real one), the details' spelling (`0x` hex, at most 8 KiB, sent lowercased as
+   `sodaxData`) and that the message calls
+   Sodax's asset manager (`solanaSodaxDataAllowed`), then asks `hana.solana.signTransaction` with the details, checks
+   the signed bytes and broadcasts; it returns the signature and the relay data and never calls Sodax's relay. Before
+   M6g the vault refused the deposit (`solana_not_one_instruction`); since M6g it reads it, and since M6h the window holds Approve on its test run (above). The kit path (`buildV0Txn`, a wallet's
+   `signTransaction`) still refuses a deposit with the rule's reason, in developer words that name that member on
+   mainnet and say deposits are mainnet's only on devnet. Positive fixtures:
+   `packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by `@sodax/sdk` 2.4.0 in raw mode. Tests:
+   `packages/sodax/test/solana-sodax-deposit.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values

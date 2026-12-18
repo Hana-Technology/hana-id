@@ -9,7 +9,7 @@ import type { WalletAdapterCompatibleStandardWallet } from '@solana/wallet-adapt
 import { VersionedTransaction } from '@solana/web3.js';
 import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from '@wallet-standard/features';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { type SodaxSolanaStandardWallet, type SodaxSolanaWalletFeatures, registerSodaxSolanaWallet } from '../src/solana.ts';
+import { SODAX_DEPOSIT_NOT_ON_DEVNET, type SodaxSolanaStandardWallet, type SodaxSolanaWalletFeatures, registerSodaxSolanaWallet } from '../src/solana.ts';
 import { STANDARD_WALLET_ICON } from '../src/wallet-standard.ts';
 import { rejection } from './helpers.ts';
 import {
@@ -384,7 +384,8 @@ describe('solana:signTransaction', () => {
         expect(e).toBeInstanceOf(HanaError);
         expect(e.code).toBe(4100);
         expect(e.data).toEqual({ reason: fx.reason, chain: 'solana' });
-        expect(e.message).toBe(SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
+        // A Sodax deposit on this devnet entry: the rule's reason, in words that say deposits are mainnet's only.
+        expect(e.message).toBe(fx.sodaxDeposit ? SODAX_DEPOSIT_NOT_ON_DEVNET : SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
         expect(vault.calls).toEqual([]);
       });
     }

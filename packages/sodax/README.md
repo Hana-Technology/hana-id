@@ -97,7 +97,8 @@ window was already open.
   Sodax's wallet kit that URL is `SOLANA: { chains: { [ChainKeys.SOLANA_MAINNET]: { rpcUrl } } }`, its one Solana key.
 - Only a plain SOL send or a token send (`hana.solana.tokenSend` builds one) is signed, each in Journear's approval
   window. Anything else, every Sodax swap, deposit or message among them, is refused before a window opens (`4100`,
-  `data.reason` says why: Sodax's calls are `solana_not_one_instruction`). The vault checks everything again.
+  `data.reason` says why: Sodax's calls are `solana_not_one_instruction`; a deposit's words name the provider's
+  `signAndSendSodaxDeposit`, the one path that carries its details). The vault checks everything again.
 - Sodax runs on Solana mainnet, which Journear doesn't sign for yet: in a mainnet app the wallet is listed and its
   sends are refused.
 
@@ -140,7 +141,15 @@ const solana = createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl: 'htt
   read. Each RPC call has a 20 s limit.
 - `buildV0Txn(instructions)` signs (Sodax's interface): Journear's rule runs first, so anything but a plain SOL send
   or a token send is refused before any network call or window (`4100`; Sodax's calls are
-  `solana_not_one_instruction`). Then the approval window, a fresh blockhash, and the signature.
+  `solana_not_one_instruction`, a deposit in words that name `signAndSendSodaxDeposit`, or on devnet say Sodax
+  deposits are mainnet's only). Then the approval window, a
+  fresh blockhash, and the signature.
+- `signAndSendSodaxDeposit(built.value)` (mainnet only): a Sodax deposit built with Sodax's SDK in raw mode
+  (`sodax.swaps.createIntent({ params, raw: true })` or `sodax.bridge.createBridgeIntent`), passed as it is
+  (`{ tx, relayData }`). `tx.from` must be the user's (`4100`), `relayData.address` their Sodax hub wallet (`-32602`); `relayData.payload` must be `0x` hex of at most 8 KiB
+  (`-32602`) and goes to Journear with the transaction, which signs only after reading the deposit against it. Returns
+  `{ signature, relayData }`: hand both to Sodax's relay yourself. Journear Passport doesn't sign Solana deposits yet:
+  for now it ends in a refusal (`4100`).
 - `signAndSendTransaction({ from, data })`: `from` must be the user's (`4100`), then signed as above and broadcast.
   `sendTransaction(bytes)` only broadcasts; a failure carries the transaction's `data.signature`.
 - `waitForConfirmation` polls every 2 s for 60 s (`receipt_timeout` after). `getAssociatedTokenAddress` needs no

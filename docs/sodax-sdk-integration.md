@@ -408,7 +408,7 @@ Solana and Sui stay off in every env until their own switch-on; where a chain is
 |---|---|---|
 | Wallet-list entry | `registerSodaxSolanaWallet(hana, { network: 'devnet' \| 'mainnet' })`: `standard:connect` (signs in from a click; silent connect opens nothing), `standard:disconnect`, `standard:events`, `solana:signTransaction` (legacy and v0) and `solana:signMessage`, on `solana:devnet` or `solana:mainnet` (one chain per entry, the network asked) | `registerSodaxSuiWallet(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`: the same standard features, `sui:signTransaction` 2.0.0 and `sui:signPersonalMessage` 1.1.0, on `sui:testnet` or `sui:mainnet`; the account carries `hana.sui.publicKey` |
 | Not offered | `solana:signAndSendTransaction`, `solana:signIn`: the wallet adapter signs, then sends through the app's own connection | `sui:signAndExecuteTransaction`: an app signs with dapp-kit's `signTransaction` and executes through its own client (dapp-kit's `signAndExecuteTransaction` needs that feature and has no fallback) |
-| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet' \| 'mainnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be that network (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be that network (its chain identifier) |
+| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet' \| 'mainnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, on mainnet `signAndSendSodaxDeposit` (a Sodax deposit built in Sodax's raw mode, with its details; below), `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be that network (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be that network (its chain identifier) |
 | Libraries | none: core's own Solana codec and plain JSON-RPC | the app's own `@mysten/sui` 2.x (an optional peer, `^2.23.2`), loaded on first use; the entry imports and builds without it |
 | Tested against | the real `@solana/wallet-standard-wallet-adapter-base` that Sodax's kit uses (`test/solana-wallet.dom.test.ts`) | the real `@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`) |
 
@@ -424,8 +424,15 @@ the vault decides again; the add-on holds no key. Signed: a plain SOL or SUI sen
 `solana_token_check_off`, `sui_token_check_off`); readable messages. Refused with `4100` and the same `data.reason`
 and words as `hana.solana` / `hana.sui`, nothing new in our windows:
 
-- every Sodax action on these chains (a swap, bridge, deposit, loan or hub message): on Solana Sodax's two
-  compute-budget steps plus its asset-manager or connection call give `solana_not_one_instruction`, before any window;
+- every Sodax action on these chains (a swap, bridge, deposit, loan or hub message), except a Solana deposit through
+  `signAndSendSodaxDeposit` (below): on Solana Sodax's two compute-budget steps plus its asset-manager or connection
+  call give `solana_not_one_instruction`, before any window; a deposit (a call to Sodax's asset manager) in words that
+  name the raw-mode path, "A Sodax deposit on Solana needs its details (relayData.payload), which this path can't
+  carry: build it with Sodax's raw mode (raw: true) and sign it with createSodaxSolanaProvider(hana, { network:
+  'mainnet', rpcUrl }).signAndSendSodaxDeposit({ tx, relayData })" (developer-facing; the same reason), since Sodax's
+  kit path (`buildV0Txn`, a wallet's `signTransaction`) never hands the wallet the details; on a devnet entry or
+  provider instead "Sodax deposits aren't signed on Solana devnet: Sodax isn't on devnet, and Journear signs its
+  deposits only on Solana mainnet, through Sodax's raw mode";
   on Sui its Move calls (`asset_manager::transfer`, `connection::send_message_ua`) give `sui_move_call`, before the
   vault, and the window opened in the click closes at once;
 - any other program or Move call, lookup tables, another fee payer, signer or sender, a sponsored Sui fee, a send to
@@ -438,6 +445,37 @@ and words as `hana.solana` / `hana.sui`, nothing new in our windows:
   window);
 - a message that isn't readable text; a request from an account or `from` that isn't the user's; more than one
   transaction in one call.
+
+**A Sodax deposit from Solana: raw mode only (M6i of the Solana and Sui mainnet plan).** A Solana deposit carries
+only the keccak256 of its details (the hub calls); Journear signs one only with the details, which it reads whole
+against that hash. Sodax's kit path can't pass them, so an app builds the deposit with Sodax's SDK in raw mode and
+hands the result to the provider:
+
+```ts
+const solana = createSodaxSolanaProvider(hana, { network: 'mainnet', rpcUrl });
+const built = await sodax.swaps.createIntent({ params, raw: true }); // or sodax.bridge.createBridgeIntent
+if (!built.ok) throw built.error;
+const { signature, relayData } = await solana.signAndSendSodaxDeposit(built.value); // { tx, relayData }
+// then hand `signature` and `relayData` to Sodax's relay, as Sodax's own non-raw path does; the add-on never calls it
+```
+
+Before any window: mainnet only (`-32602` on a devnet provider); `tx.from` must be the user's (`4100`);
+`relayData.address` must be that user's Sodax hub wallet (relay id 1, any letter case; `-32602` "relayData.address is
+not this account's Sodax hub wallet"; the vault's own check of the deposit's `to` stays the real one);
+`relayData.payload` must be `0x` and whole bytes of hex, at most 8 KiB (`-32602`), and is passed lowercased as
+`sodaxData` (the SDK's details carry checksummed EVM addresses; the port takes one spelling); details beside anything
+but a call to Sodax's asset manager are refused (`4100` `solana_other_program`, as the vault). Then, as
+`signAndSendTransaction`: the window, `hana.solana.signTransaction({ network: 'mainnet', transaction, sodaxData })`,
+the signed bytes checked to be the user's over the transaction as built, the broadcast; it returns
+`{ signature, relayData }` (the relay data as given). Whether the deposit is signed is the vault's alone. **Today the
+vault refuses every Solana deposit** (`4100` `solana_not_one_instruction`), so the path ends there until the vault
+piece (M6g) reads deposits; the add-on needs no change then. Tested against the deposits `@sodax/sdk` 2.4.0 builds in
+raw mode (`packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by
+`capture-sodax-solana-sdk.mjs`; `packages/sodax/test/solana-sodax-deposit.test.ts` builds them again, byte for byte,
+when the SDK is installed in the sample partner checkout or `SODAX_SDK_DIR`; skipped otherwise, failed instead with
+`REQUIRE_SODAX_SDK=1`), with stand-ins for the vault's answers
+today and after M6g. Sui deposits through the add-on stay refused (`sui_move_call`, the send-only rule) before the
+vault.
 
 **Network limits.** Journear signs Solana devnet and Sui testnet for every app; Sodax runs on mainnet only. Since M4
 the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` too, and an entry registered for it lists

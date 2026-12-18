@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CONTRACT_COMMANDS, createRecorder, EVENT_TEXT_MAX, isContractCommand, RUN_COMMANDS, runEvents, runGroup, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
+import { CONTRACT_COMMANDS, createRecorder, isReleaseCommand, RELEASE_COMMANDS, EVENT_TEXT_MAX, isContractCommand, RUN_COMMANDS, runEvents, runGroup, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 // Made-up secrets of each shape, made at run time so no fake is written in this file (.gitleaks.toml): none is real.
@@ -477,17 +477,21 @@ describe('readTail from the start of a line (PR 441\'s review, M2)', () => {
 describe('the records of deploy:prepare, deploy:migrate and the contract steps (D1093)', () => {
   const HASH = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
 
-  it('every command has a run id of its own, and each is a contract step or a deploy', () => {
+  it('every command has a run id of its own, and each is a contract step, a release check or a deploy', () => {
     for (const c of RUN_COMMANDS) {
       const id = newRunId(c, Date.UTC(2026, 11, 16), () => 'abcdef');
       expect(id).toMatch(RUN_ID_RE);
       expect(id).toContain(c.replace(':', '-'));
-      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
+      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : isReleaseCommand(c) ? 'release' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
       // The id's command part (what pruning reads) is in the same group.
       expect(runGroup(id.slice(17))).toBe(runGroup(c));
     }
     expect([...CONTRACT_COMMANDS]).toEqual(['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify']);
     expect(RUN_ID_RE.test('20261216T000000Z-contract-sign-abcdef')).toBe(false);
+    // The COOP check (the deploy console's) is its own group: its runs never push out a deploy's.
+    expect([...RELEASE_COMMANDS]).toEqual(['coop-canary']);
+    expect(runGroup('coop-canary')).toBe('release');
+    expect(RUN_ID_RE.test('20261216T000000Z-coop-canaryx-abcdef')).toBe(false);
   });
 
   it('the upgrade event: a code hash, the proposal, the member, the layout, and nothing else', () => {

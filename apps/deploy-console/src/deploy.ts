@@ -17,6 +17,8 @@
 //     whose code is not that one (the plan changed) is refused, and deploy:all reads the plan again after the answer.
 //   - The page gets the run's own text lines (the summary, the plan, the results), each redacted, never a command's
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
+//   - The COOP check (the COOP canary: ./release.ts) is a run of this same slot, with the same lock, token and record
+//     rules. It changes nothing on the env, and can be stopped at any time (Stop ends the canary's process group).
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,11 +27,15 @@ import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunRes
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type Recorder, type RunCommand, createRecorder, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
+import { type ReleaseKind, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
 import { processAlive } from './runs.ts';
 import { tokenMatches } from './server.ts';
 
+/** The deploy buttons' kinds (POST /api/deploy/start). */
 export const RUN_KINDS = ['deploy', 'resume', 'checks'] as const;
-export type RunKind = (typeof RUN_KINDS)[number];
+/** Every kind of run in the console's one slot: the deploy's, and the COOP check (POST /api/release/coop). */
+export type RunKind = (typeof RUN_KINDS)[number] | ReleaseKind;
+export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...RELEASE_KINDS];
 
 /** The lock file of a console's run, in .secrets/<env>/. */
 export const LOCK_FILE = 'deploy-console.lock';
@@ -64,6 +70,8 @@ export interface RunStateView {
   error: string | null;
   /** The run record's id (.secrets/<env>/runs/<id>.jsonl), once open. */
   recordId: string | null;
+  /** Whether Stop is offered now: at a question, or any time in the COOP check (until Stop was pressed). */
+  stoppable: boolean;
 }
 
 export interface DeployStateView {
@@ -88,6 +96,10 @@ interface Run {
   exit: number | null;
   error: string | null;
   recorder: Recorder | null;
+  /** Stop was pressed (the COOP check). */
+  stopping: boolean;
+  /** Ends the running canary now, while it runs (the COOP check). */
+  abort: (() => void) | null;
 }
 
 export interface ControllerDeps {
@@ -114,6 +126,10 @@ export interface ControllerDeps {
   next: (env: string) => NextActions;
   /** The runner of deploy:env's steps (default pipedRun). */
   envRun?: DeployEnvDeps['run'];
+  /** Runs the COOP check (default runRelease). */
+  releaseRun?: typeof runRelease;
+  /** Stand-ins for tests, for runRelease. */
+  releaseDeps?: ReleaseRunDeps;
 }
 
 /**
@@ -221,6 +237,8 @@ export function dropLock(file: string, owner: LockOwner): void {
 export interface DeployController {
   state: (env: string) => DeployStateView;
   start: (body: unknown, token: string | undefined) => ActionResult;
+  /** The COOP check (coop-canary): the body names the env only. */
+  startRelease: (kind: ReleaseKind, body: unknown, token: string | undefined) => ActionResult;
   answer: (body: unknown, token: string | undefined) => ActionResult;
   stop: (body: unknown, token: string | undefined) => ActionResult;
   /** The console is stopping: a waiting question is answered "no", and the run stops before its next step. */
@@ -266,6 +284,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     exit: r.exit,
     error: r.error,
     recordId: r.recorder?.id() ?? null,
+    stoppable: !r.done && (isReleaseKind(r.kind) ? !r.stopping : r.question !== null),
   });
 
   /** Answers the waiting question (once). */
@@ -277,8 +296,23 @@ export function deployController(deps: ControllerDeps): DeployController {
     q.resolve(answer);
   };
 
+  /** Starts a run in the one slot, once nothing else runs (here, in a terminal, or in another console). */
+  function begin(kind: RunKind, env: string, from: string | null): ActionResult {
+    if (interrupted) return refuse(409, 'the console is stopping');
+    if (active) return refuse(409, `${isReleaseKind(active.kind) ? 'a COOP check' : 'a deploy'} runs already (${active.env})`);
+    if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
+    const file = lockFile(env);
+    if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
+    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null };
+    active = r;
+    last.set(env, r);
+    actionToken = random();
+    void launch(r, () => dropLock(file, owner));
+    return { ok: true, id: r.id };
+  }
+
   async function launch(r: Run, release: () => void): Promise<void> {
-    const command: RunCommand = r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
+    const command: RunCommand = isReleaseKind(r.kind) ? RELEASE_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
     const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c)))(command);
     r.recorder = rec;
     const log = (line: string) => {
@@ -306,7 +340,24 @@ export function deployController(deps: ControllerDeps): DeployController {
     const envRun = deps.envRun ?? pipedRun;
     let code = 1;
     try {
-      if (r.kind === 'deploy') {
+      if (isReleaseKind(r.kind)) {
+        code = await (deps.releaseRun ?? runRelease)(
+          r.kind,
+          r.env,
+          {
+            log,
+            onEvent: rec.onEvent,
+            stopped: () => r.stopping || interrupted,
+            onAbort: (f) => {
+              r.abort = f;
+              // Stop pressed just before the canary started: end it at once.
+              if (f && (r.stopping || interrupted)) f();
+            },
+            recordId: () => rec.id(),
+          },
+          deps.releaseDeps,
+        );
+      } else if (r.kind === 'deploy') {
         code = await (deps.deployAll ?? deployAll)([r.env], { ...common, strictWorkers: true, envDeps: { ...extra.envDeps, logDir: rec.logDir, run: envRun } });
       } else {
         const argv = r.kind === 'resume' ? [r.env, '--strict', '--from', r.from!] : [r.env, '--only', CHECK_STEPS.join(',')];
@@ -319,6 +370,7 @@ export function deployController(deps: ControllerDeps): DeployController {
       code = 1;
     } finally {
       if (r.question) settle(r, '');
+      r.abort = null;
       try {
         rec.finish(code);
       } catch {
@@ -345,22 +397,23 @@ export function deployController(deps: ControllerDeps): DeployController {
       const b = obj(body);
       const env = b.env;
       if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
-      if (!RUN_KINDS.includes(b.kind as RunKind)) return refuse(400, 'unknown action');
+      if (!(RUN_KINDS as readonly unknown[]).includes(b.kind)) return refuse(400, 'unknown action');
       const kind = b.kind as RunKind;
       if (kind === 'resume' ? !isStep(b.from) : b.from !== undefined) return refuse(400, 'unknown step');
       // Resume only from the step the latest deploy offers (never after a strict stop: that is finished in a terminal).
       if (kind === 'resume' && deps.next(env).resume !== b.from) return refuse(409, 'that step is not one to resume from now: reload the page');
-      if (interrupted) return refuse(409, 'the console is stopping');
-      if (active) return refuse(409, `a deploy runs already (${active.env})`);
-      if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
-      const file = lockFile(env);
-      if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
-      const r: Run = { id: random(), token: random(), env, kind, from: kind === 'resume' ? (b.from as string) : null, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null };
-      active = r;
-      last.set(env, r);
-      actionToken = random();
-      void launch(r, () => dropLock(file, owner));
-      return { ok: true, id: r.id };
+      return begin(kind, env, kind === 'resume' ? (b.from as string) : null);
+    },
+
+    startRelease: (kind, body, token) => {
+      if (!tokenMatches(token, actionToken)) return refuse(403, 'reload the page and try again');
+      if (!isReleaseKind(kind)) return refuse(400, 'unknown action');
+      const b = obj(body);
+      const env = b.env;
+      if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
+      // The env is all it takes: no flag or argument from the page.
+      if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
+      return begin(kind, env, null);
     },
 
     answer: (body, token) => {
@@ -382,6 +435,16 @@ export function deployController(deps: ControllerDeps): DeployController {
       const r = active;
       if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
       if (b.id !== r.id) return refuse(409, 'that deploy is not running');
+      // The COOP check stops at any time: the canary's process group is ended.
+      if (isReleaseKind(r.kind)) {
+        if (!r.stopping) {
+          r.stopping = true;
+          r.lines.push('deploy console: Stop pressed. Stopping…');
+          echo('deploy console: Stop pressed in the page: stopping the COOP check.');
+          r.abort?.();
+        }
+        return { ok: true };
+      }
       if (!r.question) return refuse(409, 'it can be stopped here only at a question; Ctrl-C in the console\'s terminal stops it before its next step');
       settle(r, '');
       return { ok: true };
@@ -389,7 +452,11 @@ export function deployController(deps: ControllerDeps): DeployController {
 
     interrupt: () => {
       interrupted = true;
-      if (active) settle(active, '');
+      if (active) {
+        settle(active, '');
+        // The canary is in its own process group: the terminal's Ctrl-C doesn't reach it.
+        active.abort?.();
+      }
     },
 
     busy: () => active !== null,

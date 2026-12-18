@@ -15,6 +15,7 @@ import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
 import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
+import { coopPassView } from './release.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -221,11 +222,13 @@ export function consoleActions(controller: DeployController, o: { root?: string 
     state: (env) => {
       const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest) };
+      // The COOP check's noted pass (its commit and time), for the Release box.
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest), coopPass: coopPassView(env, o.root) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
+    coop: (body, token) => controller.startRelease('coop-canary', body, token),
   };
 }
 

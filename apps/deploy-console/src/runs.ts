@@ -4,7 +4,7 @@
 // it printed to go on; the contract upgrades, each one's steps linked by its build and the council's proposal (D1093);
 // and the history: run records, upgrades and deploy tags, newest first.
 import { CHECK_STEPS, DEPLOY_STEPS, plainText } from '@hana-id/scripts/lib/deploy-env.ts';
-import { type RecordedEvent, type RunCommand, type RunVerdict, isContractCommand, listRuns, readRunEvents, readTail, redact, stepLogPath } from '@hana-id/scripts/lib/run-record.ts';
+import { type RecordedEvent, type RunCommand, type RunVerdict, isContractCommand, isReleaseCommand, listRuns, readRunEvents, readTail, redact, stepLogPath } from '@hana-id/scripts/lib/run-record.ts';
 import type { DeployTag } from './git.ts';
 
 export type PartState = 'done' | 'now' | 'todo' | 'fail' | 'skip';
@@ -483,9 +483,11 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
       unreadable++;
     }
   }
-  const deploys = views.filter((v) => !isContractCommand(v.command));
+  const deploys = views.filter((v) => !isContractCommand(v.command) && !isReleaseCommand(v.command));
   const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
-  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
+  // The COOP checks show in the history only: never a deploy's latest, its Resume or its checks.
+  const checks = views.filter((v) => isReleaseCommand(v.command));
+  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history([...deploys, ...checks], deps.tags, 30, ups), unreadable };
 }
 
 /** The statuses whose run shows "What stopped" and how to go on. */

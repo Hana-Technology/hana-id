@@ -239,7 +239,13 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
       const r = guard({ ...ok, ...change }, 4870);
       expect(r, what).toMatchObject({ ok: false, status });
     }
-    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop']);
+    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop']);
+    // The COOP check passes the same guard as the deploy's start, and nothing else under /api/release does.
+    const path = '/api/release/coop';
+    expect(guard({ ...ok, path }, 4870)).toEqual({ ok: true });
+    for (const change of [{ origin: undefined }, { origin: 'https://evil.example' }, { origin: 'null' }, { secFetchSite: 'cross-site' }, { secFetchSite: 'same-site' }, { secFetchSite: 'none' }, { origin: 'http://localhost:4870' }]) expect(guard({ ...ok, path, ...change }, 4870), JSON.stringify(change)).toMatchObject({ ok: false, status: 403 });
+    expect(guard({ ...ok, path, host: 'evil.example:4870' }, 4870)).toMatchObject({ ok: false, status: 421 });
+    for (const p of ['/api/release', '/api/release/coop/', '/api/release/tag', '/api/release/coop?x=1']) expect(guard({ ...ok, path: p }, 4870), p).toMatchObject({ ok: false, status: 405 });
   });
 
   let server: Server;
@@ -251,6 +257,8 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     start: (body, token) => (calls.push({ act: 'start', body, token }), token === 'action-token' ? { ok: true, id: 'r1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
     answer: (body, token) => (calls.push({ act: 'answer', body, token }), { ok: false, status: 409, why: 'the plan changed since you read it: read the new one' }),
     stop: (body, token) => (calls.push({ act: 'stop', body, token }), { ok: true }),
+    // As the controller's: the action token, a new one after each start (a used one is stale).
+    coop: (body, token) => (calls.push({ act: 'coop', body, token }), token === 'action-token' ? { ok: true, id: 'k1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
   };
   const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
   beforeAll(async () => {
@@ -308,6 +316,47 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     expect(calls.length).toBe(before);
   });
 
+  it('the COOP check: its path reaches its own action only, with the body and token as sent', async () => {
+    const r = await post('/api/release/coop', own(), JSON.stringify({ env: 'sandbox-dev' }));
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual({ ok: true, id: 'k1' });
+    expect(calls.at(-1)).toEqual({ act: 'coop', body: { env: 'sandbox-dev' }, token: 'action-token' });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(r.headers[k]).toBe(v);
+  });
+
+  it('the COOP check is guarded exactly like the deploy start: a wrong Origin, no token or a stale token is refused', async () => {
+    const path = '/api/release/coop';
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    const before = calls.length;
+    const refused: [string, Record<string, string>, number][] = [
+      ['another site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
+      ['another site, no Sec-Fetch-Site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': '' }, 403],
+      ['another port of 127.0.0.1', { ...own(), origin: 'http://127.0.0.1:1', 'sec-fetch-site': 'same-site' }, 403],
+      ['localhost for 127.0.0.1', { ...own(), origin: `http://localhost:${port}` }, 403],
+      ['no Origin', (({ origin: _o, ...h }) => h)(own()), 403],
+      ['a link or the address bar', { ...own(), 'sec-fetch-site': 'none' }, 403],
+      ['a form post (text/plain)', { ...own(), 'content-type': 'text/plain' }, 415],
+      ['no cookie', (({ cookie: _c, ...h }) => h)(own()), 401],
+      ["another session's cookie", { ...own(), cookie: `${cookieName(port)}=${'x'.repeat(43)}` }, 401],
+      ['DNS rebinding', { ...own(), host: `rebind.evil.example:${port}` }, 421],
+    ];
+    for (const [what, headers, status] of refused) {
+      const h = Object.fromEntries(Object.entries(headers).filter(([, v]) => v !== ''));
+      expect((await post(path, h, body)).status, what).toBe(status);
+    }
+    // A body over 4 KiB or not JSON never reaches the action.
+    expect((await post(path, own(), JSON.stringify({ env: 'x'.repeat(BODY_MAX) }))).status).toBe(413);
+    expect((await post(path, own(), '{not json')).status).toBe(400);
+    expect(calls.length).toBe(before);
+    // No token, or a stale one: the action refuses.
+    const noToken = (({ [TOKEN_HEADER]: _t, ...h }) => h)(own());
+    expect((await post(path, noToken, body)).status).toBe(403);
+    expect(calls.at(-1)).toMatchObject({ act: 'coop', token: undefined });
+    expect((await post(path, { ...own(), [TOKEN_HEADER]: 'action-token-stale' }, body)).status).toBe(403);
+    for (const method of ['GET', 'HEAD']) expect((await raw(port, path, { method, headers: { cookie } })).status, method).toBe(405);
+    for (const method of ['PUT', 'DELETE']) expect((await raw(port, path, { method, headers: own() })).status, method).toBe(405);
+  });
+
   it("an action's refusal is its status and why", async () => {
     const r = await post('/api/deploy/answer', own(), JSON.stringify({ id: 'r1' }));
     expect(r.status).toBe(409);
@@ -320,7 +369,7 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     try {
       const c = ((await raw(s2.port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
       expect((await raw(s2.port, '/api/deploy?env=sandbox-dev', { headers: { cookie: c } })).status).toBe(404);
-      expect((await raw(s2.port, '/api/deploy/start', { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status).toBe(404);
+      for (const path of ['/api/deploy/start', '/api/release/coop']) expect((await raw(s2.port, path, { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status, path).toBe(404);
     } finally {
       await new Promise<void>((r) => s2.server.close(() => r()));
     }

@@ -18,13 +18,15 @@ import { homedir } from 'node:os';
 import { type Manifest, repoRoot } from '@hana-id/env';
 import { type ShownTx, type UpgradeDeps, type UpgradeRpc, contractApprove, contractExecute, contractPrepare, contractPropose, contractVerify, openUpgradeProposals, readChain } from '@hana-id/scripts/lib/contract-upgrade.ts';
 import { CONTRACT_DIR, cargoBuildWasmAsync } from '@hana-id/scripts/lib/deploy-run.ts';
-import { NearRpc, formatNear } from '@hana-id/scripts/lib/near.ts';
+import { NearRpc, codeHashOf, formatNear } from '@hana-id/scripts/lib/near.ts';
 import { type OnEvent, redact } from '@hana-id/scripts/lib/run-record.ts';
-import { NothingSent } from '@hana-id/scripts/lib/tx-plan.ts';
+import { NothingSent, type TxPlan } from '@hana-id/scripts/lib/tx-plan.ts';
 import { CONTRACT_KIND_COMMAND, type ContractKind, SIGN_KIND_STEP, type SignKind } from './contract-kinds.ts';
-import { SANDBOX_ONLY, chainGate, signGate, txGate } from './sign-gate.ts';
+import { BASE58_HASH, type Look, type PendingCheck, type SendState } from './pending-check.ts';
+import { SANDBOX_ONLY, chainGate, committedProblem, isTestnetAccount, signGate, txGate } from './sign-gate.ts';
 
 export { CONTRACT_KIND_COMMAND, CONTRACT_KINDS, type ContractKind, isContractKind, SIGN_KINDS, type SignKind, isSignKind } from './contract-kinds.ts';
+export { type Look, type PendingCheck, type SendState, parsePendingCheck, SETTLE_LOOKS, SETTLE_NOT_SENT_MS, settleLook } from './pending-check.ts';
 
 /** Why a read or the build ends after Stop. */
 export const STOPPED = 'stopped from the deploy console';
@@ -219,11 +221,13 @@ export async function runContractStep(kind: ContractKind, env: string, ctx: Cont
 //   - its own sandbox gate (./sign-gate.ts) before the step starts: no key path is touched for an env it refuses;
 //   - the plan on the page: the library's frozen plan, its code and the key file's path (never a key), next to the
 //     code box; the person types the code, and the step sends once;
-//   - one send per run: the RPC given to the step passes one sendTx, only for the plan shown, only after both
-//     providers say testnet again; a second is refused before it is built;
+//   - one send per run: the RPC given to the step passes one sendTx, only for the plan shown (each action's method,
+//     argument bytes or the wasm's hash, gas and deposit), only after the gate passes again and both providers say
+//     testnet again; a second is refused before it is built;
 //   - how the send ended: "Sent." (the RPC answered with the transaction), "Not sent." (no transaction was signed, or
-//     it was checked and is nowhere), or "Not sure yet" (signed and sent, no clear answer). Then the transaction is
-//     looked up by its hash, and its effect read, on both providers (`rpc` and `rpcFallback`), until it is settled.
+//     it was checked and is nowhere), or "Not sure yet" (signed, no clear answer). Then the transaction is looked up
+//     by its hash, its effect read and the key's nonce compared, on both providers (`rpc` and `rpcFallback`), until
+//     it is settled (./deploy.ts keeps the check, and saves it, until then).
 //
 // The step reads the key file's public key for its plan, and the key itself inside the send: only on a person's press.
 
@@ -241,21 +245,6 @@ export interface SignView {
   args: string;
   deposit: string;
   gas: string;
-}
-
-/** How a signing step's send ended. */
-export type SendState = 'not-sent' | 'sent' | 'unsure';
-
-/** An unclear send, to settle by its hash and its effect on chain. */
-export interface PendingCheck {
-  kind: SignKind;
-  env: string;
-  hash: string;
-  signer: string;
-  /** The build's code hash (Execute's effect: the live code; Propose's: a proposal of it). */
-  codeHash: string | null;
-  proposal: number | null;
-  member: string | null;
 }
 
 export interface SignRunResult {
@@ -280,8 +269,9 @@ export interface SignRunContext {
   onPlan: (v: SignView) => void;
 }
 
-/** A provider the unclear-send check reads: the step's reads, and a transaction's status by hash. */
+/** A provider the unclear-send check reads: the step's reads, an access key's nonce, and a transaction by hash. */
 export type CheckRpc = Pick<UpgradeRpc, 'chainId' | 'account' | 'accessKeys' | 'view' | 'codeSize' | 'blockTimeMs'> & {
+  accessKey: (account: string, publicKey: string) => Promise<{ nonce: number | string } | null>;
   /** true: the provider knows the transaction; false: it answered that it doesn't; throws when it gave no answer. */
   txKnown: (hash: string, sender: string) => Promise<boolean>;
 };
@@ -294,13 +284,16 @@ export interface SignRunDeps {
   extra?: UpgradeDeps;
   /** envs/<env>.json's text for the gate (default: the file). */
   readManifestText?: (env: string) => string | null;
+  /** HEAD's envs/<env>.json (default: git show): the manifest must be the committed one. */
+  committedManifest?: (env: string) => string | null;
   /** The providers the unclear-send check reads (default: consoleRpc with a status read by hash). */
   checkRpc?: (url: string) => CheckRpc;
+  now?: () => number;
 }
 
-/** The transaction hash in a send's error (NearRpc names it in every error after signing; none before). */
+/** The transaction hash in a send's error: a 32-byte base58 hash after "transaction" (NearRpc names it after signing). */
 export function hashInError(message: string): string | null {
-  const m = /\b[Tt]ransaction ([1-9A-HJ-NP-Za-km-z]{1,64})(?=[:\s.]|$)/u.exec(message);
+  const m = /\b[Tt]ransaction ([1-9A-HJ-NP-Za-km-z]{43,44})(?=[:\s.]|$)/u.exec(message);
   return m ? m[1]! : null;
 }
 
@@ -341,6 +334,7 @@ function nearCheckRpc(url: string): CheckRpc {
     chainId: () => rpc.chainId(),
     account: (a) => rpc.account(a),
     accessKeys: (a) => rpc.accessKeys(a),
+    accessKey: (a, k) => rpc.accessKey(a, k),
     view: (a, m, args) => rpc.view(a, m, args),
     codeSize: (a) => rpc.codeSize(a),
     blockTimeMs: () => rpc.blockTimeMs(),
@@ -356,12 +350,52 @@ function nearCheckRpc(url: string): CheckRpc {
   } as CheckRpc;
 }
 
+type SendActions = Parameters<UpgradeRpc['sendTx']>[2];
+
+/** Why the actions about to be signed are not exactly the plan's, or null: method, argument bytes (or the wasm's hash), gas, deposit. */
+export function actionsProblem(plan: TxPlan, actions: SendActions): string | null {
+  if (actions.length !== plan.actions.length) return `${actions.length} actions, not the plan's ${plan.actions.length}`;
+  for (let i = 0; i < actions.length; i++) {
+    const a = actions[i] as unknown as Record<string, unknown>;
+    const kinds = Object.entries(a).filter(([k, v]) => k !== 'enum' && v !== undefined).map(([k]) => k);
+    const fc = a.functionCall as { methodName?: unknown; args?: unknown; gas?: unknown; deposit?: unknown } | undefined;
+    if (kinds.length !== 1 || kinds[0] !== 'functionCall' || !fc) return `action ${i + 1} is not a function call`;
+    const p = plan.actions[i]!;
+    if (fc.methodName !== p.method) return `action ${i + 1} calls ${String(fc.methodName).slice(0, 60)}, not the plan's ${p.method}`;
+    let gas: bigint;
+    let deposit: bigint;
+    try {
+      gas = BigInt(fc.gas as bigint);
+      deposit = BigInt(fc.deposit as bigint);
+    } catch {
+      return `action ${i + 1} has no whole gas or deposit`;
+    }
+    if (gas !== BigInt(p.gas) || deposit !== BigInt(p.deposit)) return `action ${i + 1}'s gas or deposit is not the plan's`;
+    if (!(fc.args instanceof Uint8Array)) return `action ${i + 1} has no argument bytes`;
+    const bytes = Buffer.from(fc.args);
+    if ('args' in p ? bytes.toString('utf8') !== p.args || !Buffer.from(p.args, 'utf8').equals(bytes) : codeHashOf(bytes) !== p.argsCodeHash) return `action ${i + 1}'s arguments are not the plan's`;
+  }
+  return null;
+}
+
+interface Seen {
+  calls: number;
+  signer: string | null;
+  hash: string | null;
+  nonce: string | null;
+  publicKey: string | null;
+  answered: boolean;
+  /** The RPC that sent reports signing (NearRpc's onSigned): an error before onSigned means nothing was signed. */
+  reportsSigning: boolean;
+  sentAtMs: number;
+}
+
 /**
- * The RPC a signing step gets: its reads as they are; one sendTx per run, only for the plan the page showed, after the
- * gate passes again and this provider says testnet. Anything refused here throws NothingSent: the step says nothing
- * was sent. What the send did is noted in `seen`.
+ * The RPC a signing step gets: its reads as they are; one sendTx per run, only for the plan the page showed (signer,
+ * receiver and every action), after the gate passes again and both providers say testnet. Anything refused here
+ * throws NothingSent: the step says nothing was sent. What the send did is noted in `seen`.
  */
-function sendOnceRpc(rpc: UpgradeRpc, url: string, o: { m: Manifest; step: 'propose' | 'approve' | 'execute'; shown: () => ShownTx | null; seen: { calls: number; signer: string | null; hash: string | null; answered: boolean } }): UpgradeRpc {
+function sendOnceRpc(rpc: UpgradeRpc, o: { m: Manifest; step: 'propose' | 'approve' | 'execute'; shown: () => ShownTx | null; seen: Seen; providers: { url: string; chainId: () => Promise<string> }[]; now: () => number }): UpgradeRpc {
   return {
     chainId: () => rpc.chainId(),
     account: (a) => rpc.account(a),
@@ -373,18 +407,29 @@ function sendOnceRpc(rpc: UpgradeRpc, url: string, o: { m: Manifest; step: 'prop
       if (o.seen.calls > 0) throw new NothingSent('one transaction per code: this step has sent already');
       const p = o.shown();
       if (!p) throw new NothingSent('no plan was shown');
-      if (signer.accountId !== p.tx.signer || receiver !== p.tx.receiver || actions.length !== p.tx.actions.length) throw new NothingSent('the transaction is not the plan shown');
-      const why = txGate(o.step, o.m, p.tx) ?? (await chainGate([{ url, chainId: () => rpc.chainId() }]));
+      if (signer.accountId !== p.tx.signer || receiver !== p.tx.receiver) throw new NothingSent('the transaction is not the plan shown (its signer or receiver)');
+      const differs = actionsProblem(p.tx, actions);
+      if (differs) throw new NothingSent(`the transaction is not the plan shown: ${differs}`);
+      const why = txGate(o.step, o.m, p.tx) ?? (await chainGate(o.providers));
       if (why) throw new NothingSent(`${SANDBOX_ONLY} ${why}`);
       o.seen.calls++;
       o.seen.signer = signer.accountId;
+      o.seen.reportsSigning = rpc instanceof NearRpc;
+      o.seen.sentAtMs = o.now();
+      const onSigned = (t: { hash: string; nonce: string; publicKey: string }) => {
+        o.seen.hash = BASE58_HASH.test(t.hash) ? t.hash : null;
+        o.seen.nonce = /^\d{1,20}$/u.test(t.nonce) ? t.nonce : null;
+        o.seen.publicKey = shownPublicKey(t.publicKey) === t.publicKey ? t.publicKey : null;
+        // Signed, though the RPC's hash is unreadable: never "Not sent." from here on.
+        o.seen.reportsSigning = false;
+      };
       try {
-        const r = await rpc.sendTx(signer, receiver, actions, timeoutMs);
-        o.seen.hash = r.hash;
+        const r = await (rpc.sendTx as NearRpc['sendTx'])(signer, receiver, actions, timeoutMs, { onSigned });
+        o.seen.hash = BASE58_HASH.test(r.hash) ? r.hash : o.seen.hash;
         o.seen.answered = true;
         return r;
       } catch (e) {
-        o.seen.hash = hashInError((e as Error).message ?? '');
+        o.seen.hash ??= hashInError((e as Error)?.message ?? '');
         throw e;
       }
     },
@@ -392,11 +437,13 @@ function sendOnceRpc(rpc: UpgradeRpc, url: string, o: { m: Manifest; step: 'prop
 }
 
 /**
- * Runs Propose, Approve or Execute on `env` for the console. The gate first (nothing read but envs/<env>.json, then the
- * providers' chain ids); then the library's step, asked for the code through the page.
+ * Runs Propose, Approve or Execute on `env` for the console. The gate first (nothing read but envs/<env>.json and
+ * HEAD's copy, then the providers' chain ids); then the library's step, given that same manifest text and asked for
+ * the code through the page.
  */
 export async function runSigningStep(kind: SignKind, env: string, input: SignInput, ctx: SignRunContext, deps: SignRunDeps = {}): Promise<SignRunResult> {
   const step = SIGN_KIND_STEP[kind];
+  const now = deps.now ?? Date.now;
   const notSent = (why: string): SignRunResult => {
     ctx.log(`REFUSED: ${why}`);
     ctx.log('Nothing was sent.');
@@ -404,15 +451,18 @@ export async function runSigningStep(kind: SignKind, env: string, input: SignInp
   };
   const gate = signGate(env, deps.readManifestText);
   if ('why' in gate) return notSent(`${SANDBOX_ONLY} ${gate.why}`);
-  const m = gate.m;
+  const { m, text } = gate;
+  const dirty = committedProblem(env, text, deps.committedManifest);
+  if (dirty) return notSent(dirty);
   const extra = deps.extra ?? {};
   const rpcOf = extra.rpc ?? consoleRpc;
-  const chainWhy = await chainGate([m.rpc, m.rpcFallback!].map((url) => ({ url, chainId: () => rpcOf(url).chainId() })));
+  const providers = [m.rpc, m.rpcFallback!].map((url) => ({ url, chainId: () => rpcOf(url).chainId() }));
+  const chainWhy = await chainGate(providers);
   if (chainWhy) return notSent(`${SANDBOX_ONLY} ${chainWhy}`);
 
   let shown: ShownTx | null = null;
   let asked = false;
-  const seen = { calls: 0, signer: null as string | null, hash: null as string | null, answered: false };
+  const seen: Seen = { calls: 0, signer: null, hash: null, nonce: null, publicKey: null, answered: false, reportsSigning: false, sentAtMs: 0 };
   let codeHash: string | null = null;
   const onEvent: OnEvent = (e) => {
     if (e.type === 'upgrade') codeHash = e.codeHash;
@@ -420,6 +470,8 @@ export async function runSigningStep(kind: SignKind, env: string, input: SignInp
   };
   const upgradeDeps: UpgradeDeps = {
     ...extra,
+    // The library reads the manifest the gate passed, not the file again.
+    readManifestText: () => text,
     log: ctx.log,
     onEvent,
     confirmWith: 'code',
@@ -439,7 +491,7 @@ export async function runSigningStep(kind: SignKind, env: string, input: SignInp
       asked = true;
       return ctx.ask(question, p.code);
     },
-    rpc: (url) => sendOnceRpc(rpcOf(url), url, { m, step, shown: () => shown, seen }),
+    rpc: (url) => sendOnceRpc(rpcOf(url), { m, step, shown: () => shown, seen, providers, now }),
   };
   const argv = step === 'execute' ? [env] : step === 'approve' ? [env, '--proposal', String(input.proposal), '--member', String(input.member)] : [env, '--member', String(input.member)];
   const f = step === 'propose' ? (deps.propose ?? contractPropose) : step === 'approve' ? (deps.approve ?? contractApprove) : (deps.execute ?? contractExecute);
@@ -452,29 +504,32 @@ export async function runSigningStep(kind: SignKind, env: string, input: SignInp
   }
   if (seen.calls === 0) return { exit, send: 'not-sent', check: null };
   if (seen.answered) return { exit, send: 'sent', check: null };
-  // NearRpc names the transaction in every error after it signed it; an error naming none came before (nothing sent).
-  if (seen.hash === null) return { exit, send: 'not-sent', check: null };
+  // The send was called and gave no clear answer. "Not sent." only when the RPC reports signing and never did
+  // (NearRpc's onSigned comes before the network): any other case is "Not sure yet", with or without a hash.
+  if (seen.hash === null && seen.reportsSigning) return { exit, send: 'not-sent', check: null };
   return {
     exit,
     send: 'unsure',
-    check: { kind, env, hash: seen.hash, signer: seen.signer!, codeHash, proposal: step === 'approve' ? (input.proposal ?? null) : null, member: step === 'execute' ? null : (input.member ?? null) },
+    check: { kind, env, hash: seen.hash, signer: seen.signer!, publicKey: seen.publicKey, nonce: seen.nonce, sentAtMs: seen.sentAtMs, codeHash, proposal: step === 'approve' ? (input.proposal ?? null) : null, member: step === 'execute' ? null : (input.member ?? null) },
   };
 }
 
-/** One provider's look at an unclear send: whether it knows the transaction, and whether its effect is on chain. */
-async function lookOn(m: Manifest, c: PendingCheck, rpc: CheckRpc): Promise<'seen' | 'absent' | 'unread'> {
+/** One provider's look: whether it knows the transaction or shows its effect, and whether the key's nonce moved. */
+async function lookOn(m: Manifest, c: PendingCheck, rpc: CheckRpc): Promise<Look> {
   try {
-    if ((await rpc.chainId()) !== 'testnet') return 'unread';
+    if ((await rpc.chainId()) !== 'testnet') return 'unsure';
   } catch {
-    return 'unread';
+    return 'unsure';
   }
-  let known: boolean | null;
-  try {
-    known = await rpc.txKnown(c.hash, c.signer);
-  } catch {
-    known = null;
+  let known: boolean | null = null;
+  if (c.hash !== null) {
+    try {
+      known = await rpc.txKnown(c.hash, c.signer);
+    } catch {
+      known = null;
+    }
   }
-  if (known) return 'seen';
+  if (known) return 'sent';
   let effect: boolean | null = null;
   try {
     if (c.kind === 'contract-execute') effect = c.codeHash !== null && (await rpc.account(m.signer))?.code_hash === c.codeHash;
@@ -488,21 +543,34 @@ async function lookOn(m: Manifest, c: PendingCheck, rpc: CheckRpc): Promise<'see
   } catch {
     effect = null;
   }
-  if (effect) return 'seen';
-  return known === false && effect === false ? 'absent' : 'unread';
+  if (effect) return 'sent';
+  // The key's nonce: still below the one the send used, so nothing with it landed. Unknown or moved: not settled.
+  let nonceUnused: boolean | null = null;
+  if (c.publicKey !== null && c.nonce !== null) {
+    try {
+      const k = await rpc.accessKey(c.signer, c.publicKey);
+      nonceUnused = k ? BigInt(k.nonce) < BigInt(c.nonce) : null;
+    } catch {
+      nonceUnused = null;
+    }
+  }
+  return known === false && effect === false && nonceUnused === true ? 'absent' : 'unsure';
 }
 
 /**
- * Settles an unclear send: 'sent' when either provider knows the transaction or shows its effect; 'not-sent' only
- * when both answer that they know no such transaction and show no effect; else still 'unsure'. A transaction still
- * in flight and a new one from Try again would share the key's next nonce, so only one can land.
+ * One look at an unclear send, on both providers: 'sent' when either knows the transaction or shows its effect;
+ * 'absent' only when both answer that they know no such transaction, show no effect, and the key's nonce is still
+ * below the one the send used; else 'unsure'. An env the gate refuses now is never looked at ('unsure').
+ * ./deploy.ts settles "Not sent." only after several absent looks (settleLook).
  */
-export async function checkSend(c: PendingCheck, deps: SignRunDeps = {}): Promise<SendState> {
+export async function checkSend(c: PendingCheck, deps: SignRunDeps = {}): Promise<Look> {
   const gate = signGate(c.env, deps.readManifestText);
   if ('why' in gate) return 'unsure';
   const m = gate.m;
+  if (!isTestnetAccount(c.signer)) return 'unsure';
   const rpcOf = deps.checkRpc ?? nearCheckRpc;
   const looks = await Promise.all([m.rpc, m.rpcFallback!].map((u) => lookOn(m, c, rpcOf(u))));
-  if (looks.includes('seen')) return 'sent';
-  return looks.every((l) => l === 'absent') ? 'not-sent' : 'unsure';
+  if (looks.includes('sent')) return 'sent';
+  return looks.every((l) => l === 'absent') ? 'absent' : 'unsure';
 }
+

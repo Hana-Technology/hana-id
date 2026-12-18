@@ -8562,12 +8562,17 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   - **The console's own gate** (`signGate`, kept in the console's code so it holds if the library changes), before
     the step: the env name `sandbox*` and the manifest's own name that env (a renamed copy is refused), `network:
     "testnet"` read before the schema and after it, `ownerKind: "sputnik"` with the council DAO as owner, every account
-    the manifest names for these steps ending `.testnet`, and an `rpcFallback`; then both providers' `chainId` read as
-    testnet. A refused env answers "Sandbox envs only." and nothing else runs. Before the question, the plan is checked
+    the manifest names for these steps ending `.testnet`, and an `rpcFallback` other than `rpc` (read before the schema
+    and after it); then both providers' `chainId` read as testnet. A refused env answers "Sandbox envs only." and
+    nothing else runs. The manifest must also be the committed one: a file that differs from `git show
+    HEAD:envs/<env>.json` is refused ("envs/<env>.json has changes not committed …: signing uses the committed manifest
+    only"), and the step is handed that same text, so it never reads the file a second time. Before the question, the plan is checked
     again (`txGate`): one call of the step's method (`add_proposal`, `act_proposal`, `execute_upgrade`), signed by a
     council member or (Execute) the relayer, to the DAO or (Execute) the signer, every account in it, base64 call
-    arguments decoded, ending `.testnet`, no deposit on Approve or Execute (Propose's bond is the pinned policy's: the library's check). Just before the send, again, with the sending
-    provider's `chainId` read once more. This sits beside the library's own `testnetManifest`/`envProblem`, and
+    arguments decoded, ending `.testnet`, no deposit on Approve or Execute, and Propose's deposit exactly the pinned
+    policy's bond (the library checks it too). Just before the send, again, with **both** providers' `chainId` read
+    once more, and the actions about to be signed compared with the plan shown, one by one: method, argument bytes (or
+    the wasm's code hash), gas and deposit, besides signer and receiver. This sits beside the library's own `testnetManifest`/`envProblem`, and
     `loadMemberKey`'s testnet-only rule.
   - **The page picks almost nothing.** The body is the env from the console's list, a council member from the
     manifest (Propose, Approve; a key is never chosen for the person) and, for Approve, a proposal number, which the
@@ -8584,13 +8589,20 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
     base58 characters, secp256k1 87 or 88); every other string passes `redact`. No key, signature or transaction goes
     into the run record (D1093).
   - **Sends are never retried.** After a send the step says "Sent." (the provider answered with the transaction),
-    "Not sent." (nothing was signed: no send call, or an error from before signing, which names no transaction), or
-    "Not sure yet. Checking…" (signed and sent, no clear answer: the error names its hash). Then the console looks the
-    hash up (`tx`, a retried read) and reads the effect (Propose: an open proposal of this build by the member;
-    Approve: the member's vote; Execute: the live code hash) on **both** `rpc` and `rpcFallback`: "Sent." if either
-    shows the transaction or its effect, "Not sent." only if both answer that they know no such transaction and show no
-    effect; otherwise it checks again (10 s, 30 s, then every 60 s). Until then Propose, Approve and Execute on that env
-    are refused ("Not sure yet. Checking…"). Try again runs the whole step again: new reads, new judge, new code. A
+    "Not sent." (nothing was signed: no send call, or `NearRpc` failed before signing), or "Not sure yet. Checking…"
+    (anything else). `NearRpc.sendTx` reports the hash, nonce and public key through `onSigned` before the network
+    call, and any error after that names the hash, so a malformed answer is never read as "Not sent.". A send that
+    gave no clear answer and no hash is "Not sure yet" too. Then the console looks the hash up (`tx`, a retried read),
+    reads the effect (Propose: an open proposal of this build by the member; Approve: the member's vote; Execute: the
+    live code hash) and the signing key's nonce, on **both** `rpc` and `rpcFallback`: "Sent." if either shows the
+    transaction or its effect; a look is "absent" only if both answer that they know no such transaction, show no
+    effect, and the key's nonce is still below the one the send used. "Not sent." needs two absent looks in a row, the
+    last at least 90 s after the send (a transaction still in flight, or a provider a few seconds behind, looks absent
+    at first); otherwise it checks again (10 s, 30 s, then every 60 s). An env the gate refuses by then is not looked
+    at. Until it is settled Propose, Approve and Execute on that env are refused ("Not sure yet. Checking…"). The check
+    (hash, signer, public key, nonce, time: public values only) is saved in `.secrets/<env>/deploy-console-unsure.json`
+    (0600) and taken up again when a console starts with `--sign`; a file it can't read keeps signing on that env off
+    until a person removes it. Try again runs the whole step again: new reads, new judge, new code. A
     transaction still in flight and Try again's would use the same key nonce, so only one lands; a stuck transaction
     that lands between Try again's second judge and its nonce read is caught by the DAO for a vote (one per member)
     and the contract for an execute (nothing pending), but could leave a second proposal (and bond) for Propose.

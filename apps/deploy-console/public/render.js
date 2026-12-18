@@ -232,7 +232,7 @@ function stepReason(r) {
 function endedLine(r, d) {
   if (SIGN_STEP[r.kind]) {
     const why = r.exit === 0 ? '' : stepReason(r);
-    const again = d?.sign && !d.unsure && r.exit !== 0 && r.send !== 'unsure' && !d.busy
+    const again = d?.sign && !d.unsure && r.exit !== 0 && r.send === 'not-sent' && !d.busy
       ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="sign" data-step="${SIGN_STEP[r.kind]}"${r.input?.member ? ` data-member="${esc(r.input.member)}"` : ''}${r.input?.proposal !== undefined ? ` data-proposal="${esc(r.input.proposal)}"` : ''}>Try again</button></div>`
       : '';
     return `<p class="sub">${signTitle(r)}: ${esc(SEND_LINE[r.send] ?? '')}${why ? ` ${esc(why)}` : ''}</p>${again}`;

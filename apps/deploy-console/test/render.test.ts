@@ -427,6 +427,8 @@ describe('Propose, Approve and Execute on the page', () => {
     expect(unsure).toContain('Not sure yet. Checking…');
     expect(unsure).not.toContain('Try again');
     expect(done({ exit: 1, send: 'not-sent' }, { sign: false })).not.toContain('Try again');
+    // Sent, though the step then failed (a proposal that read back wrong): the transaction is on chain, no Try again.
+    expect(done({ exit: 1, send: 'sent', lines: ['REFUSED: x'] })).not.toContain('Try again');
     expect(done({ kind: 'contract-execute', input: {}, exit: 1, send: 'not-sent' })).toContain('data-act="sign" data-step="execute">Try again</button>');
   });
 });

@@ -7,7 +7,7 @@ import { jsonCall, type TxPlan } from '@hana-id/scripts/lib/tx-plan.ts';
 import { describe, expect, it } from 'vitest';
 import { type SignKind, runSigningStep } from '../src/contract-run.ts';
 import { deployController } from '../src/deploy.ts';
-import { SANDBOX_ONLY, SIGN_OFF, chainGate, isTestnetAccount, signGate, txGate } from '../src/sign-gate.ts';
+import { SANDBOX_ONLY, SIGN_OFF, chainGate, committedProblem, isTestnetAccount, signGate, txGate } from '../src/sign-gate.ts';
 import { tempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -40,6 +40,20 @@ describe('signGate: the env and its manifest', () => {
 
   it.each(REFUSED)('refuses %s', (_what, env, text) => {
     expect(signGate(env, () => (text === '' ? null : text))).toEqual({ why: expect.any(String) });
+  });
+
+  it('a manifest without a second provider, or with the same one twice: refused by the console\'s own check', () => {
+    expect(signGate(ENV, () => variant((m) => delete m.rpcFallback))).toEqual({ why: `envs/${ENV}.json has no rpcFallback (a second NEAR provider)` });
+    // The same provider twice: the schema refuses it already (the console checks it again after the schema).
+    expect(signGate(ENV, () => variant((m) => (m.rpcFallback = m.rpc)))).toHaveProperty('why');
+  });
+
+  it('the manifest must be the committed one (HEAD\'s)', () => {
+    expect(committedProblem(ENV, MANIFEST, () => MANIFEST)).toBeNull();
+    expect(committedProblem(ENV, MANIFEST, () => `${MANIFEST} `)).toBe(`envs/${ENV}.json has changes not committed (git diff envs/${ENV}.json): signing uses the committed manifest only`);
+    expect(committedProblem(ENV, MANIFEST, () => null)).toMatch(/is not committed/u);
+    // The checked-in file, as git has it at HEAD.
+    expect(committedProblem(ENV, MANIFEST)).toBeNull();
   });
 
   it('refuses an env name that is not sandbox*, before reading anything', () => {
@@ -92,6 +106,14 @@ describe('txGate: the transaction itself', () => {
     ['a mainnet account inside base64 arguments', vote({}, { id: 3, args: inner }), /name evil\.near/u],
   ])('refuses %s', (_what, tx, why) => {
     expect(txGate('approve', m, tx as TxPlan)).toMatch(why);
+  });
+
+  it('Propose: the deposit must be the pinned bond', () => {
+    const add = (deposit: bigint): TxPlan => ({ signer: A, publicKey: PK, receiver: m.council!.dao, actions: [jsonCall('add_proposal', { proposal: { description: 'x', kind: 'Vote' } }, 1n, deposit)] });
+    expect(txGate('propose', m, add(10n ** 23n))).toBeNull();
+    expect(txGate('propose', m, add(10n ** 24n))).toMatch(/not the council's bond of 100000000000000000000000/u);
+    expect(txGate('propose', m, add(0n))).toMatch(/not the council's bond/u);
+    expect(txGate('propose', m, add(5n), { bond: '5' })).toBeNull();
   });
 
   it('Execute: signed by the relayer, to the signer; a council member\'s or a JSON call is refused', () => {

@@ -4,6 +4,7 @@
 // Each check alone keeps signing off mainnet:
 //
 //   - the env name is `sandbox*` and the manifest's own name is that env (a renamed copy is refused);
+//   - envs/<env>.json is the committed one (HEAD's): a changed manifest could name another env's accounts;
 //   - envs/<env>.json says `network: "testnet"` (read before the schema, then again after it);
 //   - the contract is owned by its council (`ownerKind: "sputnik"`, owner = the council DAO);
 //   - every account the manifest names for these steps ends `.testnet`, and the manifest has a second NEAR provider
@@ -11,10 +12,12 @@
 //   - each NEAR provider says it is testnet (`chainId`), before the step and again just before the send;
 //   - the transaction: one call of the step's method, signed by a council member (Propose, Approve) or the relayer
 //     (Execute), to the council DAO or the signer, every account in it ending `.testnet`, and no deposit but Propose's
-//     bond.
+//     bond, which must be the pinned policy's (contracts/sputnik/policy.json).
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Manifest, repoRoot } from '@hana-id/env';
+import { readPolicyTemplate } from '@hana-id/scripts/lib/sputnik.ts';
 import type { TxPlan } from '@hana-id/scripts/lib/tx-plan.ts';
 import { consoleManifest } from './envs.ts';
 
@@ -47,10 +50,28 @@ function manifestText(env: string): string | null {
   }
 }
 
+/** HEAD's envs/<env>.json (git show), or null when git has none. */
+export function committedManifestText(env: string): string | null {
+  try {
+    return execFileSync('git', ['show', `HEAD:envs/${env}.json`], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 });
+  } catch {
+    return null;
+  }
+}
+
+/** Why the manifest read is not the committed one, or null: signing uses the committed manifest only. */
+export function committedProblem(env: string, text: string, committed: (env: string) => string | null = committedManifestText): string | null {
+  const head = committed(env);
+  if (head === null) return `envs/${env}.json is not committed (git show HEAD:envs/${env}.json): signing uses the committed manifest only`;
+  if (head !== text) return `envs/${env}.json has changes not committed (git diff envs/${env}.json): signing uses the committed manifest only`;
+  return null;
+}
+
 /**
- * The env's manifest when the console may sign for it, or why not. Reads envs/<env>.json only: no key, no chain.
+ * The env's manifest (and its text) when the console may sign for it, or why not. Reads envs/<env>.json only: no
+ * key, no chain.
  */
-export function signGate(env: string, readText: (env: string) => string | null = manifestText): { m: Manifest } | { why: string } {
+export function signGate(env: string, readText: (env: string) => string | null = manifestText): { m: Manifest; text: string } | { why: string } {
   if (typeof env !== 'string' || !SANDBOX_ENV.test(env)) return { why: `${String(env).slice(0, 60)} is not a sandbox env` };
   const text = readText(env);
   if (text === null) return { why: `envs/${env}.json does not exist` };
@@ -64,6 +85,8 @@ export function signGate(env: string, readText: (env: string) => string | null =
   // Read before the schema: a mainnet file is refused whatever else it says.
   if (r.network !== 'testnet') return { why: `envs/${env}.json is not testnet` };
   if (r.name !== env) return { why: `envs/${env}.json names itself ${JSON.stringify(r.name).slice(0, 60)}, not ${env}` };
+  // Read before the schema too: the approval and the unclear-send check read both providers.
+  if (typeof r.rpcFallback !== 'string' || r.rpcFallback === '') return { why: `envs/${env}.json has no rpcFallback (a second NEAR provider)` };
   const got = consoleManifest(env, () => text);
   if ('why' in got) return got;
   const m = got.m;
@@ -72,8 +95,8 @@ export function signGate(env: string, readText: (env: string) => string | null =
   const accounts = [m.signer, m.relayer, m.owner, m.council.dao, ...m.council.members];
   const bad = accounts.find((a) => !isTestnetAccount(a));
   if (bad !== undefined) return { why: `envs/${env}.json names ${String(bad).slice(0, 80)}, not a .testnet account` };
-  if (!m.rpcFallback) return { why: `envs/${env}.json has no rpcFallback (a second NEAR provider)` };
-  return { m };
+  if (!m.rpcFallback || m.rpcFallback === m.rpc) return { why: `envs/${env}.json has no rpcFallback (a second NEAR provider) other than its rpc` };
+  return { m, text };
 }
 
 /** Why the providers can't be signed through, or null: each must say it is testnet. */
@@ -113,8 +136,8 @@ function decoded(s: string): unknown {
   }
 }
 
-/** Why the transaction can't be signed by the console, or null. */
-export function txGate(step: SignStep, m: Manifest, tx: TxPlan): string | null {
+/** Why the transaction can't be signed by the console, or null. `bond`: Propose's deposit (default: the pinned policy's). */
+export function txGate(step: SignStep, m: Manifest, tx: TxPlan, o: { bond?: string } = {}): string | null {
   if (!m.council) return `${m.name} has no council`;
   const signers = step === 'execute' ? [m.relayer] : m.council.members;
   const receiver = step === 'execute' ? m.signer : m.council.dao;
@@ -125,6 +148,10 @@ export function txGate(step: SignStep, m: Manifest, tx: TxPlan): string | null {
   const a = tx.actions[0]!;
   if (a.method !== STEP_METHOD[step]) return `the transaction calls ${String(a.method).slice(0, 60)}, not ${STEP_METHOD[step]}`;
   if (step !== 'propose' && a.deposit !== '0') return `the transaction attaches a deposit of ${String(a.deposit).slice(0, 40)} yocto`;
+  if (step === 'propose') {
+    const bond = o.bond ?? readPolicyTemplate().proposal_bond;
+    if (a.deposit !== bond) return `the transaction attaches ${String(a.deposit).slice(0, 40)} yocto, not the council's bond of ${bond} (contracts/sputnik/policy.json)`;
+  }
   if ('args' in a) {
     let args: unknown;
     try {

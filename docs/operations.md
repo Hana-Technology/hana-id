@@ -1467,7 +1467,9 @@ keys on this machine (the council members' `.secrets/<env>/council/<member>.json
 `contractExecute` as the terminal, asked for the transaction's code instead of the env name. Every refusal of the
 terminal's steps (table in "Upgrading the contract") is the console's too. Sandbox envs only: any other env answers
 "Sandbox envs only." before anything is read but its manifest (`apps/deploy-console/src/sign-gate.ts`; `docs/security.md`
-"Signing from the deploy console").
+"Signing from the deploy console"). The manifest must be committed: with changes to `envs/<env>.json` not committed the
+buttons answer "envs/<env>.json has changes not committed (git diff envs/<env>.json): signing uses the committed
+manifest only".
 
 - Under the Contract section, by where the upgrade stands: a build not proposed yet offers **Propose as council-a**,
   **… council-b**, **… council-c** (one per member: a key is never picked for you); a proposal offers **Approve as
@@ -1484,11 +1486,15 @@ terminal's steps (table in "Upgrading the contract") is the console's too. Sandb
   a Stop and a new press) is refused ("the plan changed since you read it: read the new one"), and a wrong code typed
   stops the step with nothing sent.
 - After the send the Deploy box says **Sent.**, **Not sent.** (with the refusal) or **Not sure yet. Checking…** (the
-  transaction was signed and sent, and no clear answer came). Not sure yet is checked by the transaction's hash and its
-  effect on chain on both NEAR providers (`rpc` and `rpcFallback`): at once, after 10 s, 30 s, then every minute, until
-  it reads Sent. or Not sent. Meanwhile Propose, Approve and Execute on that env are refused ("Not sure yet.
-  Checking…"). **Try again** (shown after a step that did not go through) presses the same button again: new reads, a
-  new plan, a new code to type. Sends are never retried by themselves.
+  transaction was signed, and no clear answer came). Not sure yet is checked by the transaction's hash, its effect on
+  chain and the key's nonce on both NEAR providers (`rpc` and `rpcFallback`): at once, after 10 s, 30 s, then every
+  minute. It reads Sent. as soon as either shows it, and Not sent. only after both show nothing twice in a row, at
+  least 90 s after the send. Meanwhile Propose, Approve and Execute on that env are refused ("Not sure yet.
+  Checking…"), also after a restart: the check is saved in `.secrets/<env>/deploy-console-unsure.json` (public values
+  only) and taken up again by a console started with `--sign`. If the console says it can't read that file, see where
+  things stand (`corepack pnpm contract:prepare <env>`), then remove the file. **Try again** (shown only after Not
+  sent.) presses the same button again: new reads, a new plan, a new code to type. Sends are never retried by
+  themselves.
 - After an Execute that went through, the Deploy box says "Live: new code. Checking…" and runs **Check**
   (`contract:verify`) by itself: "Check passed." or "Check failed: <reason>".
 - Like Build and Check: one run at a time in the one slot, refused while the console runs anything or a step runs in a
@@ -2273,7 +2279,9 @@ whatever comes back. A 429 on it is a refusal: the step ends with `NEAR rejected
 429`. A 408, 502, 503, 504 or network failure on it leaves it unknown, so the step waits for the transaction by its
 hash (up to 2 minutes, reads retried) and reports what landed, or `Timed out waiting for transaction <hash>: it may or may not have landed: read the chain before sending again`; then
 read the chain (or run the step again: its checks refuse a vote or proposal already made) before sending anything
-else. This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console alike (both use this
+else. An answer it can't read (not the shape of a transaction's outcome) ends the step with `The answer about
+transaction <hash> could not be read (it may have landed: read the chain before sending again): …`: every error after
+signing names the hash (`scripts/lib/near.ts` `sendTx`, whose `onSigned` reports the hash before the send). This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console alike (both use this
 client); the API's own fallbacks (`apiRpcFallbacks`) are separate.
 
 **Four eyes.** The council needs two approvals from two different members, and the DAO refuses a second vote by the

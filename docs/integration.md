@@ -2522,6 +2522,7 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet (`'mainnet'` is refused for your app, below) | yes | `{ signature, signedTransaction }` |
+| `hana.solana.signTransaction({ network, transaction, sodaxData })` | `sodaxData` (optional, after 0.9.0): a Sodax deposit's details, `0x` and lowercase hex, at most 8 KiB; sent only when given. Refused (4100 `solana_other_program`) beside any other transaction; no Sodax deposit from Solana is signed yet | yes | as above |
 | `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash, network? })` | builds a token send for `signTransaction` (sends nothing; `network` `'devnet'` by default) | no | the unsigned transaction (`Uint8Array`), synchronously |
 | `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
 | `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |

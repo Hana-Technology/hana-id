@@ -41,6 +41,8 @@ import {
   classifySolanaMessage,
   decodeSolanaMessage,
   isSolanaAddress,
+  solanaSodaxDataAllowed,
+  SOLANA_REFUSALS,
   SOLANA_TOKEN_REFUSALS,
   signSolanaMessage,
   signSolanaTransfer,
@@ -334,7 +336,14 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     if (request.params.network === 'mainnet' && !solanaMainnetAllowed(rules)) {
       throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
     }
-    const checked = solanaTransaction(decodeSolanaMessage(content.bytes), address, request.params.network);
+    const message = decodeSolanaMessage(content.bytes);
+    // A Sodax deposit's details (`sodaxData`) beside anything but a call to Sodax's asset manager on mainnet: refused in
+    // the rule's words (core solanaSodaxDataAllowed, the rule's own test), whatever else the message is. Beside such a
+    // call they are read by nothing yet: the rule below refuses the deposit as before, and the signer is never given them.
+    if (request.params.sodaxData !== undefined && !solanaSodaxDataAllowed(message, request.params.network)) {
+      throw new VaultError(ErrorCode.unauthorized, SOLANA_REFUSALS.solana_other_program, { reason: 'solana_other_program', chain: 'solana' });
+    }
+    const checked = solanaTransaction(message, address, request.params.network);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
     if (checked.send === 'token' && rules.solanaTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
   }
@@ -579,6 +588,9 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // other-network refusal; the binding to a cluster was the provider check before the popup.
         const bytes = again.bytes;
         const network = approvedSolanaNetwork(subject, request.params.network);
+        // A request carrying a Sodax deposit's details is never signed here: this signer is not given them (nor the
+        // Sodax option), and without them no Sodax deposit is signed. Refused before the key is derived.
+        if (request.params.sodaxData !== undefined) throw new Error(SOLANA_REFUSALS.solana_other_program);
         return withChainKey(prk, 'solana', ACCOUNT, (seed) => {
           const signed = signSolanaTransfer(seed, bytes, network);
           // The signer checked the fee payer is this key's address, the subject's: the proof is of that address. A proof

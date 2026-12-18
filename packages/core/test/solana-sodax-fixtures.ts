@@ -80,7 +80,7 @@ const INTENTS = parseAbi([
 ]);
 const CALLS = parseAbiParameters('(address,uint256,bytes)[]');
 
-function swapDetails(user: string, hubAsset: Hex, amount: bigint, outputToken: Hex, minOutputAmount: bigint): Hex {
+function swapDetails(user: string, hubAsset: Hex, amount: bigint, outputToken: Hex, minOutputAmount: bigint, dstAddress: string = EVM_USER): Hex {
   const approve = encodeFunctionData({ abi: HUB_APPROVE_ABI, functionName: 'approve', args: [SODAX.intents as Hex, amount] });
   const intent = encodeFunctionData({
     abi: INTENTS,
@@ -98,7 +98,7 @@ function swapDetails(user: string, hubAsset: Hex, amount: bigint, outputToken: H
         srcChain: 1n,
         dstChain: 30n,
         srcAddress: `0x${toHex(base58.decode(user))}` as Hex,
-        dstAddress: EVM_USER.toLowerCase() as Hex,
+        dstAddress: dstAddress.toLowerCase() as Hex,
         solver: '0x0000000000000000000000000000000000000000',
         data: '0x',
       },
@@ -149,6 +149,11 @@ const built = (name: string, reading: 'swap' | 'bridge', kind: 'sol' | 'usdc', a
 export const SOL_SWAP = built('SOL → Base USDC (swap)', 'swap', 'sol', 20_000_000n, swapDetails(USER_ADDRESS, SOL_HUB, 20_000_000n, BASE_USDC_HUB, 5_000_000n));
 export const USDC_SWAP = built('USDC → Base ETH (swap)', 'swap', 'usdc', 1_000_000n, swapDetails(USER_ADDRESS, SOL_USDC_HUB, 1_000_000n, BASE_ETH_HUB, 100_000_000_000_000n));
 export const USDC_BRIDGE = built('USDC → Base USDC (bridge)', 'bridge', 'usdc', 1_000_000n, bridgeDetails(1_000_000n));
+/** SOL_SWAP's deposit re-made for another user (`signer`), its payout to `evm`: their own deposit, with its details. */
+export function solSwapFor(signer: string, evm: string): { readonly message: SolanaMessage; readonly data: Uint8Array } {
+  const details = swapDetails(signer, SOL_HUB, 20_000_000n, BASE_USDC_HUB, 5_000_000n, evm);
+  return { message: remade('sol', { signer, amount: 20_000_000n, details }), data: fromHex(details) };
+}
 export const BUILT_DEPOSITS: readonly BuiltDeposit[] = [SOL_SWAP, USDC_SWAP, USDC_BRIDGE];
 /** A deposit whose details are empty (keccak256 of nothing): a deposit with no route. */
 export const EMPTY_DETAILS = built('USDC, no hub calls', 'bridge', 'usdc', 1_000_000n, '0x');

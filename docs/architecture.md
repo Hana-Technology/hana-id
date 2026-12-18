@@ -2643,7 +2643,26 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    details read back from the hub transaction Sodax's relay API names, on two Sonic providers
    (`packages/core/test/fixtures/capture-sodax-solana-deposits.mjs`, which takes further signatures on its command line
    for the Tech Lead's own deposits; `sodax-solana-deposits.json`); `packages/core/test/sodax-solana-deposit.test.ts`
-   and `sodax-m6b-differential.test.ts`.
+   and `sodax-m6b-differential.test.ts`. Piece M6e adds the rules of the two gates every Solana deposit will pass, and
+   nothing calls them yet (the vault in M6g, the window in M6h). The upgrade check
+   (`packages/core/src/solana/sodax-gate.ts`, in the root entry): `sodaxSolanaUpgradeParams()` is one
+   `getMultipleAccounts` (base64, `confirmed`, a 219-byte slice) of the asset manager, its program data, the connection,
+   its program data and the asset manager's config; `sodaxSolanaUpgradeCheck` (or `sodaxSolanaUpgradeCheckAnswer` on
+   the raw result) holds it to `SODAX_SOLANA_UPGRADE_PINS` in `sodax-networks.ts` (each program the loader's and pointing
+   at its derived program data; each program data's whole size and first 45 bytes: kind, last-deploy slot, upgrade
+   authority; the config's sha256) and says `unchanged`, `changed` or `unavailable`. The deposit check
+   (`packages/core/src/solana-preview/deposit-check.ts`, workspace only): `solanaTestRunSource` gains `depositCheck(req)`
+   (`SolanaDepositCheckSource`; the `SolanaTestRunSource` interface itself is unchanged) on the same providers and
+   spacing: genesis, `getMultipleAccounts` of the signer, the vault and the token account, then `simulateTransaction`
+   with `innerInstructions: true`; `agreeDepositReads` holds each reading to the exact deposit (`depositVerdict`: the
+   amounts measured from the run's own start, the token account's other bytes, exactly the transfer and `send_message`
+   with its whole frame, `sodaxSolanaSendMessageData`) and gives `exact` (with the fee), `not_exact`, `would_fail`,
+   `disagree` or `unavailable`; `sameDepositCheck` is Approve's re-check and `solanaDepositCheckHolds` what holds
+   Approve (on only for `exact`: a deposit that would fail holds it too, unlike a token send; D1191). The request is the reader's `solana`, amount and `maxFee` with the message bytes, held to the bytes and the
+   row (`solanaDepositKeys`: no lookup table, the one writable signer at key 0, the amount, `maxFee` and hub message,
+   the vault the row's pin, the token account the signer's derived one; not the seats or the details, which are the
+   reader's). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;
+   tests `packages/core/test/solana-sodax-gate.test.ts` and `packages/core/test/solana-preview/deposit-check.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values

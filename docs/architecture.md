@@ -1555,7 +1555,8 @@ wallet, so check who is asking each time."). Code: `packages/web/src/auth/shared
   shown quoted in the partner-words box (it is the partner's text, set apart from Journear's sentence), the marks
   inside the box with the name, so they sit tight against it (2026-11-25).
 - Path: `GET /v1/app` → `otherApps: {count, names}` on the vault's own read only (`Origin: VAULT_ORIGIN`), one D1
-  statement a read, field left out on a failed read → the vault keeps the latest answer that had it
+  statement a read, field left out on a failed read → the vault keeps the newest-sent answer that had it (by send order, never by
+  clock)
   (`vault/other-apps.ts`, names cut by Passport Home's `homeAppName`) → `hana:auth-params` (the login popup, which hands
   it to the email step in its sessionStorage context) and each `hana:approve-request` / `hana:consent-request`, only
   when `count` ≥ 1. The vault keeps the last answer that named other apps in the vault origin's localStorage
@@ -5035,7 +5036,8 @@ the result's `sendableAddresses` has them and all of these hold at the moment of
 `{enabled: false}` at once and nothing is read), its SDK is 0.6.0 or later (`UNCONFIRMED_SDK_MIN`), and the
 newest-sent `GET /v1/app` said `instantSignin: true` and `earlyAddresses: true` (`earlySwitches(app).page`) within 10 s on
 the larger of two clocks (the server-corrected clock and the monotonic one, as `consentConfirmed`); only `true` counts.
-Answers apply in the order their reads were sent, so an older `true` never overwrites a newer `false`. An answer older
+Answers apply in the order their reads were sent (by send order, `readApp`'s `seq`, never by clock: two reads sent in
+the same tick are still ordered), so an older `true` never overwrites a newer `false`. An answer older
 than 10 s is read again before the send, at most once per 2 s (`EARLY_REREAD_MS`; a failed read is off until then),
 and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. So
 that the send rarely waits for that read (0.4 to 0.8 s on sandbox-dev, paid by almost every passkey sign-in), it is
@@ -5098,7 +5100,8 @@ staff turn it off per environment with `early-close:off` (GET /v1/app's `earlyCl
 in `early-wire.ts` before the `leave` slot is reserved and before its banners read; migration 0043, D990). A page
 already open follows a change: a sign-in whose vault's newest GET /v1/app answer is POLICY_FRESH_MS (10 s) old or more
 re-reads it in the background as it starts (`reReadForSignin` in `vault.ts`, after the sign-in has taken its step-2
-answer; never awaited), and the chain step takes the newest answer (`earlyCloseNow`), the earlier one if the re-read
+answer; never awaited), and the chain step takes the newest-sent answer (`earlyCloseNow`; by send order, never by
+clock), the earlier one if the re-read
 failed or hasn't answered. The re-read is its own read (`readApp`, the same apply path as `appConfig`): the saved
 answer stays in place while it runs, so a sign-in started meanwhile takes it at once, and only a re-read that succeeds
 replaces it, when nothing newer has begun or settled. A failed or timed-out one changes nothing. At most one runs. Everything else the sign-in reads stays on its step-2 answer.
@@ -5748,7 +5751,7 @@ fails at the path read (`security.md` "Sign-in step 4", residual risks).
 **The staff switch.** `env_settings` name `late_match`, on by default (migration 0045; no row is on, a row with 0 is
 off). GET /v1/app sends `lateMatch: false` on the vault's read only when it is off; the vault takes only an exact
 `false` as off (`lateMatchOn`). A page already open follows a change the way D990's switch does: the sign-in's
-background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest answer read when the token
+background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest-sent answer (by send order) read when the token
 arrives and again at the decision (`lateMatchNow`). Off: the sign-in is exactly as before D995 (nothing asked of the
 providers for it, the match awaited with `link: true`, the banners read at the chain step). Commands: `admin <env>
 late-match:off --reason "<why>" [--yes]` and `late-match:on` (`docs/operations.md` "Sign-in step 4: the email match

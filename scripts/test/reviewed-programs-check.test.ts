@@ -582,8 +582,9 @@ describe('a difference from the record fails, on every provider that shows it', 
       const up = await failsWith((h) => upgrade(h, SONIC, a.proxy, NEW_IMPL), new RegExp(`${a.id}: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${a.implementation}`, 'u'), new RegExp(`${a.id}: implementationCodeHash is`, 'u'));
       // Only that token: the others, sharing its implementation, still pass.
       expect(up.failures.every((f) => f.startsWith(`reviewed-programs ${a.id}:`)), a.id).toBe(true);
-      // Solana's two carry no reading until Solana's entries name them (piece M6d).
-      expect(up.affects).toEqual([`${a.id} differs or wasn’t read: ${readingsOn(a.id).length > 0 ? `it carries ${readingsOn(a.id).join(', ')}` : 'no reviewed reading names it'}`]);
+      // Every token carries a reading (Solana's two since Solana's entries, piece M6d).
+      expect(readingsOn(a.id).length, a.id).toBeGreaterThan(0);
+      expect(up.affects).toEqual([`${a.id} differs or wasn’t read: it carries ${readingsOn(a.id).join(', ')}`]);
     }
     const a = HUB_ASSETS[0]!;
     const OTHER = '0x8888888888888888888888888888888888888888';
@@ -813,14 +814,14 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
       for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL);
     }
     for (const id of ['sodax-asset-manager-bnb', 'sodax-owner-safe-bnb', 'sodax-message-layer-bnb', 'sodax-message-validators-bnb', 'sodax-hub-asset-bnb-bnb', 'sodax-hub-asset-optimism-eth', 'sodax-hub-asset-polygon-pol', 'sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-ethereum-eth']) expect(readingsOn(id), id).toEqual(SWAP_IDS);
-    // Every record carries at least one reading: none is watched for nothing (Sui's, since its entries: piece M5d). Solana's
-    // records and its two hub assets carry none until Solana's entries name them (piece M6d): until then a Solana
-    // failure switches no reading off, and nothing reads a Solana deposit.
-    const solanaOnly = (p: (typeof REVIEWED_PROGRAM_RECORD.programs)[number]) => p.kind.startsWith('solana-') || p.id.startsWith('sodax-hub-asset-solana-');
-    for (const p of REVIEWED_PROGRAM_RECORD.programs) if (!solanaOnly(p)) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
-    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter(solanaOnly)) expect(readingsOn(p.id), p.id).toEqual([]);
-    // Sui's records are in Sui's own two entries and in every entry that may deliver on Sui: all of them.
-    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-'))) expect(readingsOn(p.id), p.id).toEqual(ALL);
+    // Every record carries at least one reading: none is watched for nothing (Sui's since its entries, piece M5d;
+    // Solana's since its entries, piece M6d).
+    for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    // Sui's and Solana's records are in their own two entries and in every entry that may deliver there: all of them.
+    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-') || x.kind.startsWith('solana-'))) expect(readingsOn(p.id), p.id).toEqual(ALL);
+    // Solana's hub assets: SOL's in every swap entry, USDC's (a vault member) in every entry.
+    expect(readingsOn('sodax-hub-asset-solana-sol')).toEqual(SWAP_IDS);
+    expect(readingsOn('sodax-hub-asset-solana-usdc')).toEqual(ALL);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
     expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
   });
@@ -1656,8 +1657,8 @@ describe('the record', () => {
     const inner = (p: (typeof R.programs)[number]) =>
       p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
     for (const p of R.programs) {
-      // Sui's package is on the verified list (below); its objects, caps and multisig are no program a user calls.
-      // Solana's programs join the verified list with Solana's entries (piece M6d).
+      // Sui's package and Solana's asset manager are on the verified list (below); their objects, accounts, caps,
+      // multisigs and the other Solana programs are no program a user calls.
       if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
@@ -1667,6 +1668,16 @@ describe('the record', () => {
     // Sui's package (piece M5d): on the verified list as Sodax's asset manager on Sui mainnet, exactly its id.
     const suiPackage = R.programs.find((p) => p.kind === 'sui-package')!;
     expect(VERIFIED_CONTRACTS.find((v) => v.chain.kind === 'sui' && v.address === (suiPackage as { package: string }).package)?.name).toBe('Sodax Asset Manager');
+    // Solana's asset manager (piece M6d): on the verified list on Solana mainnet's genesis hash, exactly the recorded
+    // program; the connection and rate-limit programs are not (a deposit names them only as accounts).
+    const solanaNet = R.networks.solana as { genesisHash: string };
+    const solanaPrograms = R.programs.filter((p): p is typeof p & { program: string } => p.kind === 'solana-program');
+    const onSolana = (address: string) => VERIFIED_CONTRACTS.find((v) => v.chain.kind === 'solana' && v.chain.genesisHash === solanaNet.genesisHash && v.address === address)?.name;
+    expect(solanaPrograms.map((p) => [p.id, onSolana(p.program) ?? null])).toEqual([
+      ['sodax-solana-asset-manager', 'Sodax Asset Manager'],
+      ['sodax-solana-connection', null],
+      ['sodax-solana-rate-limit', null],
+    ]);
     // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
     // the recorded wallet factory.
     const recordedHubAssets = R.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && hubAssets.has(p.proxy));

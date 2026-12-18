@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
-import { SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxSolanaNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxSolanaNetwork } from '@hana-id/core/decode';
 import { PROGRAMS_EXIT, checkSolanaPrograms, recordNetworkProblems, solanaRecordProblems, solanaRowProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type EvmStorageRecord, type ReviewedProgramRecord, type SolanaAccountRecord, type SolanaProgramRecord, type SolanaSquadsRecord } from '../lib/reviewed-programs-record.ts';
 import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
@@ -106,7 +106,8 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(r.verdict).toBe('failed');
     expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
     expect(r.failures).toContain(`reviewed-programs ${AM.id}: lastDeploySlot is ${AM.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${AM.lastDeploySlot}`);
-    expect(r.affects.some((a) => a.startsWith(`${AM.id} differs or wasn’t read`))).toBe(true);
+    // Since Solana's entries (piece M6d) it carries every entry: Solana's own two, and every one that delivers there.
+    expect(r.affects).toContain(`${AM.id} differs or wasn’t read: it carries ${REVIEWED_PROGRAMS.map((e) => e.id).join(', ')}`);
   });
 
   it('a new upgrade authority (SetAuthority) fails; so does a frozen program (no authority)', async () => {

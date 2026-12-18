@@ -429,6 +429,37 @@ export function decodeSuiTransactionData(bytes: Uint8Array): SuiTransactionData 
   return { sender, gas: { payment, owner, price, budget }, expiration: exp, inputs, commands };
 }
 
+/**
+ * A coin's balance, read from the object's own BCS (`Object`, as a provider gives it) and trusted only because the
+ * bytes hash to the digest the transaction names: base58(BLAKE2b-256("Object::" ‖ bytes)) must be `ref.digest`. The
+ * transaction's object reference fixes the coin's whole state, so no provider can change the amount without changing
+ * the digest. Then, from those bytes: a Move object (not a package) whose type is exactly `Coin<coinType>` (Sui's
+ * `MoveObjectType::Coin`, the form every non-SUI coin takes), at exactly `ref.version`, its contents exactly the coin's
+ * id (`ref.objectId`) and one u64, owned by the address `owner`, and nothing after its end. Null for anything else
+ * (another digest, type, version, id or owner, or bytes out of shape). Never throws.
+ */
+export function suiCoinObjectBalance(bcs: Uint8Array, ref: SuiObjectRef, coinType: string, owner: string): bigint | null {
+  try {
+    if (!(bcs instanceof Uint8Array) || bcs.length > SUI_MAX_TRANSACTION_BYTES) return null;
+    if (base58.encode(blake2b(concatBytes(utf8('Object::'), bcs), { dkLen: 32 })) !== ref.digest) return null;
+    const r = new Reader(bcs);
+    if (r.uleb() !== 0) return null; // Data::Move
+    if (r.uleb() !== 3) return null; // MoveObjectType::Coin(TypeTag)
+    if (suiTypeText(typeTag(r)) !== coinType) return null;
+    if (r.u8() > 1) return null; // has_public_transfer
+    if (r.u64() !== ref.version) return null;
+    if (r.uleb() !== 40) return null; // contents: UID, then Balance { value: u64 }
+    if (r.address() !== ref.objectId) return null;
+    const balance = r.u64();
+    if (r.uleb() !== 0 || r.address() !== owner) return null; // Owner::AddressOwner
+    r.digest(); // previous_transaction
+    r.u64(); // storage_rebate
+    return r.left === 0 ? balance : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Why a pure input isn't one BCS `vector<u8>` (suiPureBytes). */
 export type SuiPureBytesRefusal = 'length_not_canonical' | 'length_past_end' | 'bytes_after_end';
 

@@ -13,7 +13,7 @@
 // transaction): for Solana to a timing race (security.md "Solana, phase 1"), for Sui to a point in time. A build
 // whose manifest names mainnet's providers but whose view refused them at start-up (`mainnetRefused`) fails closed:
 // every test-network request that would be asked is refused as `<chain>_mainnet_check_unavailable`.
-import { ErrorCode, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
+import { ErrorCode, type SodaxSuiWholeCoinAmount, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, liveSuiDeposit, suiTransaction, suiTypeText } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
@@ -252,6 +252,52 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   // identifier, so the rule has bound it to testnet offline.
   await withMainnetCheck(onNetwork, suiTestSend(views, [...coins, ...tokenCoins], network));
   return checked.send === 'sodax' && option ? option : null;
+}
+
+/**
+ * M5g: the amount of a Sodax deposit from Sui that hands over whole coins, for the demo's Sodax option (`sodax`, as
+ * signing.ts suiSodaxOptions gives it, without an amount): null when the bytes, read with that option, are anything but
+ * such a deposit, or when no Sui entry is live (liveSuiDeposit, the bridge's or the swap's: the demo signs nothing on
+ * Sui then); nothing is asked of a provider then, and the rules refuse or read it as before. Otherwise the coins the reading names
+ * (`coins`, each id, version and digest) and their total, read from both of Sui mainnet's providers and agreed
+ * (SuiGrpcView.wholeCoinTotal: each balance from the coin's own bytes, which must hash to the digest the transaction
+ * names). The vault then reads the deposit again with exactly this (SodaxSuiReadOptions.wholeCoin), which binds it to
+ * those coins, and the demo caps and shows that amount. Throws, before any popup:
+ * - `unsupportedMethod` without Sui mainnet's view; `api_unavailable`, reason `sui_mainnet_check_unavailable`, when it
+ *   was refused at start-up;
+ * - `api_unavailable`, reason `sui_rpc_unavailable`, when either provider fails (fail closed);
+ * - 4100, reason `sui_coin_unknown` (SUI_MAINNET_COIN_UNKNOWN), when either provider doesn't vouch for a coin's
+ *   balance at its version and digest, or the two disagree.
+ */
+export async function readSuiWholeCoin(views: SuiViews, txBytes: Uint8Array, owner: string, sodax: SuiSodaxOptions): Promise<SodaxSuiWholeCoinAmount | null> {
+  let tx: SuiTransactionData;
+  try {
+    tx = decodeSuiTransactionData(txBytes);
+  } catch {
+    return null; // The rules refuse it (malformed), as before.
+  }
+  const { wholeCoin: _ignored, ...option } = sodax;
+  const checked = suiTransaction(tx, owner, 'mainnet', { sodax: option });
+  if (checked.ok || !checked.wholeCoin) return null;
+  // No live, signed Sui entry: nothing on Sui can be signed, so no provider is asked (the rules refuse it).
+  if (!liveSuiDeposit('bridge') && !liveSuiDeposit('swap')) return null;
+  const coins = checked.wholeCoin.coins;
+  const call = tx.commands.at(-1);
+  const t = call?.kind === 'MoveCall' ? call.typeArguments[0] : undefined;
+  if (!t) return null;
+  const extra = { chain: 'sui', network: 'mainnet' } as const;
+  const view = views.mainnet;
+  if (!view && views.mainnetRefused === true) throw new VaultError('api_unavailable', REQUEST_NOT_SIGNED, { reason: 'sui_mainnet_check_unavailable', ...extra });
+  if (!view) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui mainnet is off in this Journear Passport environment');
+  let total: bigint | 'not_valid';
+  try {
+    total = await view.wholeCoinTotal(coins, owner, suiTypeText(t));
+  } catch (e) {
+    if (!(e instanceof SuiRpcUnavailable)) throw e;
+    throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui mainnet, try again', { reason: 'sui_rpc_unavailable', network: 'mainnet' });
+  }
+  if (total === 'not_valid' || total === 0n) throw new VaultError(ErrorCode.unauthorized, SUI_MAINNET_COIN_UNKNOWN, { reason: 'sui_coin_unknown', ...extra });
+  return Object.freeze({ coins: Object.freeze(coins.map((c) => Object.freeze({ ...c }))), amount: total });
 }
 
 /** The coin objects a Sodax deposit spends: every owned-object input (the reader allows no other owned object). */

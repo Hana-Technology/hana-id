@@ -6027,7 +6027,34 @@ call, so it rests on gates that all fail closed:
   goes to it exactly as before. A deposit the reader reads but can't accept (a payout to another wallet, a hub wallet
   that isn't the user's, an unlisted asset) is refused before any provider or popup with the demo's own reason and
   words (`mainnet_demo_wrong_destination`, `mainnet_demo_unpriced`, `mainnet_demo_unknown_call`), as the demo's
-  assessment maps the reading. A Sui Sodax deposit has no window-side check that holds Approve and no test run: its
+  assessment maps the reading.
+  **Whole coins (M5g, D1169 point 1).** A deposit that hands Sodax whole coins (Sodax's SDK does when the user's coins
+  add up to exactly the amount) has no amount in its bytes. Only under the same demo rules (the Sodax setting above:
+  a live app, a production build or a switched-off app is refused `mainnet_not_allowed` with nothing fetched), and only
+  while a Sui entry is live (`liveSuiDeposit`, the bridge's or the swap's: with the build's unsigned entries a whole coin
+  is refused `sui_move_call` with no provider asked), `sign()` first reads the coins' balances (`readSuiWholeCoin`, `SuiGrpcView.wholeCoinTotal`): one BatchGetObjects per provider
+  with the `bcs` read mask, at exactly the versions the bytes name. A balance counts only when the provider's bytes
+  hash to the coin's digest in the transaction (core `suiCoinObjectBalance`: BLAKE2b-256 of `"Object::"` and the
+  object's BCS), read as exactly a `Coin<T>` of the deposit's coin type at that version, with that id, owned by the
+  user, nothing after its end. The digest is in the signed bytes and fixes the whole object, so a provider can't
+  change the amount, only fail to give it: the digest check costs one hash and a small fixed-layout read, so it is
+  built in, not left as a follow-up. Both providers must give the same total; exactly one vouching is asked once
+  more after a second, as the coin check is. A provider without the coin at that version, with other bytes (another
+  balance, owner or type), or the two disagreeing: `sui_coin_unknown` (the mainnet coin words); one down or giving no
+  bytes: `sui_rpc_unavailable`; both before any popup. A total of 0 is refused too (`sui_coin_unknown`). Then the subject is read with `{ coins, amount }`: valued and
+  capped by the demo (over $9.99: `mainnet_demo_over_cap`), the coin check runs again, the window is sent the amount
+  as `suiWholeCoin` beside the wide `ownAddresses` (its validator takes it only on a Sui transaction with them; the
+  window's reader again uses it only for exactly the deposit's coins, else the request is unreadable with no
+  Approve), and the signer reads it again with the same bound amount. A whole coin whose wide form can't be read (so
+  the window couldn't be sent its amount, and would wait until the timeout) is refused before any popup with the
+  approved "Reload this page and try again." (`sui_reload`). The early check lets a whole coin without its
+  amount go on only when it defers the demo decision to `sign()`. Tests through the port:
+  `packages/web/test/vault/sui-whole-coin-vault.test.ts` (signed with the amount shown and capped; the providers
+  disagreeing; a provider missing the version; another coin's bytes; a provider down or without bytes; over the cap;
+  a live app; the switch off; a ref whose id, version or digest differs and an amount for other coins refused), the
+  window in `packages/web/test/auth/approve-sui-sodax.test.ts`, core in `packages/core/test/sui-whole-coin.test.ts`
+  (the real coin of a recorded deposit, read-only from Sui mainnet, hashes to its digest; every one-bit change is
+  refused). Mutations checked: dropping the ref binding and reading one provider only each fail tests. A Sui Sodax deposit has no window-side check that holds Approve and no test run: its
   amount, asset, hub wallet and receivers are bound offline from the signed bytes (by the vault, the window's own
   reading and the signer), and its coins by the vault's two-provider check before the popup.
   **Accepted gap (an upgrade that keeps the old package callable).** The offline rules can refuse only a call into a
@@ -6063,9 +6090,11 @@ call, so it rests on gates that all fail closed:
   signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
   rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
   hub asset manager, which the multisig can change with no upgrade: the upgrade watch compares both, piece M5c), and a whole
-  coin's amount. With no amount it returns `whole_coin`. Only a trusted caller can supply `wholeCoinAmount`
-  for a second read, as a positive u64 for the exact versions. The demo refuses that shape until two providers
-  can supply the amount (M5g). A split always uses its own amount. Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
+  coin's amount. With no amount it returns `whole_coin`, naming its coins (id, version, digest). Only a trusted caller
+  can supply `wholeCoin: { coins, amount }` for a second read: the amount (a u64 above 0) is used only when `coins` is
+  exactly the deposit's coins, each id, version and digest, in order (fewer, more, reordered or another deposit's:
+  `unknown_call`), because the hub calls are attacker-chosen and that amount is their only bound. A split always uses
+  its own amount (the option is ignored for it). Since M5g the vault supplies it (below). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
   deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
   (`packages/core/test/sodax-m5b-differential.test.ts`). The upgrade watch reads Sui since piece M5c, and Sui has its

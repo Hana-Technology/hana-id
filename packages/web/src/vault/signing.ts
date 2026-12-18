@@ -55,6 +55,7 @@ import {
   signSuiTransfer,
   SUI_MAINNET_CHAIN_IDENTIFIER,
   SUI_TOKEN_REFUSALS,
+  type SodaxSuiWholeCoinAmount,
   type SuiSodaxOptions,
   suiTransaction,
 } from '@hana-id/core';
@@ -145,8 +146,12 @@ export interface SubjectRules {
    * signing rule also reads a Sodax swap or bridge from the session's own Sui address, its payout bound to the
    * session's own wallets (suiSodaxOptions); the demo then signs it only under a live, signed entry and its cap.
    * Absent: the plain and token rules only, as before (a Sodax deposit is `sui_move_call`).
+   * M5g: `wholeCoin`, only as vault.ts read it (chain-network.ts readSuiWholeCoin: both mainnet providers, each balance
+   * bound to the coin's digest): the amount of a deposit that hands over whole coins, for exactly those coins. Without
+   * it such a deposit is refused (`sui_move_call`), except by the early check (`mainnetDeferred`), which leaves it to
+   * sign(); with it, it is read, valued, capped and shown with that amount.
    */
-  sodaxSui?: { readonly nowMs: number };
+  sodaxSui?: { readonly nowMs: number; readonly wholeCoin?: SodaxSuiWholeCoinAmount };
   /**
    * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
    * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana (M3e: or Sui) mainnet request past the
@@ -189,7 +194,8 @@ export function suiSodaxOptions(rules: SubjectRules, addresses: SigningAddresses
     sui: addresses.sui,
     ...(addresses.solana !== undefined ? { solana: addresses.solana } : {}),
   };
-  return { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: { wallets }, nowMs: rules.sodaxSui.nowMs };
+  const wholeCoin = rules.sodaxSui.wholeCoin;
+  return { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: { wallets }, nowMs: rules.sodaxSui.nowMs, ...(wholeCoin ? { wholeCoin } : {}) };
 }
 
 /** What the vault's build gives suiSodaxRules (vault.ts): each must hold for the Sodax option. */
@@ -364,12 +370,14 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
       // unlisted asset, …) is refused in the demo's own words and reason, as its assessment maps the reading
       // (mainnet_demo_wrong_destination, mainnet_demo_unpriced, mainnet_demo_unknown_call), not as a plain Move call.
       if (sodax && checked.unread) {
-        const assessed = assessMainnetDemo({ kind: APPROVAL_KIND[request.method], chain, address, ...content }, sodax.nowMs, rules.mainnetDemo?.prices, sodax.receivers);
+        const assessed = assessMainnetDemo({ kind: APPROVAL_KIND[request.method], chain, address, ...content }, sodax.nowMs, rules.mainnetDemo?.prices, sodax.receivers, sodax.wholeCoin);
         if (!assessed.ok) throw demoRefusal(assessed, { chain: 'sui', network: 'mainnet' });
       }
-      throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
-    }
-    if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
+      // M5g: a deposit of whole coins whose amount isn't read yet goes on only from the early check, which leaves it to
+      // sign() (that reads the amount from both providers first); anywhere else it is refused as before.
+      const later = sodax && checked.wholeCoin && !sodax.wholeCoin && rules.mainnetDeferred === true;
+      if (!later) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    } else if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
   }
   // Sui, phase 2a: only readable text, and a sign-in only for this address (D1120), refused here before any popup in
   // the rule's words (sui/message.ts classifySuiMessage; the window and the signer check the same rule again).
@@ -416,7 +424,8 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
       // Solana and Sui mainnet: NEAR mainnet is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
-      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses });
+      // M5g: a Sui deposit of whole coins is valued with the amount both providers gave for exactly its coins.
+      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin);
       if (!assessed.ok) throw demoRefusal(assessed, mainnet);
     }
   }

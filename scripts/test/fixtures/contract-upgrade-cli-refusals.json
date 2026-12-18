@@ -1,0 +1,17 @@
+{
+ "outs": [
+  "contract:propose sandbox-dev\n\nREFUSED: this build is already proposed: #0 propose_upgrade({\"code_hash\":\"28XChh53nW3Q3xPi4HkuS1yJCxUuCTirBtTZq824prHf\"}) on hana-id-signer-dev1.testnet, proposed by hana-id-council-a-dev1.testnet, approved by nobody yet\nProposal #0 proposes this build; approved by nobody yet (2 needed). Next, one approval per person, each in their own terminal:\n  corepack pnpm contract:approve sandbox-dev --proposal 0 --member <your council account: hana-id-council-a-dev1.testnet or hana-id-council-b-dev1.testnet or hana-id-council-c-dev1.testnet>\n\nNothing was sent.",
+  "contract:approve sandbox-dev\n\nREFUSED: proposal #1 proposes another build than the one contract:prepare built here (28XChh53nW3Q3xPi4HkuS1yJCxUuCTirBtTZq824prHf): #1 propose_upgrade({\"code_hash\":\"2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3\"}) on hana-id-signer-dev1.testnet, proposed by hana-id-council-c-dev1.testnet, approved by nobody yet\n\nNothing was sent.",
+  "contract:execute sandbox-dev\n\nREFUSED: no upgrade is pending: the council has not approved this build yet\nProposal #0 proposes this build; approved by nobody yet (2 needed). Next, one approval per person, each in their own terminal:\n  corepack pnpm contract:approve sandbox-dev --proposal 0 --member <your council account: hana-id-council-a-dev1.testnet or hana-id-council-b-dev1.testnet or hana-id-council-c-dev1.testnet>\n\nNothing was sent."
+ ],
+ "codes": [
+  1,
+  1,
+  1
+ ],
+ "asked": [
+  [],
+  [],
+  []
+ ]
+}

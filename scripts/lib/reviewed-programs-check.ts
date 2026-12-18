@@ -782,9 +782,16 @@ async function evmBlock(io: ProgramIo, url: string, at: 'latest' | number): Prom
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
+/**
+ * The time in seconds, read when each provider's latest block, ledger or checkpoint arrives: a run can take minutes
+ * (Sui is read last), so one time taken at the start would make a fresh head look out of shape, or a stuck one fresh.
+ */
+type Clock = () => number;
+const clockOf = (now: (() => Date) | undefined): Clock => () => Math.floor((now ?? (() => new Date()))().getTime() / 1000);
+
 type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
 
-async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], io: ProgramIo, nowS: number): Promise<void> {
+async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], io: ProgramIo, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the providers close; every read then at the lowest
@@ -799,7 +806,7 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
       const chain = quantity(await rpc(io, p.url, 'eth_chainId', []), label, 'eth_chainId');
       if (chain !== net.chainId) throw new ProgramReadError(`${label} is on chain ${chain}, the record says ${net.name} (${net.chainId})`);
       const head = await evmBlock(io, p.url, 'latest');
-      const age = nowS - head.timestamp;
+      const age = clock() - head.timestamp;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest block ${head.number} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
       heads.push({ url: p.url, label, block: head.number });
     } catch (e) {
@@ -822,6 +829,7 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
     headsOk = false;
   }
   if (headsOk) {
+    const setter = live().find((h) => h.block === block)!;
     const hashes: { label: string; hash: string }[] = [];
     const hashFails: HeldFailure[] = [];
     for (const h of live()) {
@@ -837,6 +845,13 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
     if (hashFails.length > 0 && !(spare && hashes.length >= MIN_ANSWERS && hashFails.every((f) => isDown(f.e)))) headsOk = false;
     if (hashes.some((x) => x.hash !== hashes[0]!.hash)) {
       out.failures.push(`${TAG} ${net.name}: the providers name different blocks at height ${block} (${hashes.map((x) => `${x.hash} on ${x.label}`).join(', ')})`);
+      headsOk = false;
+    }
+    // The height every read is at came from the lowest head. When the provider that named it is left out above, no
+    // provider still counted named it as its latest: the reads would rest on a height only a left-out provider chose.
+    // Rare (it answered its head a moment before), so not read again at another height: the check couldn't run.
+    if (headsOk && !live().some((h) => h.block === block)) {
+      tooFewAnswers(out, `${TAG} ${net.name}: ${setter.label}, whose latest block ${block} is the height every read is at, didn't answer at it: run the check again`);
       headsOk = false;
     }
   }
@@ -891,7 +906,7 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
   }
 }
 
-async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], io: ProgramIo, nowS: number): Promise<void> {
+async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], io: ProgramIo, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
@@ -906,7 +921,7 @@ async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNe
       const close = typeof l === 'object' && typeof l.latestLedgerCloseTime === 'string' && /^[1-9]\d{0,15}$/u.test(l.latestLedgerCloseTime) ? Number(l.latestLedgerCloseTime) : null;
       if (seq === null || close === null) throw new ProgramReadError(`${label} getHealth: an empty answer (no latest ledger or close time)`);
       if (l.status !== 'healthy') throw new ProgramReadError(`${label} getHealth: status ${JSON.stringify(l.status)}, not healthy`);
-      const age = nowS - close;
+      const age = clock() - close;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest ledger ${seq} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
       live.push({ url: p.url, label, ok: true, ledger: seq });
     } catch (e) {
@@ -1090,7 +1105,7 @@ async function checkSuiDynamicFields(out: CheckState, net: SuiNetworkRecord, p: 
   return true;
 }
 
-async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, nowS: number): Promise<void> {
+async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { t: SuiGrpcTransport | null; label: string; checkpoint: number }[] = [];
@@ -1100,7 +1115,7 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
       const t = transportOf(p.url);
       const h = await readSuiHead(t, PROGRAM_CHECK_TIMEOUT_MS);
       if (h.chainId !== net.chainIdentifier) throw new ProgramReadError(`${label} is on chain ${JSON.stringify(h.chainId)}, the record says ${net.name} (${net.chainIdentifier})`);
-      const age = nowS - h.timestampS;
+      const age = clock() - h.timestampS;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck, or the answer is an old one`);
       if (age < -MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${-age} s in the future: the answer is out of shape`);
       live.push({ t, label, checkpoint: Number(h.checkpoint) });
@@ -1545,7 +1560,7 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out = newState();
   const now = (opts.now ?? (() => new Date()))();
-  const nowS = Math.floor(now.getTime() / 1000);
+  const clock = clockOf(opts.now);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
   // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
   const networks: readonly [ProgramNetwork, ProgramNetworkRecord][] = Object.entries(record.networks);
@@ -1560,18 +1575,18 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
     const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && !p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, io, nowS);
+    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, io, clock);
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'stellar') continue;
     const programs = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract' && p.network === key);
-    if (programs.length > 0) await checkStellar(out, key, net, programs, io, nowS);
+    if (programs.length > 0) await checkStellar(out, key, net, programs, io, clock);
   }
   const suiTransport: SuiTransportOf = opts.suiTransport ?? ((url) => grpcWebTransport(url, suiFetch(opts.fetch), PROGRAM_CHECK_BODY_LIMIT));
   for (const [key, net] of networks) {
     if (net.kind !== 'sui') continue;
     const programs = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, nowS);
+    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, clock);
   }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   return finish(out, record);
@@ -1627,12 +1642,12 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
 export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out = newState();
-  const nowS = Math.floor((opts.now ?? (() => new Date()))().getTime() / 1000);
+  const clock = clockOf(opts.now);
   const sui = { ...record, programs: record.programs.filter((p) => p.kind.startsWith('sui-')) };
   for (const [key, net] of Object.entries(record.networks)) {
     if (net.kind !== 'sui') continue;
     const programs = sui.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, nowS);
+    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, clock);
   }
   return finish(out, sui);
 }
@@ -1678,7 +1693,14 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 export const fileLastPassStore = (path: string = LAST_PASS_FILE): LastPassStore => ({
   read() {
     if (!existsSync(path)) return {};
-    const v = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+    let v: unknown;
+    try {
+      v = JSON.parse(readFileSync(path, 'utf8'));
+    } catch (e) {
+      // Not the parser's own text: it can quote the file.
+      if (e instanceof SyntaxError) throw new Error('not valid JSON');
+      throw e;
+    }
     if (typeof v !== 'object' || v === null || Array.isArray(v) || Object.values(v).some((t) => typeof t !== 'string' || !ISO_RE.test(t))) throw new Error('not a map of network to ISO time');
     return v as Record<string, string>;
   },
@@ -1696,7 +1718,8 @@ export const SWITCH_OFF_STEP = 'set `approvalWindow.reviewedPrograms` to `false`
 /**
  * The 2-day limit: records `now` as the last full pass of each network that fully passed this run (and only then), and
  * returns a line for each network whose last recorded full pass is more than OUTAGE_LIMIT_MS old. A network with no
- * record yet gets no line. Never changes the exit code.
+ * record yet gets no line; a recorded time that isn't a time, or is later than now, counts as no record and gets a
+ * NOTE saying so. A record that can't be read or written is a NOTE too. Never throws, never changes the exit code.
  */
 export function outageLimit(r: ReviewedProgramsResult, record: ReviewedProgramRecord, store: LastPassStore, now: Date): string[] {
   let passes: Record<string, string>;
@@ -1706,15 +1729,36 @@ export function outageLimit(r: ReviewedProgramsResult, record: ReviewedProgramRe
     return [`NOTE the record of each network's last full check can't be read (${(e as Error).message}): the 2-day limit isn't told this run; fix or delete ${LAST_PASS_FILE}`];
   }
   for (const key of r.passed) passes[key] = now.toISOString();
-  if (r.passed.length > 0) store.write(passes);
   const lines: string[] = [];
+  if (r.passed.length > 0) {
+    try {
+      store.write(passes);
+    } catch (e) {
+      lines.push(`NOTE the record of each network's last full check can't be written (${(e as Error).message}): this run's full pass of ${r.passed.map((k) => record.networks[k]?.name ?? k).join(', ')} isn't recorded, so the 2-day limit may count from an older one; fix ${LAST_PASS_FILE}`);
+    }
+  }
   for (const [key, net] of Object.entries(record.networks)) {
     const last = passes[key];
     if (r.passed.includes(key) || last === undefined || !record.programs.some((p) => p.network === key)) continue;
-    const age = now.getTime() - Date.parse(last);
+    const at = Date.parse(last);
+    if (Number.isNaN(at) || at > now.getTime()) {
+      lines.push(`NOTE the last full pass recorded for ${net.name} ${Number.isNaN(at) ? "isn't a time" : 'is later than now'}: read as no record, so ${net.name} gets no 2-day line this run; fix or delete ${LAST_PASS_FILE}`);
+      continue;
+    }
+    const age = now.getTime() - at;
     if (age > OUTAGE_LIMIT_MS) lines.push(`SWITCH OFF NOW: ${net.name} has had no full check for more than 2 days (the last full pass was ${last}): switch the reviewed calls off now: ${SWITCH_OFF_STEP}; on again only after a full check passes`);
   }
   return lines;
+}
+
+/** Where a pass was read: both providers of each network; for a network with three, all 3 or 2 of 3 (one left out). */
+export function answeredOn(r: ReviewedProgramsResult, record: ReviewedProgramRecord): string {
+  const three = Object.entries(record.networks).filter(([key, n]) => n.providers.length > MIN_ANSWERS && record.programs.some((p) => p.network === key));
+  const each = three.map(([, n]) => {
+    const left = r.down.filter((d) => d.endsWith(` (${n.name})`)).length;
+    return `${n.name}: on ${left === 0 ? `all ${n.providers.length}` : `${Math.max(n.providers.length - left, MIN_ANSWERS)} of ${n.providers.length} providers`}`;
+  });
+  return each.length === 0 ? 'on both providers' : `on both providers (${each.join('; ')})`;
 }
 
 /** The last line when the check couldn't run (verdict `unavailable`): which providers, and what to do. */
@@ -1739,7 +1783,7 @@ export async function checkReviewedProgramsMain(argv: readonly string[], deps: {
   for (const n of r.notices) for (const l of noticeLines(n)) log(l);
   const read = noticesSummary(r.notices);
   for (const l of outageLimit(r, deps.record ?? REVIEWED_PROGRAM_RECORD, deps.lastPass ?? fileLastPassStore(), (deps.now ?? (() => new Date()))())) log(l);
-  if (r.verdict === 'ok') log(`OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers${read}`);
+  if (r.verdict === 'ok') log(`OK: Sodax's recorded programs run the recorded code under the recorded owners, ${answeredOn(r, deps.record ?? REVIEWED_PROGRAM_RECORD)}${read}`);
   else if (r.verdict === 'unavailable') log(`${unavailableSummary(r.down)}${read}`);
   else log(`FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)${read}`);
   return PROGRAMS_EXIT[r.verdict];

@@ -30,6 +30,7 @@ import {
   MIN_ANSWERS,
   OUTAGE_LIMIT_MS,
   PROGRAMS_EXIT,
+  LAST_PASS_FILE,
   fileLastPassStore,
   outageLimit,
   PROGRAM_RETRY_PAUSE_MS,
@@ -2120,12 +2121,13 @@ describe('three providers on a network: at least two answering, all agreeing', (
     expect(r.at.sonic).toBe(BLOCKS.sonic);
     for (const p of SONIC_PROGRAMS.filter((x) => x.kind === 'evm-proxy')) expect(r.lines.some((l) => l.includes(p.name) && l.includes(`via ${THIRD} `)), p.id).toBe(true);
     expect(MIN_ANSWERS).toBe(2);
+    expect((await main3(world3())).lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers (Sonic: on all 3)");
   });
 
   it('one down (today’s Sonic timeout): the other two agreeing is a full pass, exit 0, the network recorded as fully checked', async () => {
     const { code, lines, store } = await main3(world3((h) => (h[SONIC_A]!.raw = () => timeOut())));
     expect(code).toBe(0);
-    expect(lines.at(-1)).toMatch(/^OK: /u);
+    expect(lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers (Sonic: on 2 of 3 providers)");
     expect(lines).toContain(`  reviewed-programs  NOTE reviewed-programs Sonic: ${SONIC_A} eth_chainId: timed out (not needed: 2 of the 3 providers answered and are compared)`);
     expect(lines.some((l) => l.startsWith('FAIL'))).toBe(false);
     expect(store.passes.sonic).toBe(NOW().toISOString());
@@ -2220,6 +2222,53 @@ describe('three providers on a network: at least two answering, all agreeing', (
     expect(split.passed).not.toContain('sonic');
   });
 
+  it('a provider that didn’t answer at the block read is left out of the program reads too (whatever it answers there)', async () => {
+    // The third answers its head, then times out at the pinned block, then would read another implementation.
+    const w = world3((h) => {
+      h[THIRD]!.raw = (m, p) => (m === 'eth_getBlockByNumber' && (p as string[])[0] !== 'latest' ? timeOut() : undefined);
+      h[THIRD]!.evm!.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(NEW));
+    });
+    const r = await run3(w);
+    expect(r.verdict).toBe('ok');
+    expect(r.lines).toContain(`  reviewed-programs  NOTE reviewed-programs Sonic: ${THIRD} eth_getBlockByNumber: timed out (not needed: 2 of the 3 providers answered and are compared)`);
+    expect(r.lines.some((l) => l.includes(`via ${THIRD} `))).toBe(false);
+    expect(w.seen.some((x) => x.host === THIRD && x.method === 'eth_getStorageAt')).toBe(false);
+    expect(r.at.sonic).toBe(BLOCKS.sonic);
+  });
+
+  it('a third behind the others by more than the gap: exit 1, even with two answering close', async () => {
+    const gap = RECORD.networks.sonic.maxHeightGap;
+    const behind = (h: Record<string, HostStub>) => (h[THIRD]!.evm!.block = BLOCKS.sonic! - gap - 1);
+    const r = await run3(world3(behind));
+    expect(r.verdict).toBe('failed');
+    expect(r.failures).toContain(`reviewed-programs Sonic: the providers' latest blocks are ${gap + 1 + AHEAD.sonic!} apart (${BLOCKS.sonic} on ${SONIC_A}, ${BLOCKS.sonic! + AHEAD.sonic!} on ${SONIC_B}, ${BLOCKS.sonic! - gap - 1} on ${THIRD}; at most ${gap}): one is behind`);
+    expect(r.at.sonic).toBeUndefined();
+    expect((await main3(world3(behind))).code).toBe(1);
+    // Just within the gap of the highest: a pass, read at the third's block.
+    const close = await run3(world3((h) => (h[THIRD]!.evm!.block = BLOCKS.sonic! + AHEAD.sonic! - gap)));
+    expect(close.verdict).toBe('ok');
+    expect(close.at.sonic).toBe(BLOCKS.sonic! + AHEAD.sonic! - gap);
+  });
+
+  it('the provider whose head set the height read, left out at it: the check couldn’t run (exit 2), never a pass at that height', async () => {
+    // Sonic A has the lowest head (the others are ahead); it answers its head, then times out at the pinned block.
+    const setterDown = (h: Record<string, HostStub>) => (h[SONIC_A]!.raw = (m, p) => (m === 'eth_getBlockByNumber' && (p as string[])[0] !== 'latest' ? timeOut() : undefined));
+    const r = await run3(world3(setterDown));
+    expect(r.verdict).toBe('unavailable');
+    expect(r.failures).toEqual([`reviewed-programs Sonic: ${SONIC_A}, whose latest block ${BLOCKS.sonic} is the height every read is at, didn't answer at it: run the check again`]);
+    expect(r.at.sonic).toBeUndefined();
+    expect(r.passed).not.toContain('sonic');
+    expect(r.down).toEqual([`${SONIC_A} (Sonic)`]);
+    expect((await main3(world3(setterDown))).code).toBe(2);
+    // Another provider at the same lowest head still counted: a pass at that height.
+    const twin = await run3(world3((h) => {
+      setterDown(h);
+      h[THIRD]!.evm!.block = BLOCKS.sonic!;
+    }));
+    expect(twin.verdict).toBe('ok');
+    expect(twin.at.sonic).toBe(BLOCKS.sonic);
+  });
+
   it('two providers keep the old rule: one down is unavailable', async () => {
     expect((await check(world((h) => (h[SONIC_A]!.raw = () => timeOut())))).verdict).toBe('unavailable');
   });
@@ -2230,6 +2279,55 @@ describe('three providers on a network: at least two answering, all agreeing', (
     expect((await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: badXlm, pause: instant })).failures).toContain('reviewed-programs: the record must name two providers of Stellar, on different hosts and run by different operators');
     const sameOp = { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [...RECORD.networks.sonic.providers, { url: `https://${THIRD}`, operator: RECORD.networks.sonic.providers[0].operator }] as never } } };
     expect((await checkReviewedPrograms({ fetch: world3().fetch, now: NOW, record: sameOp, pause: instant })).failures).toContain('reviewed-programs: the record must name two providers of Sonic (or three), on different hosts and run by different operators');
+  });
+});
+
+// 2026-12-18's live run took over 5 minutes, Sui last: with one time taken at the start, Sui's fresh checkpoints read
+// "354 s in the future" and failed. Each head's age is taken when it arrives.
+describe('a long run: each provider’s head is aged at the time it arrives', () => {
+  const T0 = NOW_S;
+  const STEP = MAX_HEAD_AGE_S + 100;
+  // The clock moves on as the run reaches each kind of network: EVM at T0, Stellar a step later, Sui two steps later.
+  const longRun = (xlmClose: number, suiHeadAt: number, evmAt = T0) => {
+    let t = T0;
+    const w = world((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.closeTime = xlmClose;
+    });
+    const fetchFn = (async (url: string | URL, init?: RequestInit) => {
+      const h = host(String(url));
+      if ([XLM_A, XLM_B].includes(h)) t = Math.max(t, T0 + STEP);
+      else if (!SUI_HOSTS.includes(h)) t = Math.max(t, evmAt);
+      return w.fetch(url, init);
+    }) as typeof fetch;
+    const replay = suiReplay(suiHeadAt);
+    const suiTransport = (url: string) => {
+      const tr = replay.transportOf(url);
+      return { ...tr, unary: (m: string, req: Uint8Array, sig: AbortSignal) => ((t = T0 + 2 * STEP), tr.unary(m, req, sig)) };
+    };
+    return checkReviewedPrograms({ fetch: fetchFn, now: () => new Date(t * 1000), pause: instant, record: RECORD, suiTransport });
+  };
+
+  it('fresh heads on every network pass, though the run spans more than the age limit', async () => {
+    const r = await longRun(T0 + STEP - 5, T0 + 2 * STEP);
+    expect(r.failures).toEqual([]);
+    expect(r.verdict).toBe('ok');
+    // The run's own line keeps its start time.
+    expect(r.lines[0]).toBe(`  reviewed-programs  checked at ${new Date(T0 * 1000).toISOString()} against the record of ${RECORD.read.date}`);
+  });
+
+  it('a head fresh at the start but old when it arrives is stuck', async () => {
+    const r = await longRun(T0 - 5, T0 + 2 * STEP);
+    expect(r.verdict).toBe('failed');
+    expect(r.failures).toContain(`reviewed-programs Stellar: ${XLM_A}'s latest ledger ${STELLAR_LEDGER} is ${STEP + 5} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+    // The same on EVM: the time moves on before the first block arrives.
+    const evm = await longRun(T0 + STEP - 5, T0 + 2 * STEP, T0 + STEP);
+    expect(evm.failures).toContain(`reviewed-programs Sonic: ${SONIC_A}'s latest block ${BLOCKS.sonic} is ${STEP + 10} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+  });
+
+  it('a Sui checkpoint ahead of the time it arrives is still out of shape', async () => {
+    const r = await longRun(T0 + STEP - 5, T0 + 3 * STEP);
+    expect(r.verdict).toBe('failed');
+    expect(r.failures.some((f) => f.endsWith(`is ${STEP} s in the future: the answer is out of shape`))).toBe(true);
   });
 });
 
@@ -2310,6 +2408,60 @@ describe('the 2-day limit: the last full pass per network', () => {
     expect(st.write).not.toHaveBeenCalled();
   });
 
+  it('a recorded time that isn’t a time, or is later than now: read as no record, with a NOTE saying so', async () => {
+    const future = new Date(NOW().getTime() + DAY).toISOString();
+    for (const [bad, why] of [['2026-13-45T00:00:00.000Z', "isn't a time"], [future, 'is later than now']] as const) {
+      const store = passStore({ sonic: bad });
+      const { code, lines } = await main(sonicDown(), store);
+      expect(code).toBe(2);
+      expect(limitLines(lines)).toEqual([]);
+      expect(lines).toContain(`NOTE the last full pass recorded for Sonic ${why}: read as no record, so Sonic gets no 2-day line this run; fix or delete ${LAST_PASS_FILE}`);
+      expect(lines.some((l) => l.includes(bad))).toBe(false);
+      expect(lines.at(-1)).toMatch(/^UNAVAILABLE: /u);
+      // Left as it is (Sonic didn't pass); a full pass replaces it.
+      expect(store.passes.sonic).toBe(bad);
+      const fixed = passStore({ sonic: bad });
+      const ok = await main(world(), fixed);
+      expect(ok.lines.some((l) => l.startsWith('NOTE the last full pass'))).toBe(false);
+      expect(fixed.passes.sonic).toBe(NOW().toISOString());
+    }
+  });
+
+  it('a record that can’t be written: a NOTE; the FAIL lines, the last line and the exit code as before', async () => {
+    const st = { read: () => ({}), write: () => { throw new Error('EACCES: permission denied'); } };
+    const upgraded = () => world((h) => {
+      for (const x of [SONIC_A, SONIC_B]) {
+        h[x]!.evm!.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word('0x5555555555555555555555555555555555555555'));
+        h[x]!.evm!.code.set('0x5555555555555555555555555555555555555555', '0x6080604055');
+      }
+    });
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: upgraded().fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD, lastPass: st });
+    expect(code).toBe(1);
+    expect(lines.some((l) => l.startsWith('FAIL reviewed-programs sodax-intents: implementation is 0x5555'))).toBe(true);
+    expect(lines.some((l) => l.startsWith("NOTE the record of each network's last full check can't be written (EACCES: permission denied): this run's full pass of Base, "))).toBe(true);
+    expect(lines.at(-1)).toMatch(/^FAILED: /u);
+    const okLines: string[] = [];
+    expect(await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world().fetch, log: (l) => okLines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD, lastPass: st })).toBe(0);
+    expect(okLines.at(-1)).toMatch(/^OK: /u);
+    // deploy-check: the failures still fail the group, the NOTE under it.
+    const dc: string[] = [];
+    const code2 = await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], {
+      fetch: upgraded().fetch,
+      loadManifest: () => env,
+      log: (l) => dc.push(l),
+      env: {},
+      localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
+      programRecord: RECORD,
+      programPause: instant,
+      programLastPass: st,
+      now: NOW,
+    });
+    expect(code2).toBe(1);
+    expect(dc.some((l) => l.startsWith('FAIL: reviewed-programs sodax-intents: implementation is 0x5555'))).toBe(true);
+    expect(dc.some((l) => l.startsWith("  reviewed-programs  NOTE the record of each network's last full check can't be written"))).toBe(true);
+  });
+
   it('the file store: none yet reads empty; written and read back; malformed throws', () => {
     const dir = mkdtempSync(join(tmpdir(), 'wpd-limit-'));
     try {
@@ -2319,6 +2471,11 @@ describe('the 2-day limit: the last full pass per network', () => {
       expect(store.read()).toEqual({ sonic: NOW().toISOString() });
       writeFileSync(join(dir, 'bad.json'), JSON.stringify({ sonic: 'yesterday' }));
       expect(() => fileLastPassStore(join(dir, 'bad.json')).read()).toThrow(/not a map/u);
+      // Not JSON: the parser's own text (which can quote the file) isn't passed on.
+      writeFileSync(join(dir, 'garbled.json'), '{"sonic": secret-looking text');
+      expect(() => fileLastPassStore(join(dir, 'garbled.json')).read()).toThrow(/^not valid JSON$/u);
+      const lines = outageLimit({ lines: [], failures: [], at: {}, affects: [], notices: [], verdict: 'ok', down: [], passed: ['sonic'] }, RECORD, fileLastPassStore(join(dir, 'garbled.json')), NOW());
+      expect(lines).toEqual([`NOTE the record of each network's last full check can't be read (not valid JSON): the 2-day limit isn't told this run; fix or delete ${LAST_PASS_FILE}`]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

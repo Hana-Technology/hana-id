@@ -2903,7 +2903,7 @@ Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with 
 are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
 `demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
 seen working (a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked), and until
-the rest of M3 merged and deployed first: M3g's window pieces (Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, the balance line, and the end-to-end mainnet send test). Migration
+the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; still owed: the end-to-end mainnet send test through the popup). Migration
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
 ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
 differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address

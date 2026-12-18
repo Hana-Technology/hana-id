@@ -500,7 +500,7 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
 - `demoSends` (optional, M3d, only `true`): lets the staff mainnet demo sign Solana mainnet sends in this env (a demo
   build; each app still needs the staff switch). Absent, every Solana mainnet request is refused before any popup.
   **Not set anywhere.** Set it only at the Tech Lead's switch-on, after the test-send check (D1165) is deployed to the
-  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, the balance line, and the end-to-end mainnet send test) (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui (M3e).
+  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; still owed: the end-to-end mainnet send test through the popup) (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui (M3e).
 
 The staff demo's shape (D1173, sandbox-dev; not in any manifest yet):
 

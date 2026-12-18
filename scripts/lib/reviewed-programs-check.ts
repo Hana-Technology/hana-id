@@ -45,8 +45,8 @@
 // nothing signs, nothing is sent.
 //
 // Any difference from the record, the providers disagreeing, a provider behind or stuck on an old block or ledger, or
-// answering empty fails the check (exit 1). A provider that doesn't answer (a timeout, unreachable, an HTTP error or a
-// refusal, after one more ask) fails it too: when nothing else failed, with exit 2, "the check couldn't run". An
+// answering empty fails the check (exit 1). A provider that doesn't answer (a timeout, unreachable, an HTTP error, a
+// refusal, or a Sui call's gRPC status 8 or 14, after one more ask) fails it too: when nothing else failed, with exit 2, "the check couldn't run". An
 // empty answer is never treated as a value: no code (`0x`) is never hashed, a storage word must be 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
 // deploy-check's `reviewed-programs` group; never in the approval window. It holds no secret and prints only public
 // chain values and provider hosts.
@@ -58,9 +58,9 @@ import { sha256 } from '@noble/hashes/sha256';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
-import { type SuiGrpcTransport, grpcWebTransport } from '@hana-id/core/sui-preview';
+import { GRPC, GrpcStatusError, type SuiGrpcTransport, grpcWebTransport } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
-import { PROGRAM_CHECK_BODY_LIMIT, PROGRAM_CHECK_TIMEOUT_MS, ProgramReadError, type ProgramIo, ProviderDownError, providerLabel, realPause, rpc } from './program-rpc.ts';
+import { PROGRAM_CHECK_BODY_LIMIT, PROGRAM_CHECK_TIMEOUT_MS, PROGRAM_RETRY_PAUSE_MS, ProgramReadError, type ProgramIo, ProviderDownError, providerLabel, realPause, rpc } from './program-rpc.ts';
 import {
   type EvmNetworkRecord,
   type EvmPointedCodeRecord,
@@ -463,7 +463,8 @@ const newState = (): CheckState => ({ lines: [], failures: [], at: {}, affects: 
 
 /**
  * Whether `e` is a provider not answering, by its type only: `rpc`'s timeout, unreachable, HTTP error or refusal (after
- * its retry), `suiFetch`'s unreachable or HTTP error, or `suiCall`'s no answer in time. Every other error is a failure.
+ * its retry), `suiFetch`'s unreachable or HTTP error, `suiBusyAgain`'s gRPC status 8 or 14 (after its retry), or
+ * `suiCall`'s no answer in time. Every other error is a failure.
  */
 const isDown = (e: unknown): boolean => e instanceof ProviderDownError || e instanceof SuiNoAnswerError;
 
@@ -1032,14 +1033,14 @@ async function checkSuiDynamicFields(out: CheckState, net: SuiNetworkRecord, p: 
   return true;
 }
 
-async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, clock: Clock): Promise<void> {
+async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, clock: Clock, pause: (ms: number) => Promise<void>): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { t: SuiGrpcTransport | null; label: string; checkpoint: number }[] = [];
   for (const p of net.providers) {
     const label = providerLabel(p.url);
     try {
-      const t = transportOf(p.url);
+      const t = suiBusyAgain(transportOf(p.url), pause);
       const h = await readSuiHead(t, PROGRAM_CHECK_TIMEOUT_MS);
       if (h.chainId !== net.chainIdentifier) throw new ProgramReadError(`${label} is on chain ${JSON.stringify(h.chainId)}, the record says ${net.name} (${net.chainIdentifier})`);
       const age = clock() - h.timestampS;
@@ -1865,6 +1866,36 @@ const suiFetch =
     return res;
   };
 
+/** The gRPC statuses that say a Sui provider is down, not what it read: RESOURCE_EXHAUSTED (a rate limit), UNAVAILABLE. */
+const SUI_DOWN_STATUSES: ReadonlySet<number> = new Set([GRPC.RESOURCE_EXHAUSTED, GRPC.UNAVAILABLE]);
+
+/**
+ * A Sui transport whose call, when the provider answers it with gRPC status 8 or 14 as the call's own status (the
+ * transport's GrpcStatusError, never a value inside an answer), is asked once more after PROGRAM_RETRY_PAUSE_MS; a
+ * second 8 or 14 throws ProviderDownError: a provider down, so the check couldn't run (exit 2). Any other status, on
+ * either ask, is thrown as it is: a failure (exit 1). The pause and the second ask share the call's time limit
+ * (suiCall's): one that runs out meanwhile is "no answer in time", a provider down too.
+ */
+export const suiBusyAgain = (t: SuiGrpcTransport, pause: (ms: number) => Promise<void>): SuiGrpcTransport => ({
+  name: t.name,
+  async unary(method, request, signal) {
+    const down = (e: unknown): e is GrpcStatusError => e instanceof GrpcStatusError && SUI_DOWN_STATUSES.has(e.code);
+    try {
+      return await t.unary(method, request, signal);
+    } catch (e) {
+      if (!down(e)) throw e;
+    }
+    await pause(PROGRAM_RETRY_PAUSE_MS);
+    signal.throwIfAborted();
+    try {
+      return await t.unary(method, request, signal);
+    } catch (e) {
+      if (down(e)) throw new ProviderDownError(e.message, false);
+      throw e;
+    }
+  },
+});
+
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[]; suiTransport?: SuiTransportOf; pause?: (ms: number) => Promise<void> }): Promise<ReviewedProgramsResult> {
   const io: ProgramIo = { fetch: opts.fetch, pause: opts.pause ?? realPause };
@@ -1897,7 +1928,7 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   for (const [key, net] of networks) {
     if (net.kind !== 'sui') continue;
     const programs = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, clock);
+    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, clock, io.pause);
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'solana') continue;
@@ -1955,7 +1986,7 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
  * Only the Sui networks of the record, on both providers (no other network asked, no table compared): for the Sui
  * tests (test/reviewed-programs-sui.test.ts). The full check (checkReviewedPrograms) runs the same reads.
  */
-export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
+export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now?: () => Date; record?: ReviewedProgramRecord; pause?: (ms: number) => Promise<void> }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out = newState();
   const clock = clockOf(opts.now);
@@ -1963,7 +1994,7 @@ export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now
   for (const [key, net] of Object.entries(record.networks)) {
     if (net.kind !== 'sui') continue;
     const programs = sui.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, clock);
+    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, clock, opts.pause ?? realPause);
   }
   return finish(out, sui);
 }
@@ -1996,7 +2027,8 @@ export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts 
   owner; Solana each program's code (last-deploy slot, upgrade authority, size, sha256), the asset manager's and the
   connection's configs, the rate-limit state, the vaults and the Squads multisig (members, threshold, time lock). Any difference from the record, the providers disagreeing, a provider
   behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). A provider that doesn't answer
-  (a timeout, unreachable, an HTTP error or a refusal, each asked once more after a 2 s pause), when nothing else
+  (a timeout, unreachable, an HTTP error, a refusal, or Sui's gRPC status 8 or 14, each asked once more after a 2 s
+  pause), when nothing else
   failed, means the check couldn't run (exit 2): run it again later. Either blocks a deploy. On a network with three
   providers, one that doesn't answer is left out (a NOTE) while the other two answer and agree. A network with no full
   check for more than 2 days since its last recorded one (.watch/, local) gets a SWITCH OFF NOW line. The owner Safe's

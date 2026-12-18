@@ -202,10 +202,13 @@ const verifiedChains = new Map<string, { chainId: number; at: number }>();
 const failedChecks = new Map<string, number>();
 
 /**
- * Read endpoint URL → the earliest time its next receipt batch may go, per isolate (taken before the wait, so two
- * callers at once queue one after the other; moved on when a batch ends, failed or not).
+ * Read endpoint URL → the earliest time its next receipt batch may go, per isolate. A batch that starts sets it to its
+ * longest possible end (one attempt's timeout) plus the gap, and to its real end plus the gap when it ends, failed or
+ * not; so a batch never starts while another to the same endpoint is in flight, nor sooner than the gap after it ended.
  */
 const nextBatchAt = new Map<string, number>();
+/** How often a waiting batch looks again while another batch to its endpoint is in flight. */
+const BATCH_POLL_MS = 25;
 
 /** Forgets the per-isolate chain checks and receipt batch times (tests). */
 export function forgetVerifiedChains(): void {
@@ -357,11 +360,16 @@ export class SponsorChain {
     for (const h of hashes) if (!HASH_RE.test(h)) throw new Error('hash must be 32 bytes of 0x hex');
     const checked = await this.checkChain(this.readUrl);
     if (checked !== 'ok') throw new EvmRpcError(checked);
-    // This endpoint's slot: no sooner than gapMs after its last batch ended, from any client of this isolate.
-    const at = Math.max(Date.now(), nextBatchAt.get(this.readUrl) ?? 0);
-    nextBatchAt.set(this.readUrl, at + evmReceiptBatch.gapMs);
-    const wait = at - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    // This endpoint's slot: no sooner than gapMs after its last batch ended, from any client of this isolate. Checked
+    // again after every wait (another caller may have taken the slot), and taken with no await between check and take.
+    // Only plain timers, never a promise shared between callers (a Worker must not await another request's promise).
+    for (;;) {
+      const wait = (nextBatchAt.get(this.readUrl) ?? 0) - Date.now();
+      if (wait <= 0) break;
+      await new Promise((r) => setTimeout(r, Math.min(wait, BATCH_POLL_MS)));
+    }
+    // In flight: no one else goes until it ends (or, if its finally never runs, its timeout has passed).
+    nextBatchAt.set(this.readUrl, Date.now() + this.timeoutMs + evmReceiptBatch.gapMs);
     const ids = hashes.map(() => ++this.id);
     let body: unknown;
     try {
@@ -371,7 +379,7 @@ export class SponsorChain {
       );
     } finally {
       // The gap counts from the batch's end, whether it was answered, failed or refused.
-      nextBatchAt.set(this.readUrl, Math.max(nextBatchAt.get(this.readUrl) ?? 0, Date.now() + evmReceiptBatch.gapMs));
+      nextBatchAt.set(this.readUrl, Date.now() + evmReceiptBatch.gapMs);
     }
     if (!Array.isArray(body) || body.length !== hashes.length) throw new EvmRpcError('unavailable');
     const byId = new Map<number, unknown>();

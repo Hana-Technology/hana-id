@@ -266,21 +266,64 @@ describe('receiptsBatch: one JSON-RPC batch, all or nothing (the API cron’s re
     await expect(client().receiptsBatch([H(1)])).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
-  it('waits evmReceiptBatch.gapMs between two batches to one read endpoint, from any client of the isolate, after a failed one too', { retry: 0 }, async () => {
+  it('waits evmReceiptBatch.gapMs from the end of the last batch to one read endpoint before the next starts, from any client of the isolate, after a failed one too', { retry: 0 }, async () => {
+    // Fake clocks (D985 rule: exact, not wall-clock slack): each batch takes 40 ms, the gap is 150 ms.
     vi.mocked(Date.now).mockRestore();
-    evmReceiptBatch.gapMs = 150;
-    let n = 0;
-    const at: number[] = [];
-    const e = endpoint((reqs) => {
-      at.push(performance.now());
-      // The first answer is partial (a provider's per-second limit): it throws, and the gap still holds after it.
-      return ++n === 1 ? ok(reqs).slice(1) : ok(reqs);
-    });
-    await expect(client().receiptsBatch([H(1), H(2)])).rejects.toBeInstanceOf(EvmRpcError);
-    // A new client (the reconciler builds one per row), then two at once: each waits its turn.
-    await client().receiptsBatch([H(3)]);
-    await Promise.all([client().receiptsBatch([H(4)]), client().receiptsBatch([H(5)])]);
-    expect(e.batches).toHaveLength(4);
-    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!, `batch ${i + 1}`).toBeGreaterThanOrEqual(140);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      evmReceiptBatch.gapMs = 150;
+      let n = 0;
+      const spans: [number, number][] = [];
+      const batches: Entry[][] = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init!.body)) as Entry | Entry[];
+        if (!Array.isArray(body)) return Response.json({ jsonrpc: '2.0', id: body.id, result: '0x7a69' });
+        batches.push(body);
+        const start = Date.now();
+        await new Promise((r) => setTimeout(r, 40));
+        spans.push([start, Date.now()]);
+        // The first answer is partial (a provider's per-second limit): it throws, and the gap still holds after it.
+        return Response.json(++n === 1 ? ok(body).slice(1) : ok(body));
+      });
+      const run = (async () => {
+        await expect(client().receiptsBatch([H(1), H(2)])).rejects.toBeInstanceOf(EvmRpcError);
+        // A new client (the reconciler builds one per row), then two at once: each waits its turn.
+        await client().receiptsBatch([H(3)]);
+        await Promise.all([client().receiptsBatch([H(4)]), client().receiptsBatch([H(5)])]);
+      })();
+      await vi.runAllTimersAsync();
+      await run;
+      expect(batches).toHaveLength(4);
+      // Each batch starts exactly gapMs after the one before it ended (never while it is in flight).
+      for (let i = 1; i < spans.length; i++) expect(spans[i]![0] - spans[i - 1]![1], `batch ${i + 1}`).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a batch whose end never runs holds its endpoint only until its timeout and the gap have passed', { retry: 0 }, async () => {
+    vi.mocked(Date.now).mockRestore();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      evmReceiptBatch.gapMs = 150;
+      const starts: number[] = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init!.body)) as Entry | Entry[];
+        if (!Array.isArray(body)) return Response.json({ jsonrpc: '2.0', id: body.id, result: '0x7a69' });
+        starts.push(Date.now());
+        // The first batch never answers (its request was cut off: its finally never runs).
+        if (starts.length === 1) return new Promise<Response>(() => undefined);
+        return Response.json(ok(body));
+      });
+      void client().receiptsBatch([H(1)]);
+      const second = client().receiptsBatch([H(2)]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await second).toEqual([null]);
+      // The client's timeout is 200 ms.
+      expect(starts).toHaveLength(2);
+      expect(starts[1]! - starts[0]!).toBe(200 + 150);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

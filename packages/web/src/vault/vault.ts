@@ -1548,8 +1548,12 @@ export class Vault {
       this.applyServedRawSign(app, at);
       this.applyServedConsent(app, consentId, at, sent);
       if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-      this.mainnetDemo = app.mainnetDemo === true;
-      this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+      // The staff switch from the newest-sent read only: a slower, older reply never undoes a newer one (an old "on"
+      // landing after a new "off" would turn the demo back on until the next read).
+      if (at >= this.mainnetDemoCheckedAt) {
+        this.mainnetDemo = app.mainnetDemo === true;
+        this.mainnetDemoCheckedAt = at;
+      }
       // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
       // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
       if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };

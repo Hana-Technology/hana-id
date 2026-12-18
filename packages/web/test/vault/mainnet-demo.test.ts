@@ -118,6 +118,32 @@ describe('the mainnet demo in the vault', () => {
     expect(demoEvents(s.t)).toHaveLength(0);
   });
 
+  it('H an older, slower GET /v1/app saying "on" lands after a newer "off": the switch stays off, and a Base send is refused', async () => {
+    const s = await session();
+    const vault = s.t.vault as unknown as { readApp: () => Promise<unknown>; mainnetDemo: boolean };
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    // The first read (older) waits; the default answer is built when it goes on, from the switch as it is then.
+    s.t.browser.backend.overrides.set('/v1/app', async () => {
+      if (n++ === 0) await gate;
+      return undefined;
+    });
+    const older = vault.readApp();
+    s.t.browser.timers.advance(1_000);
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
+    await vault.readApp();
+    expect(vault.mainnetDemo).toBe(false);
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: true };
+    release();
+    await older;
+    expect(vault.mainnetDemo).toBe(false);
+    s.t.browser.backend.overrides.delete('/v1/app');
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
+    const reply = await s.t.request('eth_signTransaction', { tx: send() });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+  });
+
   it('the staff switch still on after the popup: the read is fresh, nothing more is asked, and it signs', async () => {
     const s = await session();
     const reply = s.t.request('eth_signTransaction', { tx: send() });

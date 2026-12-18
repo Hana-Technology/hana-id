@@ -23,7 +23,7 @@
 // an error message. Errors carry a fixed message, the failure kind, and for `rpc_error` the JSON-RPC code, the node's
 // message (bounded, for the caller to classify, never logged here) and revert data.
 import { keccak_256 } from '@noble/hashes/sha3';
-import { type CallBudget, charge } from '../call-limit.ts';
+import { type CallBudget, OutOfBudget, charge } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 
@@ -202,13 +202,19 @@ const verifiedChains = new Map<string, { chainId: number; at: number }>();
 const failedChecks = new Map<string, number>();
 
 /**
- * Read endpoint URL → the earliest time its next receipt batch may go, per isolate. A batch that starts sets it to its
- * longest possible end (one attempt's timeout) plus the gap, and to its real end plus the gap when it ends, failed or
- * not; so a batch never starts while another to the same endpoint is in flight, nor sooner than the gap after it ended.
+ * Read endpoint URL → the earliest time its next receipt batch may go and the claim that set it, per isolate. A batch
+ * that starts takes a new claim and sets the time to its longest possible end (one attempt's timeout) plus the gap; when
+ * it ends, failed or not, it sets its real end plus the gap, but only if the claim is still its own (a batch that ran
+ * past its hold never shortens a later batch's). So batches to one endpoint never overlap, even with a gap of 0, and
+ * one start no sooner than the gap after the last one ended; a batch cut off before its end holds the endpoint up to
+ * its timeout plus the gap.
  */
-const nextBatchAt = new Map<string, number>();
+const nextBatchAt = new Map<string, { at: number; claim: number }>();
+let lastBatchClaim = 0;
 /** How often a waiting batch looks again while another batch to its endpoint is in flight. */
 const BATCH_POLL_MS = 25;
+/** A waiting batch gives up (OutOfBudget: the row is deferred) after this many of one batch's longest holds. */
+export const BATCH_MAX_WAIT_HOLDS = 2;
 
 /** Forgets the per-isolate chain checks and receipt batch times (tests). */
 export function forgetVerifiedChains(): void {
@@ -351,8 +357,9 @@ export class SponsorChain {
    * call of the budget): each hash's receipt, or null while it is not mined, in the order asked. All or nothing: an
    * answer that isn't exactly one well-formed entry per hash (a missing, repeated or unknown id, an error entry such as
    * a provider's per-second limit, a receipt of another transaction, a wrong length, not an array) throws, so a caller
-   * never reads a partial answer as "no receipt". Waits until evmReceiptBatch.gapMs have passed since the last batch to
-   * this read endpoint from any client of this isolate.
+   * never reads a partial answer as "no receipt". Waits until no batch to this read endpoint is in flight from any
+   * client of this isolate and evmReceiptBatch.gapMs have passed since the last one ended; throws OutOfBudget (the row
+   * is deferred) when that takes longer than BATCH_MAX_WAIT_HOLDS × (timeoutMs + gapMs).
    */
   async receiptsBatch(hashes: readonly Hex[]): Promise<(EvmReceipt | null)[]> {
     if (hashes.length === 0) return [];
@@ -363,13 +370,18 @@ export class SponsorChain {
     // This endpoint's slot: no sooner than gapMs after its last batch ended, from any client of this isolate. Checked
     // again after every wait (another caller may have taken the slot), and taken with no await between check and take.
     // Only plain timers, never a promise shared between callers (a Worker must not await another request's promise).
+    // Waiters aren't served in order, so the wait is bounded: past it the batch isn't sent and the row is deferred.
+    const hold = this.timeoutMs + evmReceiptBatch.gapMs;
+    const giveUpAt = Date.now() + BATCH_MAX_WAIT_HOLDS * hold;
     for (;;) {
-      const wait = (nextBatchAt.get(this.readUrl) ?? 0) - Date.now();
+      const wait = (nextBatchAt.get(this.readUrl)?.at ?? 0) - Date.now();
       if (wait <= 0) break;
-      await new Promise((r) => setTimeout(r, Math.min(wait, BATCH_POLL_MS)));
+      if (Date.now() >= giveUpAt) throw new OutOfBudget();
+      await new Promise((r) => setTimeout(r, Math.min(wait, BATCH_POLL_MS, giveUpAt - Date.now())));
     }
-    // In flight: no one else goes until it ends (or, if its finally never runs, its timeout has passed).
-    nextBatchAt.set(this.readUrl, Date.now() + this.timeoutMs + evmReceiptBatch.gapMs);
+    // In flight: no one else goes until it ends (or, if its finally never runs, its timeout and the gap have passed).
+    const claim = ++lastBatchClaim;
+    nextBatchAt.set(this.readUrl, { at: Date.now() + hold, claim });
     const ids = hashes.map(() => ++this.id);
     let body: unknown;
     try {
@@ -378,8 +390,9 @@ export class SponsorChain {
         hashes.map((h, i) => ({ jsonrpc: '2.0', id: ids[i], method: 'eth_getTransactionReceipt', params: [h] })),
       );
     } finally {
-      // The gap counts from the batch's end, whether it was answered, failed or refused.
-      nextBatchAt.set(this.readUrl, Date.now() + evmReceiptBatch.gapMs);
+      // The gap counts from the batch's end, whether it was answered, failed or refused; unless another batch has
+      // claimed the endpoint since (this one ran past its hold), whose hold this one must not shorten.
+      if (nextBatchAt.get(this.readUrl)?.claim === claim) nextBatchAt.set(this.readUrl, { at: Date.now() + evmReceiptBatch.gapMs, claim });
     }
     if (!Array.isArray(body) || body.length !== hashes.length) throw new EvmRpcError('unavailable');
     const byId = new Map<number, unknown>();

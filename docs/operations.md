@@ -7936,7 +7936,8 @@ it; a batch it leaves without room makes the row `deferred`, never `none`). A ba
 or repeated entry, an error entry such as a provider's per-second limit, a receipt of another transaction, not an
 array, an HTTP error) counts as unknown, never as "no receipt": the row stays open. Batches to one read endpoint are
 at least 1 s apart, whichever client sends them (the reconciler builds one per row), counted from the end of the last
-one, failed or not. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
+one, failed or not; they never overlap, even with `gapMs` 0, and a batch cut off before its end holds its endpoint up
+to `timeoutMs + gapMs` (9 s by default). A batch that waits longer than twice that is not sent: the row is `deferred`. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
 `sepolia.base.org` took them but answered past 25 a second with error entries (code -32007); publicnode took 100;
 dRPC's free plan refuses any batch over 3 (HTTP 400). dRPC is only ever a broadcast fallback here (reads go to the
 one read endpoint, `EVM_SPONSOR_RPC_<chainId>`), so **the provider chosen for that secret must take batches of 20, at about 20 entries a second plus a few single

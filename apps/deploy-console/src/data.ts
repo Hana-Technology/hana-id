@@ -15,6 +15,7 @@ import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
 import { DEPLOY_COMMANDS, type DeployController } from './deploy.ts';
+import { coopPassView } from './release.ts';
 import { type EnvNextDeps, envNext, publicNext } from './resume.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -238,11 +239,13 @@ export function consoleActions(controller: DeployController, o: EnvNextDeps & { 
       const s = controller.state(env);
       // A contract step in a terminal on any env: Build writes the wasm path they all share.
       const contractElsewhere = !s.busy && (anyContractRunning(runs) || (envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)) };
+      // The COOP check's noted pass (its commit and time), for the Release box.
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)), coopPass: coopPassView(env, o.root) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
+    coop: (body, token) => controller.startRelease('coop-canary', body, token),
     build: (body, token) => controller.startContract('contract-prepare', body, token),
     check: (body, token) => controller.startContract('contract-verify', body, token),
     propose: (body, token) => controller.startSigning('contract-propose', body, token),

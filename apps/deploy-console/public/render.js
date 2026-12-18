@@ -254,7 +254,8 @@ function endedLine(r, d) {
 export function renderDeploy(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
   if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
-  const r = d.run;
+  // The COOP check shows in the Release box; here it only makes the console busy.
+  const r = d.run && !isReleaseKind(d.run.kind) ? d.run : null;
   const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>${r.done ? 'Output of the last run here' : 'Output'}</summary><pre class="log" id="deploy-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
@@ -285,6 +286,71 @@ export function renderDeploy(d, o = {}) {
   return `${busy}${err}${buttons}${lost}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
+}
+
+// ---- Release: the COOP check ----
+
+/** The release steps' run kinds (src/release.ts RELEASE_KINDS). */
+const RELEASE_KINDS = ['coop-canary'];
+const isReleaseKind = (k) => RELEASE_KINDS.includes(k);
+
+/** The COOP check's result line by its exit code (src/release.ts COOP_RESULT, COOP_EXIT): the canary's 0, 1, 2, then the console's. */
+export const COOP_RESULT = {
+  0: 'COOP check passed.',
+  1: "COOP check found a problem. Don't release.",
+  2: "COOP check couldn't finish. Run it again.",
+  124: 'COOP check took over 5 minutes: stopped.',
+  130: 'COOP check stopped.',
+};
+export const coopResult = (exit) => COOP_RESULT[exit] ?? "COOP check didn't run.";
+/** The same by the run's outcome (src/release.ts COOP_EXIT's keys). */
+const OUTCOME_EXIT = { pass: 0, finding: 1, inconclusive: 2, failed: 3, timeout: 124, stopped: 130 };
+const COOP_ALERT = { 0: 'success', 1: 'danger' };
+/** Why a pass was not noted (src/release.ts NOT_NOTED). */
+const NOT_NOTED = {
+  dirty: 'Not noted: the checkout has changes. Commit or stash, then run it again.',
+  moved: 'Not noted: HEAD moved while it ran. Run it again.',
+  write: 'Not noted: coop-passed.json could not be written.',
+};
+
+/** A COOP check's result line, from its structured result (else its exit code). */
+export function coopResultLine(r) {
+  const res = r.result;
+  if (!res) return { exit: r.exit, text: coopResult(r.exit) };
+  const exit = OUTCOME_EXIT[res.outcome] ?? r.exit;
+  const extra = res.noted ? `Noted for ${short(res.noted, 12)}.` : res.notNoted ? (NOT_NOTED[res.notNoted] ?? '') : '';
+  return { exit, text: [coopResult(exit), extra, res.cleared ? 'The earlier pass is removed.' : ''].filter(Boolean).join(' ') };
+}
+
+/**
+ * The Release box: the COOP check's button, the run while it runs (Stop, its output), its result, and the last pass
+ * noted for a commit.
+ * @param {any} d the deploy state (/api/deploy)
+ * @param {{error?: string, sending?: boolean, now?: number}} [o]
+ */
+export function renderRelease(d, o = {}) {
+  if (!d) return '<p class="muted">Reading…</p>';
+  if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
+  const r = d.run && d.run.kind === 'coop-canary' ? d.run : null;
+  const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
+  const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>Output</summary><pre class="log" id="release-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
+  if (r && !r.done) {
+    const stop = r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">COOP check…</div><div class="sub">${esc(when(r.startedAt))} · up to 5 min</div></div>${statusBadge('running')}</div>${err}${stop}${lines(true)}`;
+  }
+  const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const off = busy || o.sending ? ' disabled' : '';
+  const line = r ? coopResultLine(r) : null;
+  const result = line ? `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>` : '';
+  const p = d.coopPass;
+  const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
+  const expired = p && (p.expired || !(age >= 0) || age > (p.maxAgeMs ?? 86_400_000));
+  const pass = p
+    ? `<p class="sub">Last pass: <code title="${esc(p.commit)}">${esc(short(p.commit))}</code> · ${esc(when(p.passedAt))}${expired ? ` · ${badge('warning', 'expired')} (over 24 h: run it again)` : ` · ${esc(duration(age))} ago`}</p>`
+    : '<p class="sub">No COOP pass yet.</p>';
+  return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button></div>
+    ${result}${pass}
+    <p class="muted">Run before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>${lines(false)}`;
 }
 
 /**
@@ -457,6 +523,9 @@ export function renderContract(c, chainNow, o = {}) {
 
 // ---- History ----
 
+/** Commands shown by another name in the history. */
+const COMMAND_NAMES = { 'coop-canary': 'COOP check' };
+
 /** @param {any} r runs view */
 export function renderHistory(r) {
   if (!r) return '<p class="muted">Reading…</p>';
@@ -473,7 +542,7 @@ export function renderHistory(r) {
       }
       const t = h.tag;
       const run = h.run;
-      const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      const what = [run ? esc(COMMAND_NAMES[run.command] ?? run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       const resumed = run?.resumedBy ? ` <span class="muted">resumed by the run of ${esc(when(run.resumedBy.at))}</span>` : '';
       const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}${resumed}` : badge('success', 'Tagged');
       return `<tr><td>${esc(when(h.at))}</td><td>${what}</td><td>${status}</td><td class="num">${run ? esc(duration(run.durationMs)) : ''}</td></tr>`;

@@ -6148,14 +6148,15 @@ call, so it rests on gates that all fail closed:
   too. **The payout switch.** Solana's rate-limit program, which can pause payouts to Solana or re-point their limits,
   answers to one Sodax key, not the multisig (PR 604's review, H1; the daily watch fails on any change to it). Whether
   payouts to Solana stay in the reviewed list is open with the Tech Lead: `REVIEWED_SODAX_SOLANA_PAYOUTS`
-  (`sodax-hub-assets.ts`) is the one switch, on as before. Off, no entry but Solana's own names Solana's records or
-  delivers there, and `destinationCovered` refuses Solana, so no card pays out on Solana whatever is signed (the reader
+  (`sodax-hub-assets.ts`) is the one switch, on as before. Off, no entry but Solana's own names Solana's records (every
+  bridge still names `sodax-hub-asset-solana-usdc`, the vault member) or delivers there, and `destinationCovered` refuses Solana, so no card pays out on Solana whatever is signed (the reader
   and the listing are unchanged: a deposit made on Solana is not affected). Flipping it changes other entries' `code`, so
   an entry signed before the flip drops back to unsigned (fails closed). Tests:
   `packages/core/test/reviewed-programs-solana.test.ts` (the switch both ways, the card on Solana only with both ends
   live, the user's own Solana address and the switch on; a real deposit signed on Solana matches no entry and gets no
-  `ownAddresses`), and 15 mutations of the entry and switch rules (the `M6h` wait, the switch ignored in
-  `destinationCovered`, in `destinationsOf` or in the reading's option, the switch flipped, the genesis hash or program
+  `ownAddresses`) and `reviewed-programs-solana-switch-off.test.ts` (the switch off as built, no option passed), and 17
+  mutations of the entry and switch rules (the `M6h` wait, the switch ignored in `destinationCovered`, in
+  `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that

@@ -76,7 +76,7 @@ swap on S1 too. Since then Solana is a destination of every entry, so every entr
 swap's, Solana's two hub assets; every bridge's, Solana's USDC vault member's): an entry signed before M6d merged drops
 back to unsigned (none was signed). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS`
 in `packages/core/src/sodax-hub-assets.ts` (on; off, no entry but Solana's own delivers there or names its records,
-and no card pays out on Solana): flipping it changes every other entry's `code` the same way. The drafts of the two
+though every bridge still names `sodax-hub-asset-solana-usdc`, the vault member, and no card pays out on Solana): flipping it changes every other entry's `code` the same way. The drafts of the two
 notes are in `docs/program-review-drafts/sodax/`. Recording real deposits: `node
 packages/core/test/fixtures/capture-sodax-solana-deposits.mjs <signature>=<label> … >
 packages/core/test/fixtures/sodax-solana-deposits.json` (read-only; the built-in set plus the signatures given).

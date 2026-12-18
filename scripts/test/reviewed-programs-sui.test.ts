@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { lenField, varintField } from '@hana-id/core/sui-preview';
-import { checkSuiPrograms, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
+import { checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiDynamicFieldRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
 import {
   SUI_DYNAMIC_FIELD_MAX_PAGES,
@@ -501,7 +501,8 @@ describe('every dynamic field of a shared object is listed, on both providers', 
   it('an added field (a second executor on the Config) fails on both providers, even with the AdminCap unmoved', async () => {
     const r = await run(listing(CONFIG.object, [[recordedExecutor, SECOND]]));
     expect(mine(r, CONFIG.id)).toEqual([MYSTEN, SUISCAN].map((o) => expect.stringContaining(`a dynamic field ${SECOND.fieldId} (field ${EXEC_KEY} ${OTHER.slice(2)} -> bool) on ${HOST(o)} isn't in the record: one was added since`)));
-    expect(r.affects).toEqual([`${CONFIG.id} differs or wasn’t read: no reviewed reading names it`]);
+    expect(r.affects).toEqual([`${CONFIG.id} differs or wasn’t read: it carries ${readingsOn(CONFIG.id).join(', ')}`]);
+    expect(readingsOn(CONFIG.id).length).toBeGreaterThan(0);
     expect(r.notices).toEqual([]);
   });
 

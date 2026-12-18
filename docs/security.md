@@ -4808,7 +4808,7 @@ into one). Off,
   in the same query as the gas coins, at their versions and digests, owned by the user (`sui_coin_unknown` otherwise;
   a mainnet coin doesn't exist on testnet); not their type. The window names a token only from Journear's list
   (`known-tokens.ts` `sui`, keyed by the whole type, by network: testnet USDC from Circle's page, 6 decimals, checked on
-  testnet's coin metadata; mainnet none); any other type is "units of an unlisted token" (decimals never from a
+  testnet's coin metadata; mainnet USDC listed since M5b, checked against Circle's page, D1175); any other type is "units of an unlisted token" (decimals never from a
   provider), with the amber copy line when its module or its struct name, with `_` taken out and case folded, has a listed
   symbol's shape (`::USDC::Coin`, `::x::USD_C`, `::x::_USDC_`). The coins used are only in the
   fold. **No check, no token send:** the vault refuses every token send before any popup with `sui_token_check_off`,

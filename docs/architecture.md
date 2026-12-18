@@ -1956,7 +1956,7 @@ transferred, the shape `coinWithBalance` builds), `sui_token_no_amount` (a whole
 `tokenSend` (`{from, to, coinType, coinPackage, coinName, amount, coins, gasBudget, gasPrice, gasCoins, reservation,
 feeFromBalance}`; a plain send is `send: 'sui'` with `transfer`, the only one the phase 2 test run reads). The window:
 "{App} wants to send 25 USDC to {recipient}" and "This is the real USDC token ({type})." for a type on
-`KNOWN_TOKENS.sui` (testnet: Circle's USDC; mainnet: none), or "25,000,000 units of an unlisted token" and the
+`KNOWN_TOKENS.sui` (testnet and mainnet: Circle's USDC; the mainnet one is checked against Circle's page, D1175), or "25,000,000 units of an unlisted token" and the
 unlisted line, with the amber copy line ("This is not the USDC Journear knows ({type}). It may be a copy.",
 `suiImitatedSymbol`) for an unlisted type whose module or struct name, `_` taken out, has a listed symbol's shape; one "What changes" row
 to the recipient; the fee "Up to {gas budget} SUI"; no big "Sends" figure; in the fold To, Token (the whole type),

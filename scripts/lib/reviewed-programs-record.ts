@@ -552,6 +552,10 @@ const NETWORKS = {
     providers: [
       { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
       { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
+      // A third, so Sonic stays checked when Sonic Labs' own RPC can't be reached from here: at least two of the three
+      // must answer and every answer agree. dRPC aggregates (it may route to PublicNode), so it is a spare, not a
+      // replacement for Sonic Labs. Read 2026-12-18: chain 146, the same block hash and intents code as PublicNode.
+      { url: 'https://sonic.drpc.org', operator: 'dRPC' },
     ],
   },
   base: {

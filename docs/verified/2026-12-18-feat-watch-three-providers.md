@@ -1,0 +1,3 @@
+# Verified on 2026-12-18: `feat/watch-three-providers`
+
+- `docs/operations.md`: "Sodax upgrade watch" (the opening's provider rule, "Three providers", "The 2-day limit" with its line and file, item 4 of "What a failure means") checked against scripts/lib/reviewed-programs-check.ts (`MIN_ANSWERS`, `settle`, `judge`, `counterNotice`, `providersProblem`, `finish`'s `passed`, `outageLimit`, `fileLastPassStore`, `LAST_PASS_FILE`), scripts/lib/deploy-check.ts, .gitignore's `.watch/` and their tests; the record itself still names two Sonic providers (the third is `chore/watch-sonic-drpc`) (not merged, not deployed)

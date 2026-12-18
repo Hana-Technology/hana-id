@@ -10091,7 +10091,8 @@ check tells a person when the code, or who can change it, is no longer what was 
 person, and never part of the approval window.
 
 What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
-on mainnet only), on **two public providers per network** that must both answer and agree:
+on mainnet only), on **two public providers per network** that must both answer and agree (an EVM network may record
+a third: then at least two must answer and all that answer agree, "Three providers" below, D1188):
 
 | Network | Providers | What |
 |---|---|---|
@@ -10232,6 +10233,34 @@ there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1
 never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
 provider".
 
+**Three providers (D1188).** An EVM network may record a third provider (`providers` in the network's record; Stellar
+and Sui keep two, and the check refuses a third there as a record problem). Then at least two must answer, and every
+provider that answers must agree with the others and with the record: each answer is compared with the record and with
+the first, the heads are compared across every provider that answered (gap and block hash), and the Safe's counter
+too. A provider that doesn't answer (the same list as for exit 2: a timeout, unreachable, an HTTP error or a refusal,
+after its retry) is left out with a line `NOTE reviewed-programs … (not needed: 2 of the 3 providers answered and are
+compared)`: the other two agreeing is a full pass (exit 0). Fewer than two answering is exit 2 (`only 1 of the 3
+providers answered: the check needs at least 2`). A disagreement or a difference is exit 1, even with one provider
+down; so is a third answering wrongly (another chain, stuck, behind, another block, an empty or malformed answer):
+only a provider not answering is left out. Networks with two providers keep the rule above: both.
+
+**The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
+until a full check passes again. A full check of a network is a run in which it has no failure of its own and none of
+its programs is affected (with three providers, one may be down), and the run has no failure it can't place on a
+network. The check keeps each network's last full pass in `.watch/reviewed-programs-last-pass.json` in the checkout it
+runs from (gitignored, not a secret: network keys and times only; `check-reviewed-programs` and `deploy-check --only
+reviewed-programs` both read and write it), written only for a network that fully passed. When a network's last full
+pass is more than 2 days old and this run didn't fully pass it, the check prints, before its last line:
+
+```
+SWITCH OFF NOW: Sonic has had no full check for more than 2 days (the last full pass was 2026-12-18T09:00:00.000Z): switch the reviewed calls off now: set `approvalWindow.reviewedPrograms` to `false` in every env's manifest and deploy the pages (docs/operations.md "Sodax upgrade watch", "The 2-day limit"); on again only after a full check passes
+```
+
+The exit code stays what it would be (2, or 1). A network with no record yet (a new checkout, or a network never fully
+passed there) gets no line: the limit counts from the first full pass this checkout saw. A record that can't be read
+prints a `NOTE` naming the file and isn't rewritten: fix or delete it. The switch is a person's step, and the only one
+there is covers every network: the check never writes anything outside the checkout.
+
 **It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
@@ -10264,6 +10293,10 @@ and both owner Safes; so every record carries at least one reading.
    reviewed change in its own PR. A provider on another chain, stuck, behind or answering empty is exit 1, not this
    case: its last line says to switch the reviewed calls off, so do as item 1 says (switch them off, tell the Tech
    Lead), then run the check again. Never deploy reviewed Sodax calls on a check that didn't pass.
+4. **`SWITCH OFF NOW: <network> …`** (the 2-day limit, D1189): that network has had no full check for more than 2
+   days. Switch the reviewed calls off now, as the line says (who: whoever runs the check; tell the Tech Lead), even
+   though nothing was found changed. Keep running the check (an hour apart, then daily); switch them back on only
+   after a run in which that network fully passes, and say which run in the deploy's notes.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a

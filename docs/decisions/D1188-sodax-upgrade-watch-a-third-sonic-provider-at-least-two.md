@@ -1,0 +1,18 @@
+### D1188. Sodax upgrade watch: a third Sonic provider, at least two answering and all agreeing
+- Date 2026-12-18 · Status: **decided by the Tech Lead (2026-12-18); built on `feat/watch-three-providers` (the rule) and `chore/watch-sonic-drpc` (the record entry)** · Branch: `feat/watch-three-providers`
+- **Decision.** 
+  1. Sonic gets a third provider, `sonic.drpc.org` (dRPC), beside `rpc.soniclabs.com` and PublicNode.
+  2. On a network with three providers, at least two must answer, and every provider that answers must agree with the
+     others and with the record. One not answering (a timeout, unreachable, an HTTP error or a refusal, after its
+     retry) is left out and printed as a NOTE: the other two agreeing is a full pass. Fewer than two answering is
+     "the check couldn't run" (exit 2). Any disagreement or difference, and any provider answering wrongly (another
+     chain, stuck, behind, another block, an empty or malformed answer), is exit 1.
+  3. Networks with two providers keep the rule they had: both must answer and agree. Three are allowed on EVM networks
+     only.
+  4. The record entry goes in its own PR, after a few read-only calls to the new provider.
+- **Why.** Sonic's own RPC is in Hetzner Helsinki, and the route from Malaysia loses 70–90% of packets. On 2026-12-18 it
+  timed out and every Sonic program went unchecked. A third provider keeps the check running through that, while a
+  real change still needs two providers to agree.
+- **Rejected.** Replacing `rpc.soniclabs.com` with dRPC: less independent, since dRPC aggregates and may route to
+  PublicNode. No change: Sonic stays unchecked whenever Sonic's own RPC can't be reached from here.
+- Address impact: **none**.

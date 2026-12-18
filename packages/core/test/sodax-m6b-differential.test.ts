@@ -2,8 +2,9 @@
 // pins, its USDC vault member, its two hub assets, and readSodaxSolanaDeposit, which nothing calls). The reader before
 // M6b (sodax-before-m6b/, frozen copies of sodax-deposit.ts and sodax-networks.ts) and the reader after it agree on
 // every EVM and Stellar request in every recorded fixture (the SDK's, Arbitrum's, piece F4's, stage A1's swaps and
-// bridges to Solana and Sui, the bridges to Monad, and the sample partner's), with the demo's listing and the reviewed
-// one, in every receivers mode (none, 'shown', the user's wallets without and with Solana and Sui addresses, someone
+// bridges to Solana and Sui, the bridges to Monad, and the sample partner's), with the demo's listing, the reviewed
+// one and the reviewed one without Solana and Sui (the same listing given to both readers: the reviewed listing's own
+// change is the listing equality test's, reviewed-programs-sui.test.ts), in every receivers mode (none, 'shown', the user's wallets without and with Solana and Sui addresses, someone
 // else's Solana address), with and without partner fees, now and two hours later; and on every Sui deposit, real and
 // SDK-built. A Solana payout is still read only where the receivers can receive on Solana, and readSodaxDeposit still
 // reads nothing signed on Solana.
@@ -27,7 +28,9 @@ const RECEIVERS: readonly (SodaxReceivers | undefined)[] = [
   { wallets: { ...WALLETS, solana: SDK_FIXTURES.solanaUser, sui: SDK_FIXTURES.suiUser } },
   { wallets: { ...WALLETS, solana: OTHER_SOLANA } },
 ];
-const LISTINGS: readonly SodaxAssetListing[] = [MAINNET_DEMO, REVIEWED_SODAX_LISTING];
+const { solana: _solana, sui: _sui, ...NO_SOLANA_OR_SUI } = REVIEWED_SODAX_LISTING;
+/** The demo's listing, the reviewed one, and the reviewed one without Solana and Sui (no payout there, whatever the receivers). */
+const LISTINGS: readonly SodaxAssetListing[] = [MAINNET_DEMO, REVIEWED_SODAX_LISTING, NO_SOLANA_OR_SUI];
 const LATER = NOW + 2 * 3_600_000;
 
 const F = SDK_FIXTURES as unknown as Record<string, Captured[] | string>;
@@ -70,6 +73,21 @@ describe('every recorded EVM and Stellar request reads the same before and after
     expect(networks.slice(0, -1)).toEqual(networksBefore);
     expect(networks.at(-1)).toMatchObject({ id: 'solana', kind: 'solana', relayChainId: 1 });
     expect([bridge.vault, bridge.hubAssetManager]).toEqual([bridgeBefore.vault, bridgeBefore.hubAssetManager]);
+  });
+
+  it('a swap or bridge to Solana reads only with a listing that has Solana, even when the receivers name a Solana wallet', () => {
+    const toSolana = [...(F.solsuiBridges as Captured[]), ...(F.solsuiSwaps as Captured[])].filter((c) => c.name.includes('Solana'));
+    expect(toSolana.length).toBeGreaterThan(0);
+    const receivers = { wallets: { ...WALLETS, solana: SDK_FIXTURES.solanaUser } };
+    for (const c of toSolana) {
+      const s = subjectOf(c);
+      const decoded = decodeApprovalRequest(s);
+      const read = (listing: SodaxAssetListing) => readSodaxDeposit(decoded, s.address, { listing, nowMs: NOW, receivers, fees: 'read' });
+      expect(read(REVIEWED_SODAX_LISTING).kind, c.name).toBe(c.name.toLowerCase().includes('bridge') || (F.solsuiBridges as Captured[]).includes(c) ? 'bridge' : 'swap');
+      const without = read(NO_SOLANA_OR_SUI);
+      expect(without.kind, c.name).toBe('unread');
+      expect(without, c.name).toStrictEqual(readBefore(decoded, s.address, { listing: NO_SOLANA_OR_SUI, nowMs: NOW, receivers, fees: 'read' }));
+    }
   });
 
   it('still reads nothing signed on Solana or Sui as a whole request', () => {

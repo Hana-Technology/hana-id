@@ -473,6 +473,24 @@ describe('the envelope (M6 plan section 5)', () => {
   });
 
   it.each([
+    ['the config', SOLANA.config],
+    ['the SOL vault', SOLANA.nativeVault],
+    ['the authority', SOLANA.authority],
+    ['the connection’s config', SOLANA.connection.config],
+    ['the asset manager (“none”)', AM],
+    ['someone else, a new key', OTHER],
+  ])('seat 0 (the sender) is any key but the signer, already in the message or not (%s)', (_n, address) => {
+    // Key 0 is still the signer, so the key set and the writable set may be unchanged: only seat 0's pin refuses it.
+    expect(r(withSeat(SOL_SWAP, 0, address))).toEqual(sodaxs);
+    expect(r(withSeat(USDC_SWAP, 0, address), tdata)).toEqual(sodaxs);
+  });
+
+  it.each([4, 5])('SOL: seat %i, "none" in the SDK’s SOL deposit, is any other key (the config, the signer, the SOL vault)', (seat) => {
+    // Each is a key the message already names, so only the shape's own `none` pin refuses it.
+    for (const address of [SOLANA.config, USER, SOLANA.nativeVault]) expect(r(withSeat(SOL_SWAP, seat, address)), address).toEqual(SHAPE);
+  });
+
+  it.each([
     ['a vault for another mint', 4, base58.encode(solanaProgramAddress([new TextEncoder().encode('vault_seed'), base58.decode(USDT_MINT)], base58.decode(AM))!), sodaxs],
     ['the user’s token account for another mint', 5, solanaTokenAccount(USER, USDT_MINT)!, unknown('a Sodax deposit from a token account that isn’t yours')],
     ['another user’s token account', 5, solanaTokenAccount(OTHER, USDC_MINT)!, unknown('a Sodax deposit from a token account that isn’t yours')],

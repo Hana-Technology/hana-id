@@ -6060,13 +6060,20 @@ call, so it rests on gates that all fail closed:
   the named token account), where the config sends the message and who signs deliveries (the multisig can change both
   with no upgrade), and a compute limit too small to run (the chain fails it; the test run sees it): the upgrade check
   and the test run (pieces M6e to M6h) stand for them, and until they and a signed entry exist nothing signs such a
-  deposit. Moving Solana's USDC from the payout members to the vault members changed no reading (the differential test
-  below) and no entry's `code` (Solana's records come with pieces M6c and M6d; none is signed). Tests
+  deposit. What covers the other changes: moving Solana's USDC from the payout members to the vault members changed
+  no `readSodaxDeposit` or `readSodaxSuiDeposit` reading for a given listing (the differential test below); the reviewed
+  listing's `solana`, now built from the hub-asset table, lists what it listed before (the listing equality test in
+  `reviewed-programs-sui.test.ts`: the demo's symbols, decimals and hub assets); `sodaxReviewedReading` is not compared
+  before and after by any test, and is unchanged by reading (its only change is Solana cases that throw or are left
+  out, with no entry on Solana); and no entry's `code` changed (Solana's records come with pieces M6c and M6d; none is
+  signed). Tests
   (`packages/core/test/sodax-solana-deposit.test.ts`): real deposits by other users whose signatures verify and whose
   details hash to the signed bytes (read back from the hub transaction on two Sonic providers), two with an amount whose
   leading byte is 0x80 or more; the two SDK-shaped ones rebuilt byte for byte; every envelope, seat, details and binding
   case of the M6 plan's section 5 with its exact refusal; a seeded one-byte fuzz over the message and the details; and
-  `sodax-m6b-differential.test.ts`, the reader before and after over every recorded EVM, Stellar and Sui request.
+  `sodax-m6b-differential.test.ts`, `readSodaxDeposit` and `readSodaxSuiDeposit` before and after over every recorded
+  EVM, Stellar and Sui request, each with the same listing given to both (the demo's, the reviewed one, and the reviewed
+  one without Solana and Sui), so it doesn't cover the listing change itself or `sodaxReviewedReading`.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

@@ -930,7 +930,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits and admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -10151,11 +10151,12 @@ check tells a person when the code, or who can change it, is no longer what was 
 person, and never part of the approval window.
 
 What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
-on mainnet only), on **two public providers per network** that must both answer and agree:
+on mainnet only), on **two public providers per network** that must both answer and agree (an EVM network may record
+a third: then at least two must answer and all that answer agree, "Three providers" below, D1188):
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com`, and `sonic.drpc.org` (dRPC, the spare: at least two of the three answering and all agreeing, D1188; read 2026-12-18 at block 84,274,160: chain 146, the same block hash and the same intents implementation and code hash as PublicNode) | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3` and the message layer `0x4555…88eD`, the same reads; the message layer's `chainId`, validators and threshold (Base checks every delivery from the hub against them); the same Safe on Base; the Asset Manager's own settings (slots 0 to 3: `connection`, which must be the network's message layer, `rateLimit`, `hubAssetManager`, `hubChainId`; the Safe changes the first two with `setConnection` and `setRateLimit`, no upgrade) and the rate-limit contract `rateLimit` names (`0x674A…FFaB`, a UUPS proxy owned by the Safe: the same proxy reads) |
 | Arbitrum | `arb1.arbitrum.io/rpc` (Offchain Labs; the root path redirects), `arbitrum-one-rpc.publicnode.com` | the same reads as on Base, at the same addresses (Asset Manager `0x348B…7Bc3`, message layer `0x4555…88eD`, the Safe) |
 | Optimism | `mainnet.optimism.io` (OP Labs), `optimism-rpc.publicnode.com` | the same reads as on Base, at the same addresses |
@@ -10164,7 +10165,7 @@ on mainnet only), on **two public providers per network** that must both answer 
 | Avalanche | `api.avax.network/ext/bc/C/rpc` (Ava Labs; its C-Chain path), `avalanche-c-chain-rpc.publicnode.com` | the same reads as on Base: its own Asset Manager `0x5bDD…af86`, the message layer `0x4555…88eD`, the Safe |
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
-| Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
+| Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); **every dynamic field of each shared object** (Config, State, rate limits' state), listed whole on each provider with `StateService/ListDynamicFields`, every page (50 a page, at most 20 pages), each field's kind, id, name (type and BCS bytes), value type and, for an object field, its child: compared with the record's `dynamicFields` (the Config has one, the executor; the State and the rate limits' state none, read 2026-12-18), so a field added (a second executor, say), removed or changed fails on that provider; the check fails when a provider leaves out a recorded field, or disagrees with the other, and when a listing fails on a later page, lists a field twice, repeats a page token or runs past 20 pages (a provider that stops early and agrees with the other on a list that matches the record can't be told apart; for the Config, emptied of its executor by both, the asset manager `AdminCap`'s `moveFails` is the backstop); the record check requires a listing on every shared object, in field id order, each value field at the id its name makes, every listed field's value read by a record of its own (a value field's record at its id under the same key, an object field's child) unless its entry says why not (`unread`), and every dynamic field recorded on its own in the listing; each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`,
 `getLedgerEntries`, and Sui's `GetServiceInfo` and `GetObject`: nothing signs and nothing is sent. On Sui, each
@@ -10181,11 +10182,13 @@ Ethereum, 24 ledgers on Stellar: about two minutes on most, about 12 seconds on 
 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
-from must be within the same gap. A call a provider refuses (a JSON-RPC error) or answers with HTTP 429 or 5xx is
-asked once more of the same provider with the same parameters (the same block), and the second answer is judged as
-the first; a second refusal fails. A timeout, an unreachable provider, another HTTP status or a malformed, empty or
-oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum endpoint refuse one
-`eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was changed.)
+from must be within the same gap. A call that times out (10 s), can't reach the provider, is refused (a JSON-RPC
+error) or gets HTTP 429 or 5xx is asked once more of the same provider with the same parameters (the same block),
+after a 2 s pause, and the second answer is judged as the first; a second failure fails. Another HTTP status or a
+malformed, empty or oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum
+endpoint refuse one `eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was
+changed. On 2026-12-18 `rpc.soniclabs.com` timed out from one network for a while, and every Sonic program failed
+"only 1 of the 2 providers answered".)
 
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
 `packages/core/src/sodax-networks.ts`: `base`, `stellar`, `arbitrum`, `optimism`, `polygon`, `bnb`, `avalanche`,
@@ -10272,16 +10275,71 @@ What to do with one:
 4. `couldn't read …`: a provider refused or left the value out. Run it again later. If the rest of that program was
    also unread, the check has failed on that already.
 
-**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
-adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
+**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (piece C; built, off in every env), and at least daily while any is switched on (a network with no
+full check for more than 2 days is switched off, "The 2-day limit" below). Until then, before each mainnet demo session. Keep the
 output with the deploy's notes.
 
-**It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
-down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+**Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
+but exit 0.
+
+| Exit | Last line | When | What to do |
+|---|---|---|---|
+| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
+| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+
+On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
+there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1. The sorting is by the error's type,
+never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
+provider".
+
+**Three providers (D1188).** An EVM network may record a third provider (`providers` in the network's record; Stellar
+and Sui keep two, and the check refuses a third there as a record problem). Then at least two must answer, and every
+provider that answers must agree with the others and with the record: each answer is compared with the record and with
+the first, the heads are compared across every provider that answered (gap and block hash), and the Safe's counter
+too. A provider that doesn't answer (the same list as for exit 2: a timeout, unreachable, an HTTP error or a refusal,
+after its retry) is left out with a line `NOTE reviewed-programs … (not needed: 2 of the 3 providers answered and are
+compared)`: the other two agreeing is a full pass (exit 0). Fewer than two answering is exit 2 (`only 1 of the 3
+providers answered: the check needs at least 2`). A disagreement or a difference is exit 1, even with one provider
+down; so is a third answering wrongly (another chain, stuck, behind, another block, an empty or malformed answer):
+only a provider not answering is left out. Every read is at the lowest head that answered; when the provider that
+named it then doesn't answer at that height, the check couldn't run (exit 2, `<provider>, whose latest block N is the
+height every read is at, didn't answer at it: run the check again`) rather than read at a height no counted provider
+named. Networks with two providers keep the rule above: both. Residual (kept, D1188): when `rpc.soniclabs.com` doesn't
+answer, a Sonic pass rests on the other two, and dRPC may route to PublicNode, as on Polygon and Ethereum (dRPC and
+PublicNode there); later the watch also runs from a second network where Sonic's own RPC answers (its runner is its own
+decision).
+
+**The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
+until a full check passes again. A full check of a network is a run in which it has no failure of its own and none of
+its programs is affected (with three providers, one may be down), and the run has no failure it can't place on a
+network. The check keeps each network's last full pass in `.watch/reviewed-programs-last-pass.json` in the checkout it
+runs from (gitignored, not a secret: network keys and times only; `check-reviewed-programs` and `deploy-check --only
+reviewed-programs` both read and write it), written only for a network that fully passed. When a network's last full
+pass is more than 2 days old and this run didn't fully pass it, the check prints, before its last line (deploy-check
+prints the same line under its group, after `  reviewed-programs  `):
+
+```
+SWITCH OFF NOW: Sonic has had no full check for more than 2 days (the last full pass was 2026-12-18T09:00:00.000Z): switch the reviewed calls off now: set `approvalWindow.reviewedPrograms` to `false` in every env's manifest and deploy the pages (docs/operations.md "Sodax upgrade watch", "The 2-day limit"); on again only after a full check passes
+```
+
+The exit code stays what it would be (2, or 1). A network with no record yet (a new checkout, or a network never fully
+passed there) gets no line: the limit counts from the first full pass this checkout saw. A record that can't be read
+prints a `NOTE` naming the file and isn't rewritten: fix or delete it. A network's recorded time that isn't a time, or
+is later than now, counts as no record (no line for it) and prints a `NOTE` saying so. A record that can't be written
+prints a `NOTE` (this run's full pass isn't kept); the `FAIL` lines, the last line and the exit code are as without it.
+The switch is a person's step, and for now the only one there is covers every network, so one network past the limit
+turns off every network's reviewed calls; a per-network switch comes when more than one network's reviewed calls are
+live (D1189). The check never writes anything outside the checkout.
+
+**It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old when its answer arrives; each head is aged then, as a run can take minutes) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
-or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
+or on another fork, or the record's providers of that network) says which case it is in, `<program> wasn’t checked:
+a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
+read`, and names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
 D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
@@ -10295,14 +10353,22 @@ and both owner Safes; so every record carries at least one reading.
    new hub wallet code, an upgrade opcode in that code, the MPC relay switched on, a token re-pointed, another
    validator set or threshold). What was reviewed no
    longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
-   `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
-   exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
+   `false` in every env's manifest and deploy the pages (the switch, piece C, is built and off in every env: while it
+   is off, no reviewed call is live, and the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and
+   bridges). Tell the Tech Lead either way. Then
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
-3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
-   provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
-   own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
+3. **A provider down** (exit 2, `UNAVAILABLE`, the provider named): the check couldn't run, and nothing read
+   differs: don't switch the reviewed calls off for this alone. Run it again later (an hour, then the next day). If a
+   provider stays down, tell the Tech Lead: replacing it in the record with another operator's public endpoint is a
+   reviewed change in its own PR. A provider on another chain, stuck, behind or answering empty is exit 1, not this
+   case: its last line says to switch the reviewed calls off, so do as item 1 says (switch them off, tell the Tech
+   Lead), then run the check again. Never deploy reviewed Sodax calls on a check that didn't pass.
+4. **`SWITCH OFF NOW: <network> …`** (the 2-day limit, D1189): that network has had no full check for more than 2
+   days. Switch the reviewed calls off now, as the line says (who: whoever runs the check; tell the Tech Lead), even
+   though nothing was found changed. Keep running the check (an hour apart, then daily); switch them back on only
+   after a run in which that network fully passes, and say which run in the deploy's notes.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
@@ -10355,10 +10421,13 @@ watched (a mapping by address), and only matters once a mode is on.
 
 **Watched on Sui, not compared: each cap's object version.** The four `UpgradeCap`s and the connection's and rate
 limits' `AdminCap`s move only when the multisig uses them: a higher version than the record prints a `NOTICE` naming
-the cap, its Suiscan page and the one-line edit (`objectVersion: <n>` in its entry), as for the Safe's counter. The
-asset manager's `AdminCap` is the exception: it can add an executor, a new dynamic field that a read by id can't see,
-so any use of it **fails** the check (`moveFails`); a person reads its transactions, records any new executor, and
-accepts the new version in a reviewed PR. A lower version fails for every cap (above). The shared objects (Config,
+the cap, its Suiscan page and the one-line edit (`objectVersion: <n>` in its entry), as for the Safe's counter. What
+those two can change is compared: the connection's `AdminCap` sets only the State's validators and threshold
+(`set_validators`, `set_validator_threshold`), and a dynamic field it or anyone adds to the State fails the State's
+listing. The asset manager's `AdminCap` is the exception: it adds executors (`set_executor`) and switches the
+Config's package (`update_package`), so any use of it **fails** the check (`moveFails`), on top of the Config's
+listing failing on a new executor; a person reads its transactions, records any new executor (its record and the
+Config's `dynamicFields`), and accepts the new version in a reviewed PR. A lower version fails for every cap (above). The shared objects (Config,
 State, rate limits) and the dynamic fields move with deposits, deliveries or payouts: only a version below the record
 fails.
 
@@ -10390,7 +10459,14 @@ it, the Config's `latest_package_id`). Then:
 5. The re-pin is a code release and a page deploy (there is no remote list): core's Sui row, the record's package,
    cap and Config entries (with the new checkpoint in `read`), in one reviewed PR with the note. Record the new Sui
    answers for the tests once, by hand (read-only, the probes' generic client name):
-   `cd scripts && corepack pnpm exec tsx test/fixtures/capture-sui-programs.ts`; the tests only replay them.
+   `cd scripts && corepack pnpm exec tsx test/fixtures/capture-sui-programs.ts`; the tests only replay them. After a
+   change to a shared object's dynamic fields alone, `... capture-sui-programs.ts --dynamic-fields-only` records the
+   listings again and keeps every other answer.
+
+**Not listed on Sui:** the entries of the shared objects' inner tables (the Config's `token_deposits`, the State's
+`receipts`, the rate limits' `executed_messages`): a table keeps its entries as dynamic fields of the table's own
+id, which the shared object's listing doesn't reach. Their ids are compared and their sizes move with every deposit or
+delivery. That is accepted: only the pinned package's code writes them, and a new package fails the check first.
 
 **On Sonic, for Sui (piece M5d):** the hub's words for relay id 21 (`relayMode[21]`, `spokeAssetManager[21]`, which
 holds the UTF-8 text `0xa17a…f922::asset_manager::0xcb73…8b61`, `assets[21][…]` for SUI and USDC, keyed by the full

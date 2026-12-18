@@ -1,8 +1,9 @@
 // check-reviewed-programs (simpler approvals piece 6, piece E: the upgrade watch). Read-only: has Sodax changed a
 // program a reviewed call goes through, or who can change it? For every program in lib/reviewed-programs-record.ts,
-// against BOTH of its network's public providers:
+// against BOTH of its network's public providers (an EVM network may record a third: then at least two must answer,
+// every one that answers must agree, and one that doesn't answer is left out, settle):
 //
-//   EVM (Sonic, the hub; each Sodax spoke network the record has), every read at one block, the lower of the two
+//   EVM (Sonic, the hub; each Sodax spoke network the record has), every read at one block, the lowest of the
 //   providers' latest:
 //     - the provider is on the recorded chain (`eth_chainId`), its latest block is at most MAX_HEAD_AGE_S old, the
 //       two latest heights are within the network's `maxHeightGap`, and both name the same block hash at the height
@@ -37,16 +38,19 @@
 // `GetServiceInfo` and `GetObject`:
 // nothing signs, nothing is sent.
 //
-// Any difference from the record, the providers disagreeing, a provider down, refusing, behind or stuck on an old
-// block or ledger, or answering empty fails the check (exit 1). An empty answer is never treated as a value: no code
-// (`0x`) is never hashed, a storage word must be 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
+// Any difference from the record, the providers disagreeing, a provider behind or stuck on an old block or ledger, or
+// answering empty fails the check (exit 1). A provider that doesn't answer (a timeout, unreachable, an HTTP error or a
+// refusal, after one more ask) fails it too: when nothing else failed, with exit 2, "the check couldn't run". An
+// empty answer is never treated as a value: no code (`0x`) is never hashed, a storage word must be 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
 // deploy-check's `reviewed-programs` group; never in the approval window. It holds no secret and prints only public
 // chain values and provider hosts.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
 import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork, type SodaxSuiNetwork } from '@hana-id/core/decode';
-import { type Manifest, loadEnv } from '@hana-id/env';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { type SuiGrpcTransport, grpcWebTransport } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
 import {
@@ -62,6 +66,7 @@ import {
   type StellarAccountRules,
   type StellarContractRecord,
   type StellarNetworkRecord,
+  type SuiDynamicFieldRecord,
   type SuiMultisigRecord,
   type SuiNetworkRecord,
   type SuiObjectRecord,
@@ -72,7 +77,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SuiObjectRead, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
+import { type SuiDynamicFieldRead, type SuiObjectRead, SuiNoAnswerError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
@@ -119,28 +124,53 @@ export function codeHash(code: string, what: string): string {
 }
 
 /**
- * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
- * A refusal (a JSON-RPC error) or an HTTP 429 or 5xx is asked once more of the same provider, at the same block: one
- * real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's review; 80 of 80 answered when
- * probed after). The second answer is judged exactly as the first; a second refusal fails as before. A timeout, a
- * malformed, empty or oversized answer is not asked again.
+ * A provider that didn't answer: it timed out, couldn't be reached, answered with an HTTP error, or refused the call
+ * (a JSON-RPC error). The check couldn't run on that provider; nothing it said was compared. `askAgain`: the kinds
+ * `rpc` asks once more (all but an HTTP status other than 429 and 5xx).
  */
-async function rpc(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
-  try {
-    return await rpcOnce(fetchFn, url, method, params);
-  } catch (e) {
-    if (!(e instanceof ProgramReadError) || !RETRIED.test(e.message)) throw e;
-    return rpcOnce(fetchFn, url, method, params);
+export class ProviderDownError extends ProgramReadError {
+  constructor(
+    message: string,
+    readonly askAgain: boolean,
+  ) {
+    super(message);
   }
 }
-/** The failures `rpc` asks again: a JSON-RPC refusal, HTTP 429 and HTTP 5xx. */
-const RETRIED = /: (?:refused \(error(?: -?\d+)?\)|HTTP (?:429|5\d\d))$/u;
 
-async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
+/** How long `rpc` waits before asking a provider again. */
+export const PROGRAM_RETRY_PAUSE_MS = 2_000;
+
+/** What the reads go through: the network, and the pause before a second ask (tests make it instant). */
+export interface ProgramIo {
+  fetch: typeof fetch;
+  pause: (ms: number) => Promise<void>;
+}
+
+const realPause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
+ * A call that times out, can't reach the provider, is refused (a JSON-RPC error) or gets HTTP 429 or 5xx is asked
+ * once more of the same provider with the same parameters (the same block), after a pause of
+ * PROGRAM_RETRY_PAUSE_MS: one real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's
+ * review), and on 2026-12-18 `rpc.soniclabs.com` timed out from one network for a while. The second answer is judged
+ * exactly as the first; a second failure fails as before. A malformed, empty or oversized answer is not asked again.
+ */
+async function rpc(io: ProgramIo, url: string, method: string, params: unknown): Promise<unknown> {
+  try {
+    return await rpcOnce(io, url, method, params);
+  } catch (e) {
+    if (!(e instanceof ProviderDownError) || !e.askAgain) throw e;
+    await io.pause(PROGRAM_RETRY_PAUSE_MS);
+    return rpcOnce(io, url, method, params);
+  }
+}
+
+async function rpcOnce(io: ProgramIo, url: string, method: string, params: unknown): Promise<unknown> {
   const label = providerLabel(url);
   let res: Response;
   try {
-    res = await fetchFn(url, {
+    res = await io.fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'user-agent': 'hana-deploy-scripts' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -148,11 +178,11 @@ async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, param
       signal: AbortSignal.timeout(PROGRAM_CHECK_TIMEOUT_MS),
     });
   } catch (e) {
-    throw new ProgramReadError(`${label} ${method}: ${(e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError' ? 'timed out' : 'unreachable'}`);
+    throw new ProviderDownError(`${label} ${method}: ${(e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError' ? 'timed out' : 'unreachable'}`, true);
   }
   if (res.status !== 200) {
     await res.body?.cancel().catch(() => undefined);
-    throw new ProgramReadError(`${label} ${method}: HTTP ${res.status}`);
+    throw new ProviderDownError(`${label} ${method}: HTTP ${res.status}`, res.status === 429 || (res.status >= 500 && res.status <= 599));
   }
   const text = await res.text().catch(() => '');
   if (text.length > PROGRAM_CHECK_BODY_LIMIT) throw new ProgramReadError(`${label} ${method}: answer too large`);
@@ -164,7 +194,7 @@ async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, param
     throw new ProgramReadError(`${label} ${method}: an answer that is not JSON`);
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ProgramReadError(`${label} ${method}: an empty answer`);
-  if (body.error !== undefined && body.error !== null) throw new ProgramReadError(`${label} ${method}: refused (error${typeof body.error.code === 'number' ? ` ${body.error.code}` : ''})`);
+  if (body.error !== undefined && body.error !== null) throw new ProviderDownError(`${label} ${method}: refused (error${typeof body.error.code === 'number' ? ` ${body.error.code}` : ''})`, true);
   if (body.result === undefined || body.result === null || body.result === '') throw new ProgramReadError(`${label} ${method}: an empty answer`);
   return body.result;
 }
@@ -186,18 +216,18 @@ interface EvmReader {
   code(address: string): Promise<string>;
 }
 
-function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader {
+function evmReader(io: ProgramIo, url: string, block: number): EvmReader {
   const label = providerLabel(url);
   const at = `0x${block.toString(16)}`;
   const word = async (address: string, slot: string): Promise<string> => {
-    const v = await rpc(fetchFn, url, 'eth_getStorageAt', [address, slot, at]);
+    const v = await rpc(io, url, 'eth_getStorageAt', [address, slot, at]);
     if (typeof v !== 'string' || v === '0x') throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: an empty answer`);
     if (!WORD_RE.test(v)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not a 32-byte word`);
     return v.toLowerCase();
   };
   /** The code and its hash: never of an empty answer. */
   const code = async (address: string): Promise<{ code: string; hash: string }> => {
-    const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
+    const v = await rpc(io, url, 'eth_getCode', [address, at]);
     if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
     try {
       return { code: v.toLowerCase(), hash: codeHash(v, address) };
@@ -363,9 +393,9 @@ export const instanceKey = (contract: string): string =>
 export const accountKey = (account: string): string => xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(account).xdrAccountId() })).toXDR('base64');
 
 /** One ledger entry's XDR, never an empty answer. */
-async function ledgerEntry(fetchFn: typeof fetch, url: string, key: string, what: string): Promise<{ entry: xdr.LedgerEntryData; lastModified: number | null; latest: number }> {
+async function ledgerEntry(io: ProgramIo, url: string, key: string, what: string): Promise<{ entry: xdr.LedgerEntryData; lastModified: number | null; latest: number }> {
   const label = providerLabel(url);
-  const result = (await rpc(fetchFn, url, 'getLedgerEntries', { keys: [key] })) as { entries?: unknown; latestLedger?: unknown };
+  const result = (await rpc(io, url, 'getLedgerEntries', { keys: [key] })) as { entries?: unknown; latestLedger?: unknown };
   const entries = typeof result === 'object' ? result.entries : undefined;
   if (!Array.isArray(entries) || entries.length === 0) throw new ProgramReadError(`${label} getLedgerEntries ${what}: an empty answer (no entry)`);
   if (entries.length !== 1) throw new ProgramReadError(`${label} getLedgerEntries ${what}: ${entries.length} entries for one key`);
@@ -423,9 +453,9 @@ export function stellarSetting(v: xdr.ScVal): string {
   return `xdr:${v.toXDR('base64')}`;
 }
 
-export async function readStellarContract(fetchFn: typeof fetch, url: string, c: StellarContractRecord): Promise<StellarContractRead> {
+export async function readStellarContract(io: ProgramIo, url: string, c: StellarContractRecord): Promise<StellarContractRead> {
   const label = providerLabel(url);
-  const inst = await ledgerEntry(fetchFn, url, instanceKey(c.contract), c.contract);
+  const inst = await ledgerEntry(io, url, instanceKey(c.contract), c.contract);
   if (inst.entry.switch().name !== 'contractData') throw new ProgramReadError(`${label}: ${c.contract}'s instance entry is not contract data`);
   const val = inst.entry.contractData().val();
   if (val.switch().name !== 'scvContractInstance') throw new ProgramReadError(`${label}: ${c.contract} has no contract instance`);
@@ -453,7 +483,7 @@ export async function readStellarContract(fetchFn: typeof fetch, url: string, c:
   }
   let adminAccount: StellarAccountRules | null = null;
   if (admin.startsWith('G')) {
-    const acc = await ledgerEntry(fetchFn, url, accountKey(admin), admin);
+    const acc = await ledgerEntry(io, url, accountKey(admin), admin);
     if (acc.entry.switch().name !== 'account') throw new ProgramReadError(`${label}: ${admin}'s entry is not an account`);
     adminAccount = accountRules(acc.entry.account());
   }
@@ -474,11 +504,58 @@ export interface ReviewedProgramsResult {
    * accepts it. Lines after the first are indented.
    */
   notices: string[];
+  /**
+   * `ok`: no failure. `unavailable`: every failure is a provider that didn't answer (timed out, unreachable, an HTTP
+   * error or a refusal, after its one retry) or a program left with fewer than two answers: the check couldn't run,
+   * and nothing read differed. `failed`: anything else (a difference, a disagreement, a record problem, a provider
+   * behind, stuck, on another chain or answering empty), whether or not a provider was also down.
+   */
+  verdict: ProgramsVerdict;
+  /** The providers that didn't answer, as `host (Network)`, in the order met. */
+  down: string[];
+  /**
+   * The networks fully checked this run (their key): read at one block or ledger, none of their programs affected, no
+   * failure of their own, and no failure the run can't place on a network or program. Only these count for the
+   * 2-day limit (outageLimit).
+   */
+  passed: ProgramNetwork[];
 }
 
+export type ProgramsVerdict = 'ok' | 'failed' | 'unavailable';
+/** check-reviewed-programs' exit code per verdict: anything but 0 blocks a deploy. */
+export const PROGRAMS_EXIT: Readonly<Record<ProgramsVerdict, number>> = Object.freeze({ ok: 0, failed: 1, unavailable: 2 });
+
 /** The check's working state: the result, and the watched counters read, made into notices once every failure is known. */
-interface CheckState extends ReviewedProgramsResult {
+interface CheckState extends Omit<ReviewedProgramsResult, 'verdict' | 'down' | 'passed'> {
   counters: { c: WatchedCounter; reads: readonly CounterRead[] }[];
+  /** The failure lines that are a provider not answering, or a program left with fewer than two answers. */
+  unanswered: Set<string>;
+  down: Set<string>;
+}
+
+const newState = (): CheckState => ({ lines: [], failures: [], at: {}, affects: [], notices: [], counters: [], unanswered: new Set(), down: new Set() });
+
+/**
+ * Whether `e` is a provider not answering, by its type only: `rpc`'s timeout, unreachable, HTTP error or refusal (after
+ * its retry), `suiFetch`'s unreachable or HTTP error, or `suiCall`'s no answer in time. Every other error is a failure.
+ */
+const isDown = (e: unknown): boolean => e instanceof ProviderDownError || e instanceof SuiNoAnswerError;
+
+/** A failure line for a read that threw `e` on `provider` of `network`; marked as unanswered when the provider is down. */
+function readFailed(out: CheckState, line: string, e: unknown, provider: string, network: string): void {
+  out.failures.push(line);
+  if (!isDown(e)) return;
+  out.unanswered.add(line);
+  out.down.add(`${provider} (${network})`);
+}
+
+/**
+ * A failure line for a program that fewer than two providers answered. Marking it unanswered is safe only because every
+ * missing read has its own failure line (readFailed, or its network's head line): that line decides the verdict.
+ */
+function tooFewAnswers(out: CheckState, line: string): void {
+  out.failures.push(line);
+  out.unanswered.add(line);
 }
 
 /**
@@ -502,18 +579,47 @@ function differences(want: object, read: object): string[] {
 }
 
 /** Checks one program's reads (one per provider, null for a failed read) against its record and each other. */
-function judge(out: ReviewedProgramsResult, id: string, record: object, reads: readonly { label: string; read: object | null }[]): void {
+/** The fewest providers that must answer, and agree, for a program to be checked: both of two, or two of three. */
+export const MIN_ANSWERS = 2;
+const needs = (providers: number): string => (providers === 2 ? 'both' : `at least ${MIN_ANSWERS}`);
+
+/** A read that failed on one provider, held until the answers to it are counted (settle). */
+interface HeldFailure {
+  line: string;
+  e: unknown;
+  label: string;
+}
+
+/**
+ * Held failures, once `answered` providers of `net` have answered. On a network with a spare (three providers), while
+ * at least MIN_ANSWERS answered, a provider that didn't answer is a NOTE, not a failure: the others agreeing is a full
+ * check. Anything else a provider did wrong, and any failure with too few answers, fails as before (readFailed).
+ */
+function settle(out: CheckState, held: readonly HeldFailure[], net: { name: string; providers: readonly ProgramProvider[] }, answered: number): void {
+  const spare = net.providers.length > MIN_ANSWERS && answered >= MIN_ANSWERS;
+  for (const h of held) {
+    if (spare && isDown(h.e)) {
+      out.lines.push(`  ${TAG}  NOTE ${h.line} (not needed: ${answered} of the ${net.providers.length} providers answered and are compared)`);
+      out.down.add(`${h.label} (${net.name})`);
+    } else readFailed(out, h.line, h.e, h.label, net.name);
+  }
+}
+
+function judge(out: CheckState, id: string, record: object, reads: readonly { label: string; read: object | null }[]): void {
   const ok = reads.filter((r): r is { label: string; read: object } => r.read !== null);
   for (const r of ok) {
     for (const k of differences(record, r.read)) {
       out.failures.push(`${TAG} ${id}: ${k} is ${show((r.read as Record<string, unknown>)[k])} on ${r.label}, the record says ${show((record as Record<string, unknown>)[k])}`);
     }
   }
-  if (ok.length < 2) out.failures.push(`${TAG} ${id}: only ${ok.length} of the 2 providers answered: the check needs both`);
+  if (ok.length < MIN_ANSWERS) tooFewAnswers(out, `${TAG} ${id}: only ${ok.length} of the ${reads.length} providers answered: the check needs ${needs(reads.length)}`);
   else {
-    const [a, b] = ok as [{ label: string; read: object }, { label: string; read: object }];
-    const diff = differences(a.read, b.read);
-    if (diff.length > 0) out.failures.push(`${TAG} ${id}: the two providers disagree (${diff.map((k) => `${k}: ${show((a.read as Record<string, unknown>)[k])} on ${a.label}, ${show((b.read as Record<string, unknown>)[k])} on ${b.label}`).join('; ')})`);
+    // Every answer against the first: with three, a third that disagrees fails as surely as a second.
+    const [a, ...rest] = ok as [{ label: string; read: object }, ...{ label: string; read: object }[]];
+    for (const b of rest) {
+      const diff = differences(a.read, b.read);
+      if (diff.length > 0) out.failures.push(`${TAG} ${id}: the ${ok.length === 2 ? 'two ' : ''}providers disagree (${diff.map((k) => `${k}: ${show((a.read as Record<string, unknown>)[k])} on ${a.label}, ${show((b.read as Record<string, unknown>)[k])} on ${b.label}`).join('; ')})`);
+    }
   }
 }
 
@@ -594,11 +700,12 @@ function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status:
       `Look at: run the check again later; if one provider keeps failing, see "A provider down" in docs/operations.md "Sodax upgrade watch".`
     );
   }
-  const [a, b] = ok as [CounterRead & { value: number }, CounterRead & { value: number }];
-  if (a.value !== b.value) {
+  const a = ok[0]!;
+  // Every provider that read it against the first: a third that disagrees is a notice as a second is.
+  if (ok.some((r) => r.value !== a.value)) {
     return (
-      `${TAG} ${c.id}: the two providers disagree on ${of} (${a.value} on ${a.label}, ${b.value} on ${b.label}, ${c.at}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
-      `Look at: ${c.look(Math.max(a.value, b.value))}, to see which provider is right.`
+      `${TAG} ${c.id}: the ${ok.length === 2 ? 'two ' : ''}providers disagree on ${of} (${ok.map((r) => `${r.value} on ${r.label}`).join(', ')}, ${c.at}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
+      `Look at: ${c.look(Math.max(...ok.map((r) => r.value)))}, to see which provider is right.`
     );
   }
   if (a.value === c.recorded) return null;
@@ -652,18 +759,22 @@ const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): Wa
   accept: (to) => `in ${RECORD_FILE}, change \`lastModified: ${c.lastModified}\` in the ${c.id} entry to \`lastModified: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
 });
 
-function providersProblem(n: { name: string; providers: readonly ProgramProvider[] }): string | null {
+function providersProblem(n: { name: string; kind: string; providers: readonly ProgramProvider[] }): string | null {
   const hosts = new Set(n.providers.map((p) => providerLabel(p.url)));
   const operators = new Set(n.providers.map((p) => p.operator));
-  if (n.providers.length !== 2 || hosts.size !== 2 || operators.size !== 2) return `${TAG}: the record must name two providers of ${n.name}, on different hosts and run by different operators`;
+  // Three only on an EVM network (its reads leave a provider that doesn't answer out: settle); Stellar and Sui two.
+  const count = n.providers.length;
+  if (!(count === 2 || (count === 3 && n.kind === 'evm')) || hosts.size !== count || operators.size !== count) {
+    return `${TAG}: the record must name two providers of ${n.name}${n.kind === 'evm' ? ' (or three)' : ''}, on different hosts and run by different operators`;
+  }
   if (n.providers.some((p) => !p.url.startsWith('https://'))) return `${TAG}: ${n.name}'s providers must be https`;
   return null;
 }
 
 /** A block's number, timestamp and hash (`eth_getBlockByNumber`, no transactions). Never an empty answer. */
-async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | number): Promise<{ number: number; timestamp: number; hash: string }> {
+async function evmBlock(io: ProgramIo, url: string, at: 'latest' | number): Promise<{ number: number; timestamp: number; hash: string }> {
   const label = providerLabel(url);
-  const b = (await rpc(fetchFn, url, 'eth_getBlockByNumber', [at === 'latest' ? 'latest' : `0x${at.toString(16)}`, false])) as { number?: unknown; timestamp?: unknown; hash?: unknown };
+  const b = (await rpc(io, url, 'eth_getBlockByNumber', [at === 'latest' ? 'latest' : `0x${at.toString(16)}`, false])) as { number?: unknown; timestamp?: unknown; hash?: unknown };
   if (typeof b !== 'object') throw new ProgramReadError(`${label} eth_getBlockByNumber: an empty answer`);
   const number = quantity(b.number, label, 'eth_getBlockByNumber');
   if (at !== 'latest' && number !== at) throw new ProgramReadError(`${label} eth_getBlockByNumber: block ${number} for ${at}`);
@@ -671,52 +782,76 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
+/**
+ * The time in seconds, read when each provider's latest block, ledger or checkpoint arrives: a run can take minutes
+ * (Sui is read last), so one time taken at the start would make a fresh head look out of shape, or a stuck one fresh.
+ */
+type Clock = () => number;
+const clockOf = (now: (() => Date) | undefined): Clock => () => Math.floor((now ?? (() => new Date()))().getTime() / 1000);
+
 type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
 
-async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], io: ProgramIo, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
-  // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
-  // which both must name by the same hash.
+  // Each provider on the recorded chain, its latest block fresh, the providers close; every read then at the lowest
+  // one, which every provider must name by the same hash. With a spare (three providers), one that doesn't answer is
+  // left out while at least two do (settle); two providers both must answer.
+  const spare = net.providers.length > MIN_ANSWERS;
   const heads: { url: string; label: string; block: number | null }[] = [];
+  const headFails: HeldFailure[] = [];
   for (const p of net.providers) {
     const label = providerLabel(p.url);
     try {
-      const chain = quantity(await rpc(fetchFn, p.url, 'eth_chainId', []), label, 'eth_chainId');
+      const chain = quantity(await rpc(io, p.url, 'eth_chainId', []), label, 'eth_chainId');
       if (chain !== net.chainId) throw new ProgramReadError(`${label} is on chain ${chain}, the record says ${net.name} (${net.chainId})`);
-      const head = await evmBlock(fetchFn, p.url, 'latest');
-      const age = nowS - head.timestamp;
+      const head = await evmBlock(io, p.url, 'latest');
+      const age = clock() - head.timestamp;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest block ${head.number} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
       heads.push({ url: p.url, label, block: head.number });
     } catch (e) {
-      out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
+      headFails.push({ line: `${TAG} ${net.name}: ${(e as Error).message}`, e, label });
       heads.push({ url: p.url, label, block: null });
     }
   }
   const blocks = heads.map((h) => h.block).filter((b): b is number => b !== null);
+  settle(out, headFails, net, blocks.length);
   if (blocks.length === 0) {
-    for (const p of programs) out.failures.push(`${TAG} ${p.id}: no provider of ${net.name} answered: the check needs both`);
+    for (const p of programs) tooFewAnswers(out, `${TAG} ${p.id}: no provider of ${net.name} answered: the check needs ${needs(net.providers.length)}`);
     for (const p of programs) if (p.kind === 'evm-safe') watchCounter(out, safeCounter(net, p, 0), heads.map((h) => ({ label: h.label, value: null, why: `no block read on ${net.name} (above)` })));
     return;
   }
   const block = Math.min(...blocks);
-  let headsOk = blocks.length === heads.length;
+  let headsOk = blocks.length === heads.length || (spare && blocks.length >= MIN_ANSWERS);
+  const live = () => heads.filter((h) => h.block !== null);
   if (headsOk && Math.max(...blocks) - block > net.maxHeightGap) {
-    out.failures.push(`${TAG} ${net.name}: the providers' latest blocks are ${Math.max(...blocks) - block} apart (${heads.map((h) => `${h.block} on ${h.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    out.failures.push(`${TAG} ${net.name}: the providers' latest blocks are ${Math.max(...blocks) - block} apart (${live().map((h) => `${h.block} on ${h.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
     headsOk = false;
   }
   if (headsOk) {
-    const hashes: string[] = [];
-    for (const h of heads) {
+    const setter = live().find((h) => h.block === block)!;
+    const hashes: { label: string; hash: string }[] = [];
+    const hashFails: HeldFailure[] = [];
+    for (const h of live()) {
       try {
-        hashes.push((await evmBlock(fetchFn, h.url, block)).hash);
+        hashes.push({ label: h.label, hash: (await evmBlock(io, h.url, block)).hash });
       } catch (e) {
-        out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
-        headsOk = false;
+        hashFails.push({ line: `${TAG} ${net.name}: ${(e as Error).message}`, e, label: h.label });
+        // With a spare, a provider not read at this block is left out of the program reads (settle decides).
+        if (spare) h.block = null;
       }
     }
-    if (hashes.length === 2 && hashes[0] !== hashes[1]) {
-      out.failures.push(`${TAG} ${net.name}: the providers name different blocks at height ${block} (${hashes[0]} on ${heads[0]!.label}, ${hashes[1]} on ${heads[1]!.label})`);
+    settle(out, hashFails, net, hashes.length);
+    if (hashFails.length > 0 && !(spare && hashes.length >= MIN_ANSWERS && hashFails.every((f) => isDown(f.e)))) headsOk = false;
+    if (hashes.some((x) => x.hash !== hashes[0]!.hash)) {
+      out.failures.push(`${TAG} ${net.name}: the providers name different blocks at height ${block} (${hashes.map((x) => `${x.hash} on ${x.label}`).join(', ')})`);
+      headsOk = false;
+    }
+    // The height every read is at came from the lowest head. When the provider that named it is left out above, no
+    // provider still counted named it as its latest: the reads would rest on a height only a left-out provider chose.
+    // Rare (it answered its head a moment before), so not read again at another height: the check couldn't run.
+    if (headsOk && !live().some((h) => h.block === block)) {
+      tooFewAnswers(out, `${TAG} ${net.name}: ${setter.label}, whose latest block ${block} is the height every read is at, didn't answer at it: run the check again`);
       headsOk = false;
     }
   }
@@ -724,13 +859,14 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
   for (const p of programs) {
     const reads: { label: string; read: object | null }[] = [];
     const counters: CounterRead[] = [];
+    const fails: HeldFailure[] = [];
     for (const h of heads) {
       if (h.block === null) {
         reads.push({ label: h.label, read: null });
         counters.push({ label: h.label, value: null, why: `no block read on ${net.name} (above)` });
         continue;
       }
-      const r = evmReader(fetchFn, h.url, block);
+      const r = evmReader(io, h.url, block);
       // The Safe's counter, at the same block, on its own: a failed read is a notice, never the Safe's failure.
       let nonce: number | null = null;
       if (p.kind === 'evm-safe') {
@@ -760,35 +896,36 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
           reads.push({ label: h.label, read: v });
         }
       } catch (e) {
-        out.failures.push(`${TAG} ${p.id}: ${(e as Error).message}`);
+        fails.push({ line: `${TAG} ${p.id}: ${(e as Error).message}`, e, label: h.label });
         reads.push({ label: h.label, read: null });
       }
     }
+    settle(out, fails, net, reads.filter((x) => x.read !== null).length);
     judge(out, p.id, p.kind === 'evm-storage' ? recordedWords(p) : p, reads);
     if (p.kind === 'evm-safe') watchCounter(out, safeCounter(net, p, block), counters);
   }
 }
 
-async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], io: ProgramIo, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
   for (const p of net.providers) {
     const label = providerLabel(p.url);
     try {
-      const n = (await rpc(fetchFn, p.url, 'getNetwork', {})) as { passphrase?: unknown };
+      const n = (await rpc(io, p.url, 'getNetwork', {})) as { passphrase?: unknown };
       if (typeof n !== 'object' || n.passphrase !== net.networkPassphrase) throw new ProgramReadError(`${label} is on network ${JSON.stringify(typeof n === 'object' ? n.passphrase : n)}, the record says ${net.name}`);
       // getHealth, not getLatestLedger: the latter carries the whole ledger's metadata (about 1.7 MB on 2026-12-15).
-      const l = (await rpc(fetchFn, p.url, 'getHealth', {})) as { status?: unknown; latestLedger?: unknown; latestLedgerCloseTime?: unknown };
+      const l = (await rpc(io, p.url, 'getHealth', {})) as { status?: unknown; latestLedger?: unknown; latestLedgerCloseTime?: unknown };
       const seq = typeof l === 'object' && typeof l.latestLedger === 'number' && Number.isSafeInteger(l.latestLedger) && l.latestLedger > 0 ? l.latestLedger : null;
       const close = typeof l === 'object' && typeof l.latestLedgerCloseTime === 'string' && /^[1-9]\d{0,15}$/u.test(l.latestLedgerCloseTime) ? Number(l.latestLedgerCloseTime) : null;
       if (seq === null || close === null) throw new ProgramReadError(`${label} getHealth: an empty answer (no latest ledger or close time)`);
       if (l.status !== 'healthy') throw new ProgramReadError(`${label} getHealth: status ${JSON.stringify(l.status)}, not healthy`);
-      const age = nowS - close;
+      const age = clock() - close;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest ledger ${seq} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
       live.push({ url: p.url, label, ok: true, ledger: seq });
     } catch (e) {
-      out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
+      readFailed(out, `${TAG} ${net.name}: ${(e as Error).message}`, e, label, net.name);
       live.push({ url: p.url, label, ok: false, ledger: 0 });
     }
   }
@@ -810,7 +947,7 @@ async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNe
         continue;
       }
       try {
-        const v = await readStellarContract(fetchFn, l.url, c);
+        const v = await readStellarContract(io, l.url, c);
         latest.push(v.latest);
         const a = v.adminAccount;
         out.lines.push(
@@ -819,7 +956,7 @@ async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNe
         reads.push({ label: l.label, read: v });
         counters.push({ label: l.label, value: v.lastModified, why: v.lastModified === null ? 'getLedgerEntries gave no lastModifiedLedgerSeq' : '' });
       } catch (e) {
-        out.failures.push(`${TAG} ${c.id}: ${(e as Error).message}`);
+        readFailed(out, `${TAG} ${c.id}: ${(e as Error).message}`, e, l.label, net.name);
         reads.push({ label: l.label, read: null });
         counters.push({ label: l.label, value: null, why: (e as Error).message });
       }
@@ -917,7 +1054,58 @@ const suiCounter = (net: SuiNetworkRecord, p: SuiUpgradeCapRecord | SuiObjectRec
   };
 };
 
-async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, nowS: number): Promise<void> {
+/** A dynamic field in a line: its id, then its name (type and BCS) and value type, and its child for an object field. */
+const showField = (f: SuiDynamicFieldRecord): string => `${f.fieldId} (${f.kind} ${f.nameType} ${f.name} -> ${f.valueType}${f.childId ? `, child ${f.childId}` : ''})`;
+/** A listed field in the record's shape (no `childId` key on a value field), for comparing. */
+const fieldView = (f: SuiDynamicFieldRecord | SuiDynamicFieldRead): SuiDynamicFieldRecord => ({ kind: f.kind, fieldId: f.fieldId, nameType: f.nameType, name: f.name, valueType: f.valueType, ...(f.childId ? { childId: f.childId } : {}) });
+
+/**
+ * One provider's listing of `p`'s dynamic fields against the record, by field id: each field added, removed or
+ * changed is a failure line naming the provider. A provider that leaves fields out reads as "removed".
+ */
+export function suiDynamicFieldChanges(p: SuiObjectRecord, listed: readonly SuiDynamicFieldRead[], label: string): string[] {
+  const want = new Map((p.dynamicFields ?? []).map((f) => [f.fieldId, fieldView(f)]));
+  const got = new Map(listed.map((f) => [f.fieldId, fieldView(f)]));
+  const lines: string[] = [];
+  for (const [id, f] of got) {
+    const w = want.get(id);
+    if (!w) lines.push(`${TAG} ${p.id}: a dynamic field ${showField(f)} on ${label} isn't in the record: one was added since (a new executor, key or setting); read its transactions, ${SUISCAN_OBJECT(p.object)}`);
+    else if (!same(w, f)) lines.push(`${TAG} ${p.id}: the dynamic field ${id} is ${showField(f)} on ${label}, the record says ${showField(w)}`);
+  }
+  for (const [id, w] of want) if (!got.has(id)) lines.push(`${TAG} ${p.id}: the recorded dynamic field ${showField(w)} isn't listed on ${label}: removed since, or the provider left it out`);
+  return lines;
+}
+
+/**
+ * Every dynamic field of a shared object `p`, on each provider whose head was read: each listing against the record,
+ * then the two against each other. Returns whether both listings were read.
+ */
+async function checkSuiDynamicFields(out: CheckState, net: SuiNetworkRecord, p: SuiObjectRecord, live: readonly { t: SuiGrpcTransport | null; label: string }[]): Promise<boolean> {
+  const listings: { label: string; fields: readonly SuiDynamicFieldRecord[] }[] = [];
+  for (const l of live) {
+    if (l.t === null) continue;
+    try {
+      const listed = await readSuiDynamicFields(l.t, p.object, PROGRAM_CHECK_TIMEOUT_MS);
+      out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: ${listed.length} dynamic field${listed.length === 1 ? '' : 's'}${listed.length > 0 ? ` (${listed.map((f) => f.fieldId).join(', ')})` : ''}`);
+      out.failures.push(...suiDynamicFieldChanges(p, listed, l.label));
+      listings.push({ label: l.label, fields: listed.map(fieldView) });
+    } catch (e) {
+      readFailed(out, `${TAG} ${p.id}: ${l.label}: its dynamic fields couldn't be listed: ${(e as Error).message}`, e, l.label, net.name);
+    }
+  }
+  if (listings.length < 2) {
+    tooFewAnswers(out, `${TAG} ${p.id}: only ${listings.length} of the 2 providers listed its dynamic fields: the check needs both`);
+    return false;
+  }
+  const [a, b] = listings as [(typeof listings)[number], (typeof listings)[number]];
+  if (!same(a.fields, b.fields)) {
+    const ids = (x: typeof a) => x.fields.map((f) => f.fieldId).join(' ') || 'none';
+    out.failures.push(`${TAG} ${p.id}: the two providers disagree on its dynamic fields (${ids(a)} on ${a.label}; ${ids(b)} on ${b.label})`);
+  }
+  return true;
+}
+
+async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { t: SuiGrpcTransport | null; label: string; checkpoint: number }[] = [];
@@ -927,12 +1115,12 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
       const t = transportOf(p.url);
       const h = await readSuiHead(t, PROGRAM_CHECK_TIMEOUT_MS);
       if (h.chainId !== net.chainIdentifier) throw new ProgramReadError(`${label} is on chain ${JSON.stringify(h.chainId)}, the record says ${net.name} (${net.chainIdentifier})`);
-      const age = nowS - h.timestampS;
+      const age = clock() - h.timestampS;
       if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck, or the answer is an old one`);
       if (age < -MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${-age} s in the future: the answer is out of shape`);
       live.push({ t, label, checkpoint: Number(h.checkpoint) });
     } catch (e) {
-      out.failures.push(`${TAG} ${net.name}: ${label}: ${(e as Error).message}`);
+      readFailed(out, `${TAG} ${net.name}: ${label}: ${(e as Error).message}`, e, label, net.name);
       live.push({ t: null, label, checkpoint: 0 });
     }
   }
@@ -965,13 +1153,14 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         reads.push({ label: l.label, read: v.view });
         counters.push({ label: l.label, value: Number(v.version), why: '' });
       } catch (e) {
-        out.failures.push(`${TAG} ${p.id}: ${l.label}: ${(e as Error).message}`);
+        readFailed(out, `${TAG} ${p.id}: ${l.label}: ${(e as Error).message}`, e, l.label, net.name);
         reads.push({ label: l.label, read: null });
         counters.push({ label: l.label, value: null, why: (e as Error).message });
         allRead = false;
       }
     }
     judge(out, p.id, suiRecordView(p), reads);
+    if (p.kind === 'sui-object' && p.dynamicFields !== undefined && !(await checkSuiDynamicFields(out, net, p, live))) allRead = false;
     if (watch && !moveFails && p.kind !== 'sui-package') watchCounter(out, suiCounter(net, p, at), counters);
   }
   // The checkpoint the run is recorded at only when every read answered: a partial run names none.
@@ -1016,8 +1205,9 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
   else if (pkg && cap.version !== pkg.version) problems.push(`${TAG} ${cap.id}: version ${cap.version} isn't the reviewed package's ${pkg.version}`);
   if (state && state.fields.chain_id !== String(sodax.relayChainId)) problems.push(`${TAG} ${state.id}: chain_id isn't recorded as Sui's relay id ${sodax.relayChainId}`);
   // Each line's AdminCap, owned by a recorded multisig and watched: the asset manager's, the connection's and the rate
-  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): its
-  // executor set is dynamic fields a read by id can't see whole; one executor field must be recorded.
+  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): it adds
+  // executors and switches the Config's package; the Config's listing sees a new executor too, and one executor field
+  // must be recorded.
   const rateLimits = config ? objects.find((o) => o.object === config.fields.rate_limit_state_id) : undefined;
   const lines: [SuiObjectRecord | undefined, string, string][] = [
     [config, 'asset_manager', 'the asset manager'],
@@ -1029,7 +1219,7 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
     const type = `${holder.type.split('::')[0]}::${module}::AdminCap`;
     const cap = objects.find((o) => o.type === type);
     if (!cap || cap.owner.kind !== 'address' || !cap.watch) problems.push(`${TAG} ${sodax.name}: ${what}'s AdminCap (${type}) isn't recorded as an owned, watched cap`);
-    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`);
+    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): it adds executors and switches the Config's package`);
     else if (module === 'rate_limits' && cap.moveFails !== true) {
       // The rate limits' AdminCap may stay a notice only while every token's limit is recorded: the table's recorded
       // size, each entry a dynamic field of the table. With fewer, a raised limit on an unread token would pass.
@@ -1046,6 +1236,60 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
     const c = on.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-cap' && p.package === l.upgraded);
     if (!c) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded for the linked package ${l.upgraded}`);
     else if (c.version !== l.version) problems.push(`${TAG} ${c.id}: version ${c.version} isn't the linked version ${l.version}`);
+  }
+  return problems;
+}
+
+/**
+ * A shared object's recorded listing, offline: required (a shared object without one would go unlisted); each field
+ * in shape, listed once, in field id order; a value field with a struct name at the id its parent and name make;
+ * every listed field's value read by a record of its own, unless the entry waives it in words (`unread`): a value
+ * field by a dynamic-field record at its id under the same name, an object field by a record of its child (owned by
+ * the field; the field object itself holds only the child's id, which the listing compares); and every dynamic field
+ * recorded on its own (the executor) with this object as parent in the listing, by id and name.
+ */
+function suiListingProblems(p: SuiObjectRecord, sui: readonly SuiProgramRecord[]): string[] {
+  const problems: string[] = [];
+  if (p.owner.kind === 'shared' && p.dynamicFields === undefined) problems.push(`${TAG} ${p.id}: a shared object must record its dynamic fields (\`dynamicFields\`, \`[]\` for none)`);
+  if (p.dynamicFields === undefined) return problems;
+  if (p.owner.kind !== 'shared') problems.push(`${TAG} ${p.id}: only a shared object's dynamic fields are listed`);
+  const ids = p.dynamicFields.map((f) => f.fieldId);
+  if (ids.some((id, i) => i > 0 && id <= ids[i - 1]!)) problems.push(`${TAG} ${p.id}: its dynamic fields aren't in field id order, or one is there twice`);
+  for (const f of p.dynamicFields) {
+    const shape =
+      /^0x[0-9a-f]{64}$/u.test(f.fieldId) &&
+      /^(?:[0-9a-f]{2})+$/u.test(f.name) &&
+      f.nameType !== '' &&
+      f.valueType !== '' &&
+      (f.kind === 'object' ? /^0x[0-9a-f]{64}$/u.test(f.childId ?? '') : f.kind === 'field' && f.childId === undefined) &&
+      (f.unread === undefined || (typeof f.unread === 'string' && f.unread.trim() !== ''));
+    if (!shape) {
+      problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} is out of shape`);
+      continue;
+    }
+    if (f.kind === 'field' && /^0x[0-9a-f]{64}::\w+::\w+$/u.test(f.nameType)) {
+      let derived: string | null = null;
+      try {
+        derived = suiDynamicFieldId(p.object, f.nameType, f.name);
+      } catch (e) {
+        problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId}: ${(e as Error).message}`);
+      }
+      if (derived !== null && derived !== f.fieldId) problems.push(`${TAG} ${p.id}: its dynamic field's name makes the id ${derived}, not ${f.fieldId}`);
+    }
+    if (f.unread !== undefined) continue; // waived in words on the entry
+    const objects = sui.filter((c): c is SuiObjectRecord => c.kind === 'sui-object' && c.network === p.network);
+    if (f.kind === 'field') {
+      if (!objects.some((c) => c.object === f.fieldId && c.dynamicField?.parent === p.object && c.dynamicField.key === f.name && c.dynamicField.keyType === f.nameType)) {
+        problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} has no record reading its value (a sui-object at that id, parent ${p.object}, the same key and key type), and no \`unread\` saying why none is needed`);
+      }
+    } else if (!objects.some((c) => c.object === f.childId && c.owner.kind === 'object' && c.owner.address === f.fieldId)) {
+      problems.push(`${TAG} ${p.id}: its object field ${f.fieldId} has no record of its child ${f.childId} (owned by the field), and no \`unread\` saying why none is needed`);
+    }
+  }
+  for (const c of sui) {
+    if (c.kind !== 'sui-object' || c.network !== p.network || c.dynamicField?.parent !== p.object) continue;
+    const f = p.dynamicFields.find((x) => x.fieldId === c.object);
+    if (!f || f.name !== c.dynamicField.key || f.nameType !== c.dynamicField.keyType) problems.push(`${TAG} ${p.id}: its listing doesn't hold ${c.id} (${c.object}) under the same name`);
   }
   return problems;
 }
@@ -1083,6 +1327,7 @@ export function suiRecordProblems(record: ReviewedProgramRecord): string[] {
       if (p.owner.kind !== 'object' || p.owner.address !== p.dynamicField.parent) problems.push(`${TAG} ${p.id}: a dynamic field must be owned by its parent ${p.dynamicField.parent}`);
       if (!sui.some((x) => x.kind === 'sui-object' && x.network === p.network && (x.object === p.dynamicField!.parent || (typeof x.fields.token_configs === 'object' && (x.fields.token_configs as { id?: unknown })?.id === p.dynamicField!.parent)))) problems.push(`${TAG} ${p.id}: its parent ${p.dynamicField.parent} is no recorded object or table`);
     }
+    if (p.kind === 'sui-object') problems.push(...suiListingProblems(p, sui));
     if (p.kind === 'sui-object' && p.owner.kind === 'address' && !isAdmin(p.network, p.owner.address)) problems.push(`${TAG} ${p.id}: its owner ${p.owner.address} is no recorded multisig on ${JSON.stringify(p.network)}`);
     if (p.kind === 'sui-object' && (p.moving.some((k) => Object.hasOwn(p.fields, k)) || Object.keys(p.fields).length === 0)) problems.push(`${TAG} ${p.id}: a field is both compared and moving, or none is compared`);
     if ((p.kind === 'sui-upgrade-cap' || p.kind === 'sui-object') && !countOk(p.objectVersion, 1)) problems.push(`${TAG} ${p.id}: the record's objectVersion is ${JSON.stringify(p.objectVersion)}, not an object version`);
@@ -1289,12 +1534,35 @@ export function recordNetworkProblems(
   return problems;
 }
 
+/**
+ * The Sui transport's fetch: a provider that can't be reached (not one aborted for its time limit, which suiCall names)
+ * throws "unreachable", and an HTTP error status "HTTP <status>", both as ProviderDownError: a provider down. Any
+ * other answer goes to the transport, which judges it (a gRPC status or a malformed answer is a failure).
+ */
+const suiFetch =
+  (f: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    let res: Response;
+    try {
+      res = await f(input, init);
+    } catch (e) {
+      if (init?.signal?.aborted) throw e;
+      throw new ProviderDownError('unreachable', false);
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new ProviderDownError(`HTTP ${res.status}`, false);
+    }
+    return res;
+  };
+
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
-export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[]; suiTransport?: SuiTransportOf }): Promise<ReviewedProgramsResult> {
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[]; suiTransport?: SuiTransportOf; pause?: (ms: number) => Promise<void> }): Promise<ReviewedProgramsResult> {
+  const io: ProgramIo = { fetch: opts.fetch, pause: opts.pause ?? realPause };
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
-  const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
+  const out = newState();
   const now = (opts.now ?? (() => new Date()))();
-  const nowS = Math.floor(now.getTime() / 1000);
+  const clock = clockOf(opts.now);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
   // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
   const networks: readonly [ProgramNetwork, ProgramNetworkRecord][] = Object.entries(record.networks);
@@ -1309,18 +1577,18 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
     const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && !p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, opts.fetch, nowS);
+    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, io, clock);
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'stellar') continue;
     const programs = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract' && p.network === key);
-    if (programs.length > 0) await checkStellar(out, key, net, programs, opts.fetch, nowS);
+    if (programs.length > 0) await checkStellar(out, key, net, programs, io, clock);
   }
-  const suiTransport: SuiTransportOf = opts.suiTransport ?? ((url) => grpcWebTransport(url, opts.fetch, PROGRAM_CHECK_BODY_LIMIT));
+  const suiTransport: SuiTransportOf = opts.suiTransport ?? ((url) => grpcWebTransport(url, suiFetch(opts.fetch), PROGRAM_CHECK_BODY_LIMIT));
   for (const [key, net] of networks) {
     if (net.kind !== 'sui') continue;
     const programs = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, nowS);
+    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, clock);
   }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   return finish(out, record);
@@ -1334,15 +1602,19 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
   const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
   // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
   // record's providers of that network not two independent https ones): either way it wasn't checked.
-  const networkFailed = (net: { name: string; providers: readonly ProgramProvider[] }): boolean => {
+  // A program whose every failure (its own and its network's) is a provider not answering wasn't checked; any other
+  // failure means it differs or was read wrong.
+  const networkFailures = (net: { name: string; kind: string; providers: readonly ProgramProvider[] }): string[] => {
     const problem = providersProblem(net);
-    return out.failures.some((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
+    return out.failures.filter((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
   };
   for (const p of record.programs) {
     const net = networkOf(p.network);
-    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && net !== undefined && !networkFailed(net)) continue;
+    const own = [...out.failures.filter((f) => f.startsWith(`${TAG} ${p.id}:`)), ...(net === undefined ? [] : networkFailures(net))];
+    if (own.length === 0 && net !== undefined) continue;
     const on = readingsOn(p.id);
-    out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
+    const carries = on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it';
+    out.affects.push(net !== undefined && own.every((f) => out.unanswered.has(f)) ? `${p.id} wasn’t checked: a provider didn’t answer: ${carries}` : `${p.id} differs or wasn’t read: ${carries}`);
   }
   // The watched counters' notices, last: their wording rests on the whole result (D1140).
   const affected = new Set(out.affects.map((a) => a.slice(0, a.indexOf(' '))));
@@ -1350,8 +1622,19 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
     const n = counterNotice(c, reads, affected.has(c.id) ? 'affected' : out.failures.length > 0 ? 'others' : 'passes');
     if (n !== null) out.notices.push(n);
   }
-  const { counters: _counters, ...result } = out;
-  return result;
+  const placed = (f: string): boolean => record.programs.some((p) => f.startsWith(`${TAG} ${p.id}:`)) || Object.values(record.networks).some((n) => f.startsWith(`${TAG} ${n.name}:`) || f === providersProblem(n));
+  const passed = out.failures.some((f) => !placed(f))
+    ? []
+    : Object.entries(record.networks)
+        .filter(([key]) => {
+          const on = record.programs.filter((p) => p.network === key);
+          // A failure of the network itself affects every program on it (above), so "none affected" covers it.
+          return on.length > 0 && !on.some((p) => affected.has(p.id));
+        })
+        .map(([key]) => key);
+  const verdict: ProgramsVerdict = out.failures.length === 0 ? 'ok' : out.failures.every((f) => out.unanswered.has(f)) ? 'unavailable' : 'failed';
+  const { counters: _counters, unanswered: _unanswered, down, ...result } = out;
+  return { ...result, verdict, down: [...down], passed };
 }
 
 /**
@@ -1360,27 +1643,31 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
  */
 export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
-  const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
-  const nowS = Math.floor((opts.now ?? (() => new Date()))().getTime() / 1000);
+  const out = newState();
+  const clock = clockOf(opts.now);
   const sui = { ...record, programs: record.programs.filter((p) => p.kind.startsWith('sui-')) };
   for (const [key, net] of Object.entries(record.networks)) {
     if (net.kind !== 'sui') continue;
     const programs = sui.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
-    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, nowS);
+    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, clock);
   }
   return finish(out, sui);
 }
 
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
-  env), on both recorded public providers of its network: EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
+  env), on the recorded public providers of its network (two; or three, of which at least two must answer): EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
   its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
   wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
   words of the hub asset manager's settings and the message layer's validator sets; Stellar the
   contract's Wasm hash, its Admin's signers and every other value its instance stores; Sui the package (version,
   modules, linkage), its UpgradeCap, the Config, connection State and rate limits' fields, and each admin cap's
   owner. Any difference from the record, the providers disagreeing, a provider
-  down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). The owner Safe's
+  behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). A provider that doesn't answer
+  (a timeout, unreachable, an HTTP error or a refusal, each asked once more after a 2 s pause), when nothing else
+  failed, means the check couldn't run (exit 2): run it again later. Either blocks a deploy. On a network with three
+  providers, one that doesn't answer is left out (a NOTE) while the other two answer and agree. A network with no full
+  check for more than 2 days since its last recorded one (.watch/, local) gets a SWITCH OFF NOW line. The owner Safe's
   transaction counter (nonce) and the Stellar instance's last-change ledger are watched, not compared: when one has
   moved, the providers disagree on it or it can't be read, a NOTICE says what to look at and the one-line record edit
   that accepts it; it never fails the check. Nothing signs, nothing is sent.`;
@@ -1391,19 +1678,115 @@ export const noticeLines = (n: string, indent = ''): string[] => n.split('\n').m
 /** The end of the last line when there are notices: they are for a person to read, not failures. */
 export const noticesSummary = (notices: readonly string[]): string => (notices.length === 0 ? '' : `; ${notices.length} notice${notices.length === 1 ? '' : 's'} above for a person to read (not failures)`);
 
-/** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise; a notice never changes it. */
-export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord; suiTransport?: SuiTransportOf } = {}): Promise<number> {
+/** How long a network may go without a full check before its reviewed calls are switched off. */
+export const OUTAGE_LIMIT_MS = 2 * 24 * 60 * 60 * 1000;
+/** The last full pass of each network, kept in this checkout: gitignored, not a secret (public chain facts only). */
+export const LAST_PASS_FILE = join(repoRoot, '.watch', 'reviewed-programs-last-pass.json');
+
+/** Where the last full pass per network (key → ISO time) is kept; `read` throws when the record can't be read. */
+export interface LastPassStore {
+  read(): Record<ProgramNetwork, string>;
+  write(passes: Record<ProgramNetwork, string>): void;
+}
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+
+/** The file store: none yet reads as no record; anything malformed throws (and is then left as it is). */
+export const fileLastPassStore = (path: string = LAST_PASS_FILE): LastPassStore => ({
+  read() {
+    if (!existsSync(path)) return {};
+    let v: unknown;
+    try {
+      v = JSON.parse(readFileSync(path, 'utf8'));
+    } catch (e) {
+      // Not the parser's own text: it can quote the file.
+      if (e instanceof SyntaxError) throw new Error('not valid JSON');
+      throw e;
+    }
+    if (typeof v !== 'object' || v === null || Array.isArray(v) || Object.values(v).some((t) => typeof t !== 'string' || !ISO_RE.test(t))) throw new Error('not a map of network to ISO time');
+    return v as Record<string, string>;
+  },
+  write(passes) {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(passes, null, 2)}\n`);
+    renameSync(tmp, path);
+  },
+});
+
+/** What a person does when a network passes the limit: the one switch there is (docs/operations.md, item 1). */
+export const SWITCH_OFF_STEP = 'set `approvalWindow.reviewedPrograms` to `false` in every env\'s manifest and deploy the pages (docs/operations.md "Sodax upgrade watch", "The 2-day limit")';
+
+/**
+ * The 2-day limit: records `now` as the last full pass of each network that fully passed this run (and only then), and
+ * returns a line for each network whose last recorded full pass is more than OUTAGE_LIMIT_MS old. A network with no
+ * record yet gets no line; a recorded time that isn't a time, or is later than now, counts as no record and gets a
+ * NOTE saying so. A record that can't be read or written is a NOTE too. Never throws, never changes the exit code.
+ */
+export function outageLimit(r: ReviewedProgramsResult, record: ReviewedProgramRecord, store: LastPassStore, now: Date): string[] {
+  let passes: Record<string, string>;
+  try {
+    passes = { ...store.read() };
+  } catch (e) {
+    return [`NOTE the record of each network's last full check can't be read (${(e as Error).message}): the 2-day limit isn't told this run; fix or delete ${LAST_PASS_FILE}`];
+  }
+  for (const key of r.passed) passes[key] = now.toISOString();
+  const lines: string[] = [];
+  if (r.passed.length > 0) {
+    try {
+      store.write(passes);
+    } catch (e) {
+      lines.push(`NOTE the record of each network's last full check can't be written (${(e as Error).message}): this run's full pass of ${r.passed.map((k) => record.networks[k]?.name ?? k).join(', ')} isn't recorded, so the 2-day limit may count from an older one; fix ${LAST_PASS_FILE}`);
+    }
+  }
+  for (const [key, net] of Object.entries(record.networks)) {
+    const last = passes[key];
+    if (r.passed.includes(key) || last === undefined || !record.programs.some((p) => p.network === key)) continue;
+    const at = Date.parse(last);
+    if (Number.isNaN(at) || at > now.getTime()) {
+      lines.push(`NOTE the last full pass recorded for ${net.name} ${Number.isNaN(at) ? "isn't a time" : 'is later than now'}: read as no record, so ${net.name} gets no 2-day line this run; fix or delete ${LAST_PASS_FILE}`);
+      continue;
+    }
+    const age = now.getTime() - at;
+    if (age > OUTAGE_LIMIT_MS) lines.push(`SWITCH OFF NOW: ${net.name} has had no full check for more than 2 days (the last full pass was ${last}): switch the reviewed calls off now: ${SWITCH_OFF_STEP}; on again only after a full check passes`);
+  }
+  return lines;
+}
+
+/** Where a pass was read: both providers of each network; for a network with three, all 3 or 2 of 3 (one left out). */
+export function answeredOn(r: ReviewedProgramsResult, record: ReviewedProgramRecord): string {
+  const three = Object.entries(record.networks).filter(([key, n]) => n.providers.length > MIN_ANSWERS && record.programs.some((p) => p.network === key));
+  const each = three.map(([, n]) => {
+    const left = r.down.filter((d) => d.endsWith(` (${n.name})`)).length;
+    return `${n.name}: on ${left === 0 ? `all ${n.providers.length}` : `${Math.max(n.providers.length - left, MIN_ANSWERS)} of ${n.providers.length} providers`}`;
+  });
+  return each.length === 0 ? 'on both providers' : `on both providers (${each.join('; ')})`;
+}
+
+/** The last line when the check couldn't run (verdict `unavailable`): which providers, and what to do. */
+export const unavailableSummary = (down: readonly string[]): string =>
+  `UNAVAILABLE: the check couldn’t run: no answer from ${down.length > 0 ? down.join(', ') : 'a provider'}. Nothing read differs. Run it again later; deploys stay blocked until it passes (docs/operations.md "Sodax upgrade watch")`;
+
+/**
+ * check-reviewed-programs.ts's body: 0 when every check passes, 1 when anything differs or was read wrong (switch the
+ * reviewed calls off), 2 when the only failures are providers not answering (run it again later); a notice never
+ * changes it. Both 1 and 2 block a deploy.
+ */
+export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord; suiTransport?: SuiTransportOf; pause?: (ms: number) => Promise<void>; lastPass?: LastPassStore } = {}): Promise<number> {
   const args = parseCli(argv, {});
   if (args.positionals.length !== 1) throw new CliError('Name one env');
   const m = (deps.loadManifest ?? loadEnv)(args.positionals[0]!);
   const log = deps.log ?? ((line: string) => console.log(line));
   log(`${m.name}: Sodax's programs are on mainnet; the record is the same for every env`);
-  const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}), ...(deps.suiTransport ? { suiTransport: deps.suiTransport } : {}) });
+  const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}), ...(deps.suiTransport ? { suiTransport: deps.suiTransport } : {}), ...(deps.pause ? { pause: deps.pause } : {}) });
   for (const l of r.lines) log(l);
   for (const f of r.failures) log(`FAIL ${f}`);
   for (const a of r.affects) log(`  affected: ${a}`);
   for (const n of r.notices) for (const l of noticeLines(n)) log(l);
   const read = noticesSummary(r.notices);
-  log(r.failures.length === 0 ? `OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers${read}` : `FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)${read}`);
-  return r.failures.length === 0 ? 0 : 1;
+  for (const l of outageLimit(r, deps.record ?? REVIEWED_PROGRAM_RECORD, deps.lastPass ?? fileLastPassStore(), (deps.now ?? (() => new Date()))())) log(l);
+  if (r.verdict === 'ok') log(`OK: Sodax's recorded programs run the recorded code under the recorded owners, ${answeredOn(r, deps.record ?? REVIEWED_PROGRAM_RECORD)}${read}`);
+  else if (r.verdict === 'unavailable') log(`${unavailableSummary(r.down)}${read}`);
+  else log(`FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)${read}`);
+  return PROGRAMS_EXIT[r.verdict];
 }

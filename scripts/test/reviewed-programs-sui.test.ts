@@ -4,11 +4,27 @@
 // answer. A missing or unreadable answer is never "unchanged". Plus the record's own Sui rules, offline.
 import { describe, expect, it } from 'vitest';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
-import { lenField, varintField } from '@hana-id/core/sui-preview';
-import { checkSuiPrograms, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
-import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
-import { SUI_GET_OBJECT, SUI_SERVICE_INFO, type SuiObjectRead, parseSuiHead, parseSuiObject, suiDynamicFieldId, suiJsonValue, suiMultisigAddress, suiStringKey } from '../lib/sui-program-read.ts';
-import { SUI_FIXTURE, type SuiTweak, askedOf, encodeHead, encodeJson, encodeObject, recordedHead, recordedObject, suiReplay } from './sui-programs-fixture.ts';
+import { GrpcStatusError, lenField, varintField } from '@hana-id/core/sui-preview';
+import { ProviderDownError, checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
+import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiDynamicFieldRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
+import {
+  SUI_DYNAMIC_FIELD_MAX_PAGES,
+  SUI_DYNAMIC_FIELD_PAGE_SIZE,
+  SUI_GET_OBJECT,
+  SUI_LIST_DYNAMIC_FIELDS,
+  SUI_SERVICE_INFO,
+  type SuiDynamicFieldRead,
+  type SuiObjectRead,
+  SuiReadError,
+  parseSuiDynamicFieldsPage,
+  parseSuiHead,
+  parseSuiObject,
+  suiDynamicFieldId,
+  suiJsonValue,
+  suiMultisigAddress,
+  suiStringKey,
+} from '../lib/sui-program-read.ts';
+import { SUI_FIXTURE, type SuiTweak, askedOf, encodeDynamicFieldsPage, encodeHead, encodeJson, encodeObject, listingAskedOf, recordedHead, recordedListing, recordedObject, suiReplay } from './sui-programs-fixture.ts';
 
 const R = REVIEWED_PROGRAM_RECORD;
 const [MYSTEN, SUISCAN] = R.networks.sui.providers.map((p) => new URL(p.url).origin) as [string, string];
@@ -28,6 +44,7 @@ const RATE_STATE = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rat
 const MULTISIG = sui.find((p): p is SuiMultisigRecord => p.kind === 'sui-multisig')!;
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSuiNetwork => n.kind === 'sui')!;
 const NEW_PACKAGE = `0x${'ab'.repeat(32)}`;
+const STRING_TYPE_ID = '0x0000000000000000000000000000000000000000000000000000000000000001::string::String';
 const OTHER = `0x${'cd'.repeat(32)}`;
 
 const run = (tweak?: SuiTweak, record: ReviewedProgramRecord = R) => {
@@ -44,13 +61,13 @@ const objectTweak =
   };
 
 describe('the recorded answers', () => {
-  it('pass on both providers, reading only (GetServiceInfo, GetObject), with no notice', async () => {
+  it('pass on both providers, reading only (GetServiceInfo, GetObject, ListDynamicFields), with no notice', async () => {
     const r = await run();
     expect(r.failures).toEqual([]);
     expect(r.affects).toEqual([]);
     expect(r.notices).toEqual([]);
     expect(r.at).toEqual({ sui: R.read.at.sui });
-    expect(new Set(r.seen.map((s) => s.method))).toEqual(new Set([SUI_SERVICE_INFO, SUI_GET_OBJECT]));
+    expect(new Set(r.seen.map((s) => s.method))).toEqual(new Set([SUI_SERVICE_INFO, SUI_GET_OBJECT, SUI_LIST_DYNAMIC_FIELDS]));
     for (const p of sui.filter((x) => x.kind !== 'sui-multisig')) for (const o of [MYSTEN, SUISCAN]) expect(r.lines.some((l) => l.includes(p.name) && l.includes(`via ${HOST(o)}:`)), `${p.id} ${o}`).toBe(true);
   });
 
@@ -59,6 +76,12 @@ describe('the recorded answers', () => {
       const answer = Uint8Array.from(Buffer.from(c.answer, 'base64'));
       if (c.method === SUI_SERVICE_INFO) {
         expect(parseSuiHead(encodeHead(parseSuiHead(answer)))).toEqual(parseSuiHead(answer));
+        continue;
+      }
+      if (c.method === SUI_LIST_DYNAMIC_FIELDS) {
+        const { parent } = listingAskedOf(Buffer.from(c.request, 'base64'));
+        const page = parseSuiDynamicFieldsPage(answer, parent);
+        expect(parseSuiDynamicFieldsPage(encodeDynamicFieldsPage(parent, page.fields, page.nextPageToken ?? undefined), parent)).toEqual(page);
         continue;
       }
       const { id, want } = askedOf(Buffer.from(c.request, 'base64'));
@@ -331,8 +354,14 @@ describe('dynamic fields, tables and linked caps (review round)', () => {
 
   it('the record must hold each AdminCap, the executor, the asset manager cap failing on use, and each linked cap', () => {
     expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-rate-limits-admin-cap' ? null : p)))).toEqual([`reviewed-programs Sui: the rate limits's AdminCap (${RATE_STATE.type.split('::')[0]}::rate_limits::AdminCap) isn't recorded as an owned, watched cap`]);
-    expect(recordNetworkProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, moveFails: false } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`]);
-    expect(recordNetworkProblems(swap((p) => (p.id === EXECUTOR.id ? null : p)))).toEqual(['reviewed-programs Sui: no executor of the Config is recorded']);
+    expect(recordNetworkProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, moveFails: false } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: a use of it must fail the check (moveFails): it adds executors and switches the Config's package`]);
+    // With the executor's record gone, the Config's listed executor field is unread too.
+    expect(recordNetworkProblems(swap((p) => (p.id === EXECUTOR.id ? null : p))).sort()).toEqual(
+      [
+        'reviewed-programs Sui: no executor of the Config is recorded',
+        `reviewed-programs ${CONFIG.id}: its dynamic field ${EXECUTOR.object} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`,
+      ].sort(),
+    );
     expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-dependency-upgrade-cap' ? null : p)))).toEqual(['reviewed-programs Sui: no UpgradeCap is recorded for the linked package 0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4']);
   });
 });
@@ -431,5 +460,205 @@ describe('every token limit is recorded (security review of PR 562)', () => {
     const r = await run(objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n })), strict);
     expect(r.failures).toHaveLength(2);
     for (const f of r.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${RL_CAP.id}: object version .* it was used since the record`, 'u'));
+  });
+
+  it('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered', async () => {
+    const strict = swap((p) => (p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
+    const head = (f: (h: ReturnType<typeof parseSuiHead>) => ReturnType<typeof parseSuiHead>): SuiTweak => (o, m, _r, a) => (m === SUI_SERVICE_INFO && o === SUISCAN ? encodeHead(f(parseSuiHead(a))) : undefined);
+    const cases: [string, Parameters<typeof run>, RegExp][] = [
+      ['wrong chain', [head((h) => ({ ...h, chainId: '4c78adac' }))], /is on chain "4c78adac", the record says Sui/u],
+      ['checkpoint gap', [head((h) => ({ ...h, checkpoint: h.checkpoint - 10_000n }))], /the providers' latest checkpoints are \d+ apart .*one is behind$/u],
+      ['object version below the record', [objectTweak(CAP.cap, (o) => ({ ...o, version: 1_140_839_721n }), [SUISCAN])], /is below the record's .*a stale or replayed answer$/u],
+      ['moveFails: a use of the cap', [objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n }), [SUISCAN]), strict], /it was used since the record/u],
+      ['another SuiReadError (thrown)', [objectTweak(CAP.cap, () => new SuiReadError('GetObject: out of shape'), [SUISCAN])], /: GetObject: out of shape$/u],
+      ['another SuiReadError (a head out of shape)', [(o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? lenField(1, R.networks.sui.chainIdentifier) : undefined)], new RegExp(`^reviewed-programs Sui: ${HOST(SUISCAN)}: `, 'u')],
+      ['a gRPC status 14 (UNAVAILABLE)', [objectTweak(CAP.cap, () => new GrpcStatusError(14, 'unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
+      ['a gRPC status 8 (RESOURCE_EXHAUSTED)', [objectTweak(CAP.cap, () => new GrpcStatusError(8, 'slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
+    ];
+    for (const [what, args, want] of cases) {
+      const r = await run(...args);
+      expect(r.failures.some((f) => want.test(f)), `${what}\n${r.failures.join('\n')}`).toBe(true);
+      expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
+      expect(r.down, what).toEqual([]);
+    }
+  });
+});
+
+describe('every dynamic field of a shared object is listed, on both providers', () => {
+  const EXEC_KEY = EXECUTOR.dynamicField!.keyType;
+  const executorField = (address: string): SuiDynamicFieldRead => ({ kind: 'field', fieldId: suiDynamicFieldId(CONFIG.object, EXEC_KEY, address.slice(2)), nameType: EXEC_KEY, name: address.slice(2), valueType: 'bool' });
+  const SECOND = executorField(OTHER);
+  const THIRD = executorField(NEW_PACKAGE);
+  const recordedExecutor = recordedListing(MYSTEN, CONFIG.object)[0]!;
+  const withConfigFields = (fields: readonly SuiDynamicFieldRecord[]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map((p) => (p.id === CONFIG.id ? { ...CONFIG, dynamicFields: [...fields].sort((x, y) => (x.fieldId < y.fieldId ? -1 : 1)) } : p)) });
+  const token = (i: number) => new TextEncoder().encode(`page-${i}`);
+  const pageOf = (hex: string) => (hex === '' ? 0 : Number(Buffer.from(hex, 'hex').toString().slice(5)));
+  /** Answers ListDynamicFields about `parent` on `origins` with `pages` (each page's fields; a next token on all but the last). */
+  const listing =
+    (parent: string, pages: readonly (readonly SuiDynamicFieldRead[])[] | ((page: number) => Uint8Array | Error), origins: readonly string[] = [MYSTEN, SUISCAN]): SuiTweak =>
+    (origin, method, request) => {
+      if (method !== SUI_LIST_DYNAMIC_FIELDS || !origins.includes(origin)) return undefined;
+      const a = listingAskedOf(request);
+      if (a.parent !== parent) return undefined;
+      const i = pageOf(a.token);
+      if (typeof pages === 'function') return pages(i);
+      return encodeDynamicFieldsPage(parent, pages[i] ?? [], i + 1 < pages.length ? token(i + 1) : undefined);
+    };
+  const both =
+    (...ts: SuiTweak[]): SuiTweak =>
+    (o, m, r, a) =>
+      ts.map((t) => t(o, m, r, a)).find((x) => x !== undefined);
+  const mine = (r: { failures: string[] }, id: string) => r.failures.filter((f) => f.startsWith(`reviewed-programs ${id}:`));
+
+  it('the recording lists the Config’s one field (the executor), none on the State or the rate limits’ state, as recorded', () => {
+    for (const o of [MYSTEN, SUISCAN]) {
+      expect(recordedListing(o, CONFIG.object)).toEqual(CONFIG.dynamicFields);
+      expect(recordedListing(o, STATE.object)).toEqual([]);
+      expect(recordedListing(o, RATE_STATE.object)).toEqual([]);
+    }
+    expect(CONFIG.dynamicFields!.map((f) => f.fieldId)).toEqual([EXECUTOR.object]);
+    for (const p of sui) if (p.kind === 'sui-object' && p.owner.kind === 'shared') expect(p.dynamicFields, p.id).toBeDefined();
+  });
+
+  it('an added field (a second executor on the Config) fails on both providers, even with the AdminCap unmoved', async () => {
+    const r = await run(listing(CONFIG.object, [[recordedExecutor, SECOND]]));
+    expect(mine(r, CONFIG.id)).toEqual([MYSTEN, SUISCAN].map((o) => expect.stringContaining(`a dynamic field ${SECOND.fieldId} (field ${EXEC_KEY} ${OTHER.slice(2)} -> bool) on ${HOST(o)} isn't in the record: one was added since`)));
+    expect(r.affects).toEqual([`${CONFIG.id} differs or wasn’t read: it carries ${readingsOn(CONFIG.id).join(', ')}`]);
+    expect(readingsOn(CONFIG.id).length).toBeGreaterThan(0);
+    expect(r.notices).toEqual([]);
+  });
+
+  it('a field added to the connection State fails (its AdminCap moving alone stays a notice)', async () => {
+    const field: SuiDynamicFieldRead = { kind: 'object', fieldId: OTHER, nameType: STRING_TYPE_ID, name: suiStringKey('validator_set'), valueType: `${OTHER}::connectionv3::Validators`, childId: NEW_PACKAGE };
+    const r = await run(listing(STATE.object, [[field]]));
+    expect(mine(r, STATE.id)).toHaveLength(2);
+    expect(mine(r, STATE.id)[0]).toContain(`a dynamic field ${OTHER} (object ${STRING_TYPE_ID}`);
+    expect(mine(r, STATE.id)[0]).toContain(`child ${NEW_PACKAGE}`);
+  });
+
+  it('a removed field (the executor gone from the listing) fails on both providers', async () => {
+    const r = await run(listing(CONFIG.object, [[]]));
+    expect(mine(r, CONFIG.id)).toEqual([MYSTEN, SUISCAN].map((o) => `reviewed-programs ${CONFIG.id}: the recorded dynamic field ${EXECUTOR.object} (field ${EXEC_KEY} ${EXECUTOR.dynamicField!.key} -> bool) isn't listed on ${HOST(o)}: removed since, or the provider left it out`));
+  });
+
+  it('a changed field (the same id, another value type or kind) fails on both providers', async () => {
+    const r = await run(listing(CONFIG.object, [[{ ...recordedExecutor, valueType: 'u64' }]]));
+    expect(mine(r, CONFIG.id)).toEqual([MYSTEN, SUISCAN].map((o) => `reviewed-programs ${CONFIG.id}: the dynamic field ${EXECUTOR.object} is ${EXECUTOR.object} (field ${EXEC_KEY} ${EXECUTOR.dynamicField!.key} -> u64) on ${HOST(o)}, the record says ${EXECUTOR.object} (field ${EXEC_KEY} ${EXECUTOR.dynamicField!.key} -> bool)`));
+    const asObject = await run(listing(CONFIG.object, [[{ ...recordedExecutor, kind: 'object', childId: OTHER }]]));
+    expect(mine(asObject, CONFIG.id)).toHaveLength(2);
+  });
+
+  it('two providers disagreeing fails, naming both, even when one matches the record', async () => {
+    const r = await run(listing(CONFIG.object, [[recordedExecutor, SECOND]], [SUISCAN]));
+    expect(mine(r, CONFIG.id)).toEqual([
+      expect.stringContaining(`a dynamic field ${SECOND.fieldId} (field ${EXEC_KEY} ${OTHER.slice(2)} -> bool) on ${HOST(SUISCAN)} isn't in the record`),
+      `reviewed-programs ${CONFIG.id}: the two providers disagree on its dynamic fields (${EXECUTOR.object} on ${HOST(MYSTEN)}; ${[EXECUTOR.object, SECOND.fieldId].join(' ')} on ${HOST(SUISCAN)})`,
+    ]);
+  });
+
+  it('pages: every page is asked with the token the last one gave, and the fields of all pages count', async () => {
+    const asked: string[] = [];
+    const pages = [[THIRD], [], [recordedExecutor, SECOND]];
+    const tweak: SuiTweak = (o, m, r, a) => {
+      if (m === SUI_LIST_DYNAMIC_FIELDS && o === MYSTEN) asked.push(`${listingAskedOf(r).parent} ${listingAskedOf(r).pageSize} ${listingAskedOf(r).token}`);
+      return listing(CONFIG.object, pages)(o, m, r, a);
+    };
+    const r = await run(tweak, withConfigFields([recordedExecutor, SECOND, THIRD]));
+    expect(r.failures).toEqual([]);
+    expect(asked.filter((x) => x.startsWith(CONFIG.object))).toEqual([0, 1, 2].map((i) => `${CONFIG.object} ${SUI_DYNAMIC_FIELD_PAGE_SIZE} ${i === 0 ? '' : Buffer.from(token(i)).toString('hex')}`));
+    expect(r.lines.some((l) => l.includes(`${CONFIG.name} on Sui via ${HOST(MYSTEN)}: 3 dynamic fields`))).toBe(true);
+    // The recorded fields on the third page only: the first two pages' THIRD is an added field.
+    const extra = await run(tweak);
+    expect(mine(extra, CONFIG.id).filter((f) => f.includes(`a dynamic field ${THIRD.fieldId}`))).toHaveLength(2);
+  });
+
+  it('a provider omitting pages (stopping early, or failing on a later page) fails; it never reads as a shorter list', async () => {
+    const record = withConfigFields([recordedExecutor, SECOND, THIRD]);
+    const full = listing(CONFIG.object, [[THIRD], [recordedExecutor, SECOND]], [MYSTEN]);
+    // Suiscan gives the first page and no token.
+    const early = await run(both(full, listing(CONFIG.object, [[THIRD]], [SUISCAN])), record);
+    expect(mine(early, CONFIG.id)).toEqual([
+      expect.stringContaining(`the recorded dynamic field ${recordedExecutor.fieldId} `),
+      expect.stringContaining(`the recorded dynamic field ${SECOND.fieldId} `),
+      `reviewed-programs ${CONFIG.id}: the two providers disagree on its dynamic fields (${[recordedExecutor.fieldId, SECOND.fieldId, THIRD.fieldId].sort().join(' ')} on ${HOST(MYSTEN)}; ${THIRD.fieldId} on ${HOST(SUISCAN)})`,
+    ]);
+    for (const f of mine(early, CONFIG.id).slice(0, 2)) expect(f).toContain(`isn't listed on ${HOST(SUISCAN)}: removed since, or the provider left it out`);
+    // Suiscan fails on the second page: nothing of its listing is used.
+    const failing = await run(both(full, listing(CONFIG.object, (i) => (i === 0 ? encodeDynamicFieldsPage(CONFIG.object, [THIRD], token(1)) : new Error('UNAVAILABLE')), [SUISCAN])), record);
+    expect(mine(failing, CONFIG.id)).toEqual([`reviewed-programs ${CONFIG.id}: ${HOST(SUISCAN)}: its dynamic fields couldn't be listed: UNAVAILABLE`, `reviewed-programs ${CONFIG.id}: only 1 of the 2 providers listed its dynamic fields: the check needs both`]);
+    expect(failing.at).toEqual({});
+  });
+
+  it('a listing a provider doesn’t answer (an HTTP error, as the check’s fetch throws it): the check couldn’t run (unavailable), not "differs"; an error it doesn’t know stays failed', async () => {
+    const down = await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? new ProviderDownError('HTTP 503', false) : undefined));
+    expect(down.failures.length).toBeGreaterThan(0);
+    expect(down.failures).toContain(`reviewed-programs ${CONFIG.id}: ${HOST(SUISCAN)}: its dynamic fields couldn't be listed: HTTP 503`);
+    expect(down.verdict).toBe('unavailable');
+    expect(down.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    expect(down.affects.find((a) => a.startsWith(`${CONFIG.id} `))).toMatch(new RegExp(`^${CONFIG.id} wasn’t checked: a provider didn’t answer: `, 'u'));
+    // Sorted by type only: an Error that only says "HTTP 503" is not a provider down.
+    for (const e of [new Error('UNAVAILABLE'), new Error('HTTP 503')]) expect((await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? e : undefined))).verdict, e.message).toBe('failed');
+  });
+
+  it('a listing that never ends, gives a token twice, overfills a page or lists a field twice fails', async () => {
+    const cases: [SuiTweak, RegExp][] = [
+      [listing(CONFIG.object, (i) => encodeDynamicFieldsPage(CONFIG.object, [], token(i + 1))), new RegExp(`more than ${SUI_DYNAMIC_FIELD_MAX_PAGES} pages`, 'u')],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [], token(1))), /a page token given twice/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, Array.from({ length: SUI_DYNAMIC_FIELD_PAGE_SIZE + 1 }, (_, i) => executorField(`0x${i.toString(16).padStart(64, '0')}`)))), /a page of 51, more than the 50 asked/u],
+      [listing(CONFIG.object, [[recordedExecutor], [recordedExecutor]]), /listed twice/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(STATE.object, [recordedExecutor])), /a field of another parent/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, kind: 'object' }])), /an object field without its child/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, nameType: 'not a type' }])), /a field name or type out of shape/u],
+      [listing(CONFIG.object, () => encodeDynamicFieldsPage(CONFIG.object, [{ ...recordedExecutor, childId: OTHER }])), /a value field with a child/u],
+    ];
+    for (const [tweak, why] of cases) {
+      const r = await run(tweak);
+      expect(mine(r, CONFIG.id).some((f) => why.test(f)), String(why)).toBe(true);
+      expect(r.affects.some((a) => a.startsWith(CONFIG.id))).toBe(true);
+    }
+  });
+
+  it('the record’s own rules: a shared object must list its fields, in order, at the ids their names make, holding the executor', () => {
+    const swap = (f: (p: (typeof R.programs)[number]) => (typeof R.programs)[number]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map(f) });
+    const { dynamicFields: _gone, ...unlisted } = STATE;
+    expect(suiRecordProblems(swap((p) => (p.id === STATE.id ? unlisted : p)))).toEqual([`reviewed-programs ${STATE.id}: a shared object must record its dynamic fields (\`dynamicFields\`, \`[]\` for none)`]);
+    expect(suiRecordProblems(withConfigFields([]))).toEqual([`reviewed-programs ${CONFIG.id}: its listing doesn't hold ${EXECUTOR.id} (${EXECUTOR.object}) under the same name`]);
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, { ...SECOND, fieldId: OTHER }]))[0]).toBe(`reviewed-programs ${CONFIG.id}: its dynamic field's name makes the id ${SECOND.fieldId}, not ${OTHER}`);
+    const unsorted = swap((p) => (p.id === CONFIG.id ? { ...CONFIG, dynamicFields: [recordedExecutor, SECOND, THIRD].sort((x, y) => (x.fieldId < y.fieldId ? 1 : -1)) } : p));
+    expect(suiRecordProblems(unsorted)).toContain(`reviewed-programs ${CONFIG.id}: its dynamic fields aren't in field id order, or one is there twice`);
+    expect(suiRecordProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, dynamicFields: [] } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: only a shared object's dynamic fields are listed`]);
+  });
+
+  it('every listed field’s value is read by a record of its own, or the entry says in words why not', () => {
+    const swap = (f: (p: (typeof R.programs)[number]) => (typeof R.programs)[number]): ReviewedProgramRecord => ({ ...R, programs: R.programs.map(f) });
+    const noRecord = `reviewed-programs ${CONFIG.id}: its dynamic field ${SECOND.fieldId} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`;
+    // A second executor listed but no record reading it: only its name would be compared, not whether it is on.
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, SECOND]))).toEqual([noRecord]);
+    // The executor's own record at another key, or gone: its listed field is unread (and the reverse rule fails too).
+    const otherKey = swap((p) => (p.id === EXECUTOR.id ? { ...EXECUTOR, dynamicField: { ...EXECUTOR.dynamicField!, keyType: `${OTHER}::asset_manager::ExecutorKey` } } : p));
+    expect(suiRecordProblems(otherKey)).toContain(`reviewed-programs ${CONFIG.id}: its dynamic field ${EXECUTOR.object} has no record reading its value (a sui-object at that id, parent ${CONFIG.object}, the same key and key type), and no \`unread\` saying why none is needed`);
+    // A record of the second executor: passes.
+    const secondRecord: SuiObjectRecord = { ...EXECUTOR, id: 'second-executor', object: SECOND.fieldId, fields: { ...EXECUTOR.fields, id: SECOND.fieldId, name: { executor: OTHER } }, dynamicField: { ...EXECUTOR.dynamicField!, key: OTHER.slice(2) } };
+    const withSecond = withConfigFields([recordedExecutor, SECOND]);
+    expect(suiRecordProblems({ ...withSecond, programs: [...withSecond.programs, secondRecord] })).toEqual([]);
+    // A waiver in words passes; a blank one is out of shape.
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, { ...SECOND, unread: 'a test waiver: the name alone is the setting' }]))).toEqual([]);
+    expect(suiRecordProblems(withConfigFields([recordedExecutor, { ...SECOND, unread: '  ' }]))).toEqual([`reviewed-programs ${CONFIG.id}: its dynamic field ${SECOND.fieldId} is out of shape`]);
+  });
+
+  it('an object field needs a record of its child, owned by the field', () => {
+    const field: SuiDynamicFieldRead = { kind: 'object', fieldId: OTHER, nameType: STRING_TYPE_ID, name: suiStringKey('vault'), valueType: `${OTHER}::vault::Vault`, childId: NEW_PACKAGE };
+    const listed = withConfigFields([recordedExecutor, field]);
+    expect(suiRecordProblems(listed)).toEqual([`reviewed-programs ${CONFIG.id}: its object field ${OTHER} has no record of its child ${NEW_PACKAGE} (owned by the field), and no \`unread\` saying why none is needed`]);
+    const child: SuiObjectRecord = { kind: 'sui-object', id: 'child', name: 'child', network: 'sui', object: NEW_PACKAGE, type: field.valueType, owner: { kind: 'object', address: OTHER }, fields: { id: NEW_PACKAGE }, moving: [], objectVersion: 1, watch: false };
+    expect(suiRecordProblems({ ...listed, programs: [...listed.programs, child] })).toEqual([]);
+    // A child owned by someone else is not the field's.
+    expect(suiRecordProblems({ ...listed, programs: [...listed.programs, { ...child, owner: { kind: 'object', address: CONFIG.object } }] })).toHaveLength(1);
+  });
+
+  it('a recorded field out of shape (an id that is none, a value field with a child, an object field without one)', () => {
+    for (const bad of [{ ...recordedExecutor, fieldId: 'not an id' }, { ...recordedExecutor, childId: OTHER }, { ...recordedExecutor, kind: 'object' as const }, { ...recordedExecutor, name: 'xyz' }]) {
+      expect(suiRecordProblems(withConfigFields([bad as SuiDynamicFieldRead]))).toContain(`reviewed-programs ${CONFIG.id}: its dynamic field ${bad.fieldId} is out of shape`);
+    }
   });
 });

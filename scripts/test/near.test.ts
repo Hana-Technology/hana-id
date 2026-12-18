@@ -92,6 +92,33 @@ describe('NearRpc read retries', () => {
     expect(c.logs).toEqual([]);
   });
 
+  it.each([
+    ['an empty object', {}],
+    ['an outcome with no receipts list', { status: { SuccessValue: '' } }],
+    ['a status that is not an object', { status: 'ok', receipts_outcome: [] }],
+  ])('send_tx answering %s: the error names the transaction (it may have landed), and onSigned had its hash first', async (_what, answer) => {
+    const kp = KeyPair.fromRandom('ed25519');
+    const calls = fakeRpc({ query: [ok({ nonce: 7, block_hash: '11111111111111111111111111111111', permission: 'FullAccess' })], send_tx: [ok(answer)], tx: [Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' }, data: 'not found' } })] });
+    const signed: { hash: string; nonce: string; publicKey: string; sendsBefore: number }[] = [];
+    const err = await new NearRpc('https://rpc.invalid', undefined, clock().deps)
+      .sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', [], 3_000, { onSigned: (t) => signed.push({ ...t, sendsBefore: calls.send_tx ?? 0 }) })
+      .catch((e: Error) => e);
+    expect(signed).toHaveLength(1);
+    expect(signed[0]).toMatchObject({ nonce: '8', publicKey: kp.getPublicKey().toString(), sendsBefore: 0 });
+    expect(signed[0]!.hash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u);
+    expect((err as Error).message).toContain(signed[0]!.hash);
+    expect(calls.send_tx).toBe(1);
+  });
+
+  it('an error before signing (no such access key) never calls onSigned and names no transaction', async () => {
+    const kp = KeyPair.fromRandom('ed25519');
+    fakeRpc({ query: [Response.json({ error: { cause: { name: 'UNKNOWN_ACCESS_KEY' }, data: 'no key' } })] });
+    let called = 0;
+    const err = await new NearRpc('https://rpc.invalid', undefined, clock().deps).sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', [], 3_000, { onSigned: () => called++ }).catch((e: Error) => e);
+    expect(called).toBe(0);
+    expect((err as Error).message).toMatch(/is not an access key of a\.testnet/u);
+  });
+
   it('send_tx failing on the network is sent once, then waited for by hash (never resent); a raw broadcast_tx_commit answering 503 is called once', async () => {
     const kp = KeyPair.fromRandom('ed25519');
     const calls = fakeRpc({

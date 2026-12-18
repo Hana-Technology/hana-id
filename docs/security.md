@@ -8877,8 +8877,15 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar), and on Sui (piece M5c) the reviewed
   package's version, digest, module hashes and linkage, its `UpgradeCap` (a new version fails before Sodax switches the
   Config), the Config's package, version gate and hub, the connection State's validators and threshold, the rate
-  limits' state with every token's limit (all 19; fewer recorded than the table holds fails the record check unless a use of its AdminCap fails the run), the Config's executor (dynamic fields, ids derived offline), each admin cap's owner (any use
-  of the asset manager's fails: it can add an executor a read by id can't see), the linked packages' UpgradeCaps, and the
+  limits' state with every token's limit (all 19; fewer recorded than the table holds fails the record check unless a use of its AdminCap fails the run), the Config's executor (dynamic fields, ids derived offline), every dynamic field of each shared object (Config,
+  connection State, rate limits' state) listed whole on both providers, every page, and compared with the record (a
+  field added, such as a second executor, removed or changed fails; the check fails when a provider leaves out a
+  recorded field, or disagrees with the other; two providers both leaving the same fields out can't be told from a
+  real listing, and for the Config's executor the asset manager `AdminCap`'s `moveFails` is the backstop; each
+  listed field's value must be read by a record of its own unless the record says in words why not; the inner
+  tables' entries, under each table's own id, aren't listed: only the pinned package writes them), each admin cap's owner (any use of the asset manager's fails: it adds
+  executors and switches the Config's package; a use of the connection's or the rate limits' is a notice, since all
+  they can change is compared or listed), the linked packages' UpgradeCaps, and the
   multisig's address recomputed offline from its keys (2 of 4 in form, in effect 2 of 3: the fourth key, "maven" and
   zero bytes, is not a valid Ed25519 point); object reads are not tied to the checked checkpoint, so a provider with
   stale objects is caught only by disagreement or a version below the record; a Sui

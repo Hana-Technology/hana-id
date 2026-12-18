@@ -1748,7 +1748,7 @@ AdvanceNonceAccount in both shapes (a plain send's second instruction, a token s
 the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
 mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
 The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
-{recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
+{recipient}", the network "Solana (test network)", or "Solana mainnet" for a staff mainnet demo request (D1178), the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.

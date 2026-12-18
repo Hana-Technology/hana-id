@@ -73,7 +73,8 @@ export interface SolanaViews {
   /**
    * A demo build whose manifest names `solana.mainnet` but whose view refused the providers at start-up: no view, and
    * the test-send check can't be asked, so a devnet request is refused (`solana_mainnet_check_unavailable`), never let
-   * through unchecked. A mainnet request still gets 4200.
+   * through unchecked. Since M3d a mainnet request is refused the same way (the vault's Solana mainnet rule is never
+   * set then, so it is refused before this as `mainnet_not_allowed`).
    */
   readonly mainnetRefused?: boolean;
 }

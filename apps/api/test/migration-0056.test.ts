@@ -82,8 +82,7 @@ describe('migration 0056_evm_sponsor_polls', () => {
     const upTo = env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1);
     const before = await schema();
     const kept = (await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results;
-// too long); a sweep needs its send row and goes with it. Followed by later migrations (0057 on; the API's deploy
-// requires the last one's name). Applying the migrations again changes nothing.
+    // Up to this file: later ones (0057 on) change the schema.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(before);
     expect((await db.prepare('SELECT * FROM evm_sponsor_polls ORDER BY send_id').all()).results).toEqual(kept);

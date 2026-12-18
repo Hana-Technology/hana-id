@@ -245,6 +245,9 @@ export function consoleActions(controller: DeployController, o: EnvNextDeps & { 
     stop: controller.stop,
     build: (body, token) => controller.startContract('contract-prepare', body, token),
     check: (body, token) => controller.startContract('contract-verify', body, token),
+    propose: (body, token) => controller.startSigning('contract-propose', body, token),
+    approve: (body, token) => controller.startSigning('contract-approve', body, token),
+    execute: (body, token) => controller.startSigning('contract-execute', body, token),
   };
 }
 

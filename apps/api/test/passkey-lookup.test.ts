@@ -173,7 +173,10 @@ describe('POST /v1/wallets/lookup with a passkey proof (D1088)', { retry: 0 }, (
     const body = await lookupBody(s);
     const res = await lookup(s, body);
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({
+    const { timings, ...answer } = await json(res);
+    // A pk_test_ app's wallet answer carries its own timings, the proof's check (`tokenCheck`) among them.
+    expect(Object.keys((timings as { phases: Record<string, number> }).phases)).toEqual(expect.arrayContaining(['app', 'tokenCheck', 'budgets', 'standing', 'rowsRead', 'record']));
+    expect(answer).toEqual({
       known: true,
       path: s.path,
       generation: 1,

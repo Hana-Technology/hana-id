@@ -4275,7 +4275,10 @@ parts of a lap, each wait's own time, which are **not** added to them: `ipLimit`
 `limits` (D78's separate `shareLimit` stage is not back: this one is inside `limits`), `shareRow` and `settingsRow`
 inside `share`. `/v1/login` has parts too ("Logs" below). `GET /v1/app`'s are `app`, `limits`
 (the gate), `settings` and `chain` (from the gate's end to each read's answer; they overlap, D261), which the vault
-reports inside the login's `app` stage (`appServer*`):
+reports inside the login's `app` stage (`appServer*`). `POST /v1/wallets/lookup` answers with them too, but only on a
+wallet answer (`{known: true, …}`): every "no" stays exactly `{known: false}`, so its phases never tell which step
+refused. Its phases are those in "Logs" below; the vault reports them as `lookupRtt` and `lookupServer*` (core
+`LOGIN_TIMING_LOOKUP`, one group added only while the login's record has room for all of it):
 
 ```json
 "timings": { "totalMs": 0, "phases": { "app": 0, "limits": 0, "…": 0 } }

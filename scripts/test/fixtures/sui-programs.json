@@ -1,5 +1,6 @@
 {
  "recordedAt": "2026-12-18T03:36:14.686Z",
+ "dynamicFieldsRecordedAt": "2026-12-18T08:11:49.680Z",
  "calls": [
   {
    "origin": "https://fullnode.mainnet.sui.io",
@@ -396,6 +397,42 @@
    "method": "sui.rpc.v2.LedgerService/GetObject",
    "request": "CkIweDVlYzIyMDZiN2I2MGYxNzVlMDhmZGU2YWU1OWEyMzczMzE1NWU4YTY1OTQzNDdhNTRhOWE0MzQzOWMyMGY4OGMaTAoJb2JqZWN0X2lkCgd2ZXJzaW9uCgZkaWdlc3QKBW93bmVyCgtvYmplY3RfdHlwZQoUcHJldmlvdXNfdHJhbnNhY3Rpb24KBGpzb24=",
    "answer": "CpAEEkIweDVlYzIyMDZiN2I2MGYxNzVlMDhmZGU2YWU1OWEyMzczMzE1NWU4YTY1OTQzNDdhNTRhOWE0MzQzOWMyMGY4OGMY7dKF3AMiLDJVS0g0cllUUldpcDZydHJIRVU1anhMVkt3TlgydmZUemtINnFRNVk4QXduKkYIARJCMHgwNmI5ODQxZTg4MmFlYjVkZDFlYTJjNjcyNTZkODY2NzExMGFjZmUxOTAzMTE0MGJlMjA5ZmQwNGQ0ZWU2Yzc5MlcweDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDI6OnBhY2thZ2U6OlVwZ3JhZGVDYXBSLDluU0dETEJFRTNHbW5uVks2YkJIODdYSEtZdkNpbTloVVFhb0N5S3VDTE1TogbFASrCAQpKCgJpZBJEGkIweDVlYzIyMDZiN2I2MGYxNzVlMDhmZGU2YWU1OWEyMzczMzE1NWU4YTY1OTQzNDdhNTRhOWE0MzQzOWMyMGY4OGMKTwoHcGFja2FnZRJEGkIweGFlMTk1ZDJmNDFhY2JkMjkwNzM4ZDMwNmE2ZmYzNjBkMWE4NmUwYzEwNTQ0YjYzNzdlMTk4ODg4OWI1MGNhYTQKEwoGcG9saWN5EgkRAAAAAAAAAAAKDgoHdmVyc2lvbhIDGgEy"
+  },
+  {
+   "origin": "https://fullnode.mainnet.sui.io",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweGNiNzM0NjMzOTM0MGI3ZjhkZWE0MGZjYWZiNzA3MjFkYzJmY2ZhN2U4NjI2YTg5ZmQ5NTRkNDZjMWY5MjhiNjEQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": "CpUCCAESQjB4Y2I3MzQ2MzM5MzQwYjdmOGRlYTQwZmNhZmI3MDcyMWRjMmZjZmE3ZTg2MjZhODlmZDk1NGQ0NmMxZjkyOGI2MRpCMHgzNTRjNzk5NDYzNjRjMjYzZGI5NjMyYjlhMzA3NmQ2NDhkNDdmZTVjNjBhNzNlOWMzZjU3Mzk5MWM3OWI3MjA1KoIBCl4weGU1ZjBiZmMwZGNiMTIxYjUxMzBlMDVmNjczOWI0ZDgyNDMxNTgwYWU4YjAzMDI2NDBhMDIyYmUwZGU3NzE4NDU6OmFzc2V0X21hbmFnZXI6OkV4ZWN1dG9yS2V5EiADAIvZepr4LAONkkgjlZ4id95IDNmuc14S7vgS7PJY9ToEYm9vbA=="
+  },
+  {
+   "origin": "https://fullnode.mainnet.sui.io",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweDNlZTc2ZDEzOTA5YWM1OGFlMTNiYWFiNGM5YmU1YTUxNDI4MThkOWEzODdhZWQ2NDE4MjVlNWQ0MzU2OTY5YmYQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": ""
+  },
+  {
+   "origin": "https://fullnode.mainnet.sui.io",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweDYzZjJlMmNjYThjMTE5OTNhZjAzYzY2NjcyYTE5NDYxYWIzMzZmMTBkNWNjYmFlYTE1YWFkYjgwN2RmNzc0ZWIQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": ""
+  },
+  {
+   "origin": "https://rpc-mainnet.suiscan.xyz",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweGNiNzM0NjMzOTM0MGI3ZjhkZWE0MGZjYWZiNzA3MjFkYzJmY2ZhN2U4NjI2YTg5ZmQ5NTRkNDZjMWY5MjhiNjEQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": "CpUCCAESQjB4Y2I3MzQ2MzM5MzQwYjdmOGRlYTQwZmNhZmI3MDcyMWRjMmZjZmE3ZTg2MjZhODlmZDk1NGQ0NmMxZjkyOGI2MRpCMHgzNTRjNzk5NDYzNjRjMjYzZGI5NjMyYjlhMzA3NmQ2NDhkNDdmZTVjNjBhNzNlOWMzZjU3Mzk5MWM3OWI3MjA1KoIBCl4weGU1ZjBiZmMwZGNiMTIxYjUxMzBlMDVmNjczOWI0ZDgyNDMxNTgwYWU4YjAzMDI2NDBhMDIyYmUwZGU3NzE4NDU6OmFzc2V0X21hbmFnZXI6OkV4ZWN1dG9yS2V5EiADAIvZepr4LAONkkgjlZ4id95IDNmuc14S7vgS7PJY9ToEYm9vbA=="
+  },
+  {
+   "origin": "https://rpc-mainnet.suiscan.xyz",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweDNlZTc2ZDEzOTA5YWM1OGFlMTNiYWFiNGM5YmU1YTUxNDI4MThkOWEzODdhZWQ2NDE4MjVlNWQ0MzU2OTY5YmYQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": ""
+  },
+  {
+   "origin": "https://rpc-mainnet.suiscan.xyz",
+   "method": "sui.rpc.v2.StateService/ListDynamicFields",
+   "request": "CkIweDYzZjJlMmNjYThjMTE5OTNhZjAzYzY2NjcyYTE5NDYxYWIzMzZmMTBkNWNjYmFlYTE1YWFkYjgwN2RmNzc0ZWIQMiI0CgRraW5kCgZwYXJlbnQKCGZpZWxkX2lkCgRuYW1lCgp2YWx1ZV90eXBlCghjaGlsZF9pZA==",
+   "answer": ""
   }
  ]
 }

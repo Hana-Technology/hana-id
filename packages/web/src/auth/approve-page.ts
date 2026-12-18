@@ -44,6 +44,7 @@ import {
   ownAddressesOf,
   parseWindowMessage,
   type FrameSite,
+  SUI_MAINNET_CHAIN_IDENTIFIER,
 } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
@@ -651,6 +652,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       return false;
     }
   };
+  /**
+   * The hello, right after hana:approve-takes (one window's messages arrive in order): this window takes the wide
+   * `ownAddresses` (the user's Sui and Solana addresses, M5f). An older vault ignores the first message.
+   */
+  const sayHello = (): void => {
+    post({ t: 'hana:approve-takes', own: 2 });
+    post({ t: 'hana:approve-hello' });
+  };
   /** Whether the vault window is gone: the opener closed, or (partner mode) its vault frame no longer there. */
   const vaultGone = (): boolean => {
     try {
@@ -1193,7 +1202,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       if (msg.chain === 'sui' && !env.sui) throw new DecodeError('unsupported', 'Sui is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
-      decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });
+      // M5f: a Sodax deposit from Sui is read only for a demo request in a build with Sui and Sui mainnet's view (the
+      // vault signs one only there), with the recipient shown, not bound: this page has no binding of its own (the vault
+      // bound it to the user's wallets before this window got it; the reviewed card binds it again to `ownAddresses`).
+      const sodaxSui = msg.chain === 'sui' && msg.testApp === true && demoOn(msg) && env.sui && env.suiMainnet ? { sodaxSui: { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: 'shown' as const, nowMs: now() } } : {};
+      decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now(), ...sodaxSui });
     } catch (err) {
       problem = err instanceof DecodeError ? err.message : 'The request could not be read.';
     }
@@ -1611,14 +1624,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     win.document.addEventListener('visibilitychange', onVisibility);
     if (opened.mode === 'vault') {
       loadingView();
-      post({ t: 'hana:approve-hello' });
+      sayHello();
       idleClose();
     } else {
       // Blank at first: a request covered by the app's accepted policy (or refused) closes this window before it says
       // anything. Nothing on it can be approved until the vault sends a request.
       d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true' } }));
       loadingTimer = setTimeout(loadingView, LOADING_DELAY_MS);
-      post({ t: 'hana:approve-hello' });
+      sayHello();
       idleClose(ADOPT_TIMEOUT_MS);
     }
   }

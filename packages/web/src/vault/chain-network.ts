@@ -13,7 +13,7 @@
 // transaction): for Solana to a timing race (security.md "Solana, phase 1"), for Sui to a point in time. A build
 // whose manifest names mainnet's providers but whose view refused them at start-up (`mainnetRefused`) fails closed:
 // every test-network request that would be asked is refused as `<chain>_mainnet_check_unavailable`.
-import { ErrorCode, type SuiObjectRef, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
+import { ErrorCode, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
@@ -204,8 +204,14 @@ export const SUI_MAINNET_COIN_UNKNOWN = 'This transaction’s coins aren’t on 
  *   its id, version and digest, on either provider), each only when the testnet check itself passed.
  * The testnet words and data are Sui phase 1's and 3's, as they were; mainnet's name the network and carry
  * `network: 'mainnet'`. The vault doesn't check a coin's type: a wrong one fails on chain.
+ *
+ * M5f: `sodax`, the demo's Sodax option (signing.ts suiSodaxOptions), on mainnet only: the rule then also reads a Sodax
+ * swap or bridge, and every coin object it spends (each owned-object input; the reader allows no other) is asked
+ * beside the gas coins, on both providers, as a token send's are. Returns that same option only for a transaction read
+ * as a Sodax deposit whose coins both providers vouched for (what the signer may then be given), else null. Without
+ * the option, or off mainnet, nothing changes.
  */
-export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owner: string, network: SuiNetworkName): Promise<void> {
+export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owner: string, network: SuiNetworkName, sodax?: SuiSodaxOptions): Promise<SuiSodaxOptions | null> {
   const mainnet = network === 'mainnet';
   if (!mainnet && network !== 'testnet') throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
   const view = mainnet ? views.mainnet : views.testnet;
@@ -221,10 +227,11 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   // words (as signing.ts refuses it before this check), before any provider is asked: it is never checked as one
   // without token coins.
   const tx = decodeSuiTransactionData(txBytes);
-  const checked = suiTransaction(tx, owner, network);
+  const option = mainnet && sodax ? sodax : undefined;
+  const checked = option ? suiTransaction(tx, owner, 'mainnet', { sodax: option }) : suiTransaction(tx, owner, network);
   if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui', ...extra });
   const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
-  const tokenCoins = checked.send === 'token' ? checked.tokenSend.coins : [];
+  const tokenCoins = checked.send === 'token' ? checked.tokenSend.coins : checked.send === 'sodax' ? depositCoins(tx) : [];
   const onNetwork = async (): Promise<void> => {
     let answer: SuiGasAnswer;
     try {
@@ -244,6 +251,12 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   // refused): there is nothing to ask, and nothing to need, as the reservation's id is masked by testnet's chain
   // identifier, so the rule has bound it to testnet offline.
   await withMainnetCheck(onNetwork, suiTestSend(views, [...coins, ...tokenCoins], network));
+  return checked.send === 'sodax' && option ? option : null;
+}
+
+/** The coin objects a Sodax deposit spends: every owned-object input (the reader allows no other owned object). */
+function depositCoins(tx: SuiTransactionData): SuiObjectRef[] {
+  return tx.inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
 }
 
 /** The test-send check of a Sui request (M2g): only a testnet request with a coin, in a build with mainnet's pair. */

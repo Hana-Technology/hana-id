@@ -1468,6 +1468,13 @@ export interface WindowMessageMap {
    * signal. Carries nothing but the stage; the popup takes it only from vaultOrigin and a window it signalled.
    */
   'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left' };
+  /**
+   * Approval popup → vault, immediately before its hana:approve-hello (messages from one window arrive in order): this
+   * window takes `ownAddresses` with the `sui` and `solana` keys (`own: 2`). The vault sends that wide form only to a
+   * window that said so, and only beside a request that needs it; an older vault ignores the message (a type it
+   * doesn't list), and an older window never sends it, so it gets exactly the older message.
+   */
+  'hana:approve-takes': { own: 2 };
   'hana:approve-hello': Record<string, never>;
   'hana:approve-request': {
     id: string;
@@ -1842,6 +1849,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isBytes(m.relayKey, 32, 32),
   'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
+  'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && m.own === 2,
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
     if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses'])) return false;
@@ -1980,29 +1988,38 @@ function isLabelFacts(v: unknown): boolean {
 }
 
 /**
- * The user's own addresses on the two chains a Sodax deposit can deliver to, as the vault's session holds them: the
- * EVM address in its EIP-55 form and the Stellar account (G…). The vault sends them beside a request it reads as a
- * Sodax deposit with hub calls (sodaxOwnAddresses), so the approval window can prove with its own reading of the bytes
- * that what comes out is delivered to the user (the Sodax rows).
+ * The user's own addresses a Sodax deposit can deliver to, as the vault's session holds them: the EVM address in its
+ * EIP-55 form and the Stellar account (G…) always; the Sui address (0x and 64 lowercase hex) and the Solana address
+ * (base58) only in the wide form. The vault sends them beside a request it reads as a Sodax deposit with hub calls
+ * (sodaxOwnAddresses), so the approval window can prove with its own reading of the bytes that what comes out is
+ * delivered to the user (the Sodax rows). The wide form goes only to a window that said it takes it
+ * (hana:approve-takes), and only beside a request that needs it: one signed on Sui, or one paying out on Sui or Solana.
  */
 export interface OwnAddresses {
   readonly evm: string;
   readonly stellar: string;
+  readonly sui?: string;
+  readonly solana?: string;
 }
 
 /**
- * `ownAddresses` on an approve request: exactly `{evm, stellar}`, the EVM address in its EIP-55 form only (no
- * lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or muxed address), on an EVM
- * or Stellar transaction only, and the signing chain's own equal to the request's `address`, which the digest binds
- * (so the field can't disagree with what is approved). Anything else and the whole message is refused: a window drops
- * a request it can't parse, so nothing is approved from it.
+ * `ownAddresses` on an approve request: `{evm, stellar}` with optional `sui` and `solana`, nothing else; the EVM address
+ * in its EIP-55 form only (no lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or
+ * muxed address), a canonical Sui address, a Solana address; on an EVM, Stellar or Sui transaction only, and the
+ * signing chain's own equal to the request's `address`, which the digest binds (so the field can't disagree with what
+ * is approved): a Sui transaction must carry `sui`. Anything else and the whole message is refused: a window drops a
+ * request it can't parse, so nothing is approved from it.
  */
 export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, address: unknown): v is OwnAddresses {
-  if (!isPlainObject(v) || !exactKeys(v, ['evm', 'stellar'])) return false;
+  if (!isPlainObject(v) || !exactKeys(v, ['evm', 'stellar'], ['sui', 'solana'])) return false;
   if (typeof v.evm !== 'string' || typeof v.stellar !== 'string' || !isStellarAddress(v.stellar) || !isEvmAddress(v.evm)) return false;
   if (checksumEvmAddress(parseEvmAddress(v.evm)) !== v.evm) return false;
-  if (!((kind === 'evm_tx' && chain === 'evm') || (kind === 'stellar_tx' && chain === 'stellar'))) return false;
-  return (chain === 'evm' ? v.evm : v.stellar) === address;
+  if (v.sui !== undefined && (typeof v.sui !== 'string' || !isSuiAddress(v.sui))) return false;
+  if (v.solana !== undefined && (typeof v.solana !== 'string' || !isSolanaAddress(v.solana))) return false;
+  if (kind === 'evm_tx' && chain === 'evm') return v.evm === address;
+  if (kind === 'stellar_tx' && chain === 'stellar') return v.stellar === address;
+  if (kind === 'sui_tx' && chain === 'sui') return v.sui !== undefined && v.sui === address;
+  return false;
 }
 
 /**
@@ -2013,8 +2030,11 @@ export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, addres
 export function ownAddressesOf(msg: Pick<WindowMessage<'hana:approve-request'>, 'kind' | 'chain' | 'address' | 'ownAddresses'>): OwnAddresses | null {
   const own = msg.ownAddresses;
   if (own === undefined || !isOwnAddresses(own, msg.kind, msg.chain, msg.address)) return null;
-  return { evm: own.evm, stellar: own.stellar };
+  return { evm: own.evm, stellar: own.stellar, ...(own.sui !== undefined ? { sui: own.sui } : {}), ...(own.solana !== undefined ? { solana: own.solana } : {}) };
 }
+
+/** Whether `own` is the wide form (hana:approve-takes): it carries a Sui or a Solana address. */
+export const isWideOwnAddresses = (own: OwnAddresses): boolean => own.sui !== undefined || own.solana !== undefined;
 
 function isAutoApproveNote(v: unknown): v is AutoApproveNote {
   return (

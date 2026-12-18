@@ -41,10 +41,10 @@ function make() {
     onStop: () => undefined,
   });
   const say = (w: FakeWindow, data: Record<string, unknown>) => approvals.handleMessage({ data: { v: 1, ...data }, origin: ENV.authOrigin, source: w, ports: [] });
-  const connect = (takes: boolean): FakeWindow => {
+  const connect = (takes: boolean | 2 | 3): FakeWindow => {
     view.click();
     const popup = opened.at(-1)!;
-    if (takes) say(popup, { t: 'hana:approve-takes', own: 2 });
+    if (takes) say(popup, { t: 'hana:approve-takes', own: takes === true ? 2 : takes });
     say(popup, { t: 'hana:approve-hello' });
     return popup;
   };
@@ -170,3 +170,75 @@ describe('the takes-gate', () => {
 });
 
 const WIDE_EVM: OwnAddresses = { evm: EVM, stellar: STELLAR, sui: SUI };
+
+// M6g: a Solana-signed Sodax deposit needs a window that said `own: 3` (it takes the details too); its details go only
+// beside the wide form, to such a window. A Sui deposit still needs 2 or more; every other request is today's message.
+describe('the takes-gate, level 3 (a Solana deposit’s details)', () => {
+  const SOLANA = 'GQfGhEZAygXHyvqKG5D8nCyJAzEcSvxezp8w8zcdBHL2';
+  const SOLANA_WIDE: OwnAddresses = { evm: EVM, stellar: STELLAR, solana: SOLANA };
+  const solanaSubject = (): ApprovalSubject => ({ kind: 'solana_tx', chain: 'solana', address: SOLANA, context: { solanaNetwork: 'mainnet' }, bytes: Uint8Array.of(1, 0, 1, 2) }) as ApprovalSubject;
+  const solanaOwn = (data: `0x${string}` = '0xabcd'): WindowOwnAddresses => ({ narrow: null, wide: SOLANA_WIDE, needsTakes: false, sodaxData: data });
+
+  it('a window that said 3 gets the details beside the wide form, in a message its validator takes', async () => {
+    const { approvals, connect, requests, answer } = make();
+    const done = approvals.requestApproval(solanaSubject(), undefined, undefined, undefined, solanaOwn());
+    const popup = connect(3);
+    await tick();
+    const [m] = requests(popup);
+    expect(m!.ownAddresses).toEqual(SOLANA_WIDE);
+    expect(m!.sodaxData).toBe('0xabcd');
+    expect(parseWindowMessage(m, ['hana:approve-request'])).not.toBeNull();
+    answer(popup, m!, true);
+    expect(await done).toBe('approved');
+  });
+
+  it('H a window that said 2, or nothing: never sent, ends `reload`; the details never posted', async () => {
+    for (const takes of [2, false] as const) {
+      const { approvals, connect, requests } = make();
+      const done = approvals.requestApproval(solanaSubject(), undefined, undefined, undefined, solanaOwn());
+      const popup = connect(takes);
+      expect(await done, String(takes)).toBe('reload');
+      expect(requests(popup)).toEqual([]);
+      expect(JSON.stringify(popup.posted.map((p) => p.message))).not.toContain('abcd');
+    }
+  });
+
+  it('H a takes word from another window doesn’t count for this one’s hello', async () => {
+    const { approvals, connect, say, requests } = make();
+    const done = approvals.requestApproval(solanaSubject(), undefined, undefined, undefined, solanaOwn());
+    say(new FakeWindow('elsewhere'), { t: 'hana:approve-takes', own: 3 });
+    const popup = connect(false);
+    expect(await done).toBe('reload');
+    expect(requests(popup)).toEqual([]);
+  });
+
+  it('a window that said 3 still takes a Sui deposit (2 or more) and today’s requests, without any details', async () => {
+    const { approvals, connect, requests, answer } = make();
+    const sui = approvals.requestApproval(suiSubject(), undefined, undefined, undefined, own(null, WIDE, true));
+    const evm = approvals.requestApproval(personal());
+    const popup = connect(3);
+    await tick();
+    const [a] = requests(popup);
+    expect(a!.ownAddresses).toEqual(WIDE);
+    expect('sodaxData' in a!).toBe(false);
+    answer(popup, a!, true);
+    expect(await sui).toBe('approved');
+    await tick();
+    const b = requests(popup).at(-1)!;
+    expect('sodaxData' in b).toBe(false);
+    expect('ownAddresses' in b).toBe(false);
+    answer(popup, b, true);
+    expect(await evm).toBe('approved');
+  });
+
+  it('details without the wide form are never queued as needing 3, and never sent', async () => {
+    const { approvals, connect, requests, answer } = make();
+    const done = approvals.requestApproval(solanaSubject(), undefined, undefined, undefined, { narrow: null, wide: null, needsTakes: false, sodaxData: '0xabcd' });
+    const popup = connect(3);
+    await tick();
+    const [m] = requests(popup);
+    expect('sodaxData' in m!).toBe(false);
+    answer(popup, m!, false);
+    expect(await done).toBe('rejected');
+  });
+});

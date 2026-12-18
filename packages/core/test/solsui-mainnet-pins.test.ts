@@ -201,7 +201,7 @@ describe('what M3d and M3e open, and what stays shut (M2 plan, section 2; M3 pla
     // The vault's two signer calls take the network from the approved subject (checked against the request again).
     const vault = readFileSync(new URL('../../web/src/vault/signing.ts', import.meta.url), 'utf8');
     expect(vault).toContain('const network = approvedSolanaNetwork(subject, request.params.network);');
-    expect(vault).toContain('signSolanaTransfer(seed, bytes, network)');
+    expect(vault).toContain('signSolanaTransfer(seed, bytes, network, options)');
     expect(vault).toContain('const network = approvedSuiNetwork(subject, request.params.network);');
     // M5f: the Sodax option goes beside it only as the network check gave it back, and only on mainnet.
     expect(vault).toContain('signSuiTransfer(seed, bytes, network, sodax)');

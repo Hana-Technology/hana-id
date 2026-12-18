@@ -1755,11 +1755,14 @@ and data are as above.
 `solanaMainnet`), every devnet request is also asked of mainnet's view about the same recent blockhash, started at the
 same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
 the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
-`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
-answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
-`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
-server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
-within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
+`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` and `getBlockTime` of it
+(on a JSON-RPC error answer, once more for the slot `SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within
+`SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's server-corrected clock (`Clock`), so a node stuck behind can't
+answer "no". A "no" read at a slot before that finalized slot (a load-balanced endpoint: the node that answered is a
+slot or two behind the one that gave the finalized slot, common on mainnet) is asked once more after
+`SOLANA_MIN_SLOT_REASK_MS` (800 ms) with `minContextSlot` set to it; behind again, a node error (-32016) or any other
+failure is unavailable (`SolanaView.atOrAfter`). One round otherwise, no other re-ask, the whole check
+within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to five calls a provider, 8 s each), aborted
 as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
 (whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
 fresh with no "current" from the other, or two "no" more than 32 slots apart, is `api_unavailable`
@@ -2698,23 +2701,47 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    details (a copy) and the message; with no option (the window and every other caller today) a Sodax deposit is
    refused as before. `signSolanaTransfer` takes the option too, reads the deposit again from the key's own address and
    hashes the details again, and signs only with the session's own receivers (never `'shown'`) and the route's own
-   live entry (`liveSolanaDeposit`, `solana/sodax-entry.ts`): a build that doesn't pass the option can't sign the shape.
+   live entries (`liveSolanaRoute`, `solana/sodax-entry.ts`, since M6g: the source entry and the payout network's own entry of the same reading, the rule the window's card uses): a build that doesn't pass the option can't sign the shape.
    `readSodaxDeposit` reads the variant again from its own details (never a caller's `data`). The reviewed reading's
    `reviewedCallChainOf` names Solana's chain and the deposit's own `transfer` program for that variant only, and the
    signing address is checked against `own.solana` only (never `own.sui`). The demo (`assessMainnetDemo`, which takes
    the details as a sixth argument and passes the option for a Solana request with receivers) reads the variant again
-   with its own listing, clock and receivers and accepts a swap or bridge only when that reading's entry is live:
-   unsigned, as both are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the deposit, both in the
-   cap; a swap's floor as on Base. No caller passes details yet and the vault gives the signer no option (pieces M6g,
-   M6h and the port's `sodaxData`); the window shows the variant as today's red. `assessMainnetDemo` already passes the decoder's `sodaxSolana` option for a Solana request whenever it is given receivers, so the reader runs on the app's bytes today, but no caller passes details and the vault gives the signer no option. The only effect: a Sodax-shaped message now gets the missing-details refusal instead of "can't read this request", and in the vault even that is unreachable, because the pre-popup Solana rule refuses it first. Tests: `packages/core/test/solana-sodax-demo.test.ts`.
+   with its own listing, clock and receivers and accepts a swap or bridge only when both ends of its route are live
+   (`liveSolanaRoute`): unsigned, as all are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the
+   deposit, both in the cap; a swap's floor as on Base. The window still shows the variant as today's red (piece M6h).
+   Tests: `packages/core/test/solana-sodax-demo.test.ts`, `solana-sodax-vault-core.test.ts`.
+   **The vault (piece M6g).** `packages/web/src/vault/signing.ts`: `SubjectRules.sodaxSolana` (`{ nowMs }`) is set by
+   `solanaSodaxRules` only for a Solana mainnet request in a demo build whose env has `solana`, the mainnet view (built,
+   not refused), the build's Solana mainnet rule and the window's mainnet check (`solanaMainnetPreview`), with the
+   staff switch read fresh (sign()) or deferred (the early check). With it, `approvalSubject` reads the request with
+   `solanaSodaxOptions` (the demo's listing, the session's own wallets, never `'shown'`, and the request's details
+   converted once by `requestSodaxData`; presence is `!== undefined`, so `0x` is present): no details is
+   `solana_sodax_needs_data` before any popup; a deposit the reader reads but can't accept gets the demo's own reason
+   and words; the demo's block values it with the same details. `vault.ts` `sign` then, for a request that reads as a
+   deposit (`solanaSodaxDeposit`), asks gate 1 (`chain-network.ts` `checkSodaxSolanaUpgrade`, `SolanaView.sodaxUpgradeCheck`)
+   after the blockhash check and before any popup, sends the window the wide `ownAddresses` (with `solana`, the request's
+   address) and the details only to a window that posted `hana:approve-takes { own: 3 }` (any other ends `reload`, 4100
+   `solana_reload`, "Reload this page and try again."; without the wide form it is refused before any popup), asks the
+   blockhash again after the popup, reads the staff switch fresh (its time and prices), then asks gate 1 again as the
+   last wait before the key, and passes `signRequest` a
+   `SolanaSodaxSigning` (the option's receivers, the fresh time and prices). `signRequest` takes the details from the
+   same request object, converted once, runs `assessMainnetDemo` on the approved bytes and those details with the
+   session's wallets, and derives the key only if that is ok; details or the option without the other, off mainnet or
+   with `'shown'` receivers are refused before the key, as the guard before M6g did. Gate 1 on each provider
+   (`SolanaView.upgradeOn`): the genesis hash, then its finalized slot proved fresh (`getSlot` at `finalized`, that
+   block's time within 30 s), then the sliced `getMultipleAccounts` with `minContextSlot` set to that slot
+   (`sodaxSolanaUpgradeParams(minContextSlot)`); a node behind it (error -32016, or an answer from an earlier slot) is
+   asked once more after 800 ms, then unavailable. No slot-gap rule between the two providers: each is held to its own
+   fresh finalized slot. Tests:
+   `packages/web/test/vault/solana-sodax-vault.test.ts`, `solana-sodax-signer.test.ts`, `approvals-takes.test.ts`.
    Piece M6i is the add-on's side: `createSodaxSolanaProvider(…).signAndSendSodaxDeposit({ tx, relayData })`
    (`packages/sodax/src/solana-provider.ts`, mainnet only) takes Sodax's raw-mode result, checks the shape, the user's
    `from`, that `relayData.address` is the user's hub wallet (core's `sodaxHubWallet`, relay id 1; the vault's check of
    the deposit's `to` stays the real one), the details' spelling (`0x` hex, at most 8 KiB, sent lowercased as
    `sodaxData`) and that the message calls
    Sodax's asset manager (`solanaSodaxDataAllowed`), then asks `hana.solana.signTransaction` with the details, checks
-   the signed bytes and broadcasts; it returns the signature and the relay data and never calls Sodax's relay. Until
-   M6g the vault refuses the deposit (`solana_not_one_instruction`). The kit path (`buildV0Txn`, a wallet's
+   the signed bytes and broadcasts; it returns the signature and the relay data and never calls Sodax's relay. Before
+   M6g the vault refused the deposit (`solana_not_one_instruction`); since M6g it reads it (above). The kit path (`buildV0Txn`, a wallet's
    `signTransaction`) still refuses a deposit with the rule's reason, in developer words that name that member on
    mainnet and say deposits are mainnet's only on devnet. Positive fixtures:
    `packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by `@sodax/sdk` 2.4.0 in raw mode. Tests:
@@ -4696,11 +4723,15 @@ read the field, with their switch on ("Reviewed program calls").
 - **The field**: `ownAddresses: { evm, stellar }` on `hana:approve-request` (`packages/core/src/protocol.ts`
   `OwnAddresses`), the session's own EVM address (EIP-55) and Stellar account (G…). Not on the consent screen, not in
   the approval digest, never sent to the partner page or its SDK. Since M5f its wide form adds `sui` (canonical) and
-  `solana`: only to a window that posted `hana:approve-takes { own: 2 }` right before its hello, and only beside a
-  request that needs it (a Sodax swap or bridge signed on Sui, where `sui` must equal the request's address, or one
-  paying out on Sui or Solana; `sodaxOwnAddresses` adds only that key). Any other window gets today's `{evm, stellar}`
-  reading byte for byte, and a Sodax deposit from Sui is never sent to it (`vault/approvals.ts`: `reload`, 4100
-  `sui_reload`).
+  `solana`: only to a window that posted `hana:approve-takes { own: 2 }` (or, since M6g, `{ own: 3 }`) right before its
+  hello, and only beside a request that needs it (a Sodax swap or bridge signed on Sui, where `sui` must equal the
+  request's address, one signed on Solana, where `solana` must, or one paying out on Sui or Solana;
+  `sodaxOwnAddresses` adds only that key). Any other window gets today's `{evm, stellar}` reading byte for byte, and a
+  Sodax deposit from Sui is never sent to it (`vault/approvals.ts`: `reload`, 4100 `sui_reload`). M6g: a Sodax deposit
+  signed on Solana also carries `sodaxData` (the request's details, the port's hex), only beside the wide form and only
+  to a window that said `own: 3`; any other window never gets it (`reload`, 4100 `solana_reload`). The window message's
+  validator takes `sodaxData` only on a Solana transaction with `ownAddresses`; it is no part of the digest (the bytes
+  bind its hash).
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks

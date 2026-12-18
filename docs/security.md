@@ -4616,6 +4616,22 @@ handshake removes the frame and closes its port, as `destroy()` does.
   in the request, and whether the send does exactly what the window says. A delegate on the recipient's existing token
   account is their own earlier choice and isn't shown. No token send is auto-approved (`solana_tx` stays in
   `NEVER_AUTO_APPROVED_KINDS`).
+- A Sodax deposit's details on the port (`solana_signTransaction`'s optional `sodaxData`, the M6 plan's section 2.5;
+  built, read by nothing yet). The port takes `0x` and lowercase hex of 0 to 8 KiB (`SODAX_DATA_MAX_BYTES`,
+  `isSodaxDataHex` in `packages/core/src/protocol.ts`): one spelling only, so uppercase, mixed case, `0X`, no prefix,
+  an odd length, whitespace, bytes or a number are dropped by the port as any malformed request is (no reply), and one
+  byte over the limit too. The SDK sends the key only when the app gives it (a request without it is the same as
+  before) and refuses any other spelling with -32602, sending nothing; it never rewrites what it was given. The vault
+  refuses details beside anything that isn't a call to Sodax's pinned Solana asset manager on mainnet (a plain send, a
+  token send, any devnet request): 4100 `solana_other_program`, before any popup and before any provider is asked,
+  with the rule's own predicate (`solanaSodaxDataAllowed`, which `solanaSodaxTransaction` uses too, so the two can't
+  differ). Beside such a call they are read by nothing: the vault passes no Sodax option to its rule or its signer, so
+  the deposit is refused by the plain rule exactly as without them, and the vault's signer refuses any request that
+  carries details before the key is derived (a page adding them after approval gets `invalid_request`). A test makes
+  both Solana entries live, builds the session's own swap with its right details (the rule given the option reads it
+  whole), and shows the vault still refuses it before any window, with nothing signed. Tests:
+  `packages/core/test/protocol-sodax-data.test.ts`, `packages/web/test/vault/solana-sodax-data.test.ts`,
+  `packages/web/test/client/solana-sodax-data.test.ts`.
 - Solana token-send check, phase 3b (D1113; built, switched off in every env: only where `solana.preview` is on, which
   no checked-in manifest has). **The check gates signing.** The vault takes a token send only in a build with the
   `solana` switch and its `solana.preview` providers (`vault.ts` `solanaTokenRules` sets `SubjectRules.solanaTokenSends`

@@ -1709,6 +1709,17 @@ optional `network` too (D1184): `'devnet'` by default for Solana (mainnet checks
 `'testnet'` by default for Sui (mainnet builds the gas-coin form only; the fee-from-balance form names testnet and is
 -32602 on mainnet, `SUI_TOKEN_SEND_ERRORS.mainnetBalanceFee`); it decides nothing about who may sign.
 
+`solana_signTransaction` also takes an optional `sodaxData` (the M6 plan's section 2.5): a Sodax deposit's details
+(the hub calls whose keccak256 the deposit signs) as `0x` and lowercase hex of 0 to 8 KiB (`SODAX_DATA_MAX_BYTES`,
+`isSodaxDataHex`, `packages/core/src/protocol.ts`), one spelling only; the port drops any other. The SDK sends it only
+when the app passes `hana.solana.signTransaction({ network, transaction, sodaxData })` and refuses another spelling
+with -32602. The vault (`approvalSubject`, `packages/web/src/vault/signing.ts`) refuses it beside anything that isn't
+a call to Sodax's pinned asset manager on mainnet (core `solanaSodaxDataAllowed`, the predicate
+`solanaSodaxTransaction` uses too): 4100 `solana_other_program`, before any popup. Nothing reads it yet: the vault gives
+its rule and its signer no Sodax option, so a Sodax deposit is refused as without it, and `signRequest` refuses a
+Solana request carrying details before the key is derived. An older vault refuses the unknown key (no reply), so no
+version gate is needed.
+
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
 kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes
 are the transaction's message (what Ed25519 signs). The codec is `packages/core/src/solana/codec.ts`: strict

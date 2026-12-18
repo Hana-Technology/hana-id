@@ -8536,13 +8536,27 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   `approve` also refuse while another upgrade proposal is open; `approve` refuses unless the proposal is exactly one
   `propose_upgrade(<the recorded hash>)` call on the signer with the scripts' gas, no deposit and their description
   prefix, open, and not yet voted on by that member. `execute` refuses unless this build is the pending upgrade and the
-  wait is over by the chain's clock, and sends the bytes it hashed just before. The build deletes any wasm an earlier
+  wait is over by the chain's clock, and sends the bytes it hashed just before. Each send is built from the step's
+  transaction plan (`scripts/lib/tx-plan.ts`: signer, the key file's public key, receiver, actions; the wasm by its
+  hash), and the plan, read and judged again after the answer, must be unchanged in full before any key is loaded ("The
+  plan changed. Read it again."); the code also mixes in a random value of the run, so an answer from an earlier run is
+  refused. The key loaded must be the plan's, and before the question a full-access key of the signer on chain; a key
+  that can't be loaded or isn't the plan's stops the step with nothing sent. Only `councilPublicKey` and
+  `legacyCredentialPublicKey` open a key file at plan time, returning public fields only (D1182); the secret key is
+  parsed only inside the send. The public key is part of the plan, so it is in the typed code and the full comparison, and a different key is refused at
+  send; on chain any full-access key of the member account would have the same effect, so the binding that matters is
+  the signer account, the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console (P3) runs the judge
+  only on a person's action with `--sign`, never on a page refresh. A lying primary RPC (the env's `rpc`, which every
+  send goes through) can hold a signed transaction and land it later, within the block-hash window (about a day); it
+  can't change it, since the transaction is signed. The steps' "may have been sent" check after a failed send reads that
+  same RPC; the console's "not sure yet" check by transaction hash (P3) should read `rpcFallback` too. The build deletes any wasm an earlier
   build left and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an old file is never recorded as this commit's.
   What it does not give: an independent check of the code (on sandbox-dev the approver checks against the proposer's own
   record and wasm on the same machine; on another machine the non-reproducible build gives another hash, the approval
   is refused, and `admin owner:vote` checks no code); a vote tied on chain to the checked content (the pinned Sputnik's
-  `act_proposal(id, action, memo)` takes no proposal kind, so one RPC, the env's `rpc`, is trusted for the proposal;
-  its content can't change after it is added); and proof that a person answered (the check is `process.stdin.isTTY`,
+  `act_proposal(id, action, memo)` takes no proposal kind; its content can't change after it is added, and since
+  2026-12-18 contract:approve reads it on the env's `rpc` and `rpcFallback` and refuses unless they agree, so two
+  providers lying alike are trusted, not one); and proof that a person answered (the check is `process.stdin.isTTY`,
   which stops accidents, not a pseudo-terminal wrapper). On sandbox-dev every council key is on one machine, so two
   different people approving is a rule the people keep, not one the tool can check (`operations.md` "Upgrading the
   contract", "Four eyes").

@@ -2694,8 +2694,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    the details as a sixth argument and passes the option for a Solana request with receivers) reads the variant again
    with its own listing, clock and receivers and accepts a swap or bridge only when that reading's entry is live:
    unsigned, as both are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the deposit, both in the
-   cap; a swap's floor as on Base. No vault, window, port or SDK caller passes the option yet (pieces M6g, M6h and the
-   port's `sodaxData`), and the window shows the variant as today's red. Tests: `packages/core/test/solana-sodax-demo.test.ts`.
+   cap; a swap's floor as on Base. No caller passes details yet and the vault gives the signer no option (pieces M6g,
+   M6h and the port's `sodaxData`); the window shows the variant as today's red. `assessMainnetDemo` already passes the decoder's `sodaxSolana` option for a Solana request whenever it is given receivers, so the reader runs on the app's bytes today, but no caller passes details and the vault gives the signer no option. The only effect: a Sodax-shaped message now gets the missing-details refusal instead of "can't read this request", and in the vault even that is unreachable, because the pre-popup Solana rule refuses it first. Tests: `packages/core/test/solana-sodax-demo.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values

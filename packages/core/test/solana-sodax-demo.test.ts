@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { UnreadSolanaDeposit, decodeApprovalRequest } from '../src/decode/request.ts';
 import { summarizeApproval } from '../src/decode/summary.ts';
-import { MAINNET_DEMO, assessMainnetDemo, assessMainnetDemoDecoded, assessSolana, fixedMainnetDemoPrices, parseMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { DEMO_CANT_VALUE_WORDS, MAINNET_DEMO, assessMainnetDemo, assessMainnetDemoDecoded, assessSolana, fixedMainnetDemoPrices, parseMainnetDemoPrices } from '../src/mainnet-demo.ts';
 import * as reviews from '../src/reviewed-programs.ts';
 import { SOLANA_REFUSALS, type SolanaMessage, decodeSolanaTransaction } from '../src/solana/codec.ts';
 import { signSolanaTransfer } from '../src/solana/sign.ts';
 import { SOLANA_SODAX_NEEDS_DATA, solanaSodaxTransaction } from '../src/solana/sodax-transaction.ts';
 import { solanaTransaction } from '../src/solana/token.ts';
-import { SODAX_SOLANA, readSodaxDeposit } from '../src/sodax-deposit.ts';
+import { SODAX_SOLANA, readSodaxDeposit, readSodaxSolanaDeposit } from '../src/sodax-deposit.ts';
 import { PLAIN_LEGACY, PLAIN_V0, USER_ADDRESS, USER_SEED } from './solana-fixtures.ts';
 import { BUILT_DEPOSITS, EMPTY_DETAILS, NOW_MS, REAL_MESSAGES, SOLANA_WALLETS, SOL_SWAP, USDC_BRIDGE, USDC_SWAP, changed, encodeMessage, remade, withPrice } from './solana-sodax-fixtures.ts';
 
@@ -296,6 +296,27 @@ describe('the demo (assessMainnetDemo) and its signed-entry gate', () => {
     expect(assessMainnetDemoDecoded({ ...decoded, sodaxData: USDC_SWAP.data }, USER_ADDRESS, NOW_MS, fixed, receivers).ok).toBe(false);
     // Another session's signer: refused.
     expect(assessMainnetDemoDecoded(decoded, 'GQfGhEZAygXHyvqKG5D8nCyJAzEcSvxezp8w8zcdBHL2', NOW_MS, fixed, receivers).ok).toBe(false);
+  });
+  it('a variant whose cached reading isn’t its own is valued from its message and details, never the cache', () => {
+    enable(['sodax-solana-swap', 'sodax-solana-bridge']);
+    const bridge = decode(USDC_BRIDGE);
+    const swap = decode(SOL_SWAP);
+    if (bridge.kind !== 'solana_tx' || bridge.send !== 'sodax' || swap.kind !== 'solana_tx' || swap.send !== 'sodax') throw new Error('variants');
+    const a = assessMainnetDemoDecoded({ ...bridge, deposit: swap.deposit }, USER_ADDRESS, NOW_MS, fixed, receivers);
+    if (!a.ok) throw new Error(a.message);
+    expect(a.movements.map((m) => [m.what, m.symbol, m.amount])).toEqual([
+      ['fee', 'SOL', bridge.deposit.maxFee],
+      ['deposit', 'USDC', 1_000_000n],
+    ]);
+    expect(a.bridge ?? null).not.toBeNull();
+  });
+  it('a forged variant of a bare deposit (empty details) is refused: the demo can’t value it', () => {
+    enable(['sodax-solana-swap', 'sodax-solana-bridge']);
+    const empty = new Uint8Array(0);
+    const reading = readSodaxSolanaDeposit(EMPTY_DETAILS.message, SODAX_SOLANA.genesisHash, USER_ADDRESS, { listing: MAINNET_DEMO, receivers, nowMs: NOW_MS, data: empty });
+    expect(reading.kind).toBe('deposit');
+    const forged = { kind: 'solana_tx', send: 'sodax', network: 'mainnet', deposit: reading, sodaxData: empty, message: EMPTY_DETAILS.message } as never;
+    expect(assessMainnetDemoDecoded(forged, USER_ADDRESS, NOW_MS, fixed, receivers)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'no live review for this Solana deposit' });
   });
   it('a plain SOL send on mainnet reads exactly as without the details option', () => {
     const plain = encodeMessage(PLAIN[0]!);

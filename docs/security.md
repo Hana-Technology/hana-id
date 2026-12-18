@@ -6232,7 +6232,7 @@ call, so it rests on gates that all fail closed:
   `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
-- **A Sodax deposit signed on Solana (piece M6f; no caller passes the option).** The transaction rule, the request
+- **A Sodax deposit signed on Solana (piece M6f; no caller passes details, the signer gets no option).** The demo's `assessMainnetDemo` already passes the decoder's `sodaxSolana` option for a Solana request whenever it is given receivers, so the reader runs on the app's bytes today, but no caller passes details and the vault gives the signer no option. The only effect: a Sodax-shaped message now gets the missing-details refusal instead of "can't read this request", and in the vault even that is unreachable, because the pre-popup Solana rule refuses it first. The transaction rule, the request
   decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
   no option every Solana request reads exactly as before (a test compares every plain send and every built and real
   deposit on both networks). The option is trusted build and session data; the details (`sodaxData`) are the app's and

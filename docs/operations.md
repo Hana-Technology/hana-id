@@ -1690,6 +1690,38 @@ blocking Try again until the check reads both providers, the check's verdicts, t
 the gate checked even when the file changes after it), `test/server.test.ts` (the three paths
 guarded) and `test/render.test.ts`.
 
+**The Release panel** (phase 3, piece P5; read only; held PRs from a label, D1187). At the top of the Release box,
+refreshed every minute with the builds (the server keeps a read for 30 s). It shows:
+
+- when this checkout last fetched (FETCH_HEAD's time). The console never fetches: `git fetch` first for fresh numbers;
+- how many commits `origin/next` is ahead of `origin/develop`;
+- the **held** PRs: the open PRs with the GitHub label `hold` (up to 100 read, 10 listed, the rest counted), titles
+  cleaned and escaped. **To hold a PR out of a release, add the `hold` label on GitHub; remove it to release it.** No
+  commit needed;
+- the newest release branch (`origin/release/<YYYY-MM-DD>`, a real date; any other name is ignored), its PR's number
+  and state (open, merged or closed), whether it can merge, and its head. Only a PR from a branch of this repository
+  counts: a fork's PR from a branch of the same name is skipped (the repository is public). A PR whose base isn't
+  `develop` shows "not into develop" and no full-check line. When GitHub's head differs from the fetched branch's
+  commit, the panel says so (fetch, or check the PR);
+- whether `verify --full` is recorded as passed for `origin/next`'s tree and for the release PR head's tree (the
+  stamp `deploy:env` reads, `<git common dir>/hana-verify/`): "passed", "passed, with N skipped, N passed only on a
+  retry, N failed in an earlier run" (the counts are the real ones; each list under Details shows at most 5, as `deploy:env` prints them), "too old", "dated in
+  the future", "no full check yet", or "commit not fetched here".
+
+How: git runs only reads (`rev-parse`, `rev-list --count`, `for-each-ref`); `gh` runs three fixed argvs, no shell,
+host and repository pinned with `--repo github.com/Hana-Technology/hana-id`, no prompts, 20 s each:
+`gh pr list --label hold --state open --json number,title --limit 100`, `gh pr list --head <release branch> --state
+all --json number,headRefName,isCrossRepository,headRepositoryOwner --limit 100` (the number is the newest PR whose
+head is exactly that branch, not cross-repository, owner `Hana-Technology`), and `gh pr view <n> --json
+state,headRefOid,baseRefName,mergeable` (its exit code is honoured). `gh` is not run at all while `GH_HOST`,
+`GH_REPO`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` is set: the panel names it ("Unset it"; unset it in the
+shell that starts the console, then start it again). A `gh` failure shows one fixed line, never `gh`'s own output. It
+writes nothing and has no Merge button (D1180 point 4): merging stays on GitHub. Its route, `GET /api/release`, is
+refused for HEAD (it runs `gh`) and is not an action. Code: `apps/deploy-console/src/release-panel.ts`; tests:
+`test/release-panel.test.ts` (the env refusals, the fixed argvs, the release branch and PR number parse with hostile
+names and forks, a base other than develop, a head mismatch, old, future and mixed stamps, escaping, nothing written;
+`gh` and git are stubs) and `test/server.test.ts` (the route).
+
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command, and
@@ -1743,7 +1775,8 @@ origin), and it matters only on a machine shared with people or programs you don
 your own. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
 D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
-either). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
+either). Outside `.secrets/` it reads the `verify --full` stamps and, for the Release panel, GitHub through `gh` (reads
+only, above). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
 (D1086, D1094).
 
 **The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not

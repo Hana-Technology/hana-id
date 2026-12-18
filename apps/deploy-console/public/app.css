@@ -63,3 +63,4 @@ details[open] > summary { margin-bottom: 8px; }
 table.tarballs { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 table.tarballs th, table.tarballs td { text-align: left; padding: 0.25rem 0.5rem 0.25rem 0; vertical-align: top; }
 table.tarballs code.sum { word-break: break-all; }
+.held { margin: 4px 0 8px; padding-left: 20px; font-size: var(--jp-text-sm); }

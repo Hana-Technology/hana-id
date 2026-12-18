@@ -322,10 +322,15 @@ describe('readViaWrangler', () => {
 });
 
 describe('stop signals while the console deploys', () => {
-  /** A console whose deploy is busy until its stop runs out (2.5 s after the first signal); it exits 0 then. */
-  async function busyConsole() {
+  /**
+   * A console whose deploy is busy until its stop runs out (`exitAfterMs` after the first signal); it exits 0 then. The
+   * child writes a ready file once its handlers are in place, and the test waits for it rather than a fixed sleep: a
+   * signal sent before them would end the child by the signal's default action, as it once did under load.
+   */
+  async function busyConsole(exitAfterMs = 2_500) {
     const dir = tempDir();
     const stoppedFile = join(dir, 'stopped');
+    const readyFile = join(dir, 'ready');
     const file = join(dir, 'busy.mts');
     writeFileSync(
       file,
@@ -333,18 +338,24 @@ describe('stop signals while the console deploys', () => {
        import { onStopSignals } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'data.ts'))};
        onStopSignals(() => {
          writeFileSync(${JSON.stringify(stoppedFile)}, '');
-         setTimeout(() => process.exit(0), 2_500);
+         setTimeout(() => process.exit(0), ${exitAfterMs});
        }, { busy: () => true });
+       writeFileSync(${JSON.stringify(readyFile)}, '');
        ${ORPHAN_GUARD}`,
     );
     const proc = spawn(process.execPath, ['--import', 'tsx', file], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore' });
     if (proc.pid) started.pids.push(proc.pid);
-    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => proc.on('exit', (code, signal) => r({ code, signal })));
-    await new Promise((r) => setTimeout(r, 1_500));
+    let exitedEarly = false;
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) =>
+      proc.on('exit', (code, signal) => ((exitedEarly = true), r({ code, signal }))),
+    );
+    // Up to 15 s for tsx to load under load; the child's exit ends the wait early.
+    for (let i = 0; i < 300 && !existsSync(readyFile) && !exitedEarly; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(existsSync(readyFile)).toBe(true);
     return { proc, exited, stopped: () => existsSync(stoppedFile) };
   }
 
-  it("one Ctrl-C passed on twice (the terminal's and pnpm's) lets the deploy stop and end on its own", { retry: 0, timeout: 20_000 }, async () => {
+  it("one Ctrl-C passed on twice (the terminal's and pnpm's) lets the deploy stop and end on its own", { retry: 0, timeout: 30_000 }, async () => {
     const c = await busyConsole();
     c.proc.kill('SIGINT');
     c.proc.kill('SIGINT');
@@ -352,10 +363,12 @@ describe('stop signals while the console deploys', () => {
     expect(c.stopped()).toBe(true);
   });
 
-  it('Ctrl-C pressed again after a second quits at once', { retry: 0, timeout: 20_000 }, async () => {
-    const c = await busyConsole();
+  it('Ctrl-C pressed again after a second quits at once', { retry: 0, timeout: 30_000 }, async () => {
+    // The stop outlasts the test, so only the second press can end the console, however slow the machine.
+    const c = await busyConsole(60_000);
     c.proc.kill('SIGINT');
-    for (let i = 0; i < 200 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 500 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(c.stopped()).toBe(true);
     await new Promise((r) => setTimeout(r, 1_200));
     c.proc.kill('SIGINT');
     expect(await c.exited).toEqual({ code: 130, signal: null });

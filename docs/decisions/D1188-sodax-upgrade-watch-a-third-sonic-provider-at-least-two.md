@@ -16,6 +16,11 @@
 - **Why.** Sonic's own RPC is in Hetzner Helsinki, and the route from Malaysia loses 70–90% of packets. On 2026-12-18 it
   timed out and every Sonic program went unchecked. A third provider keeps the check running through that, while a
   real change still needs two providers to agree.
+- **Residual (the Tech Lead, 2026-12-18: keep it as decided).** When Sonic Labs' own RPC doesn't answer, a Sonic pass
+  rests on dRPC and PublicNode, and dRPC may route to PublicNode, so PublicNode alone could make that pass. Polygon and
+  Ethereum already have the same pairing (dRPC and PublicNode). Later, the watch also runs from a second network where
+  Sonic's own RPC answers, which covers Polygon and Ethereum too. How and where it runs comes back as its own decision
+  when it's time: CI is off and the personal accounts stay on free tiers.
 - **Rejected.** Replacing `rpc.soniclabs.com` with dRPC: less independent, since dRPC aggregates and may route to
   PublicNode. No change: Sonic stays unchecked whenever Sonic's own RPC can't be reached from here.
 - Address impact: **none**.

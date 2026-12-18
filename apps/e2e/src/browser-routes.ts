@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -85,6 +85,20 @@ export async function routeReviewedPrograms(context: RouteTarget): Promise<void>
 async function routeAuthPages(context: RouteTarget, upstream: string): Promise<void> {
   const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
   await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, upstream));
+  await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
+}
+
+/**
+ * Solana and Sui mainnet sends in the staff demo, switched on, in `context` only: the e2e vault, auth and API origins'
+ * requests go to SOLSUI_ENV's vault, auth pages and API Worker (src/stack.ts; the Solana and Sui wallets on), so the
+ * partner page's SDK runs unchanged against them. The origins those pages call besides are routed to themselves, as
+ * `routeRejectFirst` does. The chains' providers are the spec's own routes (src/solsui-providers.ts). Every other
+ * context keeps E2E_ENV's own vault, pages and API.
+ */
+export async function routeSolSui(context: RouteTarget): Promise<void> {
+  const upstream: Record<string, string> = { [VAULT_ORIGIN]: SOLSUI_VAULT_UPSTREAM, [AUTH_ORIGIN]: SOLSUI_AUTH_UPSTREAM, [new URL(API_URL).origin]: SOLSUI_API_UPSTREAM };
+  const self = new Set([NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
+  await context.route((url) => Object.hasOwn(upstream, url.origin), (route) => forward(route, upstream[new URL(route.request().url()).origin] as string));
   await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
 }
 

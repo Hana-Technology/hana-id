@@ -45,7 +45,7 @@
 //
 // SECURITY: no key, salt, token, path or address is logged or put in a mark; requests carry only what the API's routes
 // take (early-wire.ts). Address impact: none (nothing here is a derivation input).
-import { ApiError, type Bytes, type IdentityRef, randomBytes, sha256, toHex, utf8 } from '@hana-id/core';
+import { ApiError, type Bytes, type IdentityRef, isServerTimings, randomBytes, sha256, toHex, utf8 } from '@hana-id/core';
 import {
   EARLY_DISCARD_REASONS,
   FINGERPRINT_CHAINS,
@@ -60,7 +60,7 @@ import {
 } from '@hana-id/core/wallet-fingerprint';
 import type { IndependentViews } from '../path-check.ts';
 import { EARLY_LOOKUP_TIMEOUT_MS, type EarlyCheckResult, type VerifiedChain, runEarlyCheck } from './early-check.ts';
-import { type EarlyLookupAnswer, type EarlyRecordState, isReportedAnswer, parseConfirmAnswer, parseLookupAnswer } from './early-wire.ts';
+import { type EarlyLookupAnswer, type EarlyLookupTiming, type EarlyRecordState, isReportedAnswer, parseConfirmAnswer, parseLookupAnswer } from './early-wire.ts';
 import type { EarlyApi } from './api.ts';
 import { type Timers, realTimers } from './runtime.ts';
 
@@ -282,6 +282,18 @@ export interface LookupRequest {
   sign(message: Bytes): Promise<Uint8Array>;
   now(): number;
   api: Pick<EarlyApi, 'earlyLookup'>;
+  /** The page's monotonic clock, for the request's round trip (`timing.rttMs`); default `performance.now`. */
+  perfNow?(): number;
+}
+
+/** `perfNow()`, or `performance.now()`; null when neither gives a finite number. */
+function perfOf(perfNow: (() => number) | undefined): number | null {
+  try {
+    const t = perfNow ? perfNow() : globalThis.performance?.now?.();
+    return typeof t === 'number' && Number.isFinite(t) ? t : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -295,7 +307,14 @@ export async function signedLookup(r: LookupRequest, signal: AbortSignal): Promi
     const signature = await r.sign(walletLookupMessage({ ...r.ctx, issuedAtMs }, r.token));
     if (signal.aborted) return null;
     const body = { jwt: r.token, sessionPublicKey: r.session.publicKey, expiresAtMs: r.session.expiresAtMs, salt: r.session.salt, keyIndex: 0 as const, maxUses: r.session.maxUses, issuedAtMs, signature: Array.from(signature) };
-    return parseLookupAnswer(await r.api.earlyLookup(body, signal));
+    // The request alone is timed (pk_test_ timings, core LOGIN_TIMING_LOOKUP), not the signing before it.
+    const sent = perfOf(r.perfNow);
+    const raw = await r.api.earlyLookup(body, signal);
+    const back = perfOf(r.perfNow);
+    const answer = parseLookupAnswer(raw);
+    // Timed only for a wallet answer: a "no" carries no timing at all, so nothing here tells how quickly it said no.
+    if (!answer?.known || sent === null || back === null) return answer;
+    return { ...answer, timing: { rttMs: Math.max(0, back - sent), server: isServerTimings(raw.timings) ? raw.timings : null } };
   } catch {
     return null;
   }
@@ -437,6 +456,11 @@ export class EarlySignin {
    * timings.ts) is taken from it. A number only: never an address or anything of the result.
    */
   releasedAt: number | null = null;
+  /**
+   * The lookup this sign-in used (its own, or a passkey's held one): its pk_test_ timings, once it answered (a request
+   * that failed or was aborted has none). Numbers only: never anything of the answer.
+   */
+  lookupTiming: EarlyLookupTiming | null = null;
 
   constructor(
     private readonly i: EarlyStartInput,
@@ -520,6 +544,7 @@ export class EarlySignin {
       this.timers.clearTimeout(timer);
       this.i.signal.removeEventListener('abort', stop);
       if (!signal.aborted) this.mark(EARLY_MARKS.lookedUp);
+      if (!signal.aborted && a?.timing) this.lookupTiming = a.timing;
       this.looked = a && a.known ? { path: a.path, entries: Object.freeze(a.entries.map((e) => Object.freeze({ chain: e.chain, address: e.address, state: e.state }))) } : null;
       this.maybeConfirm();
       return a;
@@ -529,7 +554,8 @@ export class EarlySignin {
   }
 
   private lookup(session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number }, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
-    return signedLookup({ ctx: this.ctx, token: this.i.token, session, sign: (m) => this.i.sign(m), now: () => this.i.now(), api: this.deps.api }, signal);
+    const perfNow = this.deps.perfNow;
+    return signedLookup({ ctx: this.ctx, token: this.i.token, session, sign: (m) => this.i.sign(m), now: () => this.i.now(), api: this.deps.api, ...(perfNow ? { perfNow: () => perfNow() } : {}) }, signal);
   }
 
   /** The one rule (see the header), at the sign-in's `chain` step. Never throws, never waits. */

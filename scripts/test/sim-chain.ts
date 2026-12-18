@@ -10,6 +10,8 @@ import { type DaoProposal, type SputnikPolicy, votesNeeded } from '../lib/sputni
 
 export interface SentTx {
   signer: string;
+  /** The public key the transaction was signed with. */
+  publicKey: string;
   receiver: string;
   actions: Action[];
 }
@@ -156,7 +158,7 @@ export class SimChain {
     const from = this.accounts.get(signer.accountId);
     const pk = signer.keyPair.getPublicKey().toString();
     if (!from || !from.keys.some((k) => k.public_key === pk)) throw new Error(`Key ${pk} is not an access key of ${signer.accountId}`);
-    this.sent.push({ signer: signer.accountId, receiver, actions });
+    this.sent.push({ signer: signer.accountId, publicKey: pk, receiver, actions });
     const hash = `hash${this.sent.length}`;
     let value: unknown = null;
     this.txLogs = [];

@@ -1,8 +1,10 @@
 // The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
 // Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
 // script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
-// Deploy box's, the Release box's steps and the contract's Build and Check: a JSON POST with the console's token (start,
-// COOP check, build, check) or the run's (answer, stop), read from /api/deploy.
+// Deploy box's, the Release box's steps, the contract's Build and Check, and (a console started with --sign) its
+// Propose, Approve and Execute: a JSON POST with the console's token (start, COOP check, build, check, propose, approve,
+// execute) or the run's (answer, stop), read from /api/deploy. The page never asks the server to plan a transaction:
+// that happens on a press only.
 import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
@@ -63,7 +65,7 @@ function contractActions() {
   const d = state.deploy;
   if (!d || d.error || !d.token) return null;
   const off = state.sending || Boolean(d.busy) || Boolean(d.elsewhere) || Boolean(d.contractElsewhere);
-  return { off, elsewhere: Boolean(d.contractElsewhere), confirming: state.buildConfirm && !off };
+  return { off, elsewhere: Boolean(d.contractElsewhere), confirming: state.buildConfirm && !off, sign: d.sign === true, unsure: d.unsure === true };
 }
 
 /** Repaints a section without closing what the person opened. */
@@ -92,6 +94,7 @@ async function loadContract() {
     state.contract = { error: e.message };
   }
   paintContract();
+  readAtDue();
 }
 async function loadRuns() {
   try {
@@ -138,12 +141,27 @@ function fitAnswer() {
   if (input && b) b.disabled = state.sending || !answerFits(input.value, input.dataset.code, input.dataset.env);
 }
 async function loadDeploy() {
+  const was = state.deploy?.run;
   try {
     state.deploy = await get(q('/api/deploy'));
   } catch (e) {
     state.deploy = { error: e.message };
   }
   paintDeploy();
+  // A run of this console just ended (a vote, an execute): the chain is read again at once.
+  const now = state.deploy?.run;
+  if (was && !was.done && now && now.id === was.id && now.done) void loadContract();
+}
+/** The chain is read once when the governance wait ends (not every second). */
+let dueTimer = null;
+let dueAt = 0;
+function readAtDue() {
+  const c = state.contract;
+  const left = c?.pending && c.blockMs ? c.pending.readyAtMs - (c.blockMs + (Date.now() - state.contractAt)) : 0;
+  if (!c?.pending || left <= 0 || dueAt === c.pending.readyAtMs) return;
+  dueAt = c.pending.readyAtMs;
+  if (dueTimer) clearTimeout(dueTimer);
+  dueTimer = setTimeout(() => void loadContract(), left + 1000);
 }
 async function act(fn, where = 'deployError') {
   state.sending = true;
@@ -165,6 +183,15 @@ const RELEASE_PATHS = { coop: '/api/release/coop', 'sdk-tag': '/api/release/sdk-
 const RELEASE_RUN_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
 const startRelease = (step) => act(() => post(RELEASE_PATHS[step], state.deploy?.token, { env: state.env }), 'releaseError');
 const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
+/** Propose, Approve, Execute (and Try again: the same press again, with a new plan and a new code). */
+function startSign(b) {
+  const step = b.dataset.step;
+  if (step !== 'propose' && step !== 'approve' && step !== 'execute') return;
+  const body = { env: state.env };
+  if (step !== 'execute') body.member = b.dataset.member;
+  if (step === 'approve') body.proposal = Number(b.dataset.proposal);
+  return act(() => post(`/api/contract/${step}`, state.deploy?.token, body)).then(() => loadContract());
+}
 /** Build asks first while an upgrade is under way (the env name typed); Check never does. */
 function startContract(b) {
   const step = b.dataset.step === 'check' ? 'check' : 'build';
@@ -237,6 +264,7 @@ document.addEventListener('click', (ev) => {
   else if (act === 'start') void startRun(b);
   else if (act === 'coop' || act === 'sdk-tag' || act === 'tarballs') void startRelease(act);
   else if (act === 'contract') startContract(b);
+  else if (act === 'sign') void startSign(b);
   else if (act === 'build-confirm') confirmBuild();
   else if (act === 'build-cancel') {
     state.buildConfirm = false;

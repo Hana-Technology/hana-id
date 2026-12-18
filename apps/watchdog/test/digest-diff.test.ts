@@ -8,7 +8,8 @@ import { iso } from '../src/time.ts';
 import { alertsOf, baseConfig, baseGovernance, councilPolicy, HOUR, initialized, MIN, NO_GRACE, OWNER, RecordingNotifier, T0 } from './helpers.ts';
 
 const DAO_CODE = 'DAOcode1111111111111111111111111111111111111';
-const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Partial<ChainSnapshot['governance']>; owner?: ChainSnapshot['owner']; passkey?: ChainSnapshot['passkey']; passkeyProblem?: ChainSnapshot['passkeyProblem'] } = {}): ChainSnapshot => ({
+const SIGNER_CODE = 'SignerCode11111111111111111111111111111111111';
+const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Partial<ChainSnapshot['governance']>; owner?: ChainSnapshot['owner']; passkey?: ChainSnapshot['passkey']; passkeyProblem?: ChainSnapshot['passkeyProblem']; signerCodeHash?: string } = {}): ChainSnapshot => ({
   keyChanges: [],
   issuer: null,
   issuerKeys: null,
@@ -20,8 +21,9 @@ const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Pa
   config: { ...baseConfig(), ...over.config },
   governance: { ...baseGovernance(), ...over.governance },
   owner: over.owner !== undefined ? over.owner : { account_id: OWNER, code_hash: DAO_CODE, policy: councilPolicy() },
+  signerCodeHash: over.signerCodeHash ?? SIGNER_CODE,
 });
-const stored = (s: ChainSnapshot): StoredSnapshot => ({ at: T0, config: s.config, governance: s.governance, keyChanges: [], owner: s.owner });
+const stored = (s: ChainSnapshot): StoredSnapshot => ({ at: T0, config: s.config, governance: s.governance, keyChanges: [], owner: s.owner, signerCodeHash: s.signerCodeHash });
 const none = { paused: false, deletedUpdaterKeys: [] };
 
 describe('diffChain', () => {
@@ -115,6 +117,22 @@ describe('diffChain', () => {
     expect(fieldsOf(diffChain(stored(snap()), snap({ governance: { pending_updater_keys: [key] } }), T0, none).critical)).toEqual(['pending_updater_keys']);
     // First run: a key still pending is alerted.
     expect(fieldsOf(diffChain(null, snap({ governance: { pending_updater_keys: [key] } }), T0, none).critical)).toEqual(['pending_updater_keys']);
+  });
+
+  it("alerts critical on new signer code although state_version and pending_upgrade didn't move", () => {
+    // An upgrade proposed and executed between two runs (or a full-access key's DeployContract): the same state_version,
+    // no pending_upgrade before or after, only the code differs.
+    const NEW_CODE = 'FU7KVxU2111111111111111111111111111111111111';
+    const before = snap({ governance: { state_version: 7, pending_upgrade: null } });
+    const after = snap({ governance: { state_version: 7, pending_upgrade: null }, signerCodeHash: NEW_CODE });
+    expect(diffChain(stored(before), after, T0, none).critical).toEqual([{ field: 'code_hash', before: SIGNER_CODE, after: NEW_CODE }]);
+    // The same code: nothing.
+    expect(diffChain(stored(before), snap({ governance: { state_version: 7, pending_upgrade: null } }), T0, none).critical).toEqual([]);
+    // A snapshot stored before the watchdog read the code hash: no alert, this run is the baseline.
+    const { signerCodeHash: _c, ...older } = stored(before);
+    expect(diffChain(older, after, T0, none).critical).toEqual([]);
+    // First run: whatever code runs now is the baseline.
+    expect(diffChain(null, after, T0, none).critical).toEqual([]);
   });
 
   it('alerts critical on fields only an upgrade can change', () => {

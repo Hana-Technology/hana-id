@@ -6235,9 +6235,10 @@ call, so it rests on gates that all fail closed:
   upgrade watch keeps, so a change to any of them names both entries and every entry that delivers on Solana. A route
   to Solana needs Solana's own entry of that reading live (`destinationCovered`), so `M6h` holds every route there
   too. **The payout switch.** Solana's rate-limit program, which can pause payouts to Solana or re-point their limits,
-  answers to one Sodax key, not the multisig (PR 604's review, H1; the daily watch fails on any change to it). Whether
-  payouts to Solana stay in the reviewed list is open with the Tech Lead: `REVIEWED_SODAX_SOLANA_PAYOUTS`
-  (`sodax-hub-assets.ts`) is the one switch, on as before. Off, no entry but Solana's own names Solana's records (every
+  answers to one Sodax key, not the multisig (PR 604's review, H1; the daily watch fails on any change to it). That key
+  can pause payouts to Solana or re-point their limits. This is accepted as a known risk (the Tech Lead, D1192): the
+  watch fails on any use of the key, and Solana payouts are not held. `REVIEWED_SODAX_SOLANA_PAYOUTS`
+  (`sodax-hub-assets.ts`) is the one switch, and it stays on. Off, no entry but Solana's own names Solana's records (every
   bridge still names `sodax-hub-asset-solana-usdc`, the vault member) or delivers there, and `destinationCovered` refuses Solana, so no card pays out on Solana whatever is signed (the reader
   and the listing are unchanged: a deposit made on Solana is not affected). Flipping it changes other entries' `code`, so
   an entry signed before the flip drops back to unsigned (fails closed). Tests:

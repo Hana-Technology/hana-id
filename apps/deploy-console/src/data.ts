@@ -14,7 +14,8 @@ import { deployTags } from './git.ts';
 import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
-import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
+import { DEPLOY_COMMANDS, type DeployController } from './deploy.ts';
+import { type EnvNextDeps, envNext, publicNext } from './resume.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -215,13 +216,16 @@ export function deployRunning(env: string, o: { root?: string; alive?: (pid: num
   return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
-/** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
-export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
+/**
+ * The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks, and
+ * after a run that ended without a word the line and the terminal steps: ./resume.ts). `o` as envNext's deps.
+ */
+export function consoleActions(controller: DeployController, o: EnvNextDeps = {}): ConsoleActions {
   return {
     state: (env) => {
-      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) });
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: publicNext(envNext(env, o)) };
     },
     start: controller.start,
     answer: controller.answer,

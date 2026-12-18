@@ -238,9 +238,21 @@ export function renderDeploy(d, o = {}) {
       ${d.next?.checks ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="checks"${off}>Run the checks again</button>` : ''}
     </div>`;
   const ended = r ? `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>` : '';
-  return `${busy}${err}${buttons}
+  const lost = d.next?.lost ? lostNote(d.next.lost, Boolean(d.next.resume)) : '';
+  return `${busy}${err}${buttons}${lost}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
+}
+
+/**
+ * After a deploy that ended without a word: one line (under Resume, or why there is none) and, for a stop in the
+ * databases, what to do in the terminal (text and commands to copy; the console runs none of them).
+ * @param {{line: string, recovery: {text?: string, cmd?: string}[]}} l
+ * @param {boolean} resumable
+ */
+function lostNote(l, resumable) {
+  const steps = (l.recovery ?? []).map((x) => `<li>${x.text ? esc(x.text) : ''}${x.cmd ? cmdLine(x.cmd) : ''}</li>`).join('');
+  return `<div class="${resumable ? 'sub' : 'jp-alert jp-alert-warning'} lost"><p>${esc(l.line)}</p>${steps ? `<ul class="recovery">${steps}</ul>` : ''}</div>`;
 }
 
 /** Whether an answer typed in the Deploy box is one the question takes: the plan's code or the env name. */
@@ -338,7 +350,8 @@ export function renderHistory(r) {
       const t = h.tag;
       const run = h.run;
       const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}` : badge('success', 'Tagged');
+      const resumed = run?.resumedBy ? ` <span class="muted">resumed by the run of ${esc(when(run.resumedBy.at))}</span>` : '';
+      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}${resumed}` : badge('success', 'Tagged');
       return `<tr><td>${esc(when(h.at))}</td><td>${what}</td><td>${status}</td><td class="num">${run ? esc(duration(run.durationMs)) : ''}</td></tr>`;
     })
     .join('');

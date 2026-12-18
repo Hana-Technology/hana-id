@@ -1325,6 +1325,41 @@ before its upload, and nothing after it runs. The box:
 - **Resume from `<step>`**: after a deploy that failed at a step (not a strict stop), `deploy:env <env> --strict
   --from <step>`, its question "Type `<env>` to go on." The server takes only the step the env's latest record
   offers, so no resume can be started after a strict stop, from the page or not.
+- **After a crash** (the console's process or its terminal killed, the machine shut down; closing the page stops
+  nothing, the run is in the console's process). A run killed mid-way leaves its record without an end; once its
+  process is gone it shows as "Ended without a word". Each Worker is uploaded whole or not at all, so the
+  env runs the new build on the Workers before the stop and the old one on the rest; a database change can be half
+  done. The Deploy box then reads the record (`apps/deploy-console/src/resume.ts`):
+  - **Resume from `<step>`**, with "The last deploy stopped without finishing." under it, when the run stopped in the
+    Workers leg or the checks: from the first Worker or check that has no recorded pass (the one that started without
+    an end, or the next one), that step included (a Worker deployed again with the same build changes nothing). It
+    runs `deploy:env <env> --strict --from <step>` like the Resume above, with the same guards, and only when: the
+    record is the env's newest deploy record; its process is gone (a reused pid can only make a dead run look alive,
+    never the reverse); no other live console holds the env's lock; HEAD is the run's commit and nothing is
+    uncommitted or untracked ("The checkout moved since that run: deploy again." otherwise). `deploy:env` is also
+    given that commit and tree, and refuses any other before a step runs.
+  - **No Resume**, with one line: stopped before it was confirmed ("The last deploy stopped before it was confirmed.
+    Nothing changed: deploy again."); stopped before the Workers ("The last deploy stopped before any Worker was
+    deployed: deploy again."); a step that ended "fail" without the run's end (it may be a strict stop), a record that
+    can't be read whole or is odd ("The last deploy stopped without finishing, and its record can't say where. Deploy
+    again, or finish in your terminal."); `--only` or `--skip-verify-check` ("The last run used options this page does
+    not run: finish it in your terminal."); every step finished ("Every step of the last deploy had finished.", or
+    with "Run the checks again to make its tag." when it has none); another console's lock ("Another deploy console
+    holds this env: wait for it.").
+  - **Stopped in the databases** (`deploy:all`'s database leg, or a `deploy:migrate` that started an apply): never
+    resumed here, since a database may be partly changed. The box says "The last deploy stopped during the database
+    changes, so it can't be resumed here. In your terminal:" and lists, from the record: the databases finished and
+    the one that may be partly changed (`deploy:all`'s record has only the leg, so these come from its run log's
+    `── apply:` and `done:` lines; when it can't tell: "Which databases it changed is not in its record: see the
+    terminal that ran it."), then for each D1 changed or being changed the commands to copy: `wrangler d1
+    time-travel info <db> --timestamp=<the leg's start>` for the bookmark of that time, then `wrangler d1
+    time-travel restore <db> --bookmark=<bookmark>`, and for the ledger Neon's point-in-time restore to that time.
+    The record keeps no bookmarks (the run log's are redacted): the ones `deploy:migrate` printed are in the
+    terminal that ran it (`<db>: bookmark …`) and are closer than the time. Read "Restoring a D1 database (Time
+    Travel)" before any restore; then `corepack pnpm deploy:prepare <env>` (reads only) shows what is still
+    waiting, and a new Deploy applies it. The console runs none of these.
+  - In History, a run that failed or ended without a word, followed by a `deploy:env --from` on the same commit,
+    reads "resumed by the run of <time>".
 - **Run the checks again**: after any deploy, `deploy:env <env> --only check,check-watchdog,check-near-reviewed`.
 - A **strict stop** (wrangler's, or a pre-check's) shows under Last deploy what was found and "Finish in your
   terminal, where wrangler asks:" with `corepack pnpm deploy:env <env> --from <step>`; there is no Resume or Overwrite
@@ -1363,7 +1398,8 @@ reaches the page**: the page gets only the run's own text lines (each redacted, 
 the state and record carry no env value. The rollout reads' output goes to neither: their step log keeps only the
 `versions` (id and share), not the deployment's author email; other output is kept with email addresses masked. Tests:
 `apps/deploy-console/test/server.test.ts` (forged cross-origin, no Origin, other ports, form posts, missing or wrong
-token, oversized body, GET on an action), `test/deploy.test.ts` (tokens, stale answers, the lock, concurrent runs, bad
+token, oversized body, GET on an action, a resume step or commit sent by the page), `test/resume.test.ts` (where a
+crashed run goes on from, each refusal, the database steps), `test/deploy.test.ts` (tokens, stale answers, the lock, concurrent runs, bad
 input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
 rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
 terminal path unchanged).

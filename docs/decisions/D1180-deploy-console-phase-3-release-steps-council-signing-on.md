@@ -1,4 +1,4 @@
-### D1179. Deploy console phase 3: release steps, council signing on sandbox envs, NEAR read retries
+### D1180. Deploy console phase 3: release steps, council signing on sandbox envs, NEAR read retries
 - Date 2026-12-18 · Status: **decided by the Tech Lead 2026-12-18; to be built in pieces** · Branch: `docs/d1179-console-phase3`
 - **Decision.** Phase 3 puts the release's command-line steps in the deploy console (design: phase 3 release steps, sections 2 to 4). Seven choices:
   1. The console signs the sandbox council votes (propose, approve) and the contract execute. Sandbox envs only, one typed code per transaction, worked out from exactly what is signed (signer, key, receiver, each action). This **amends D1086's "the console never reads key files"**: key files are read only inside a send, in the console's process, and never reach the browser. Never for mainnet, which keeps four eyes on separate people and devices. It builds on D991 (the guided contract upgrade) and D658 (the command that sends chooses, not the panel): the same lib code signs, with no second signing path.

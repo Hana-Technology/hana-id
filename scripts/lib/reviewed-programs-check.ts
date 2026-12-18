@@ -72,7 +72,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SuiObjectRead, readSuiHead, readSuiObject, suiFieldText, suiMultisigAddress } from './sui-program-read.ts';
+import { type SuiObjectRead, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
@@ -870,9 +870,20 @@ async function readSuiProgram(t: SuiGrpcTransport, p: Exclude<SuiProgramRecord, 
   }
   const r = await readSuiObject(t, p.object, 'json', PROGRAM_CHECK_TIMEOUT_MS);
   const j = r.json ?? {};
-  const fields: Record<string, string> = {};
-  for (const [k, v] of Object.entries(j)) if (!p.moving.includes(k)) fields[k] = suiFieldText(v);
-  for (const k of p.moving) if (!Object.hasOwn(j, k)) throw new ProgramReadError(`${p.object}: its value has no ${k} (an answer out of shape)`);
+  // Compared as the provider's JSON gives them, type for type; what moves (a field, or one key of an object field)
+  // must be there and is left out.
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(j)) if (!p.moving.includes(k)) fields[k] = v;
+  for (const m of p.moving) {
+    const [k, sub] = m.split('.') as [string, string | undefined];
+    const v = j[k];
+    if (sub === undefined) {
+      if (!Object.hasOwn(j, k)) throw new ProgramReadError(`${p.object}: its value has no ${k} (an answer out of shape)`);
+      continue;
+    }
+    if (typeof v !== 'object' || v === null || Array.isArray(v) || !Object.hasOwn(v, sub)) throw new ProgramReadError(`${p.object}: its value has no ${m} (an answer out of shape)`);
+    fields[k] = Object.fromEntries(Object.entries(fields[k] as Record<string, unknown>).filter(([x]) => x !== sub));
+  }
   return { view: { type: r.objectType, owner: r.owner, fields }, version: r.version, read: r };
 }
 
@@ -884,10 +895,10 @@ function suiRecordView(p: Exclude<SuiProgramRecord, SuiMultisigRecord>): object 
 }
 
 /** The recorded object version a read must not go below, and whether moving above it is a notice. */
-function suiFloor(p: Exclude<SuiProgramRecord, SuiMultisigRecord>): { floor: bigint; watch: boolean } {
-  if (p.kind === 'sui-package') return { floor: BigInt(p.version), watch: false };
-  if (p.kind === 'sui-upgrade-cap') return { floor: BigInt(p.objectVersion), watch: true };
-  return { floor: BigInt(p.objectVersion), watch: p.watch };
+function suiFloor(p: Exclude<SuiProgramRecord, SuiMultisigRecord>): { floor: bigint; watch: boolean; moveFails: boolean } {
+  if (p.kind === 'sui-package') return { floor: BigInt(p.version), watch: false, moveFails: false };
+  if (p.kind === 'sui-upgrade-cap') return { floor: BigInt(p.objectVersion), watch: true, moveFails: false };
+  return { floor: BigInt(p.objectVersion), watch: p.watch, moveFails: p.watch && p.moveFails === true };
 }
 
 const suiCounter = (net: SuiNetworkRecord, p: SuiUpgradeCapRecord | SuiObjectRecord, checkpoint: number): WatchedCounter => {
@@ -932,11 +943,12 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
     headsOk = false;
   }
   const at = headsOk ? Math.min(...cps) : 0;
+  let allRead = headsOk;
   for (const p of programs) {
     if (p.kind === 'sui-multisig') continue; // offline: recordNetworkProblems
     const reads: { label: string; read: object | null }[] = [];
     const counters: CounterRead[] = [];
-    const { floor, watch } = suiFloor(p);
+    const { floor, watch, moveFails } = suiFloor(p);
     for (const l of live) {
       if (l.t === null) {
         reads.push({ label: l.label, read: null });
@@ -946,6 +958,9 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
       try {
         const v = await readSuiProgram(l.t, p);
         if (v.version < floor) throw new ProgramReadError(`object version ${v.version} on ${l.label} is below the record's ${floor}: a stale or replayed answer`);
+        if (moveFails && v.version > floor) {
+          out.failures.push(`${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable (the executor set), so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
+        }
         out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: version ${v.version}, digest ${v.read.digest}, last transaction ${v.read.previousTransaction}, ${JSON.stringify(v.view)}`);
         reads.push({ label: l.label, read: v.view });
         counters.push({ label: l.label, value: Number(v.version), why: '' });
@@ -953,12 +968,14 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         out.failures.push(`${TAG} ${p.id}: ${l.label}: ${(e as Error).message}`);
         reads.push({ label: l.label, read: null });
         counters.push({ label: l.label, value: null, why: (e as Error).message });
+        allRead = false;
       }
     }
     judge(out, p.id, suiRecordView(p), reads);
-    if (watch && p.kind !== 'sui-package') watchCounter(out, suiCounter(net, p, at), counters);
+    if (watch && !moveFails && p.kind !== 'sui-package') watchCounter(out, suiCounter(net, p, at), counters);
   }
-  if (headsOk) out.at[key] = at;
+  // The checkpoint the run is recorded at only when every read answered: a partial run names none.
+  if (allRead) out.at[key] = at;
 }
 
 /**
@@ -998,6 +1015,30 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
   if (!cap) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded naming the reviewed package ${sodax.assetManager.package}`);
   else if (pkg && cap.version !== pkg.version) problems.push(`${TAG} ${cap.id}: version ${cap.version} isn't the reviewed package's ${pkg.version}`);
   if (state && state.fields.chain_id !== String(sodax.relayChainId)) problems.push(`${TAG} ${state.id}: chain_id isn't recorded as Sui's relay id ${sodax.relayChainId}`);
+  // Each line's AdminCap, owned by a recorded multisig and watched: the asset manager's, the connection's and the rate
+  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): its
+  // executor set is dynamic fields a read by id can't see whole; one executor field must be recorded.
+  const rateLimits = config ? objects.find((o) => o.object === config.fields.rate_limit_state_id) : undefined;
+  const lines: [SuiObjectRecord | undefined, string, string][] = [
+    [config, 'asset_manager', 'the asset manager'],
+    [state, 'connectionv3', 'the connection'],
+    [rateLimits, 'rate_limits', 'the rate limits'],
+  ];
+  for (const [holder, module, what] of lines) {
+    if (!holder) continue;
+    const type = `${holder.type.split('::')[0]}::${module}::AdminCap`;
+    const cap = objects.find((o) => o.type === type);
+    if (!cap || cap.owner.kind !== 'address' || !cap.watch) problems.push(`${TAG} ${sodax.name}: ${what}'s AdminCap (${type}) isn't recorded as an owned, watched cap`);
+    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`);
+  }
+  if (config && !objects.some((o) => o.dynamicField?.parent === config.object && o.dynamicField.keyType.endsWith('::asset_manager::ExecutorKey'))) problems.push(`${TAG} ${sodax.name}: no executor of the Config is recorded`);
+  // The UpgradeCap of each package version 11 links to (the framework's 0x1 and 0x2 aside), at the linked version.
+  for (const l of pkg?.linkage ?? []) {
+    if (/^0x0{63}[12]$/u.test(l.original)) continue;
+    const c = on.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-cap' && p.package === l.upgraded);
+    if (!c) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded for the linked package ${l.upgraded}`);
+    else if (c.version !== l.version) problems.push(`${TAG} ${c.id}: version ${c.version} isn't the linked version ${l.version}`);
+  }
   return problems;
 }
 
@@ -1023,6 +1064,17 @@ export function suiRecordProblems(record: ReviewedProgramRecord): string[] {
   const isAdmin = (network: ProgramNetwork, a: string) => multisigs.some((m) => m.network === network && m.address === a);
   for (const p of sui) {
     if (p.kind === 'sui-upgrade-cap' && !isAdmin(p.network, p.owner)) problems.push(`${TAG} ${p.id}: its owner ${p.owner} is no recorded multisig on ${JSON.stringify(p.network)}`);
+    if (p.kind === 'sui-object' && p.dynamicField) {
+      let derived: string | null = null;
+      try {
+        derived = suiDynamicFieldId(p.dynamicField.parent, p.dynamicField.keyType, p.dynamicField.key);
+      } catch (e) {
+        problems.push(`${TAG} ${p.id}: ${(e as Error).message}`);
+      }
+      if (derived !== null && derived !== p.object) problems.push(`${TAG} ${p.id}: its parent and key make the dynamic field ${derived}, not ${p.object}`);
+      if (p.owner.kind !== 'object' || p.owner.address !== p.dynamicField.parent) problems.push(`${TAG} ${p.id}: a dynamic field must be owned by its parent ${p.dynamicField.parent}`);
+      if (!sui.some((x) => x.kind === 'sui-object' && x.network === p.network && (x.object === p.dynamicField!.parent || (typeof x.fields.token_configs === 'object' && (x.fields.token_configs as { id?: unknown })?.id === p.dynamicField!.parent)))) problems.push(`${TAG} ${p.id}: its parent ${p.dynamicField.parent} is no recorded object or table`);
+    }
     if (p.kind === 'sui-object' && p.owner.kind === 'address' && !isAdmin(p.network, p.owner.address)) problems.push(`${TAG} ${p.id}: its owner ${p.owner.address} is no recorded multisig on ${JSON.stringify(p.network)}`);
     if (p.kind === 'sui-object' && (p.moving.some((k) => Object.hasOwn(p.fields, k)) || Object.keys(p.fields).length === 0)) problems.push(`${TAG} ${p.id}: a field is both compared and moving, or none is compared`);
     if ((p.kind === 'sui-upgrade-cap' || p.kind === 'sui-object') && !countOk(p.objectVersion, 1)) problems.push(`${TAG} ${p.id}: the record's objectVersion is ${JSON.stringify(p.objectVersion)}, not an object version`);
@@ -1066,8 +1118,20 @@ export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETW
 /** The hub assets whose hub words the record holds: those of the EVM and Stellar networks. */
 export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => SODAX_NETWORKS.some((n) => n.id === h.network && n.kind !== 'sui'));
 
-export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS): string[] {
+export function recordNetworkProblems(
+  record: ReviewedProgramRecord,
+  networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS,
+  hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS,
+  entries: readonly { readonly id: string; readonly network: string; readonly code: readonly string[] }[] = REVIEWED_PROGRAMS,
+): string[] {
   const problems: string[] = [];
+  // The guard for piece M5d: once any entry is on Sui or names a Sui record, the hub's words for a Sui network (relay
+  // id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held like any
+  // other network's, so a Sui entry can't land without them.
+  const suiRecords = new Set(record.programs.filter((p) => p.kind.startsWith('sui-')).map((p) => p.id));
+  const suiHub = entries.some((e) => networks.some((n) => n.kind === 'sui' && n.id === e.network) || e.code.some((c) => suiRecords.has(c)));
+  const skipHub = (n: WatchedSodaxNetwork): boolean => n.kind === 'sui' && !suiHub;
+  const assetsOf = (n: WatchedSodaxNetwork): readonly SodaxHubAsset[] => (n.kind === 'sui' ? SODAX_HUB_ASSETS : hubAssets).filter((x) => x.network === n.id);
   /** Keys that name the hub or a Sodax network rightly: only those are held to the shape below. */
   const good = new Set<ProgramNetwork>();
   const hub = Object.hasOwn(record.networks, HUB.key) ? record.networks[HUB.key] : undefined;
@@ -1112,12 +1176,12 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
   if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
   else {
     for (const n of networks) {
-      if (n.kind === 'sui') continue; // not recorded yet (WatchedSodaxNetwork)
+      if (skipHub(n)) continue; // not recorded yet (WatchedSodaxNetwork); required once a Sui entry exists
       const relay = n.relayChainId;
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
-      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.assetManager}`);
-      for (const h of hubAssets.filter((x) => x.network === n.id)) {
+      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.assetManager}`);
+      for (const h of assetsOf(n)) {
         if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
           problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);
         }
@@ -1153,7 +1217,7 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
     const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
     if (hubValidators) {
       for (const n of networks) {
-        if (n.kind === 'sui') continue; // not recorded yet (WatchedSodaxNetwork)
+        if (skipHub(n)) continue;
         if (!wordOf(hubValidators, `perChain[${n.relayChainId}] validators length`) || !wordOf(hubValidators, `perChain[${n.relayChainId}] threshold`)) problems.push(`${TAG} ${hubValidators.id}: no validator set for Sodax's ${n.name} (perChain[${n.relayChainId}])`);
       }
     }

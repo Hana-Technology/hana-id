@@ -216,7 +216,10 @@ The record watches each of them:
   `version`, `policy`: `sui-upgrade-cap`, whose new `version` fails the check before Sodax switches the Config), the
   shared Config, the connection's State and the rate limits' state (type, owner, the recorded fields of the Move
   value: `sui-object`; fields that move with every message are named and left out, any other field fails), the three
-  admin caps' owners, and the 2-of-4 multisig (`sui-multisig`, its address recomputed offline from its keys). Each
+  admin caps' owners, the Config's executor and the SUI and USDC rate limits (dynamic fields, their ids derived
+  offline from parent and key), the linked packages' UpgradeCaps, and the 2-of-4 multisig (`sui-multisig`, its address
+  recomputed offline from its keys; in effect 2 of 3: the fourth key, "maven" and zero bytes, is not a valid Ed25519
+  point). Any use of the asset manager's AdminCap fails (it can add an executor a read by id can't see). Each
   cap's object version is watched like the Safe's counter: higher is a notice, lower fails (a stale or replayed
   answer). When the check fails on a new Sui version, `scripts/sui-package-diff.ts` compares the two packages and
   prints the disassembly commands; docs/operations.md "When Sodax upgrades its Sui package" says which size of
@@ -238,8 +241,8 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
   message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
   Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
-  the message layer's executors, Stellar's message layer, and on Sui the values kept in dynamic fields and the hub's
-  words for relay id 21. The Tech Lead weighs these in question 7.
+  the message layer's executors, Stellar's message layer, and on Sui the other tokens' rate limits and the hub's
+  words for relay id 21 (required once a Sui entry exists). The Tech Lead weighs these in question 7.
 
 ## Removal
 

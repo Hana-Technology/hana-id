@@ -7,7 +7,7 @@ import { SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { lenField, varintField } from '@hana-id/core/sui-preview';
 import { checkSuiPrograms, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
-import { SUI_GET_OBJECT, SUI_SERVICE_INFO, type SuiObjectRead, parseSuiHead, parseSuiObject, suiJsonValue, suiMultisigAddress } from '../lib/sui-program-read.ts';
+import { SUI_GET_OBJECT, SUI_SERVICE_INFO, type SuiObjectRead, parseSuiHead, parseSuiObject, suiDynamicFieldId, suiJsonValue, suiMultisigAddress, suiStringKey } from '../lib/sui-program-read.ts';
 import { SUI_FIXTURE, type SuiTweak, askedOf, encodeHead, encodeJson, encodeObject, recordedHead, recordedObject, suiReplay } from './sui-programs-fixture.ts';
 
 const R = REVIEWED_PROGRAM_RECORD;
@@ -21,6 +21,10 @@ const CAP = sui.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-ca
 const CONFIG = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-asset-manager-config')!;
 const STATE = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-connection-state')!;
 const ADMIN = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-asset-manager-admin-cap')!;
+const CONN_ADMIN = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-connection-admin-cap')!;
+const EXECUTOR = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-asset-manager-executor')!;
+const SUI_LIMIT = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limit-sui')!;
+const RATE_STATE = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limits-state')!;
 const MULTISIG = sui.find((p): p is SuiMultisigRecord => p.kind === 'sui-multisig')!;
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSuiNetwork => n.kind === 'sui')!;
 const NEW_PACKAGE = `0x${'ab'.repeat(32)}`;
@@ -127,11 +131,18 @@ describe('the UpgradeCap or an admin cap changed fails', () => {
     expect(away.failures.filter((f) => f.startsWith(`reviewed-programs ${ADMIN.id}: owner is`))).toHaveLength(2);
     const shared = await run(objectTweak(ADMIN.object, (o) => ({ ...o, owner: { kind: 'shared', initialSharedVersion: '5' } })));
     expect(shared.failures.filter((f) => f.startsWith(`reviewed-programs ${ADMIN.id}: owner is`))).toHaveLength(2);
-    const used = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n })));
+    const used = await run(objectTweak(CONN_ADMIN.object, (o) => ({ ...o, version: o.version + 3n })));
     expect(used.failures).toEqual([]);
     expect(used.notices).toHaveLength(1);
     expect(used.notices[0]).toMatch(/Not a failure: the check passes/u);
-    expect(used.notices[0]).toContain(`change \`objectVersion: ${ADMIN.objectVersion}\` in the ${ADMIN.id} entry to \`objectVersion: ${ADMIN.objectVersion + 3}\``);
+    expect(used.notices[0]).toContain(`change \`objectVersion: ${CONN_ADMIN.objectVersion}\` in the ${CONN_ADMIN.id} entry to \`objectVersion: ${CONN_ADMIN.objectVersion + 3}\``);
+  });
+
+  it('the asset manager’s AdminCap used at all (it can add an executor the check can’t see): fails, no notice', async () => {
+    const used = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n })));
+    expect(used.failures).toHaveLength(2);
+    for (const f of used.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${ADMIN.id}: object version ${ADMIN.objectVersion + 3} on .*, the record says ${ADMIN.objectVersion}: it was used since the record`, 'u'));
+    expect(used.notices).toEqual([]);
   });
 });
 
@@ -193,8 +204,10 @@ describe('a malformed answer fails, never reads as unchanged', () => {
   });
 
   it('a provider that does not answer: fails, the program is affected, the counter notice says it couldn’t read', async () => {
-    const r = await run(objectTweak(ADMIN.object, () => new Error('no answer in 10000 ms'), [SUISCAN]));
-    expect(r.failures).toEqual([`reviewed-programs ${ADMIN.id}: ${HOST(SUISCAN)}: no answer in 10000 ms`, `reviewed-programs ${ADMIN.id}: only 1 of the 2 providers answered: the check needs both`]);
+    const r = await run(objectTweak(CONN_ADMIN.object, () => new Error('no answer in 10000 ms'), [SUISCAN]));
+    expect(r.failures).toEqual([`reviewed-programs ${CONN_ADMIN.id}: ${HOST(SUISCAN)}: no answer in 10000 ms`, `reviewed-programs ${CONN_ADMIN.id}: only 1 of the 2 providers answered: the check needs both`]);
+    // A partial run names no checkpoint.
+    expect(r.at).toEqual({});
     expect(r.notices[0]).toMatch(/couldn't read the object version/u);
   });
 });
@@ -231,7 +244,7 @@ describe('the record’s own Sui rules (offline)', () => {
     expect(suiRecordProblems(key)[0]).toMatch(/^reviewed-programs sodax-sui-admin: its members and threshold make 0x[0-9a-f]{64}, not 0x06b9841e/u);
     const thr = swap((p) => (p.kind === 'sui-multisig' ? { ...p, threshold: 3 } : p));
     expect(suiRecordProblems(thr)[0]).toMatch(/its members and threshold make/u);
-    const owner = swap((p) => (p.kind === 'sui-upgrade-cap' ? { ...p, owner: OTHER } : p));
+    const owner = swap((p) => (p.id === CAP.id && p.kind === 'sui-upgrade-cap' ? { ...p, owner: OTHER } : p));
     expect(suiRecordProblems(owner)).toEqual([`reviewed-programs ${CAP.id}: its owner ${OTHER} is no recorded multisig on "sui"`]);
     expect(() => suiMultisigAddress([{ scheme: 0, signer: 'AAAA', weight: 1 }], 1)).toThrow(TypeError);
   });
@@ -247,9 +260,9 @@ describe('the record’s own Sui rules (offline)', () => {
     expect(recordNetworkProblems(hub)[0]).toMatch(/hub_asset_manager 0x0707.* isn't the hub asset manager the record watches on Sonic/u);
     const relay = swap((p) => (p.id === STATE.id ? { ...STATE, fields: { ...STATE.fields, chain_id: '22' } } : p));
     expect(recordNetworkProblems(relay)).toEqual([`reviewed-programs ${STATE.id}: chain_id isn't recorded as Sui's relay id 21`]);
-    const cap = swap((p) => (p.kind === 'sui-upgrade-cap' ? { ...p, version: '12' } : p));
+    const cap = swap((p) => (p.id === CAP.id && p.kind === 'sui-upgrade-cap' ? { ...p, version: '12' } : p));
     expect(recordNetworkProblems(cap)).toEqual([`reviewed-programs ${CAP.id}: version 12 isn't the reviewed package's 11`]);
-    const none = { ...R, programs: R.programs.filter((p) => p.kind !== 'sui-upgrade-cap') };
+    const none = { ...R, programs: R.programs.filter((p) => p.id !== CAP.id) };
     expect(recordNetworkProblems(none)).toEqual([`reviewed-programs Sui: no UpgradeCap is recorded naming the reviewed package ${ROW.assetManager.package}`]);
     const chain = { ...R, networks: { ...R.networks, sui: { ...R.networks.sui, chainIdentifier: '4c78adac' } } };
     expect(recordNetworkProblems(chain)[0]).toMatch(/^reviewed-programs Sui: keyed "sui" on Sui chain "4c78adac", but Sodax's "sui" is Sui on Sui chain/u);
@@ -260,5 +273,87 @@ describe('the record’s own Sui rules (offline)', () => {
     expect(suiRecordProblems(both2)).toEqual([`reviewed-programs ${STATE.id}: a field is both compared and moving, or none is compared`]);
     const v = swap((p) => (p.id === ADMIN.id ? { ...ADMIN, objectVersion: 0 } : p));
     expect(suiRecordProblems(v)).toEqual([`reviewed-programs ${ADMIN.id}: the record's objectVersion is 0, not an object version`]);
+  });
+});
+
+describe('dynamic fields, tables and linked caps (review round)', () => {
+  const swap = (f: (p: (typeof R.programs)[number]) => (typeof R.programs)[number] | null): ReviewedProgramRecord => ({ ...R, programs: R.programs.map(f).filter((p): p is (typeof R.programs)[number] => p !== null) });
+
+  it('the executor and each recorded token limit sit at the id their parent and key make (offline)', () => {
+    for (const p of [EXECUTOR, SUI_LIMIT]) expect(suiDynamicFieldId(p.dynamicField!.parent, p.dynamicField!.keyType, p.dynamicField!.key)).toBe(p.object);
+    const wrong = swap((p) => (p.id === SUI_LIMIT.id ? { ...SUI_LIMIT, dynamicField: { ...SUI_LIMIT.dynamicField!, key: suiStringKey('0x2::sui::SUI') } } : p));
+    expect(suiRecordProblems(wrong)[0]).toMatch(new RegExp(`^reviewed-programs ${SUI_LIMIT.id}: its parent and key make the dynamic field 0x[0-9a-f]{64}, not ${SUI_LIMIT.object}$`, 'u'));
+  });
+
+  it('the executor switched off or another one in its place; a token limit raised; a token added to the table: fail', async () => {
+    const off = await run(objectTweak(EXECUTOR.object, (o) => ({ ...o, json: { ...o.json, value: false } })));
+    expect(off.failures.filter((f) => f.startsWith(`reviewed-programs ${EXECUTOR.id}: fields is`))).toHaveLength(2);
+    const other = await run(objectTweak(EXECUTOR.object, (o) => ({ ...o, json: { ...o.json, name: { executor: OTHER } } })));
+    expect(other.failures.filter((f) => f.startsWith(`reviewed-programs ${EXECUTOR.id}:`))).toHaveLength(2);
+    const raised = await run(objectTweak(SUI_LIMIT.object, (o) => ({ ...o, json: { ...o.json, value: { ...(o.json!.value as object), max_available: '99999999999999999' } } })));
+    expect(raised.failures.filter((f) => f.startsWith(`reviewed-programs ${SUI_LIMIT.id}: fields is`))).toHaveLength(2);
+    const added = await run(objectTweak(RATE_STATE.object, (o) => ({ ...o, json: { ...o.json, token_configs: { ...(o.json!.token_configs as object), size: '20' } } })));
+    expect(added.failures.filter((f) => f.startsWith(`reviewed-programs ${RATE_STATE.id}:`))).toHaveLength(2);
+    // What a payout moves (how much is available, when it was last used) and a version above the record: no failure.
+    const payout = await run(objectTweak(SUI_LIMIT.object, (o) => ({ ...o, version: o.version + 9n, json: { ...o.json, value: { ...(o.json!.value as object), available: '1', last_updated: '1797600000' } } })));
+    expect(payout.failures).toEqual([]);
+    // A moving key missing is an answer out of shape.
+    const missing = await run(objectTweak(SUI_LIMIT.object, (o) => ({ ...o, json: { ...o.json, value: { max_available: '43825908585600', rate_per_second: '1217386349', available: '1' } } })));
+    expect(missing.failures[0]).toMatch(/its value has no value\.last_updated/u);
+  });
+
+  it('a table re-pointed (its id) fails; only its size moves', async () => {
+    const receipts = await run(objectTweak(STATE.object, (o) => ({ ...o, json: { ...o.json, receipts: { id: OTHER, size: '24172' } } })));
+    expect(receipts.failures.filter((f) => f.startsWith(`reviewed-programs ${STATE.id}: fields is`))).toHaveLength(2);
+    const deposits = await run(objectTweak(CONFIG.object, (o) => ({ ...o, json: { ...o.json, token_deposits: { id: OTHER, size: '20' } } })));
+    expect(deposits.failures.filter((f) => f.startsWith(`reviewed-programs ${CONFIG.id}: fields is`))).toHaveLength(2);
+    const executed = await run(objectTweak(RATE_STATE.object, (o) => ({ ...o, json: { ...o.json, executed_messages: { id: OTHER, size: '36' } } })));
+    expect(executed.failures.filter((f) => f.startsWith(`reviewed-programs ${RATE_STATE.id}: fields is`))).toHaveLength(2);
+    const sizes = await run(objectTweak(STATE.object, (o) => ({ ...o, json: { ...o.json, receipts: { ...(o.json!.receipts as object), size: '30000' } } })));
+    expect(sizes.failures).toEqual([]);
+  });
+
+  it('a value of another JSON type (a number where a string was recorded) fails; a non-finite number is refused', async () => {
+    const r = await run(objectTweak(CONFIG.object, (o) => ({ ...o, json: { ...o.json, version: 7 } })));
+    expect(r.failures.filter((f) => f.startsWith(`reviewed-programs ${CONFIG.id}: fields is`))).toHaveLength(2);
+    const nan = new Uint8Array(9);
+    nan[0] = (2 << 3) | 1;
+    new DataView(nan.buffer).setFloat64(1, Number.NaN, true);
+    expect(() => suiJsonValue(nan)).toThrow(/not finite/u);
+  });
+
+  it('a linked package’s UpgradeCap names a new version: fails', async () => {
+    const linked = sui.find((p): p is SuiUpgradeCapRecord => p.id === 'sodax-sui-connection-upgrade-cap')!;
+    const r = await run(objectTweak(linked.cap, (o) => ({ ...o, json: { ...o.json, version: '3', package: NEW_PACKAGE } })));
+    expect(r.failures.filter((f) => f.startsWith(`reviewed-programs ${linked.id}:`))).toHaveLength(4);
+  });
+
+  it('the record must hold each AdminCap, the executor, the asset manager cap failing on use, and each linked cap', () => {
+    expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-rate-limits-admin-cap' ? null : p)))).toEqual([`reviewed-programs Sui: the rate limits's AdminCap (${RATE_STATE.type.split('::')[0]}::rate_limits::AdminCap) isn't recorded as an owned, watched cap`]);
+    expect(recordNetworkProblems(swap((p) => (p.id === ADMIN.id ? { ...ADMIN, moveFails: false } : p)))).toEqual([`reviewed-programs ${ADMIN.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`]);
+    expect(recordNetworkProblems(swap((p) => (p.id === EXECUTOR.id ? null : p)))).toEqual(['reviewed-programs Sui: no executor of the Config is recorded']);
+    expect(recordNetworkProblems(swap((p) => (p.id === 'sodax-sui-dependency-upgrade-cap' ? null : p)))).toEqual(['reviewed-programs Sui: no UpgradeCap is recorded for the linked package 0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4']);
+  });
+});
+
+describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 21 must be recorded first', () => {
+  const entry = (network: string, code: readonly string[] = []) => ({ id: `sodax-${network}-swap`, network, code });
+
+  it('no Sui entry today: nothing is asked of the hub for Sui', () => {
+    expect(recordNetworkProblems(R)).toEqual([]);
+    expect(recordNetworkProblems(R, undefined, undefined, [entry('base', ['sodax-asset-manager-base'])])).toEqual([]);
+  });
+
+  it('a Sui entry, or any entry naming a Sui record, fails until relayMode[21], spokeAssetManager[21], assets[21][…] and perChain[21] are recorded', () => {
+    const want = [
+      "reviewed-programs sodax-hub-asset-manager-settings: no relayMode[21] word for Sodax's Sui",
+      `reviewed-programs sodax-hub-asset-manager-settings: spokeAssetManager[21] isn't recorded as Sodax's Sui asset manager ${ROW.assetManager.package}`,
+    ];
+    for (const e of [entry('sui'), entry('base', [CAP.id])]) {
+      const p = recordNetworkProblems(R, undefined, undefined, [e]);
+      expect(p.slice(0, 2)).toEqual(want);
+      expect(p.some((x) => /no assets\[21\]\[…\] word names the hub asset 0x[0-9a-fA-F]{40} \(Sui /u.test(x))).toBe(true);
+      expect(p.at(-1)).toBe("reviewed-programs sodax-message-validators-sonic: no validator set for Sodax's Sui (perChain[21])");
+    }
   });
 });

@@ -130,7 +130,9 @@ export function suiJsonValue(b: Uint8Array, depth = 0): unknown {
     case 2: {
       if (f.wire !== 1) return bad('a JSON number out of shape');
       const u = (f as { bytes: Uint8Array }).bytes;
-      return new DataView(u.buffer, u.byteOffset, 8).getFloat64(0, true);
+      const n = new DataView(u.buffer, u.byteOffset, 8).getFloat64(0, true);
+      // NaN and the infinities have no JSON form: compared as text they would read as null.
+      return Number.isFinite(n) ? n : bad('a JSON number that is not finite');
     }
     case 3:
       return text(bytes());
@@ -272,9 +274,39 @@ export function suiMultisigAddress(members: readonly SuiMultisigMember[], thresh
   return `0x${bytesToHex(blake2b(concatBytes(...parts), { dkLen: 32 }))}`;
 }
 
-/** A field of an object's Move value as the record writes it: a string as it is, anything else as sorted JSON. */
-export function suiFieldText(v: unknown): string {
-  const canonical = (x: unknown): unknown =>
-    Array.isArray(x) ? x.map(canonical) : typeof x === 'object' && x !== null ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canonical((x as Record<string, unknown>)[k])])) : x;
-  return typeof v === 'string' ? v : JSON.stringify(canonical(v));
+/** A Move struct type as a dynamic field's key type names it: `0x…::module::Name` (no type parameters). */
+const STRUCT_TYPE = /^(0x[0-9a-f]{1,64})::([A-Za-z_]\w*)::([A-Za-z_]\w*)$/u;
+
+const uleb = (n: number): Uint8Array => {
+  const out: number[] = [];
+  do {
+    let b = n & 0x7f;
+    n >>>= 7;
+    if (n > 0) b |= 0x80;
+    out.push(b);
+  } while (n > 0);
+  return Uint8Array.from(out);
+};
+const bcsString = (s: string): Uint8Array => {
+  const b = new TextEncoder().encode(s);
+  return concatBytes(uleb(b.length), b);
+};
+
+/** A Move string's BCS bytes, hex (a `Table<String, _>` key: its length, then its UTF-8). */
+export const suiStringKey = (s: string): string => bytesToHex(bcsString(s));
+
+/**
+ * A dynamic field's object id, offline: blake2b-256 of 0xf0, the parent's 32 bytes, the key's BCS length (u64,
+ * little-endian), the key's BCS bytes, and the key type's BCS TypeTag (a struct: 7, its address, module and name, no
+ * type parameters). Throws TypeError for a parent, key or type out of shape.
+ */
+export function suiDynamicFieldId(parent: string, keyType: string, keyBcsHex: string): string {
+  const m = STRUCT_TYPE.exec(keyType);
+  if (canonicalSuiAddress(parent) !== parent || m === null || !/^(?:[0-9a-f]{2})+$/u.test(keyBcsHex)) throw new TypeError('sui-program-read: a dynamic field out of shape');
+  const addr = Uint8Array.from(Buffer.from(m[1]!.slice(2).padStart(64, '0'), 'hex'));
+  const tag = concatBytes(Uint8Array.of(7), addr, bcsString(m[2]!), bcsString(m[3]!), Uint8Array.of(0));
+  const key = Uint8Array.from(Buffer.from(keyBcsHex, 'hex'));
+  const len = new Uint8Array(8);
+  new DataView(len.buffer).setBigUint64(0, BigInt(key.length), true);
+  return `0x${bytesToHex(blake2b(concatBytes(Uint8Array.of(0xf0), Uint8Array.from(Buffer.from(parent.slice(2), 'hex')), len, key, tag), { dkLen: 32 }))}`;
 }

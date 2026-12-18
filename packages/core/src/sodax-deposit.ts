@@ -26,8 +26,8 @@
 // user's own Solana or Sui address, when the caller's listing has that network and its wallets name that address.
 // A deposit signed on Sui mainnet is read by readSodaxSuiDeposit (piece M5b); the whole-request reader only takes a Sui
 // deposit from an explicitly decoded mainnet Sodax request. One signed on Solana mainnet is read by
-// readSodaxSolanaDeposit (piece M6b), which nothing calls yet: no entry, no signing rule and no window reads it, and
-// readSodaxDeposit (the whole request) still reads a Solana request as `not_sodax`.
+// readSodaxSolanaDeposit (piece M6b); the whole-request reader likewise takes a Solana deposit only from an explicitly
+// decoded mainnet Sodax request (the decoder's `sodaxSolana` option, which only the staff demo passes).
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { DecodedApproval } from './decode/request.ts';
@@ -154,7 +154,7 @@ function checkedNetworks(): { readonly stellar: SodaxStellarNetwork; readonly su
   return { stellar: stellar[0] as SodaxStellarNetwork, sui: sui[0] as SodaxSuiNetwork, solana: solana[0] as SodaxSolanaNetwork };
 }
 const { stellar: STELLAR_NETWORK, sui: SUI_NETWORK, solana: SOLANA_NETWORK } = checkedNetworks();
-export { SUI_NETWORK as SODAX_SUI };
+export { SUI_NETWORK as SODAX_SUI, SOLANA_NETWORK as SODAX_SOLANA };
 
 const networkOf = (m: SodaxUsdcVaultMember): SodaxNetwork => sodaxNetworkById(m.network) as SodaxNetwork;
 const bridgeAsset = (m: SodaxUsdcVaultMember): SodaxBridgeAsset => {
@@ -1163,7 +1163,8 @@ const solanaCodecWhy = (part: 'budget' | 'transfer', reason: SodaxSolanaCodecRea
 const solanaBytes = (address: string): Uint8Array => base58.decode(address);
 
 /**
- * A Solana message as a Sodax deposit on Solana mainnet (piece M6b; nothing calls this yet), read from the signed
+ * A Solana message as a Sodax deposit on Solana mainnet (piece M6b; called only behind the opt-in `sodax` option of
+ * solana/sodax-transaction.ts, and by the demo), read from the signed
  * message and the details handed over. `not_sodax` unless `genesisHash` is Solana mainnet's and some instruction's
  * program is exactly the pinned asset manager (the same bytes said to be another network are not Sodax's: the plain and
  * token rules then refuse them as today). Then, in order:
@@ -1291,6 +1292,12 @@ export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApp
     const { wholeCoin: _caller, ...rest } = options as SodaxSuiReadOptions<A>;
     const r = readSodaxSuiDeposit(decoded.tx, SUI_NETWORK.chainIdentifier, signer, { ...rest, ...(decoded.wholeCoin ? { wholeCoin: decoded.wholeCoin } : {}) });
     return r.kind === 'whole_coin' ? { kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit whose amount isn’t one number' } : r;
+  }
+  if (decoded.kind === 'solana_tx' && decoded.network === 'mainnet' && decoded.send === 'sodax') {
+    // Only the details the decoder was given (their hash is checked again here); never a caller's own.
+    const r = readSodaxSolanaDeposit(decoded.message, SOLANA_NETWORK.genesisHash, signer, { ...options, data: decoded.sodaxData } as unknown as SodaxSolanaReadOptions<A>);
+    // `needs_data` is no reading: refused like any deposit this reader can't read whole.
+    return r.kind === 'needs_data' ? { kind: 'unread', reason: 'unknown_call', why: 'Sodax hub calls that aren’t the ones this deposit signs' } : r;
   }
   if (decoded.kind === 'evm_tx') {
     return readSodaxEvmDeposit(decoded.tx, decoded.chainId, signer, options);

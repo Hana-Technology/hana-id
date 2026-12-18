@@ -188,12 +188,13 @@ describe('what M3d and M3e open, and what stays shut (M2 plan, section 2; M3 pla
     const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
     // No default network left anywhere a rule, signer or preview source takes one: neither a parameter default
     // (`network: X = 'devnet'`) nor a fallback (`network === undefined ? 'devnet'`, `network ?? 'devnet'`).
-    for (const f of ['solana/token.ts', 'solana/sign.ts', 'solana/token-build.ts', 'solana-preview/token-seam.ts', 'solana-preview/source.ts', 'sui/codec.ts', 'sui/token.ts', 'sui/sign.ts', 'sui-preview/source.ts']) {
+    for (const f of ['solana/token.ts', 'solana/sign.ts', 'solana/sodax-transaction.ts', 'solana/token-build.ts', 'solana-preview/token-seam.ts', 'solana-preview/source.ts', 'sui/codec.ts', 'sui/token.ts', 'sui/sign.ts', 'sui-preview/source.ts']) {
       expect(src(f), f).not.toMatch(/network(: \w+)? = '(devnet|testnet|mainnet)'|network === undefined \? '|network \?\? '/u);
     }
     expect(src('solana-preview/source.ts')).toContain('readonly network: SolanaCheckNetwork;');
     expect(src('sui-preview/source.ts')).toContain('readonly network: SuiCheckNetwork;');
-    expect(src('solana/sign.ts')).toContain('solanaTransaction(decodeSolanaMessage(messageBytes), me, network)');
+    // M6f: the opt-in Sodax rule, with the same approved network (no default) and the caller's option (the vault passes none).
+    expect(src('solana/sign.ts')).toContain('solanaSodaxTransaction(decodeSolanaMessage(messageBytes), me, network, options)');
     const sui = src('sui/codec.ts');
     expect(sui).toContain('suiCoinReservationId(me, SUI_CHAIN_IDENTIFIER_OF[network])');
     expect(sui).toContain("if (namesChain && exp.chain !== SUI_CHAIN_IDENTIFIER_OF[network]) return suiRefusal('sui_other_network', network);");

@@ -34,7 +34,9 @@ import { type ApprovalSubject } from './approval.ts';
 import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
-import { type DecodedApproval, UnreadSuiDeposit, decodeApprovalRequest } from './decode/request.ts';
+import { type DecodedApproval, UnreadSolanaDeposit, UnreadSuiDeposit, decodeApprovalRequest } from './decode/request.ts';
+import { liveSolanaDeposit } from './solana/sodax-entry.ts';
+import { SOLANA_SODAX_NEEDS_DATA } from './solana/sodax-transaction.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
 import type { SolanaCheckNetwork } from './solana/codec.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
@@ -43,7 +45,9 @@ import { liveSuiDeposit } from './sui/sodax.ts';
 import { from0xHex } from './bytes.ts';
 import {
   SODAX,
+  SODAX_SOLANA,
   SODAX_SUI,
+  readSodaxSolanaDeposit,
   readSodaxSuiDeposit,
   type SodaxBridge,
   type SodaxBridgeAsset,
@@ -171,8 +175,8 @@ export const MAINNET_DEMO = Object.freeze({
     hubAssetManager: SODAX.bridge.hubAssetManager,
     /** Sodax's hub wallet factory on Sonic, which a user's hub wallet derives from (sodaxHubWallet). */
     hubWalletFactory: SODAX.hubWalletFactory,
-    // Solana's member is a spoke member of the reader's since piece M6b (its deposit reader), but the demo reads nothing
-    // signed on Solana yet: for the demo it stays a member it may deliver to only, as in stage A1.
+    // Solana's member is a spoke member of the reader's since piece M6b (its deposit reader). The demo reads a deposit
+    // signed on Solana only behind its own live entry (assessSodaxSolana), so here it stays a member it delivers to.
     usdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain !== 'solana')),
     payoutUsdc: Object.freeze(SODAX.bridge.usdc.filter((m) => m.chain === 'solana')) as readonly SodaxBridgeAsset<'solana' | 'sui'>[],
   }),
@@ -369,6 +373,7 @@ export type DemoSolanaTx = WithNetwork<Extract<DecodedApproval, { kind: 'solana_
 /** A decoded Sui transaction on either network a check can name (the decoder's own type names both since M3e). */
 export type DemoSuiTx = Extract<DecodedApproval, { kind: 'sui_tx' }>;
 type DemoSuiSend = Exclude<DemoSuiTx, { send: 'sodax' }>;
+type DemoSolanaSend = Exclude<DemoSolanaTx, { send: 'sodax' }>;
 /** What the demo reads: any decoded request, a Solana or Sui transaction on mainnet included. */
 export type DemoDecoded = DecodedApproval | DemoSolanaTx | DemoSuiTx;
 
@@ -660,8 +665,29 @@ function assessSodaxSui(decoded: Extract<DemoSuiTx, { send: 'sodax' }>, value: V
   ];
 }
 
+/**
+ * A Sodax deposit on Solana mainnet (the decoder's `sodax` variant): read again from its message and details with the
+ * demo's own listing, clock and receivers, never the cached reading. Only a swap or bridge whose own entry is live:
+ * unsigned (every entry at merge), it is refused. Movements: `maxFee` in SOL (the base and priority fee on the limit
+ * asked for, never below what the cluster charges) and the deposit, both counted in the cap; a swap's floor as on Base.
+ */
+function assessSodaxSolana(decoded: Extract<DemoSolanaTx, { send: 'sodax' }>, value: Valuer, ctx: BridgeContext): DemoMovement[] {
+  if (decoded.network !== 'mainnet') return cantValue('a Solana deposit for another network');
+  const r = readSodaxSolanaDeposit(decoded.message, SODAX_SOLANA.genesisHash, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs, data: decoded.sodaxData });
+  // `needs_data` is not a reading: refused here, never valued or capped.
+  if (r.kind === 'needs_data') throw new Refusal('mainnet_demo_unknown_call', SOLANA_SODAX_NEEDS_DATA);
+  if (r.kind === 'unread') return refuse(r);
+  if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSolanaDeposit(r.kind)) return cantValue('no live review for this Solana deposit');
+  const { amount, asset, maxFee } = readDeposit(ctx, r);
+  const sol = MAINNET_DEMO.solana.native;
+  return [
+    { what: 'fee', symbol: sol.symbol, amount: maxFee, usdMicros: value(maxFee, sol) },
+    { what: 'deposit', symbol: asset.symbol, amount, usdMicros: value(amount, asset as DemoAsset) },
+  ];
+}
+
 /** Who a decoded Solana or Sui send is from (the rule's `from`: the fee payer, sender and only signer). */
-const demoSender = (d: DemoSolanaTx | DemoSuiSend): string => (d.send === 'token' ? d.tokenSend.from : d.transfer.from);
+const demoSender = (d: DemoSolanaSend | DemoSuiSend): string => (d.send === 'token' ? d.tokenSend.from : d.transfer.from);
 
 /** The setup fee's movement: always counted, whether or not an account is opened (SOLANA_TOKEN_SETUP_MAX_LAMPORTS). */
 const solanaSetup = (value: Valuer): DemoMovement => {
@@ -678,6 +704,7 @@ const solanaSetup = (value: Valuer): DemoMovement => {
  */
 export function assessSolana(decoded: DemoSolanaTx, signer: string, value: DemoValuer): DemoMovement[] {
   if (decoded.network !== 'mainnet') return cantValue('a Solana request for another network');
+  if (decoded.send === 'sodax') return cantValue('a Solana deposit needs the full demo assessment');
   if (demoSender(decoded) !== signer) return otherWallet();
   const sol = MAINNET_DEMO.solana.native;
   if (decoded.send === 'sol') {
@@ -752,12 +779,29 @@ export function demoNetworkOf(decoded: DemoDecoded): DemoNetwork | null {
  * `suiWholeCoin` (M5g): for a Sodax deposit from Sui that hands over whole coins, their amount as the vault read it from
  * both mainnet providers (never from the request); used only when it names exactly the deposit's coins.
  */
-export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients, suiWholeCoin?: SodaxSuiWholeCoinAmount): DemoAssessment {
+export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients, suiWholeCoin?: SodaxSuiWholeCoinAmount, solanaSodaxData?: Uint8Array): DemoAssessment {
   let decoded: DecodedApproval;
   try {
     const whole = suiWholeCoin ? { wholeCoin: suiWholeCoin } : {};
-    decoded = decodeApprovalRequest(subject, subject.kind === 'sui_tx' && recipients ? { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: MAINNET_DEMO, receivers: recipients, nowMs, ...whole } } : {});
+    const details = solanaSodaxData !== undefined ? { data: solanaSodaxData } : {};
+    decoded = decodeApprovalRequest(
+      subject,
+      subject.kind === 'sui_tx' && recipients
+        ? { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: MAINNET_DEMO, receivers: recipients, nowMs, ...whole } }
+        : subject.kind === 'solana_tx' && recipients
+          ? { sodaxSolana: { listing: MAINNET_DEMO, receivers: recipients, nowMs, ...details } }
+          : {},
+    );
   } catch (e) {
+    if (e instanceof UnreadSolanaDeposit) {
+      const network: DemoNetwork = { chain: 'solana', network: 'mainnet' };
+      if (e.unread === null) return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: SOLANA_SODAX_NEEDS_DATA };
+      try {
+        return refuse(e.unread);
+      } catch (error) {
+        return failedReading(error, network);
+      }
+    }
     if (e instanceof UnreadSuiDeposit) {
       try {
         return refuse(e.unread);
@@ -796,6 +840,8 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, signer, value, ctx);
     } else if (decoded.kind === 'sui_tx' && decoded.send === 'sodax') {
       movements = assessSodaxSui(decoded, value, ctx);
+    } else if (decoded.kind === 'solana_tx' && decoded.send === 'sodax') {
+      movements = assessSodaxSolana(decoded, value, ctx);
     } else if (decoded.kind === 'solana_tx' || decoded.kind === 'sui_tx') {
       // The send must be the signer's own (the decoder checked it against the subject; a direct caller may not have).
       if (demoSender(decoded) !== signer) otherWallet();

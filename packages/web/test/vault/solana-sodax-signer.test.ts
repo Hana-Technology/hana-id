@@ -184,6 +184,8 @@ describe('signRequest (the guard replaced, not removed)', () => {
     const subject = approvalSubject(request, ADDRESSES, RULES);
     derived().mockClear();
     for (const solanaSodax of [undefined, null]) expect(refusal(() => signRequest(prk(), request, subject, undefined, null, solanaSodax))).toMatchObject({ reason: 'invalid_request' });
+    // Empty details (`0x`) are details: present, never read as absent.
+    expect(refusal(() => signRequest(prk(), req(d.bytes, '0x'), subject))).toMatchObject({ reason: 'invalid_request' });
     const devnet = { ...subject, context: { solanaNetwork: 'devnet' } };
     expect(refusal(() => signRequest(prk(), req(d.bytes, hex(d.data), 'devnet'), devnet, undefined, null, SIGNING))).toMatchObject({ reason: 'invalid_request' });
     expect(derived()).not.toHaveBeenCalled();
@@ -195,5 +197,20 @@ describe('signRequest (the guard replaced, not removed)', () => {
     const request = req(d.bytes);
     const subject = { kind: 'solana_tx', chain: 'solana', address: SOLANA, context: { solanaNetwork: 'mainnet' }, bytes: d.bytes } as const;
     expect(refusal(() => signRequest(prk(), request, subject))).toMatchObject({ reason: 'invalid_request' });
+  });
+});
+
+describe('empty details on a plain send (presence is `!== undefined`)', () => {
+  it('a plain mainnet send with `0x` details is refused by the signer before the key, with or without the option', () => {
+    const from = parseSolanaAddress(SOLANA);
+    const lamports = new Uint8Array(8);
+    new DataView(lamports.buffer).setBigUint64(0, 10_000_000n, true);
+    const msg = Uint8Array.from([1, 0, 1, 3, ...from, ...sha256(utf8('to')), ...new Uint8Array(32), ...MAINNET_HASH, 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, ...lamports]);
+    const subject = approvalSubject(req(msg), ADDRESSES, RULES);
+    derived().mockClear();
+    expect(refusal(() => signRequest(prk(), req(msg, '0x'), subject))).toMatchObject({ reason: 'invalid_request' });
+    expect(derived()).not.toHaveBeenCalled();
+    // The same send without details is signed (the option changes nothing for it).
+    expect(refusal(() => signRequest(prk(), req(msg), subject))).toBe('no error');
   });
 });

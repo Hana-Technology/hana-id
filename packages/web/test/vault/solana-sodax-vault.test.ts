@@ -14,6 +14,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ErrorCode, SOLANA_MAINNET_OFF, SOLANA_REFUSALS, SOLANA_SDK_MIN, SOLANA_SODAX_NEEDS_DATA, SUI_TRANSACTION_REFUSALS, base64Encode, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
+import * as ownAddresses from '../../../core/src/sodax-own-addresses.ts';
+import { SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 import { NOW_MS, changed, encodeMessage, solSwapFor, withPrice } from '../../../core/test/solana-sodax-fixtures.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { Browser, ENV, type Google, SODAX_SOLANA_UPGRADE_RESULT, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
@@ -344,5 +346,57 @@ describe('gate 1 (the Sodax upgrade check)', () => {
     const msg = Uint8Array.from([1, 0, 1, 3, ...from, ...sha256(utf8('to')), ...new Uint8Array(32), ...MAINNET_HASH, 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, ...lamports]);
     const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(msg), sodaxData: '0x00' });
     expect(reply.error).toEqual({ code: 4100, message: SOLANA_REFUSALS.solana_other_program, data: { reason: 'solana_other_program', chain: 'solana' } });
+  });
+});
+
+describe('gate 1 on the view itself (SolanaView.sodaxUpgradeCheck)', () => {
+  const GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  /** A fetch answering each method from `answers` (by method; a function gets the provider's origin), logging calls. */
+  function fake(answers: Record<string, unknown>, calls: string[] = []): typeof fetch {
+    return (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+      const origin = new URL(String(input)).origin;
+      calls.push(`${origin} ${b.method}`);
+      const a = answers[b.method];
+      const result = typeof a === 'function' ? (a as (o: string) => unknown)(origin) : a;
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result }), { status: 200 });
+    }) as typeof fetch;
+  }
+  const good = { getGenesisHash: GENESIS, getMultipleAccounts: SODAX_SOLANA_UPGRADE_RESULT, getSlot: 68, getBlockTime: Math.floor(NOW_MS / 1000) - 13 };
+  const view = (f: typeof fetch, endpoints = PROVIDERS) => new SolanaView(endpoints, f, undefined, { network: 'mainnet', demoBuild: true, now: () => NOW_MS });
+
+  it('unchanged: each provider proves mainnet first, then reads the accounts, then proves its state fresh', async () => {
+    const calls: string[] = [];
+    expect(await view(fake(good, calls)).sodaxUpgradeCheck()).toBe('unchanged');
+    for (const p of PROVIDERS) expect(calls.filter((c) => c.startsWith(p)).map((c) => c.split(' ')[1])).toEqual(['getGenesisHash', 'getMultipleAccounts', 'getSlot', 'getBlockTime']);
+  });
+
+  it('H a provider on another network: unavailable, and its accounts are never read', async () => {
+    const calls: string[] = [];
+    const f = fake({ ...good, getGenesisHash: (o: string) => (o === SOLANA_MAINNET_RPC ? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' : GENESIS) }, calls);
+    await expect(view(f).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(calls).not.toContain(`${SOLANA_MAINNET_RPC} getMultipleAccounts`);
+  });
+
+  it('H a provider whose finalized slot is after its answer’s slot (a lagging node behind a balancer): unavailable', async () => {
+    await expect(view(fake({ ...good, getSlot: 482964387 + 1 })).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it('asked of a devnet view: a caller’s mistake, never an answer', async () => {
+    const devnet = new SolanaView([SOLANA_RPC], fake(good));
+    await expect(devnet.sodaxUpgradeCheck()).rejects.toThrow('asks a mainnet view');
+    await expect(devnet.sodaxUpgradeCheck()).rejects.not.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+});
+
+describe('the window’s wide form is required', () => {
+  it('H the vault’s own window reading has no wide form for the deposit: solana_reload before any popup', async () => {
+    live();
+    vi.spyOn(ownAddresses, 'sodaxOwnAddresses').mockImplementation(() => null);
+    const s = await session();
+    const d = deposit(s);
+    const reply = await s.t.request('solana_signTransaction', params(d, hex(d.data)));
+    expect(reply.error).toEqual({ code: 4100, message: RELOAD, data: { reason: 'solana_reload', chain: 'solana' } });
+    expect(popups(s.t)).toHaveLength(0);
   });
 });

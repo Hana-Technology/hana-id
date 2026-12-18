@@ -6248,7 +6248,7 @@ call, so it rests on gates that all fail closed:
   `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
-- **A Sodax deposit signed on Solana (piece M6f; no caller passes details, the signer gets no option).** The demo's `assessMainnetDemo` already passes the decoder's `sodaxSolana` option for a Solana request whenever it is given receivers, so the reader runs on the app's bytes today, but no caller passes details and the vault gives the signer no option. The only effect: a Sodax-shaped message now gets the missing-details refusal instead of "can't read this request", and in the vault even that is unreachable, because the pre-popup Solana rule refuses it first. The transaction rule, the request
+- **A Sodax deposit signed on Solana (pieces M6f and M6g; every entry unsigned and waiting on M6h, so nothing is signed).** The transaction rule, the request
   decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
   no option every Solana request reads exactly as before (a test compares every plain send and every built and real
   deposit on both networks). The option is trusted build and session data; the details (`sodaxData`) are the app's and
@@ -6256,8 +6256,22 @@ call, so it rests on gates that all fail closed:
   reader with the variant's own copy, the demo, and the signer, which hashes them again from its own key's address).
   Refused: no details (`needs_data` is never a reading: it reaches neither approval nor the cap), details beside
   anything else or off mainnet, a deposit with no hub calls, anything the reader doesn't read whole. The signer also
-  needs the session's own receivers (never `'shown'`) and the route's own live entry, so with both entries unsigned and
-  waiting on `M6h` nothing can be signed; the demo applies the same entry gate before valuing anything. The reviewed
+  needs the session's own receivers (never `'shown'`) and both ends of the route live (`liveSolanaRoute`: the source
+  entry and the payout network's own entry of the same reading, as the window's card requires; the stricter reading,
+  pending the Tech Lead), so with every entry unsigned and Solana's waiting on `M6h` nothing can be signed; the demo
+  applies the same gate before valuing anything. **The vault (M6g)** reads a deposit only with its Sodax option
+  (`SubjectRules.sodaxSolana`: a demo build with `solana`, the mainnet view, the Solana mainnet rule and the window's
+  mainnet check, under the staff switch). Gate 1 (`checkSodaxSolanaUpgrade`: every mainnet provider proves mainnet by
+  its genesis hash, reads the two programs, their code's head and size, and the asset manager's config exactly as
+  pinned, at a slot it proves fresh, two providers within 32 slots) runs after the blockhash check and before any popup,
+  and again after the popup beside the blockhash re-check: a change is 4100 `solana_sodax_changed` ("Sodax changed this
+  program since Journear checked it."), no answer is the mainnet check's `solana_rpc_unavailable`. The details and the
+  wide `ownAddresses` go only to a window that posted `hana:approve-takes { own: 3 }` (today's window says 2: a deposit
+  ends `solana_reload`, never shown). Immediately before the signer, `signRequest` runs the demo's whole assessment
+  (reading, both entries, the cap with `maxFee`, a swap's floor) on the approved bytes and the details from the same
+  request, converted once, with the session's wallets and the staff switch's time and prices read fresh after the
+  popup; the signer itself has no cap, so nothing reaches the key unless that says ok. The window's assessment, and any
+  `'shown'` reading, authorise nothing. The reviewed
   reading checks a Solana signer against `own.solana` only, never `own.sui` (a test gives the Sui slot the very
   Solana address and expects no card). What the bytes can't prove (only the amount leaves; the config's destination
   and validators) is still the gates' (pieces M6g and M6h): this piece makes nothing signable. Tests:

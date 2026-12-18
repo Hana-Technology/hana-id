@@ -5,6 +5,9 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ACTION_PATHS, BODY_MAX, type ConsoleActions, type ConsoleData, SECURITY_HEADERS, TOKEN_HEADER, cookieName, cookieValue, guard, startConsoleServer, staticFiles, tokenMatches } from '../src/server.ts';
+import { type NextActions, deployController } from '../src/deploy.ts';
+import { publicNext } from '../src/resume.ts';
+import { tempDir } from './temp.ts';
 
 const TOKEN = 'k'.repeat(20) + 'Q7xZ_2-abcDEFghiJKLmn';
 /** A made-up database password, built here so no fake is written in this file (.gitleaks.toml). */
@@ -239,14 +242,14 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
       const r = guard({ ...ok, ...change }, 4870);
       expect(r, what).toMatchObject({ ok: false, status });
     }
-    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/contract/build', '/api/contract/check']);
-    // Build and Check pass the same guard as the deploy's start, and nothing else does.
-    for (const path of ['/api/contract/build', '/api/contract/check']) {
+    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']);
+    // Build and Check, and Propose, Approve and Execute, pass the same guard as the deploy's start, and nothing else does.
+    for (const path of ['/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']) {
       expect(guard({ ...ok, path }, 4870), path).toEqual({ ok: true });
       for (const change of [{ origin: undefined }, { origin: 'https://evil.example' }, { origin: 'null' }, { secFetchSite: 'cross-site' }, { secFetchSite: 'same-site' }, { secFetchSite: 'none' }, { origin: 'http://localhost:4870' }]) expect(guard({ ...ok, path, ...change }, 4870), `${path} ${JSON.stringify(change)}`).toMatchObject({ ok: false, status: 403 });
       expect(guard({ ...ok, path, host: 'evil.example:4870' }, 4870)).toMatchObject({ ok: false, status: 421 });
     }
-    for (const path of ['/api/contract/propose', '/api/contract/approve', '/api/contract/execute', '/api/contract', '/api/contract/build/']) expect(guard({ ...ok, path }, 4870), path).toMatchObject({ ok: false, status: 405 });
+    for (const path of ['/api/contract/sign', '/api/contract/vote', '/api/contract', '/api/contract/build/', '/api/contract/propose/', '/api/contract/Execute']) expect(guard({ ...ok, path }, 4870), path).toMatchObject({ ok: false, status: 405 });
   });
 
   let server: Server;
@@ -261,6 +264,9 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     // As the controller's: the action token, a new one after each start (a used one is stale).
     build: (body, token) => (calls.push({ act: 'build', body, token }), token === 'action-token' ? { ok: true, id: 'b1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
     check: (body, token) => (calls.push({ act: 'check', body, token }), token === 'action-token' ? { ok: true, id: 'c1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    propose: (body, token) => (calls.push({ act: 'propose', body, token }), token === 'action-token' ? { ok: true, id: 'p1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    approve: (body, token) => (calls.push({ act: 'approve', body, token }), token === 'action-token' ? { ok: true, id: 'a1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    execute: (body, token) => (calls.push({ act: 'execute', body, token }), token === 'action-token' ? { ok: true, id: 'e1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
   };
   const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
   beforeAll(async () => {
@@ -330,9 +336,23 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     expect(calls.at(-1)).toEqual({ act: 'check', body: { env: 'sandbox-dev' }, token: 'action-token' });
   });
 
-  it('Build and Check are guarded exactly like the deploy actions: a wrong Origin, no token or a stale token is refused', async () => {
+  it('Propose, Approve and Execute: each path reaches its own action only, with the body and token as sent', async () => {
+    for (const [path, act, id, sent] of [
+      ['/api/contract/propose', 'propose', 'p1', { env: 'sandbox-dev', member: 'hana-id-council-a-dev1.testnet' }],
+      ['/api/contract/approve', 'approve', 'a1', { env: 'sandbox-dev', member: 'hana-id-council-b-dev1.testnet', proposal: 7 }],
+      ['/api/contract/execute', 'execute', 'e1', { env: 'sandbox-dev' }],
+    ] as const) {
+      const r = await post(path, own(), JSON.stringify(sent));
+      expect(r.status, path).toBe(200);
+      expect(JSON.parse(r.body)).toEqual({ ok: true, id });
+      expect(calls.at(-1)).toEqual({ act, body: sent, token: 'action-token' });
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(r.headers[k]).toBe(v);
+    }
+  });
+
+  it('Build and Check, and Propose, Approve and Execute, are guarded exactly like the deploy actions: a wrong Origin, no token or a stale token is refused', async () => {
     const body = JSON.stringify({ env: 'sandbox-dev' });
-    for (const path of ['/api/contract/build', '/api/contract/check']) {
+    for (const path of ['/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']) {
       const before = calls.length;
       const refused: [string, Record<string, string>, number][] = [
         ['another site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
@@ -379,5 +399,48 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     } finally {
       await new Promise<void>((r) => s2.server.close(() => r()));
     }
+  });
+});
+
+describe('a lost run\'s Resume through the server: the step is the server\'s own', () => {
+  let server: Server;
+  let port: number;
+  let cookie: string;
+  const ran: { argv: readonly string[]; expect: unknown }[] = [];
+  const HEAD = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
+  const next: NextActions = { resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] }, expect: { head: HEAD, tree: 'b'.repeat(40) } };
+  const c = deployController({
+    envs: () => ['sandbox-dev'],
+    runningElsewhere: () => false,
+    next: () => next,
+    lockDir: () => tempDir(),
+    echo: () => undefined,
+    recorder: () => ({ onEvent: () => undefined, log: () => undefined, logDir: () => '/nowhere', id: () => null, finish: () => undefined }) as never,
+    deployEnv: async (argv, deps) => (ran.push({ argv, expect: deps?.expect }), 0),
+  });
+  const actions: ConsoleActions = { state: (env) => ({ ...c.state(env), next: publicNext(next) }), start: c.start, answer: c.answer, stop: c.stop, build: (b, t) => c.startContract('contract-prepare', b, t), check: (b, t) => c.startContract('contract-verify', b, t), propose: (b, t) => c.startSigning('contract-propose', b, t), approve: (b, t) => c.startSigning('contract-approve', b, t), execute: (b, t) => c.startSigning('contract-execute', b, t) };
+  const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
+  beforeAll(async () => {
+    const s = await startConsoleServer({ token: TOKEN, port: 0, data, actions });
+    server = s.server;
+    port = s.port;
+    cookie = ((await raw(port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+  const headers = () => ({ cookie, origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', [TOKEN_HEADER]: c.state('sandbox-dev').token });
+
+  it('the page never gets the commit binding; a crafted step is refused, a crafted commit ignored', async () => {
+    const page = (await raw(port, '/api/deploy?env=sandbox-dev', { headers: { cookie } })).body;
+    expect(JSON.parse(page).next).toEqual({ resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] } });
+    expect(page).not.toContain(HEAD);
+    for (const from of ['files', 'api', 'check', 'pages --only api', 'install']) {
+      const r = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from }) });
+      expect(r.status, from).toBe(from === 'pages --only api' || from === 'install' ? 400 : 409);
+    }
+    expect(ran).toEqual([]);
+    const ok = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from: 'pages', expect: { head: 'f'.repeat(40), tree: 'f'.repeat(40) }, head: 'f'.repeat(40) }) });
+    expect(ok.status).toBe(200);
+    await c.idle();
+    expect(ran).toEqual([{ argv: ['sandbox-dev', '--strict', '--from', 'pages'], expect: { head: HEAD, tree: 'b'.repeat(40) } }]);
   });
 });

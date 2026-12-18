@@ -204,9 +204,23 @@ export function renderRun(r, o = {}) {
 
 // ---- The Deploy button ----
 
-const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks', 'contract-prepare': 'Building', 'contract-verify': 'Checking' };
+const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks', 'contract-prepare': 'Building', 'contract-verify': 'Checking', 'contract-propose': 'Propose', 'contract-approve': 'Approve', 'contract-execute': 'Execute' };
 /** Build and Check: the contract's runs in the same slot. */
 const CONTRACT_KIND = { 'contract-prepare': 'Build', 'contract-verify': 'Check' };
+/** Propose, Approve and Execute: the runs that sign (a console started with --sign). */
+export const SIGN_STEP = { 'contract-propose': 'propose', 'contract-approve': 'approve', 'contract-execute': 'execute' };
+/** How a signing step's send ended. */
+export const SEND_LINE = { sent: 'Sent.', 'not-sent': 'Not sent.', unsure: 'Not sure yet. Checking…' };
+
+/** A council member's short name: council-b for hana-id-council-b-dev1.testnet (else the whole account). */
+export function memberShort(a) {
+  const m = /^(?:[a-z0-9]+-)*?(council-[a-z0-9]+)(?:-[a-z0-9]+)*\./u.exec(String(a ?? ''));
+  return m ? m[1] : String(a ?? '');
+}
+/** A time on the chain's clock, as the hour, minute and second. */
+export const clock = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
+/** A signing run's title: its button. */
+const signTitle = (r) => (r.kind === 'contract-approve' ? `Approve as ${esc(memberShort(r.input?.member))}` : r.kind === 'contract-propose' ? `Propose as ${esc(memberShort(r.input?.member))}` : 'Execute');
 
 /** Why a contract step ended badly: its last REFUSED or FAILED line, or its error. */
 function stepReason(r) {
@@ -214,8 +228,15 @@ function stepReason(r) {
   return line ? line.replace(/^(REFUSED|FAILED): /u, '') : r.error ?? '';
 }
 
-/** How a run of this console ended, in one line. */
-function endedLine(r) {
+/** How a run of this console ended, in one line; a signing step's with Try again when the env is not waiting on a check. */
+function endedLine(r, d) {
+  if (SIGN_STEP[r.kind]) {
+    const why = r.exit === 0 ? '' : stepReason(r);
+    const again = d?.sign && !d.unsure && r.exit !== 0 && r.send === 'not-sent' && !d.busy
+      ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="sign" data-step="${SIGN_STEP[r.kind]}"${r.input?.member ? ` data-member="${esc(r.input.member)}"` : ''}${r.input?.proposal !== undefined ? ` data-proposal="${esc(r.input.proposal)}"` : ''}>Try again</button></div>`
+      : '';
+    return `<p class="sub">${signTitle(r)}: ${esc(SEND_LINE[r.send] ?? '')}${why ? ` ${esc(why)}` : ''}</p>${again}`;
+  }
   const c = CONTRACT_KIND[r.kind];
   if (c) {
     if (r.exit === 0) return `<p class="sub">${c === 'Check' ? 'Check passed.' : 'Built.'}</p>`;
@@ -237,9 +258,11 @@ export function renderDeploy(d, o = {}) {
   const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>${r.done ? 'Output of the last run here' : 'Output'}</summary><pre class="log" id="deploy-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
-    const title = r.kind === 'resume' ? `Resuming from ${esc(r.from)}` : KIND_TITLE[r.kind] ?? 'Deploying';
+    const title = r.kind === 'resume' ? `Resuming from ${esc(r.from)}` : SIGN_STEP[r.kind] ? signTitle(r) : KIND_TITLE[r.kind] ?? 'Deploying';
     const q = r.question;
-    const ask = q
+    const ask = q?.sign
+      ? signQuestion(q, o)
+      : q
       ? `<div class="jp-alert jp-alert-warning confirm">
           <p>${q.code ? `Read the plan below, then type <code>${esc(q.code)}</code> or <code>${esc(q.env)}</code> to deploy.` : `Type <code>${esc(q.env)}</code> to go on.`}</p>
           <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
@@ -257,10 +280,39 @@ export function renderDeploy(d, o = {}) {
       ${d.next?.resume ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="resume" data-from="${esc(d.next.resume)}"${off}>Resume from ${esc(d.next.resume)}</button>` : ''}
       ${d.next?.checks ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="checks"${off}>Run the checks again</button>` : ''}
     </div>`;
-  const ended = r ? endedLine(r) : '';
-  return `${busy}${err}${buttons}
+  const ended = r ? endedLine(r, d) : '';
+  const lost = d.next?.lost ? lostNote(d.next.lost, Boolean(d.next.resume)) : '';
+  return `${busy}${err}${buttons}${lost}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
+}
+
+/**
+ * A signing step's question: "What is signed" (public values only), then the code to type. Its input takes the code
+ * only (data-env is empty).
+ */
+function signQuestion(q, o) {
+  const s = q.sign;
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  return `<div class="jp-alert jp-alert-warning confirm">
+      <p><strong>What is signed</strong></p>
+      <dl class="three">${row('Signed by', esc(s.signedBy))}${row('Key', `<code>${esc(s.key)}</code> <span class="muted">${esc(s.keyFile)}</span>`)}${row('To', esc(s.to))}${row('Call', esc(s.call))}${row('Arguments', `<code>${esc(s.args)}</code>`)}${row('Deposit', esc(s.deposit))}${row('Gas', esc(s.gas))}</dl>
+      <p>Signs one transaction. Type <code>${esc(q.code)}</code> to send.</p>
+      <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="">
+      <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Send</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+    </div>`;
+}
+
+/**
+ * After a deploy that ended without a word: one line (under Resume, or why there is none) and, for a stop in the
+ * databases, what to do in the terminal (text and commands to copy; the console runs none of them).
+ * @param {{line: string, recovery: {text?: string, cmd?: string}[]}} l
+ * @param {boolean} resumable
+ */
+function lostNote(l, resumable) {
+  const steps = (l.recovery ?? []).map((x) => `<li>${x.text ? esc(x.text) : ''}${x.cmd ? cmdLine(x.cmd) : ''}</li>`).join('');
+  return `<div class="${resumable ? 'sub' : 'jp-alert jp-alert-warning'} lost"><p>${esc(l.line)}</p>${steps ? `<ul class="recovery">${steps}</ul>` : ''}</div>`;
 }
 
 /** Whether an answer typed in the Deploy box is one the question takes: the plan's code or the env name. */
@@ -287,6 +339,39 @@ export function upgradeLegs(c, chainNow) {
     const note = label.startsWith('Approval') && prop && prop.approvals[i - 2] ? prop.approvals[i - 2] : label === 'Proposed' && prop ? `#${prop.id}` : undefined;
     return { key: label, label, state, ...(note ? { note } : {}) };
   });
+}
+
+/**
+ * Propose, Approve and Execute, by where the upgrade stands: one button per council member (a key is never picked for
+ * the person); Approve for the members who have not voted on this build's proposal; Execute once the chain's clock
+ * passes the wait. Off without --sign, and while an unclear send is checked.
+ * @param {any} c the contract view
+ * @param {number} chainNow
+ * @param {{off: boolean, sign?: boolean, unsure?: boolean}} a
+ */
+function signButtons(c, chainNow, a) {
+  const b = c.build;
+  if (!b || b.from === 'executed') return '';
+  if (!a.sign) return '<p class="muted">Signing is off. Start with <code>--sign</code>.</p>';
+  const off = a.off || a.unsure ? ' disabled' : '';
+  const btn = (step, label, extra = '') => `<button type="button" class="jp-btn jp-btn-primary" data-act="sign" data-step="${step}"${extra}${off}>${label}</button>`;
+  const note = a.unsure ? `<p class="muted">${esc(SEND_LINE.unsure)}</p>` : '';
+  if (b.from === 'prepared') return `${note}<div class="actions">${c.members.map((x) => btn('propose', `Propose as ${esc(memberShort(x))}`, ` data-member="${esc(x)}"`)).join('')}</div>`;
+  if (b.from === 'proposal') {
+    const prop = c.proposals.filter((p) => p.upgradeTo === b.codeHash).at(-1);
+    if (!prop) return note;
+    const voted = new Set([...prop.approvals, ...prop.rejections]);
+    const left = prop.needed - prop.approvals.length;
+    const more = left === 1 ? '<p class="sub">Needs one more approval.</p>' : '';
+    return `${note}${more}<div class="actions">${c.members.filter((x) => !voted.has(x)).map((x) => btn('approve', `Approve as ${esc(memberShort(x))}`, ` data-member="${esc(x)}" data-proposal="${esc(prop.id)}"`)).join('')}</div>`;
+  }
+  if (b.from === 'pending' && c.pending) {
+    const ready = chainNow >= c.pending.readyAtMs;
+    const line = ready ? 'Ready to execute.' : `Execute from ${esc(clock(c.pending.readyAtMs))} (chain time).`;
+    // Never sent by itself: the button turns on, and a person presses it and types the code.
+    return `${note}<p class="sub">${line}</p><div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="sign" data-step="execute"${ready ? off : ' disabled'}>Execute</button></div>`;
+  }
+  return note;
 }
 
 /**
@@ -320,8 +405,9 @@ export const buildUnderWay = (c) => c?.build?.from === 'proposal' || c?.build?.f
 /**
  * @param {any} c the contract view
  * @param {number} chainNow the chain's time now (ms): its block time plus the time since
- * @param {{actions?: {off: boolean, elsewhere?: boolean, confirming?: boolean}|null}} [o] the Build and Check buttons
- *   (none: status only); confirming: Build was pressed while an upgrade is under way
+ * @param {{actions?: {off: boolean, elsewhere?: boolean, confirming?: boolean, sign?: boolean, unsure?: boolean}|null}} [o] the
+ *   Build and Check buttons (none: status only); confirming: Build was pressed while an upgrade is under way; sign: the
+ *   console was started with --sign (Propose, Approve, Execute); unsure: an unclear send is being checked
  */
 export function renderContract(c, chainNow, o = {}) {
   if (!c) return '<p class="muted">Reading…</p>';
@@ -365,7 +451,7 @@ export function renderContract(c, chainNow, o = {}) {
     : '';
   return `
     <div class="row"><div><div class="big">${big}</div><div class="sub">${liveLine}</div></div>${pill}</div>
-    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${contractButtons(c, o.actions)}${props}${source}
+    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${o.actions ? signButtons(c, chainNow, o.actions) : ''}${contractButtons(c, o.actions)}${props}${source}
     <p class="muted">Council: ${esc(c.members.join(', '))} (${esc(c.dao ?? '')}). One vote per person.</p>`;
 }
 
@@ -388,7 +474,8 @@ export function renderHistory(r) {
       const t = h.tag;
       const run = h.run;
       const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}` : badge('success', 'Tagged');
+      const resumed = run?.resumedBy ? ` <span class="muted">resumed by the run of ${esc(when(run.resumedBy.at))}</span>` : '';
+      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}${resumed}` : badge('success', 'Tagged');
       return `<tr><td>${esc(when(h.at))}</td><td>${what}</td><td>${status}</td><td class="num">${run ? esc(duration(run.durationMs)) : ''}</td></tr>`;
     })
     .join('');

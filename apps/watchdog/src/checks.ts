@@ -96,7 +96,7 @@ export const ALERT_KINDS = {
     severity: 'critical',
     check: 'governance_diff',
     description:
-      "An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, pause or unpause, session floor, or a change of the owner DAO's code or policy (members, roles, vote thresholds) (alert only)",
+      "An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, pause or unpause, session floor, a signer code hash other than the last run's (also when the views fail), or a change of the owner DAO's code or policy (members, roles, vote thresholds) (alert only)",
   },
   automatic_action: { severity: 'critical', check: 'active_keys', description: 'The watchdog acted again for an incident already alerted (e.g. paused again after an unpause)' },
   protective_action_failed: { severity: 'critical', check: 'pending_key_changes', description: 'A cancel, pause or updater-key deletion the watchdog sent failed' },
@@ -190,6 +190,7 @@ export const ALERT_KINDS = {
   self_issued_key_change: { severity: 'info', check: 'pending_key_changes', description: 'A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait governance_delay_ms), nothing called' },
   config_matured: { severity: 'info', check: 'governance_diff', description: 'A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force' },
   first_run: { severity: 'info', check: 'active_keys', description: "First run: the current JWKS recorded as known" },
+  code_hash_baseline: { severity: 'info', check: 'governance_diff', description: "The last stored snapshot had no signer code hash (stored by an older build): this run's hash is the baseline, nothing compared" },
 } as const satisfies Record<string, AlertKindInfo>;
 export type AlertKind = keyof typeof ALERT_KINDS;
 export const ALERT_KIND_IDS = Object.keys(ALERT_KINDS) as AlertKind[];

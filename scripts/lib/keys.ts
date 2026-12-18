@@ -38,6 +38,17 @@ const parseKey = parseKeyPair;
  * `<dir>/<account>/*.json` (near-cli-rs also writes one file per key there). Returns null if none.
  */
 export function findLegacyCredential(accountId: string, network: string, home: string = homedir()): LoadedKey | null {
+  const found = legacyCredentialFile(accountId, network, home);
+  if (!found) return null;
+  const { file, json } = found;
+  const keyPair = parseKey((json.private_key ?? json.secret_key)!, file);
+  const publicKey = keyPair.getPublicKey().toString();
+  if (json.public_key && json.public_key !== publicKey) throw new Error(`${file}: public_key does not match private_key`);
+  return { accountId, keyPair, publicKey, source: file };
+}
+
+/** The file findLegacyCredential takes for `accountId`, and its parsed JSON (the rule in one place). */
+function legacyCredentialFile(accountId: string, network: string, home: string): { file: string; json: CredentialFile } | null {
   const dir = credentialsDir(network, home);
   const candidates: string[] = [join(dir, `${accountId}.json`)];
   const sub = join(dir, accountId);
@@ -47,15 +58,25 @@ export function findLegacyCredential(accountId: string, network: string, home: s
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     const json = parseSecretJson<CredentialFile>(readFileSync(file, 'utf8'), file);
-    const secret = json.private_key ?? json.secret_key;
-    if (!secret) continue;
+    if (!(json.private_key ?? json.secret_key)) continue;
     if (json.account_id && json.account_id !== accountId) continue;
-    const keyPair = parseKey(secret, file);
-    const publicKey = keyPair.getPublicKey().toString();
-    if (json.public_key && json.public_key !== publicKey) throw new Error(`${file}: public_key does not match private_key`);
-    return { accountId, keyPair, publicKey, source: file };
+    return { file, json };
   }
   return null;
+}
+
+/** A NEAR public key as a key file names it (`ed25519:` or `secp256k1:` and base58). */
+export const PUBLIC_KEY_TEXT = /^(ed25519|secp256k1):[1-9A-HJ-NP-Za-km-z]{32,128}$/u;
+
+/**
+ * The public key of the file findLegacyCredential would load for `accountId`, from that file's `public_key` field: the
+ * secret key in it is never parsed or kept. Null when there is no such file; `publicKey` null when the file names none.
+ */
+export function legacyCredentialPublicKey(accountId: string, network: string, home: string = homedir()): { file: string; publicKey: string | null } | null {
+  const found = legacyCredentialFile(accountId, network, home);
+  if (!found) return null;
+  const pk = found.json.public_key;
+  return { file: found.file, publicKey: typeof pk === 'string' && PUBLIC_KEY_TEXT.test(pk) ? pk : null };
 }
 
 export function loadLegacyCredential(accountId: string, network: string, home: string = homedir()): LoadedKey {

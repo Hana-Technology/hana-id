@@ -608,8 +608,9 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
     if (waitingOf(plan).length) {
       leg('migrate');
       log(`\n════ 3. the database changes (deploy:migrate ${env}) ════`);
-      // Its steps are this run's migrate leg: deploy:migrate's own record (D1093) is not opened from here.
-      const mc = await deployMigrate([env, '--yes'], { ...deps, onEvent: undefined, interactive: () => true, confirmedRecord: plan.recordHash });
+      // Its steps are this run's migrate leg: deploy:migrate's own record (D1093) is not opened from here. Only its
+      // restore points come into this run's record, so a run that dies mid-change can name its exact restore.
+      const mc = await deployMigrate([env, '--yes'], { ...deps, onEvent: (e) => (e.type === 'restore-point' ? t.emit(e) : undefined), interactive: () => true, confirmedRecord: plan.recordHash });
       if (mc !== 0) {
         log(`\ndeploy:all ${env} stopped at the database changes (above): no Worker was deployed.`);
         t.why = 'stopped at the database changes: no Worker was deployed';

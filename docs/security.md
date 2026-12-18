@@ -6014,8 +6014,17 @@ call, so it rests on gates that all fail closed:
   M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
   deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
   the reader before and after were run side by side over every recorded request, listing and receivers mode
-  (`packages/core/test/sodax-m5b-differential.test.ts`); the reviewed entries, the reviewed listing and the upgrade
-  watch leave Sui out until pieces M5c and M5d.
+  (`packages/core/test/sodax-m5b-differential.test.ts`). The upgrade watch reads Sui since piece M5c, and Sui has its
+  two reviewed entries since piece M5d, unsigned, so nothing new reads as a card and nothing new can be signed. What
+  M5d changes in the reviewed reading (`packages/core/test/reviewed-programs-sui.test.ts`): Sui is a destination of
+  every entry (so every entry's upgrade records name Sui's, and the record holds the hub's words for relay id 21, a
+  guard failing the check without them), and a swap paying out on Sui or Solana whose receiver can't be bound to the
+  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. Today the
+  window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so every payout
+  there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
+  explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
+  one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
+  user's own Sui address, and Solana, with no entry, never has a card.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check
@@ -8525,13 +8534,27 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   `approve` also refuse while another upgrade proposal is open; `approve` refuses unless the proposal is exactly one
   `propose_upgrade(<the recorded hash>)` call on the signer with the scripts' gas, no deposit and their description
   prefix, open, and not yet voted on by that member. `execute` refuses unless this build is the pending upgrade and the
-  wait is over by the chain's clock, and sends the bytes it hashed just before. The build deletes any wasm an earlier
+  wait is over by the chain's clock, and sends the bytes it hashed just before. Each send is built from the step's
+  transaction plan (`scripts/lib/tx-plan.ts`: signer, the key file's public key, receiver, actions; the wasm by its
+  hash), and the plan, read and judged again after the answer, must be unchanged in full before any key is loaded ("The
+  plan changed. Read it again."); the code also mixes in a random value of the run, so an answer from an earlier run is
+  refused. The key loaded must be the plan's, and before the question a full-access key of the signer on chain; a key
+  that can't be loaded or isn't the plan's stops the step with nothing sent. Only `councilPublicKey` and
+  `legacyCredentialPublicKey` open a key file at plan time, returning public fields only (D1182); the secret key is
+  parsed only inside the send. The public key is part of the plan, so it is in the typed code and the full comparison, and a different key is refused at
+  send; on chain any full-access key of the member account would have the same effect, so the binding that matters is
+  the signer account, the receiver and the actions. The console's hook gets a frozen copy of the plan, and the console (P3) runs the judge
+  only on a person's action with `--sign`, never on a page refresh. A lying primary RPC (the env's `rpc`, which every
+  send goes through) can hold a signed transaction and land it later, within the block-hash window (about a day); it
+  can't change it, since the transaction is signed. The steps' "may have been sent" check after a failed send reads that
+  same RPC; the console's "not sure yet" check by transaction hash (P3) should read `rpcFallback` too. The build deletes any wasm an earlier
   build left and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an old file is never recorded as this commit's.
   What it does not give: an independent check of the code (on sandbox-dev the approver checks against the proposer's own
   record and wasm on the same machine; on another machine the non-reproducible build gives another hash, the approval
   is refused, and `admin owner:vote` checks no code); a vote tied on chain to the checked content (the pinned Sputnik's
-  `act_proposal(id, action, memo)` takes no proposal kind, so one RPC, the env's `rpc`, is trusted for the proposal;
-  its content can't change after it is added); and proof that a person answered (the check is `process.stdin.isTTY`,
+  `act_proposal(id, action, memo)` takes no proposal kind; its content can't change after it is added, and since
+  2026-12-18 contract:approve reads it on the env's `rpc` and `rpcFallback` and refuses unless they agree, so two
+  providers lying alike are trusted, not one); and proof that a person answered (the check is `process.stdin.isTTY`,
   which stops accidents, not a pseudo-terminal wrapper). On sandbox-dev every council key is on one machine, so two
   different people approving is a rule the people keep, not one the tool can check (`operations.md` "Upgrading the
   contract", "Four eyes").

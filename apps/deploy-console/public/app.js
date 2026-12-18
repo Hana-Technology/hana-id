@@ -1,14 +1,15 @@
 // The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
 // Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
 // script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
-// Deploy box's, the contract's Build and Check, and (a console started with --sign) its Propose, Approve and Execute: a
-// JSON POST with the console's token (start, build, check, propose, approve, execute) or the run's (answer, stop),
-// read from /api/deploy. The page never asks the server to plan a transaction: that happens on a press only.
-import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
+// Deploy box's, the Release box's steps, the contract's Build and Check, and (a console started with --sign) its
+// Propose, Approve and Execute: a JSON POST with the console's token (start, COOP check, build, check, propose, approve,
+// execute) or the run's (answer, stop), read from /api/deploy. The page never asks the server to plan a transaction:
+// that happens on a press only.
+import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', sending: false, buildConfirm: false };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', sending: false, buildConfirm: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -122,6 +123,15 @@ function paintDeploy() {
   const lines = $('deploy-lines');
   if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
   paintContract();
+  paintRelease();
+}
+/** Repaints the Release box, keeping the output scrolled to the end. */
+function paintRelease() {
+  const out = $('release-lines');
+  const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+  keepOpen('release', renderRelease(state.deploy, { error: state.releaseError, sending: state.sending }));
+  const lines = $('release-lines');
+  if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
 }
 /** The Deploy box's button is on only when the answer typed fits the question. */
 function fitAnswer() {
@@ -152,20 +162,22 @@ function readAtDue() {
   if (dueTimer) clearTimeout(dueTimer);
   dueTimer = setTimeout(() => void loadContract(), left + 1000);
 }
-async function act(fn) {
+async function act(fn, where = 'deployError') {
   state.sending = true;
   state.deployError = '';
+  state.releaseError = '';
   paintDeploy();
   try {
     await fn();
   } catch (e) {
-    state.deployError = e.message;
+    state[where] = e.message;
   }
   state.sending = false;
   await loadDeploy();
   void loadRuns();
 }
 const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
+const startCoop = () => act(() => post('/api/release/coop', state.deploy?.token, { env: state.env }), 'releaseError');
 const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
 /** Propose, Approve, Execute (and Try again: the same press again, with a new plan and a new code). */
 function startSign(b) {
@@ -207,7 +219,7 @@ const answer = () => {
 };
 const stopRun = () => {
   const r = state.deploy?.run;
-  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }));
+  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }), r.kind === 'coop-canary' ? 'releaseError' : 'deployError');
 };
 
 async function readWrangler() {
@@ -246,6 +258,7 @@ document.addEventListener('click', (ev) => {
   } else if (act === 'wrangler') void readWrangler();
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
   else if (act === 'start') void startRun(b);
+  else if (act === 'coop') void startCoop();
   else if (act === 'contract') startContract(b);
   else if (act === 'sign') void startSign(b);
   else if (act === 'build-confirm') confirmBuild();

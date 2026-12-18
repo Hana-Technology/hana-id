@@ -1,0 +1,4 @@
+# Verified on 2026-12-18: `feat/console-coop-check`
+
+- `docs/operations.md`: "The COOP check" (deploy console) and the COOP canary section's console note checked against `apps/deploy-console/src/release.ts`, `src/deploy.ts`, `src/server.ts` and `public/render.js` (argv, 5-minute limit, group kill, result lines, `coop-passed.json` fields, `/api/release/coop` guards), and after PR 572's review: the pass removed by any later non-pass but Stop, its 24-hour age (`COOP_PASS_MAX_AGE_MS`), the canary's minimal environment and `HANA_COOP_DEADLINE_MS` (`scripts/lib/coop-canary.ts` `armDeadline`), `RUNS_READ`; pnpm's filtered run turning exit 2 into 1 seen locally (not merged, not deployed)
+- `docs/architecture.md`: the deploy-console row's COOP check sentence checked against `apps/deploy-console/src/release.ts` (not merged, not deployed)

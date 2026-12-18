@@ -7,6 +7,8 @@ import { type Manifest, loadEnv } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import {
+  armDeadline,
+  COOP_DEADLINE_VAR,
   type BrowserResult,
   CANARY_LOGIN_HINT,
   CONTROL_AUTH_ORIGIN,
@@ -325,5 +327,25 @@ describe('the browser verdicts', () => {
     expect(r.broken).toHaveLength(3);
     expect(r.broken[0]).toContain('playwright install chromium firefox webkit');
     expect(r.broken[0]).not.toContain('more');
+  });
+});
+
+describe("the canary's own deadline (the deploy console's HANA_COOP_DEADLINE_MS)", () => {
+  it('ends the canary inconclusive (exit 2) when it passes; unset or odd values arm nothing', async () => {
+    const codes: number[] = [];
+    const lines: string[] = [];
+    expect(armDeadline('1000', { exit: (c) => codes.push(c), log: (l) => lines.push(l), setTimer: (f, ms) => (expect(ms).toBe(1000), f(), {}) })).toBe(1000);
+    expect(codes).toEqual([2]);
+    expect(lines[0]).toMatch(/^INCONCLUSIVE: the canary's own deadline \(1 s, HANA_COOP_DEADLINE_MS\)/u);
+    for (const raw of [undefined, '', '0', '999', '-5000', '1e6', '5000ms', ' 5000', '3600001', '99999999']) {
+      let armed = false;
+      expect(armDeadline(raw, { exit: () => undefined, log: () => undefined, setTimer: () => ((armed = true), {}) }), String(raw)).toBeNull();
+      expect(armed).toBe(false);
+    }
+    // A real timer is unref'd: it never keeps a finished canary alive.
+    let unref = false;
+    armDeadline('330000', { exit: () => undefined, log: () => undefined, setTimer: () => ({ unref: () => (unref = true) }) });
+    expect(unref).toBe(true);
+    expect(COOP_DEADLINE_VAR).toBe('HANA_COOP_DEADLINE_MS');
   });
 });

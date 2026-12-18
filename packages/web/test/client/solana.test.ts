@@ -74,12 +74,33 @@ describe('hana.solana.signTransaction', () => {
     expect(s.vault.last('solana_signTransaction').params).toEqual({ network: 'devnet', transaction: 'AQID' });
   });
 
+  // The staff mainnet demo: the SDK passes mainnet on as it is and is never the gate; the vault decides, and refuses
+  // every app outside the demo (mainnet_not_allowed) before any window.
+  it('sends mainnet as it is, for any app, and passes the vault’s mainnet_not_allowed through', async () => {
+    for (const publishableKey of ['pk_test_1111111111111111111111', 'pk_live_1111111111111111111111']) {
+      s = setup({ config: { publishableKey } });
+      await s.vault.connect(SOLANA_IN);
+      s.vault.handle('solana_signTransaction', () => ({ error: { code: 4100, message: 'no', data: { reason: 'mainnet_not_allowed', chain: 'solana' } } }));
+      const e = await rejection(s.client.solana.signTransaction({ network: 'mainnet', transaction: Uint8Array.of(1, 2, 3) }));
+      expect(e.code).toBe(4100);
+      expect(e.data).toMatchObject({ reason: 'mainnet_not_allowed' });
+      expect(s.vault.last('solana_signTransaction').params).toEqual({ network: 'mainnet', transaction: 'AQID' });
+      s.client.destroy();
+    }
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const result = { signature: base58.encode(new Uint8Array(64).fill(1)), signedTransaction: base64Encode(new Uint8Array(80)) };
+    s.vault.handle('solana_signTransaction', () => ({ result }));
+    await expect(s.client.solana.signTransaction({ network: 'mainnet', transaction: 'AQID' })).resolves.toEqual(result);
+  });
+
   it('refuses bad shapes with -32602 before sending', async () => {
     s = setup();
     await s.vault.connect(SOLANA_IN);
     for (const p of [
       { network: 'mainnet-beta', transaction: 'AQID' },
       { network: 'testnet', transaction: 'AQID' },
+      { transaction: 'AQID' },
       { network: 'devnet', transaction: 'not base64!' },
       { network: 'devnet', transaction: 42 },
       { network: 'devnet', transaction: new Uint8Array(0) },

@@ -6025,7 +6025,12 @@ call, so it rests on gates that all fail closed:
 ### The Sodax add-on's Solana wallet-list entry (D1130, D1133, part 1 of the Solana and Sui providers; `packages/sodax/src/solana-wallet.ts`, `solana-sign.ts`, `wallet-standard.ts`; built, not merged, Solana off in every env)
 
 `registerSodaxSolanaWallet(hana, { network: 'devnet' })` puts Journear Passport in the page's Solana wallet lists
-(Wallet Standard), for Sodax's wallet kit.
+(Wallet Standard), for Sodax's wallet kit. Since M4 it, the Sui entry and the two providers also take `network:
+'mainnet'` (listed on `solana:mainnet` or `sui:mainnet`), as `hana.solana` and `hana.sui` do. **The add-on and the SDK
+are never the gate for mainnet:** they pass it on as asked, for any app, and the vault's any-app rule (D1177, D1179)
+signs it only in the staff mainnet demo; every other app, a live one included, gets `mainnet_not_allowed` before any
+window or provider (tests: `packages/web/test/vault/solana-mainnet-demo.test.ts` and `sui-mainnet-demo.test.ts`, a
+page on SDK 0.10.0; the API's own check that a live app never has the demo, `apps/api/test/mainnet-demo.test.ts`).
 
 - **The signing surface is page-wide.** Registering hands the wallet object to every script on the partner page (the
   standard's `register-wallet` event goes to any listener, and any script can send `app-ready`), as the EIP-6963

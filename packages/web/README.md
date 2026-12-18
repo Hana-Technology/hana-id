@@ -144,7 +144,7 @@ const { transactionHash } = await hana.near.relay({ network: 'testnet', signedDe
 await hana.near.signTransaction({ network: 'testnet', transaction });                    // an ordinary transaction
 await hana.near.signMessage({ message, recipient, nonce });                              // NEP-413 sign-in
 
-// Solana (0.9.0, off for now): a plain SOL send or a token send on devnet
+// Solana (0.9.0, off for now): a plain SOL send or a token send on devnet ('mainnet' is refused for your app)
 hana.solana.address;                                     // base58, or null
 const tx = hana.solana.tokenSend({ mint, to, amount: 2_500_000n, decimals: 6, recentBlockhash }); // builds it, sends nothing
 const { signature, signedTransaction } = await hana.solana.signTransaction({ network: 'devnet', transaction: tx });

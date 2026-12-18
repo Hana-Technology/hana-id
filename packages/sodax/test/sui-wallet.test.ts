@@ -118,7 +118,7 @@ describe('the wallet', () => {
     [[null, { network: 'testnet', grpcUrl: GRPC }], 'registerSodaxSuiWallet takes the Journear Passport client (createHana)'],
     [[{ sui: {} }, { network: 'testnet', grpcUrl: GRPC }], 'registerSodaxSuiWallet takes the Journear Passport client (createHana)'],
     [['hana', undefined], 'registerSodaxSuiWallet takes { network, grpcUrl }'],
-    [['hana', { network: 'mainnet', grpcUrl: GRPC }], "network must be 'testnet'"],
+    [['hana', { network: 'devnet', grpcUrl: GRPC }], "network must be 'testnet' or 'mainnet'"],
     [['hana', { network: 'testnet' }], 'grpcUrl must be a URL'],
     [['hana', { network: 'testnet', grpcUrl: 'ftp://x.test' }], /grpcUrl/u],
   ] as const)('refuses %j', ([h, config], message) => {
@@ -301,6 +301,50 @@ describe('sui:signTransaction: what is refused', () => {
     const e = await refusal(c.sign(tokenSendBase64(c.hana)));
     expect(e).toMatchObject({ code: 4100, message: SUI_TOKEN_REFUSALS.sui_token_check_off, data: { reason: 'sui_token_check_off' } });
     expect(c.hana.vault.seen('sui_signTransaction')).toHaveLength(1);
+  });
+
+  // M4: an entry for Sui mainnet, for Journear's staff mainnet demo. The entry is never the gate: it lists
+  // `sui:mainnet`, checks its node is mainnet's, and passes the request on; the vault refuses every app outside the demo.
+  describe('a mainnet entry', () => {
+    const MAINNET_ID = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+    async function mainnet(hana = new FakeHana()) {
+      const reg = createSodaxSuiWallet(hana.client, { network: 'mainnet', grpcUrl: GRPC }, { loadSui: async () => LIB, window: new EventTarget() });
+      regs.push(reg);
+      const f = reg.wallet.features;
+      await f['standard:connect'].connect();
+      const account = reg.wallet.accounts[0]!;
+      const sign = (tx: Parameters<typeof wrap>[0], over: Record<string, unknown> = {}) => f['sui:signTransaction'].signTransaction({ transaction: wrap(tx), account, chain: 'sui:mainnet', ...over } as never);
+      return { hana, wallet: reg.wallet, account, sign };
+    }
+
+    it('lists sui:mainnet only, on the wallet and its account', async () => {
+      const m = await mainnet();
+      expect(m.wallet.chains).toEqual(['sui:mainnet']);
+      expect(m.account.chains).toEqual(['sui:mainnet']);
+    });
+
+    it('a mainnet node: asks the vault for mainnet and passes its mainnet_not_allowed through', async () => {
+      FakeNode.chainIdentifier = MAINNET_ID;
+      const m = await mainnet();
+      const e = await refusal(m.sign(plainSend()));
+      expect(e).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+      expect(m.hana.vault.seen('sui_signTransaction').map((c) => c.params.network)).toEqual(['mainnet']);
+    });
+
+    it('in the staff demo (the vault allows it): signed for mainnet', async () => {
+      FakeNode.chainIdentifier = MAINNET_ID;
+      const m = await mainnet();
+      m.hana.vault.mainnetAllowed = true;
+      const out = await m.sign(plainSend());
+      expect(await verifyTransactionSignature(base64Decode(out.bytes), out.signature, { address: SUI })).toBeTruthy();
+    });
+
+    it('a testnet node, or testnet’s chain asked: refused before the vault', async () => {
+      const m = await mainnet();
+      expect(await refusal(m.sign(plainSend()))).toMatchObject({ code: -32603, message: grpcWrongNetwork('mainnet') });
+      expect(await refusal(m.sign(plainSend(), { chain: 'sui:testnet' }))).toMatchObject({ code: 4100, data: { reason: 'sui_other_network' } });
+      expect(m.hana.vault.calls).toEqual([]);
+    });
   });
 
   it('another chain: refused in the existing words before any window', async () => {

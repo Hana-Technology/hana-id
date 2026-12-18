@@ -94,7 +94,11 @@ export interface SodaxSuiStandardWallet extends StandardWallet {
 }
 
 export interface SodaxSuiWalletConfig {
-  /** The network the wallet signs for: `'testnet'`, the only one Journear signs Sui transactions for, for now. */
+  /**
+   * The network the wallet signs for, and its only chain (`sui:testnet` or `sui:mainnet`): `'testnet'`, or `'mainnet'` for Journear's staff mainnet
+   * demo. Journear Passport's vault refuses a mainnet request from any other app (4100 `mainnet_not_allowed`) before
+   * any window; this entry never decides that.
+   */
   network: SodaxSuiNetwork;
   /**
    * A Sui gRPC-Web endpoint of that network, e.g. `https://fullnode.testnet.sui.io:443`: the wallet builds the app's

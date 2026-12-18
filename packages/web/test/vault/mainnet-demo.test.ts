@@ -644,6 +644,35 @@ describe('the mainnet demo in the vault', () => {
       }
     });
 
+    // M4 (D1167 point 3): an SDK from 0.10.0 reads the whole book, so it is sent the whole book, SOL and SUI included;
+    // a change to SOL or SUI alone is then a change it is told.
+    it.each([['0.10.0'], ['0.11.0'], ['1.0.0']])('an SDK %s page gets the whole book, and a change to SOL or SUI alone', async (sdk) => {
+      const browser = new Browser();
+      browser.backend.serverNow = () => NOW;
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: LIVE };
+      const t = await readyTab(browser, { googleJwk: g.jwk, sdk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+      tabs.push(t);
+      await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE), 'the API’s prices');
+      const fixed = pricesOf(t)[0] as { atMs: unknown; assets: object };
+      expect(fixed.atMs).toBeNull();
+      expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+      const told = pricesOf(t).length;
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI } } };
+      browser.timers.advance(5 * 60_000 + 1);
+      await t.waitUntil(() => pricesOf(t).length > told, 'the SUI change');
+      expect((pricesOf(t).at(-1) as { assets: { SUI: unknown } }).assets.SUI).toEqual(FIXED_SUI);
+    });
+
+    it.each([['0.9.0'], ['0.10.0-rc.1'], ['0.10']])('an SDK %s page still gets the four-asset view', async (sdk) => {
+      const browser = new Browser();
+      browser.backend.serverNow = () => NOW;
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: LIVE };
+      const t = await readyTab(browser, { googleJwk: g.jwk, sdk, config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
+      tabs.push(t);
+      await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE_PAGE), 'the API’s prices');
+      for (const book of pricesOf(t)) expect(sdk090TakesMainnetDemoPrices(book)).toBe(true);
+    });
+
     it('announces the fixed table before ready, then the API’s prices, without waiting for a sign request', async () => {
       const browser = new Browser();
       browser.backend.serverNow = () => NOW;

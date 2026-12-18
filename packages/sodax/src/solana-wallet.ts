@@ -88,7 +88,11 @@ export interface SodaxSolanaStandardWallet extends StandardWallet {
 }
 
 export interface SodaxSolanaWalletConfig {
-  /** The network the wallet signs for: `'devnet'`, the only one Journear signs Solana transactions for, for now. */
+  /**
+   * The network the wallet signs for, and its only chain (`solana:devnet` or `solana:mainnet`): `'devnet'`, or
+   * `'mainnet'` for Journear's staff mainnet demo. Journear Passport's vault refuses a mainnet request from any other
+   * app (4100 `mainnet_not_allowed`) before any window; this entry never decides that.
+   */
   network: SodaxSolanaNetwork;
 }
 

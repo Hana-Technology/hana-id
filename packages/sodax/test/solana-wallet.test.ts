@@ -93,8 +93,8 @@ describe('registration', () => {
     expect(() => registerSodaxSolanaWallet(null as never, { network: 'devnet' })).toThrow('registerSodaxSolanaWallet takes the Journear Passport client (createHana)');
     expect(() => registerSodaxSolanaWallet({} as never, { network: 'devnet' })).toThrow(TypeError);
     expect(() => registerSodaxSolanaWallet(hana, null as never)).toThrow('registerSodaxSolanaWallet takes { network }');
-    expect(() => registerSodaxSolanaWallet(hana, { network: 'mainnet' as never })).toThrow("network must be 'devnet'");
-    expect(() => registerSodaxSolanaWallet(hana, {} as never)).toThrow("network must be 'devnet'");
+    expect(() => registerSodaxSolanaWallet(hana, { network: 'mainnet-beta' as never })).toThrow("network must be 'devnet' or 'mainnet'");
+    expect(() => registerSodaxSolanaWallet(hana, {} as never)).toThrow("network must be 'devnet' or 'mainnet'");
     vi.stubGlobal('window', undefined);
     expect(() => registerSodaxSolanaWallet(hana, { network: 'devnet' })).toThrow('registerSodaxSolanaWallet needs a browser window');
   });
@@ -239,6 +239,54 @@ describe('standard:disconnect and standard:events', () => {
     const { f } = setup();
     expect(f['standard:events'].on('other' as never, vi.fn())).toBeTypeOf('function');
     expect(f['standard:events'].on('change', undefined as never)).toBeTypeOf('function');
+  });
+});
+
+// M4: an entry for Solana mainnet, for Journear's staff mainnet demo. The entry is never the gate: it lists
+// `solana:mainnet` and passes the request on; the vault refuses every app outside the demo (mainnet_not_allowed).
+describe('a mainnet entry', () => {
+  function mainnet(hana = new FakeHana()) {
+    page();
+    const reg = registerSodaxSolanaWallet(hana.client, { network: 'mainnet' });
+    return { hana, vault: hana.vault, ...reg, f: reg.wallet.features };
+  }
+
+  it('lists solana:mainnet only, on the wallet and its account', async () => {
+    const { wallet, f } = mainnet();
+    expect(wallet.chains).toEqual(['solana:mainnet']);
+    const { accounts } = await f['standard:connect'].connect();
+    expect(accounts[0]?.chains).toEqual(['solana:mainnet']);
+  });
+
+  it('asks the vault for mainnet (chain absent or solana:mainnet), and passes its mainnet_not_allowed through, before any window', async () => {
+    const { f, vault } = mainnet();
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const bytes = unsignedLegacy(legacy([transfer()]));
+    for (const chain of [undefined, 'solana:mainnet'] as const) {
+      const e = await rejection(f['solana:signTransaction'].signTransaction({ account: account!, transaction: bytes, ...(chain ? { chain } : {}) }));
+      expect([e.code, (e.data as { reason: string }).reason]).toEqual([4100, 'mainnet_not_allowed']);
+    }
+    expect(vault.seen('solana_signTransaction').map((c) => c.params)).toEqual([
+      { network: 'mainnet', transaction: base64Encode(bytes) },
+      { network: 'mainnet', transaction: base64Encode(bytes) },
+    ]);
+  });
+
+  it('in the staff demo (the vault allows it): signed for mainnet', async () => {
+    const { f, vault } = mainnet();
+    vault.mainnetAllowed = true;
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const bytes = unsignedLegacy(legacy([transfer()]));
+    const [out] = await f['solana:signTransaction'].signTransaction({ account: account!, transaction: bytes });
+    expect(base64Encode(out!.signedTransaction)).toBe(signSolanaTransfer(SEED, decodeSolanaTransaction(bytes).messageBytes, 'mainnet').signedTransaction);
+  });
+
+  it('refuses devnet’s chain before any request', async () => {
+    const { f, vault } = mainnet();
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const e = await rejection(f['solana:signTransaction'].signTransaction({ account: account!, transaction: unsignedLegacy(legacy([transfer()])), chain: 'solana:devnet' }));
+    expect([e.code, e.message]).toEqual([-32602, "network must be 'mainnet'"]);
+    expect(vault.seen('solana_signTransaction')).toEqual([]);
   });
 });
 

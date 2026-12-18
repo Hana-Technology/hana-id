@@ -1,5 +1,6 @@
-// @hana-id/sodax/sui (optional): Journear Passport's Sui wallet for Sodax apps, on Sui testnet only for now. Its own
-// entry point, so an app that doesn't use Sui with Sodax loads none of it.
+// @hana-id/sodax/sui (optional): Journear Passport's Sui wallet for Sodax apps, on Sui testnet, or mainnet for Journear's
+// staff mainnet demo (the vault refuses every other app's mainnet request). Its own entry point, so an app that doesn't
+// use Sui with Sodax loads none of it.
 //
 //   registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })   a Wallet Standard wallet, for Sodax's wallet kit
 //                                                                    (@mysten/dapp-kit-react) and other Sui wallet lists

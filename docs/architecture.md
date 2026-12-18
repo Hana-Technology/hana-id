@@ -1688,8 +1688,13 @@ it. The identity token's wallet proofs stay as they were; the wallet record carr
 "Wallet directory" above), and Passport Home shows, compares and moves it (below). `PortAddresses` gains an optional `solana`, sent only to an SDK whose hello names `SOLANA_SDK_MIN`
 (0.9.0) or later; an older SDK can't sign for or export it either (`signingAddresses`, 4200). The approval window
 refuses a Solana request itself in a build without the switch (shown unreadable, no Approve). The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey`,
-`signTransaction({ network: 'devnet', transaction })`, `signMessage({ message })` and `offchainMessage(text)`;
-`hana.exportKey('solana')` exports the key.
+`signTransaction({ network: 'devnet' | 'mainnet', transaction })`, `signMessage({ message })` and
+`offchainMessage(text)`; `hana.exportKey('solana')` exports the key. Since M4 of the Solana and Sui mainnet plan the
+SDK (and `@hana-id/sodax/solana`, whose entry then lists `solana:mainnet`) passes `'mainnet'` on as asked, for any app:
+the SDK is never the gate. The vault's any-app rule in `approvalSubject` (D1177) signs it only for a test app with the
+fresh staff switch in a build with the Solana mainnet rule, and refuses every other app with `mainnet_not_allowed`
+before any window or provider; `hana.sui` and `@hana-id/sodax/sui` likewise (`sui:mainnet`, D1179). `tokenSend` stays
+devnet (Solana) and testnet (Sui, D1181).
 
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
 kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes
@@ -2498,9 +2503,12 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
    port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
-   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries its four-asset view (`mainnetDemoPagePrices`),
-   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly SOL's or SUI's) when
-   one of the four is live; a change to SOL or SUI alone sends nothing unless it moves that time.
+   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries the whole book to an SDK whose hello
+   names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to
+   an older one (`mainnetDemoPricesForSdk`): the set a 0.9.0 SDK's check takes, with the book's time (the oldest live
+   price's, possibly SOL's or SUI's) when one of the four is live; for that SDK a change to SOL or SUI alone sends
+   nothing unless it moves that time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`); its
+   `prices.assets` has `SOL` and `SUI` when the vault sent them.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
    `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum

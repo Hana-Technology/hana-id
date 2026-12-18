@@ -63,8 +63,10 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
 
 Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), hold Journear
 Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
-for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet only, plain and token sends only; Sodax's own
-actions on these chains stay refused. Each exports its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
+for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet, plain and token sends only; Sodax's own
+actions on these chains stay refused. From the release after 0.9.0 each also takes `network: 'mainnet'` (listed on
+`solana:mainnet` or `sui:mainnet`), for Journear's own mainnet demo only: for your app a mainnet request is refused
+(`4100`, `data.reason: 'mainnet_not_allowed'`) before any window. Each exports its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
 `SODAX_SUI_CHAINS`). `@hana-id/sodax` itself loads neither. The Sui entry uses your app's own `@mysten/sui`, an
 optional peer (`^2.23.2`, tested with 2.23.2): add it to your dependencies, as an optional peer isn't installed for
 you. The Sui entry imports without it, and builds in Vite and webpack apps without it; signing through it rejects with
@@ -86,7 +88,7 @@ window was already open.
 - Connect signs the user in (call it from a click), then gives their Solana address. Silent connect (auto-connect)
   never opens a window. Where Solana is off: `4100`.
 - Disconnect forgets the account in that list only; the user stays signed in (`hana.logout()` signs out).
-- `solana:signTransaction` (legacy and v0) and `solana:signMessage`, one per call, on `solana:devnet` only. Not
+- `solana:signTransaction` (legacy and v0) and `solana:signMessage`, one per call, on the entry's one chain (`solana:devnet`; `solana:mainnet` for a mainnet entry). Not
   offered: `signAndSendTransaction` (the wallet adapter sends through your app's own connection) and `signIn`.
 - The wallet adapter's `sendTransaction` takes the chain from your connection's RPC URL: it must contain `devnet` (as
   `https://api.devnet.solana.com` does), or the adapter asks for mainnet and refuses before the wallet sees it. In
@@ -112,16 +114,17 @@ Call it once after `createHana`, only where Journear has told you Sui is on. Jou
 Sui wallet list on the page that reads the Wallet Standard (Sodax's wallet kit, `@mysten/dapp-kit`). Connect,
 disconnect and `unregister()` behave as for Solana (above).
 
-- The account has the user's Sui address and public key (`hana.sui.publicKey`), on `sui:testnet` only.
+- The account has the user's Sui address and public key (`hana.sui.publicKey`), on the entry's one chain
+  (`sui:testnet`; `sui:mainnet` for a mainnet entry).
 - `sui:signTransaction` and `sui:signPersonalMessage`, one per call. Not offered: `signAndExecuteTransaction`.
   dapp-kit's `signAndExecuteTransaction` needs it and has no fallback, so sign with dapp-kit's `signTransaction` and
   execute the result through your own client (`client.core.executeTransaction({ transaction, signatures })`). In
   Sodax's wallet kit the network is `SUI: { network: 'testnet' }`.
-- The wallet builds your app's transaction with your `@mysten/sui` on `grpcUrl`, which must be a Sui testnet node.
+- The wallet builds your app's transaction with your `@mysten/sui` on `grpcUrl`, which must be a node of the entry's network.
   Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed. Anything else, every Sodax swap,
   deposit or message among them, is refused before the vault (`4100`; Sodax's calls are `sui_move_call`). The vault
   checks everything again.
-- Sodax runs on Sui mainnet: in a mainnet app the wallet isn't listed (its chain is `sui:testnet`).
+- Sodax runs on Sui mainnet: in a mainnet app a testnet entry isn't listed (its chain is `sui:testnet`).
 
 ### Solana provider (apps that call `@sodax/sdk` themselves)
 
@@ -131,7 +134,7 @@ import { createSodaxSolanaProvider } from '@hana-id/sodax/solana';
 const solana = createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl: 'https://api.devnet.solana.com' }); // ISolanaWalletProvider
 ```
 
-- `rpcUrl` must be a Solana devnet node: checked once (`getGenesisHash`) before the first signature, broadcast or
+- `rpcUrl` must be a node of the provider's network (devnet; mainnet for a mainnet provider): checked once (`getGenesisHash`) before the first signature, broadcast or
   read. Each RPC call has a 20 s limit.
 - `buildV0Txn(instructions)` signs (Sodax's interface): Journear's rule runs first, so anything but a plain SOL send
   or a token send is refused before any network call or window (`4100`; Sodax's calls are

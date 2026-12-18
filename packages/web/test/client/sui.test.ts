@@ -124,12 +124,28 @@ describe('hana.sui.signTransaction', () => {
     expect(s.vault.last('sui_signTransaction').params).toEqual({ network: 'testnet', transaction: 'AQID' });
   });
 
+  // The staff mainnet demo: the SDK passes mainnet on as it is and is never the gate; the vault decides, and refuses
+  // every app outside the demo (mainnet_not_allowed) before any window.
+  it('sends mainnet as it is, for any app, and passes the vault’s mainnet_not_allowed through', async () => {
+    for (const publishableKey of ['pk_test_1111111111111111111111', 'pk_live_1111111111111111111111']) {
+      s = setup({ config: { publishableKey } });
+      await s.vault.connect(SUI_IN);
+      s.vault.handle('sui_signTransaction', () => ({ error: { code: 4100, message: 'no', data: { reason: 'mainnet_not_allowed', chain: 'sui' } } }));
+      const e = await rejection(s.client.sui.signTransaction({ network: 'mainnet', transaction: Uint8Array.of(1, 2, 3) }));
+      expect(e.code).toBe(4100);
+      expect(e.data).toMatchObject({ reason: 'mainnet_not_allowed' });
+      expect(s.vault.last('sui_signTransaction').params).toEqual({ network: 'mainnet', transaction: 'AQID' });
+      s.client.destroy();
+    }
+  });
+
   it('refuses bad shapes with -32602 before sending', async () => {
     s = setup();
     await s.vault.connect(SUI_IN);
     for (const p of [
-      { network: 'mainnet', transaction: 'AQID' },
+      { network: 'Mainnet', transaction: 'AQID' },
       { network: 'devnet', transaction: 'AQID' },
+      { transaction: 'AQID' },
       { network: 'testnet', transaction: 'not base64!' },
       { network: 'testnet', transaction: 42 },
       { network: 'testnet', transaction: new Uint8Array(0) },

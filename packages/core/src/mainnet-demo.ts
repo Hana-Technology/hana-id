@@ -59,9 +59,9 @@ import {
   sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
-import { MAINNET_DEMO_ARBITRUM_SDK_MIN } from './demo-config.ts';
+import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN } from './demo-config.ts';
 import { sdkAtLeast } from './support-id.ts';
-import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from './mainnet-demo-prices.ts';
+import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
 
 export {
   MAINNET_DEMO_ASSETS,
@@ -73,10 +73,12 @@ export {
   type MainnetDemoPriceBook,
   type MainnetDemoPriceEntry,
   type MainnetDemoPriceSource,
+  type MainnetDemoPricesEvent,
   fixedMainnetDemoPrices,
   mainnetDemoPagePrices,
   parseMainnetDemoPagePrices,
   parseMainnetDemoPrices,
+  parseMainnetDemoPricesEvent,
   usdMicrosToString,
 } from './mainnet-demo-prices.ts';
 export { sodaxHubWallet } from './sodax-deposit.ts';
@@ -347,6 +349,15 @@ export function mainnetDemoState(sdk: string | null | undefined): { evmChains: n
     pricesReviewedAt: MAINNET_DEMO.reviewedAt,
     pricesValidUntilMs: MAINNET_DEMO.validUntilMs,
   };
+}
+
+/**
+ * The prices the vault sends an SDK (the `mainnetDemoPrices` port event): the whole book to an SDK whose `hana:hello`
+ * names MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN or later, else the four-asset view (an older SDK's check drops any other
+ * book; none, malformed or a pre-release gets the view too).
+ */
+export function mainnetDemoPricesForSdk(book: MainnetDemoPriceBook, sdk: string | null | undefined): MainnetDemoPricesEvent {
+  return sdkAtLeast(sdk, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN) ? book : mainnetDemoPagePrices(book);
 }
 
 /** The demo network a request is for. */

@@ -296,6 +296,22 @@ describe('POST /v1/mainnet-demo/events: Solana and Sui mainnet (M3b)', () => {
     expect(await rows(app.id)).toEqual([]);
   });
 
+  // A page on any SDK may now ask for Solana or Sui mainnet (`network: 'mainnet'`): the API still answers a live app
+  // with the demo off, so its vault never signs one, and refuses its report, both wallet switches on.
+  it('a live app: GET /v1/app says the demo is off and a Solana or Sui report is refused, both switches on', async () => {
+    const app = await seedApp({ key: newKey('pk_live_') });
+    const near = chain({ [newAud()]: app.scope });
+    await expect(setDemo(app.id, true)).rejects.toThrow(/mainnet_demo is for test apps only/u);
+    const got = await call('/v1/app', { headers: appHeaders(app), env: BOTH_ON });
+    const answer = await body(got);
+    expect([got.status, answer.mainnetDemo], JSON.stringify(answer)).toEqual([200, false]);
+    const spk = spentSession(near, app.scope);
+    for (const event of [SOLANA_EVENT, SUI_EVENT]) {
+      expect(await codeOf(await report(app, (await reportBody(app, spk, { event })).body, hanaHeaders(app), BOTH_ON))).toEqual([409, 'mainnet_demo_off']);
+    }
+    expect(await rows(app.id)).toEqual([]);
+  });
+
   it('refuses a test network, another chain’s kind, a value one above the cap, an address too long, and a proof of the wrong length', async () => {
     const { app, near } = await demoSession();
     const spk = spentSession(near, app.scope);

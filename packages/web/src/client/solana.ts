@@ -1,17 +1,21 @@
-// `hana.solana`, the Solana signer: the user's address, a plain SOL send or a token send on devnet, and messages,
-// behind Journear's approval window (never signed automatically).
+// `hana.solana`, the Solana signer: the user's address, a plain SOL send or a token send on devnet (or, for Journear's
+// staff mainnet demo only, on mainnet), and messages, behind Journear's approval window (never signed automatically).
 //
 // - address / publicKey: the user's Solana address (base58 of its Ed25519 public key) and its 32 key bytes, or null
 //   while logged out, or when Journear hasn't switched Solana on for this environment.
-// - signTransaction({ network: 'devnet', transaction }): a serialized transaction (bytes or base64, as
+// - signTransaction({ network: 'devnet' | 'mainnet', transaction }): a serialized transaction (bytes or base64, as
 //   @solana/web3.js `tx.serialize({ requireAllSignatures: false })` or @solana/kit's wire encoder make it; legacy or
 //   v0) whose fee payer and only signer is `address`. Journear signs two shapes: one System Program transfer of SOL
 //   from `address` to another account (phase 1), or a token send (phase 3, D1113: open the recipient's token account
 //   if missing, then TransferChecked; core solana/token.ts), no address lookup tables. Anything else is refused
-//   (4100, `data.reason` says why). The recent blockhash must be a current devnet one. Resolves the signature (base58,
-//   the transaction's id) and the signed transaction (base64), ready for `sendTransaction` on a devnet RPC.
+//   (4100, `data.reason` says why). The recent blockhash must be a current one of `network`. Resolves the signature
+//   (base58, the transaction's id) and the signed transaction (base64), ready for `sendTransaction` on that network's
+//   RPC. `'mainnet'` is passed on as it is: the SDK is never the gate. The vault signs mainnet only in Journear's staff
+//   mainnet demo (a test app with the staff switch on, in a build with that rule); every other app gets 4100
+//   `mainnet_not_allowed` before any window.
 // - tokenSend({ mint, to, amount, decimals, recentBlockhash }) (D1113 point 9): builds that token send for the app
 //   (core buildSolanaTokenSend), so it needs no Solana library: the unsigned transaction to pass to signTransaction.
+//   Devnet only: a mainnet mint is refused (`solana_other_network`).
 //   Pure and synchronous: it sends no request, reads no network and signs nothing. The built bytes are run through
 //   the vault's own rule first, so what the vault would refuse throws here with the vault's reason and words (4100).
 // - signMessage({ message }): bytes, or text (sent as its UTF-8), signed exactly as given: no prefix is added, as
@@ -63,9 +67,12 @@ export interface SolanaHost {
 /** Bytes, or their standard base64 (as Solana RPCs and wallets print a transaction). */
 export type SolanaBytes = Uint8Array | string;
 
+/** `hana.solana`'s words for a network it doesn't take. */
+const SOLANA_NETWORK_MESSAGE = "network must be 'devnet' or 'mainnet'";
+
 export interface SolanaSignTransactionParams {
-  /** The only network Journear signs Solana transactions for, for now. */
-  network: 'devnet';
+  /** `'devnet'`, or `'mainnet'` (signed only in Journear's staff mainnet demo: any other app gets 4100 `mainnet_not_allowed`). */
+  network: 'devnet' | 'mainnet';
   /** A serialized transaction (signature slots, then a legacy or v0 message), or its base64. */
   transaction: SolanaBytes;
 }
@@ -175,13 +182,17 @@ export class HanaSolana {
     return a === null ? null : parseSolanaAddress(a);
   }
 
-  /** Signs a plain SOL send, or a token send (tokenSend builds it), on devnet after the user approves it in Journear's window. */
+  /**
+   * Signs a plain SOL send, or a token send (tokenSend builds it), on `network` after the user approves it in Journear's
+   * window. Mainnet is passed on to the vault, which refuses it (4100 `mainnet_not_allowed`) outside the staff demo.
+   */
   async signTransaction(p: SolanaSignTransactionParams): Promise<SolanaSignTransactionResult> {
     return this.#afterWallet(() => {
       this.#ready();
-      if (typeof p !== 'object' || p === null) throw invalid("signTransaction takes { network: 'devnet', transaction }");
-      if (p.network !== 'devnet') throw invalid("network must be 'devnet'");
-      return this.#host.request('solana_signTransaction', { network: 'devnet', transaction: toBase64(p.transaction) });
+      if (typeof p !== 'object' || p === null) throw invalid('signTransaction takes { network, transaction }');
+      const { network } = p;
+      if (network !== 'devnet' && network !== 'mainnet') throw invalid(SOLANA_NETWORK_MESSAGE);
+      return this.#host.request('solana_signTransaction', { network, transaction: toBase64(p.transaction) });
     });
   }
 

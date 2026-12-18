@@ -1,17 +1,21 @@
-// `hana.sui`, the Sui signer: the user's address, a plain SUI send on Sui testnet and personal messages, behind
-// Journear's approval window (never signed automatically).
+// `hana.sui`, the Sui signer: the user's address, a plain SUI send or a token send on Sui testnet (or, for Journear's
+// staff mainnet demo only, on mainnet) and personal messages, behind Journear's approval window (never signed
+// automatically).
 //
 // - address: the user's Sui address ("0x" and 64 lowercase hex characters), or null while logged out, or when
 //   Journear hasn't switched Sui on for this environment.
 // - publicKey: the account's Ed25519 public key (32 bytes, a copy), or null with the address. A Sui address is a hash
 //   of the key, so the vault reports the key beside it (core checks it hashes to the address); null from a vault that
 //   predates it. Wallet Standard accounts carry it.
-// - signTransaction({ network: 'testnet', transaction }): the transaction's bytes (bytes or base64, as @mysten/sui
+// - signTransaction({ network: 'testnet' | 'mainnet', transaction }): the transaction's bytes (bytes or base64, as @mysten/sui
 //   `await tx.build({ client })` makes them) whose sender and gas owner is `address`. For now Journear signs exactly
 //   one shape: one split of the gas coin and one transfer of that new coin to another address, the fee paid from the
 //   user's own coins or SUI address balance (not sponsored). Anything else is refused (4100, `data.reason` says
-//   why). The gas coins must exist on Sui testnet, owned by `address`. Resolves the bytes (base64), the signature
-//   (base64, Sui's serialized form) and the transaction's digest, ready for `executeTransaction` on a testnet RPC.
+//   why). The gas coins must exist on `network`, owned by `address`. Resolves the bytes (base64), the signature
+//   (base64, Sui's serialized form) and the transaction's digest, ready for `executeTransaction` on that network's
+//   RPC. `'mainnet'` is passed on as it is: the SDK is never the gate. The vault signs mainnet only in Journear's staff
+//   mainnet demo (a test app with the staff switch on, in a build with that rule); every other app gets 4100
+//   `mainnet_not_allowed` before any window.
 //   Token sends come later: for now one is refused with `sui_token_check_off` (or a `sui_token_*` reason when the
 //   send itself is wrong).
 // - tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }): builds a token send for the
@@ -20,7 +24,8 @@
 //   transaction's bytes to pass to signTransaction. Pure and synchronous: it sends no request, reads no network and
 //   signs nothing. The built bytes are run through the vault's own rule first, so what the vault would refuse throws
 //   here with the vault's reason and words (4100). Nothing trusts it: the vault, the window and the signer check the
-//   bytes again.
+//   bytes again. Testnet only: the fee from the address balance (`gasPayment: []`) names testnet in its bytes and is
+//   refused on mainnet (`sui_other_network`); with gas coins the bytes name no network.
 // - signPersonalMessage({ message }): bytes, or a string taken as text (its UTF-8; unlike signTransaction, a string
 //   here is never base64). Signed as every Sui wallet signs a personal message (Sui's personal-message intent, which
 //   can never be a transaction signature). Journear signs readable text only; anything else is refused before any
@@ -69,9 +74,12 @@ export interface SuiHost {
 /** Bytes, or their standard base64 (as Sui SDKs and wallets print a transaction). */
 export type SuiBytes = Uint8Array | string;
 
+/** `hana.sui`'s words for a network it doesn't take. */
+const SUI_NETWORK_MESSAGE = "network must be 'testnet' or 'mainnet'";
+
 export interface SuiSignTransactionParams {
-  /** The only network Journear signs Sui transactions for, for now. */
-  network: 'testnet';
+  /** `'testnet'`, or `'mainnet'` (signed only in Journear's staff mainnet demo: any other app gets 4100 `mainnet_not_allowed`). */
+  network: 'testnet' | 'mainnet';
   /** The transaction's bytes (Sui's TransactionData), or their base64. */
   transaction: SuiBytes;
 }
@@ -208,13 +216,18 @@ export class HanaSui {
     return key === null ? null : base64Decode(key);
   }
 
-  /** Signs a plain SUI send, or a token send (tokenSend builds it), on Sui testnet after the user approves it in Journear's window. */
+  /**
+   * Signs a plain SUI send, or a token send (tokenSend builds it), on `network` after the user approves it in
+   * Journear's window. Mainnet is passed on to the vault, which refuses it (4100 `mainnet_not_allowed`) outside the
+   * staff demo.
+   */
   async signTransaction(p: SuiSignTransactionParams): Promise<SuiSignTransactionResult> {
     return this.#afterWallet(() => {
       this.#ready();
-      if (typeof p !== 'object' || p === null) throw invalid("signTransaction takes { network: 'testnet', transaction }");
-      if (p.network !== 'testnet') throw invalid("network must be 'testnet'");
-      return this.#host.request('sui_signTransaction', { network: 'testnet', transaction: toBase64(p.transaction) });
+      if (typeof p !== 'object' || p === null) throw invalid('signTransaction takes { network, transaction }');
+      const { network } = p;
+      if (network !== 'testnet' && network !== 'mainnet') throw invalid(SUI_NETWORK_MESSAGE);
+      return this.#host.request('sui_signTransaction', { network, transaction: toBase64(p.transaction) });
     });
   }
 

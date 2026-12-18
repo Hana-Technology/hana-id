@@ -25,7 +25,7 @@ import { type FollowProve, isFollowProve } from './relay.ts';
 import { type EvmTxRequest, evmTxSigningPayload, parseEvmTxRequest } from './signers/evm.ts';
 import { isTimings } from './timings.ts';
 import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
-import { type MainnetDemoPagePriceBook, parseMainnetDemoPagePrices } from './mainnet-demo-prices.ts';
+import { type MainnetDemoPricesEvent, parseMainnetDemoPricesEvent } from './mainnet-demo-prices.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** Cap for sign requests (port). */
@@ -1151,10 +1151,11 @@ export interface PortEventMap {
   /**
    * The prices the vault values requests with: sent before `mainnetDemo` when the demo turns on, and whenever they
    * change. A separate event so that an SDK that predates it keeps the `mainnetDemo` event it can read, and simply
-   * drops this one. The four-asset view of the vault's book (mainnetDemoPagePrices): a 0.9.0 SDK's check takes exactly
-   * ETH, XLM, USDC and EURC and drops anything else, so SOL and SUI are never sent here (until a later SDK's gate).
+   * drops this one. The whole book (SOL and SUI included) to an SDK from MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, else its
+   * four-asset view (mainnetDemoPagePrices): a 0.9.0 SDK's check takes exactly ETH, XLM, USDC and EURC and drops
+   * anything else (mainnetDemoPricesForSdk). This SDK's check takes either.
    */
-  mainnetDemoPrices: MainnetDemoPagePriceBook;
+  mainnetDemoPrices: MainnetDemoPricesEvent;
   accountsChanged: { addresses: PortAddresses | null };
   /**
    * The session in this tab ended without a request from this page (4900): its share was found revoked or gone,
@@ -1241,7 +1242,7 @@ export type PortEvent = { [E in PortEventName]: { v: 1; event: E; data: PortEven
 const EVENTS: { [E in PortEventName]: (d: unknown) => boolean } = {
   connected: (d) => d === null,
   mainnetDemo: (d) => d === null || isMainnetDemoState(d),
-  mainnetDemoPrices: (d) => parseMainnetDemoPagePrices(d, null) !== null,
+  mainnetDemoPrices: (d) => parseMainnetDemoPricesEvent(d, null) !== null,
   ready: (d) =>
     isPlainObject(d) && (d.warning === undefined || d.warning === 'storage_unavailable') && (d.timings === undefined || isTimings(d.timings)) && isStatusResult(d, ['warning', 'timings']),
   accountsChanged: (d) => isPlainObject(d) && exactKeys(d, ['addresses']) && (d.addresses === null || isPortAddresses(d.addresses)),

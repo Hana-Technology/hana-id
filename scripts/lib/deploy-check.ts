@@ -82,8 +82,8 @@ import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { type IntegrityResult, checkPageIntegrity, checkVaultIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
-import { checkReviewedPrograms, noticeLines, unavailableSummary } from './reviewed-programs-check.ts';
-import type { ReviewedProgramRecord } from './reviewed-programs-record.ts';
+import { type LastPassStore, checkReviewedPrograms, fileLastPassStore, noticeLines, outageLimit, unavailableSummary } from './reviewed-programs-check.ts';
+import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord } from './reviewed-programs-record.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
@@ -528,6 +528,8 @@ export interface DeployCheckDeps {
   programRecord?: ReviewedProgramRecord;
   /** The `reviewed-programs` group's pause before asking a provider again (default 2 s; tests make it instant). */
   programPause?: (ms: number) => Promise<void>;
+  /** The `reviewed-programs` group's record of each network's last full pass (default the file, LAST_PASS_FILE). */
+  programLastPass?: LastPassStore;
   /** The `reviewed-programs` group's clock, for the providers' head-age rule (default the real time; tests pin it). */
   now?: () => Date;
 }
@@ -826,6 +828,8 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
     if (r.notices.length > 0) warnings.push(`reviewed-programs: ${r.notices.length} notice${r.notices.length === 1 ? '' : 's'} above for a person to read (not failures; docs/operations.md "Sodax upgrade watch", "A notice")`);
     // Providers not answering still fail the group (the check couldn't run); the line says so, not "switch off".
     if (r.verdict === 'unavailable') log(`  reviewed-programs  ${unavailableSummary(r.down)}`);
+    // The 2-day limit: the same record of each network's last full pass as check-reviewed-programs.
+    for (const l of outageLimit(r, deps.programRecord ?? REVIEWED_PROGRAM_RECORD, deps.programLastPass ?? fileLastPassStore(), (deps.now ?? (() => new Date()))())) log(`  reviewed-programs  ${l}`);
     failures.push(...r.failures);
   }
 

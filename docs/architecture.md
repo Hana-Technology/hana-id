@@ -2675,8 +2675,27 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `sodax-hub-assets.ts` beside the reviewed listing (on, as before; off: no entry delivers on Solana or names its
    records, unless it is Solana's own, and `destinationCovered` refuses Solana, so no card pays out there whatever is
    signed). A card paying out on Solana needs Solana's own entry of that reading live, the switch on, and the user's
-   own Solana address; nothing signed on Solana is read by the reviewed reading or `sodaxOwnAddresses` yet (the request
-   decoder refuses a Sodax deposit on Solana until piece M6f). Tests: `packages/core/test/reviewed-programs-solana.test.ts`.
+   own Solana address. Tests: `packages/core/test/reviewed-programs-solana.test.ts`.
+   Piece M6f reads a Sodax deposit signed on Solana, but only where a caller asks for it. `solanaSodaxTransaction`
+   (`packages/core/src/solana/sodax-transaction.ts`) is `solanaTransaction` exactly unless the caller passes the `sodax`
+   option (`{ listing, receivers, nowMs, data? }`, trusted build and session data only) on mainnet; then a message that
+   calls the pinned asset manager is read by `readSodaxSolanaDeposit` and nothing else: a swap or bridge read whole is
+   its third result (`send: 'sodax'`); no details is `solana_sodax_needs_data` ("This swap is missing its details.",
+   the Tech Lead's answer A to the plan's question 7), never a reading; a deposit with no hub calls, an unread one, and
+   details beside anything that isn't a Sodax deposit (or off mainnet) are `solana_other_program`. The request decoder
+   takes the same option (`sodaxSolana`) and returns the `solana_tx` variant `send: 'sodax'` with the reading, the
+   details (a copy) and the message; with no option (the window and every other caller today) a Sodax deposit is
+   refused as before. `signSolanaTransfer` takes the option too, reads the deposit again from the key's own address and
+   hashes the details again, and signs only with the session's own receivers (never `'shown'`) and the route's own
+   live entry (`liveSolanaDeposit`, `solana/sodax-entry.ts`): a build that doesn't pass the option can't sign the shape.
+   `readSodaxDeposit` reads the variant again from its own details (never a caller's `data`). The reviewed reading's
+   `reviewedCallChainOf` names Solana's chain and the deposit's own `transfer` program for that variant only, and the
+   signing address is checked against `own.solana` only (never `own.sui`). The demo (`assessMainnetDemo`, which takes
+   the details as a sixth argument and passes the option for a Solana request with receivers) reads the variant again
+   with its own listing, clock and receivers and accepts a swap or bridge only when that reading's entry is live:
+   unsigned, as both are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the deposit, both in the
+   cap; a swap's floor as on Base. No vault, window, port or SDK caller passes the option yet (pieces M6g, M6h and the
+   port's `sodaxData`), and the window shows the variant as today's red. Tests: `packages/core/test/solana-sodax-demo.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values

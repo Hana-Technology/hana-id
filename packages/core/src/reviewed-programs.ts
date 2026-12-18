@@ -27,9 +27,10 @@
 // covers the fee: its `fees` names exactly the intents implementation and code hash Journear read the fee lines from
 // (SODAX_FEE_READING), which test/reviewed-programs.test.ts holds equal to the upgrade watch's record. Without that, or
 // for any fee the reader doesn't read whole, the swap reads as today (red).
+import { base58 } from '@scure/base';
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
-import { SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
+import { SODAX_SOLANA, SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, REVIEWED_SODAX_SOLANA_PAYOUTS, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
@@ -580,11 +581,17 @@ const NOT_YOURS_WHY = 'a recipient that isn’t yours';
 
 /**
  * The chain and program a decoded request calls, for the entries' lookup: an EVM transaction's `to`, a Stellar
- * transaction's one contract call, or a mainnet Sodax deposit's last Move call on Sui. A Solana transaction is none
- * yet: the decoded request carries no Sodax deposit on Solana until piece M6f, and the shared reader reads none from
- * it, so Solana's entries match nothing as a source today.
+ * transaction's one contract call, a mainnet Sodax deposit's last Move call on Sui, or a mainnet Sodax deposit's
+ * `transfer` program on Solana (the decoder's `sodax` variant only, which the decoder gives only with its explicit
+ * Sodax option: a plain or token send on Solana is no call of a reviewed program). Exported for its tests only.
  */
-const chainOf = (decoded: DecodedApproval): { chain: ContractChain; program: string | null } | null => {
+export const reviewedCallChainOf = (decoded: DecodedApproval): { chain: ContractChain; program: string | null } | null => {
+  if (decoded.kind === 'solana_tx' && decoded.network === 'mainnet' && decoded.send === 'sodax') {
+    // The deposit's own call: its third instruction, the one the reader read as `transfer` (never a pinned constant).
+    const ix = decoded.message.instructions[2];
+    const program = ix ? decoded.message.accountKeys[ix.programIndex] : undefined;
+    return { chain: { kind: 'solana', genesisHash: SODAX_SOLANA.genesisHash }, program: program ? base58.encode(program) : null };
+  }
   if (decoded.kind === 'sui_tx' && decoded.network === 'mainnet' && decoded.send === 'sodax') {
     const call = decoded.tx.commands.at(-1);
     return { chain: { kind: 'sui', chainIdentifier: SODAX_SUI.chainIdentifier }, program: call?.kind === 'MoveCall' ? call.package : null };
@@ -635,7 +642,7 @@ export function sodaxReviewedReading(decoded: DecodedApproval, signer: string, o
 }
 
 function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReviewedOptions): SodaxReviewedReading | null {
-  const at = chainOf(decoded);
+  const at = reviewedCallChainOf(decoded);
   if (!at || at.program === null) return null;
   const list = options.list ?? REVIEWED_PROGRAMS;
   const notes = options.notes ?? PROGRAM_REVIEW_NOTES;
@@ -643,7 +650,8 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   if (entries.length === 0) return null;
   const signingFamily = at.chain.kind;
   // Piece B: the signing chain's own address must be the one the request (and its digest) names.
-  const ownOnChain = options.own && (signingFamily === 'evm' ? options.own.evm : signingFamily === 'stellar' ? options.own.stellar : options.own.sui);
+  // Each family's own address only: a Solana deposit is never checked against the Sui address, nor the reverse.
+  const ownOnChain = options.own && (signingFamily === 'evm' ? options.own.evm : signingFamily === 'stellar' ? options.own.stellar : signingFamily === 'sui' ? options.own.sui : signingFamily === 'solana' ? options.own.solana : undefined);
   const own = options.own && ownOnChain === signer ? options.own : null;
   // A partner fee is read (one fee entry, whole); whether it may show is the entry's review's (swapCard).
   const reading = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: own ? { wallets: own } : 'shown', nowMs: options.nowMs, fees: 'read' });

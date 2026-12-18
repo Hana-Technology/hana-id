@@ -6232,6 +6232,20 @@ call, so it rests on gates that all fail closed:
   `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
+- **A Sodax deposit signed on Solana (piece M6f; no caller passes the option).** The transaction rule, the request
+  decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
+  no option every Solana request reads exactly as before (a test compares every plain send and every built and real
+  deposit on both networks). The option is trusted build and session data; the details (`sodaxData`) are the app's and
+  only their keccak256 is trusted, against the signed hash, by the reader each time (the decoder, the whole-request
+  reader with the variant's own copy, the demo, and the signer, which hashes them again from its own key's address).
+  Refused: no details (`needs_data` is never a reading: it reaches neither approval nor the cap), details beside
+  anything else or off mainnet, a deposit with no hub calls, anything the reader doesn't read whole. The signer also
+  needs the session's own receivers (never `'shown'`) and the route's own live entry, so with both entries unsigned and
+  waiting on `M6h` nothing can be signed; the demo applies the same entry gate before valuing anything. The reviewed
+  reading checks a Solana signer against `own.solana` only, never `own.sui` (a test gives the Sui slot the very
+  Solana address and expects no card). What the bytes can't prove (only the amount leaves; the config's destination
+  and validators) is still the gates' (pieces M6g and M6h): this piece makes nothing signable. Tests:
+  `packages/core/test/solana-sodax-demo.test.ts`.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

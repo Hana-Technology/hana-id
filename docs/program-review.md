@@ -74,7 +74,8 @@ and fails when they differ) and its two entries (`sodax-solana-swap`, `sodax-sol
 A Solana entry's chain is `{ kind: 'solana', genesisHash }`, its program the asset manager's program id (on the
 verified list as "Sodax Asset Manager" on Solana mainnet, compared exactly), its function `transfer(amount: u64, to:
 bytes, data: bytes)` with its eleven seats named, and its own records every Solana record of the upgrade watch. Both
-wait on `M6h` (nothing signed on Solana is read as a Sodax deposit until the vault and window pieces, M6f to M6h), the
+wait on `M6h` (since M6f the decoder reads a Sodax deposit signed on Solana only with an explicit option no caller passes yet,
+and the demo and the signer each require the route's own live entry; the vault and window pieces are M6g and M6h), the
 swap on S1 too. Since then Solana is a destination of every entry, so every entry's `code` names Solana's records (a
 swap's, Solana's two hub assets; every bridge's, Solana's USDC vault member's): an entry signed before M6d merged drops
 back to unsigned (none was signed). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS`

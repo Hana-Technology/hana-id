@@ -1,0 +1,64 @@
+// The one Solana transaction rule with the staff demo's opt-in Sodax deposit (the M6 plan, section 2.4). Without the
+// `sodax` option, or off mainnet, it is solanaTransaction exactly: a Sodax deposit's compute-budget instructions then
+// make it `solana_other_program`, as before. With it, a message that calls Sodax's pinned asset manager is read by
+// readSodaxSolanaDeposit and nothing else: a swap or bridge read whole is the third result; anything else Sodax's is
+// refused. Whether that route may be signed (its live review, the session's own receivers) is the caller's: the demo
+// and the signer each check it again (sodax-entry.ts).
+//
+// SECURITY: the options are trusted build and session data only, never a request's or a page's. The details
+// (`data`) are the app's, but only their keccak256 is trusted, against the hash the signed bytes hold.
+import type { SolanaTokenNetwork } from '../known-tokens.ts';
+import { SODAX_SOLANA, type SodaxAssetListing, type SodaxListedAsset, type SodaxReceivers, type SodaxSolanaDepositReading, type SodaxUnread, readSodaxSolanaDeposit } from '../sodax-deposit.ts';
+import { SOLANA_REFUSALS, type SolanaMessage } from './codec.ts';
+import { type SolanaTransactionRefusalReason, type SolanaTransactionResult, solanaTransaction } from './token.ts';
+
+export interface SolanaSodaxOptions {
+  /** What the reader may read (the demo passes MAINNET_DEMO). */
+  readonly listing: SodaxAssetListing;
+  /** The session's own wallets, or `'shown'` (display only: such a reading is never signed). */
+  readonly receivers: SodaxReceivers;
+  /** The server-corrected time a swap's deadline is checked against. */
+  readonly nowMs: number;
+  /** The details the app handed over (`sodaxData`): checked against the hash the deposit signs. */
+  readonly data?: Uint8Array;
+}
+export interface SolanaTransactionOptions {
+  /** Trusted build and session data only. Omit outside the staff demo. */
+  readonly sodax?: SolanaSodaxOptions;
+}
+
+/** A Solana deposit read whole as a swap or bridge, with what the test run must see. */
+export type SolanaSodaxDeposit = Extract<SodaxSolanaDepositReading<SodaxListedAsset>, { kind: 'swap' | 'bridge' }>;
+
+/** The refusal for a deposit without its details (the Tech Lead's wording, the M6 plan's question 7, answer A). */
+export const SOLANA_SODAX_NEEDS_DATA = 'This swap is missing its details.';
+
+export type SolanaSodaxRefusalReason = SolanaTransactionRefusalReason | 'solana_sodax_needs_data';
+export type SolanaSodaxTransactionResult =
+  | Exclude<SolanaTransactionResult, { ok: false }>
+  | { readonly ok: true; readonly send: 'sodax'; readonly deposit: SolanaSodaxDeposit }
+  | { readonly ok: false; readonly reason: SolanaSodaxRefusalReason; readonly message: string; readonly unread?: SodaxUnread };
+
+const otherProgram = (unread?: SodaxUnread): SolanaSodaxTransactionResult => ({ ok: false, reason: 'solana_other_program', message: SOLANA_REFUSALS.solana_other_program, ...(unread ? { unread } : {}) });
+
+/**
+ * solanaTransaction, plus the opt-in Sodax deposit on mainnet (see the file's head). Details given beside a message
+ * that isn't a Sodax deposit are refused (`solana_other_program`): a field nothing reads is never accepted.
+ */
+export function solanaSodaxTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork, options: SolanaTransactionOptions = {}): SolanaSodaxTransactionResult {
+  const sodax = Object.hasOwn(options, 'sodax') ? options.sodax : undefined;
+  if (!sodax) return solanaTransaction(message, me, network);
+  // Off mainnet nothing is Sodax's: details beside it are refused, and anything else reads as before.
+  if (network !== 'mainnet') return sodax.data !== undefined ? otherProgram() : solanaTransaction(message, me, network);
+  const { listing, receivers, nowMs, data } = sodax;
+  const r = readSodaxSolanaDeposit(message, SODAX_SOLANA.genesisHash, me, { listing, receivers, nowMs, ...(data !== undefined ? { data } : {}) });
+  if (r.kind === 'not_sodax') {
+    if (data !== undefined) return otherProgram();
+    return solanaTransaction(message, me, network);
+  }
+  if (r.kind === 'swap' || r.kind === 'bridge') return { ok: true, send: 'sodax', deposit: r };
+  if (r.kind === 'needs_data') return { ok: false, reason: 'solana_sodax_needs_data', message: SOLANA_SODAX_NEEDS_DATA };
+  if (r.kind === 'unread') return otherProgram(r);
+  // A deposit with no route (empty details) is never signed: it would leave the funds in the hub wallet.
+  return otherProgram();
+}

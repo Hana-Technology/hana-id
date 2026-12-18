@@ -2311,6 +2311,7 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       // Phase 1's plain SOL send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
       // A token send's row goes to the recipient's wallet (in the signed bytes), never its token account. The setup
       // fee an opened account locks is not in the bytes: phase 3b's check adds its row.
+      if (decoded.send === 'sodax') return null; // Only a reviewed card supplies the two sides.
       if (decoded.send === 'token') {
         const t = decoded.tokenSend;
         return [{ direction: 'out', chain: 'solana', ...tokenAmount(knownSolanaToken(decoded.network, t.mint), t.mint, t.amount), counterparty: t.to, basis: 'exact' }];
@@ -2656,6 +2657,10 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return { ...generic, headline, lines, reviewed: true };
     }
     case 'solana_tx': {
+      if (decoded.send === 'sodax') {
+        // Today's red for a call it can't explain; a reviewed card replaces it only with live entries at both ends.
+        return { ...UNEXPLAINED_SUMMARY, warnings: [cannotTell('danger')], network: [solanaNetworkLabel(decoded.network)], fee: rowValue(upTo(solDisplay(decoded.deposit.maxFee))) };
+      }
       if (decoded.send === 'token') return solanaTokenSendSummary(decoded.tokenSend, decoded.network);
       // The EVM plain send's words (evmTx): the amount, the recipient whole in its row; the fee exact (one signature).
       const t = decoded.transfer;

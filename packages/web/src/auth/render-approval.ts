@@ -1906,6 +1906,8 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
     case 'sui_message':
       return suiMessage(d, decoded, near, appName);
     case 'solana_tx':
+      // The window never decodes a Sodax deposit on Solana yet (no `sodaxSolana` option here): its rows are piece M6h's.
+      if (decoded.send === 'sodax') return { alerts: NO_ALERTS, network: null, visible: [], details: [d.h('h3', {}, 'Solana transaction')] };
       return {
         alerts: NO_ALERTS,
         network: null,

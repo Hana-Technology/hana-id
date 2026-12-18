@@ -523,6 +523,17 @@ describe('every dynamic field of a shared object is listed, on both providers', 
     expect(failing.at).toEqual({});
   });
 
+  it('a listing a provider doesn’t answer (an HTTP error): the check couldn’t run (unavailable), not "differs"; an error it doesn’t know stays failed', async () => {
+    const down = await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? new Error('HTTP 503') : undefined));
+    expect(down.failures.length).toBeGreaterThan(0);
+    expect(down.failures).toContain(`reviewed-programs ${CONFIG.id}: ${HOST(SUISCAN)}: its dynamic fields couldn't be listed: HTTP 503`);
+    expect(down.verdict).toBe('unavailable');
+    expect(down.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    expect(down.affects.find((a) => a.startsWith(`${CONFIG.id} `))).toMatch(new RegExp(`^${CONFIG.id} wasn’t checked: a provider didn’t answer: `, 'u'));
+    const odd = await run((origin, method) => (method === SUI_LIST_DYNAMIC_FIELDS && origin === SUISCAN ? new Error('UNAVAILABLE') : undefined));
+    expect(odd.verdict).toBe('failed');
+  });
+
   it('a listing that never ends, gives a token twice, overfills a page or lists a field twice fails', async () => {
     const cases: [SuiTweak, RegExp][] = [
       [listing(CONFIG.object, (i) => encodeDynamicFieldsPage(CONFIG.object, [], token(i + 1))), new RegExp(`more than ${SUI_DYNAMIC_FIELD_MAX_PAGES} pages`, 'u')],

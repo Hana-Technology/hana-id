@@ -502,9 +502,10 @@ message.
      Hana's own screen (what Google will ask and why: Hana uses the address to find a wallet and keeps it with the
      account, never sharing it with the app; Continue or Not now, D264, D269), then asks once more without
      `prompt=none`.
-   - **Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING = false` in
-     `packages/web/src/auth/signin-first.ts`, a code constant; with it off the pages neither read nor write the
-     marker and everything in this step is as above).** Under token_first, a browser that has signed in here before
+   - **Sign-in first on a returning browser (D1057; switched on in the code on 2026-12-18, not deployed yet:
+     `SIGNIN_FIRST_FOR_RETURNING = true` in `packages/web/src/auth/signin-first.ts`, a code constant; with it off the
+     pages neither read nor write the marker and everything in this step is as above, which is what the deployed
+     pages do until the next page deploy).** Under token_first, a browser that has signed in here before
      for this Google client uses second_request's order for the login's own request, so the ID token reaches the
      vault without waiting for tokeninfo and the silent second trip (about 1.2 s, measured stages). The marker is
      one `localStorage` entry on the auth origin per Google client id, `hana.signin-first.<clientId>` = `{v: 1, at}`
@@ -522,8 +523,12 @@ message.
      `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
      Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
      is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
-     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
-     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     request; Google's own `access_denied` is taken the same way. Any other answer (`server_error`,
+     `temporarily_unavailable`, `invalid_request`, a malformed one) is relayed as it is and turns the marker into a
+     one-day "not before" (`PAUSE_MS`; a longer one in force is kept): a transient error costs a day of token_first,
+     a lasting one can't make an identity with no wallet meet `email_match_unavailable` on every retry. A token the
+     claim allow-list stops on this order's first leg (`token_has_pii`) turns the marker into a 30-day "not before"
+     too. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
      closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
      limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
      user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
@@ -1550,7 +1555,8 @@ wallet, so check who is asking each time."). Code: `packages/web/src/auth/shared
   shown quoted in the partner-words box (it is the partner's text, set apart from Journear's sentence), the marks
   inside the box with the name, so they sit tight against it (2026-11-25).
 - Path: `GET /v1/app` → `otherApps: {count, names}` on the vault's own read only (`Origin: VAULT_ORIGIN`), one D1
-  statement a read, field left out on a failed read → the vault keeps the latest answer that had it
+  statement a read, field left out on a failed read → the vault keeps the newest-sent answer that had it (by send order, never by
+  clock)
   (`vault/other-apps.ts`, names cut by Passport Home's `homeAppName`) → `hana:auth-params` (the login popup, which hands
   it to the email step in its sessionStorage context) and each `hana:approve-request` / `hana:consent-request`, only
   when `count` ≥ 1. The vault keeps the last answer that named other apps in the vault origin's localStorage
@@ -1868,9 +1874,9 @@ against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keep
 whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
 `suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
 `length_not_canonical`, `length_past_end` or `bytes_after_end`): what the Sodax Sui deposit reader reads
-(`readSodaxSuiDeposit`, below), which no signing rule reads and nothing calls yet. A rule that pins a shared object a
-Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). One shape is signed (`suiPlainSend`, the same function in the
-vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
+(`readSodaxSuiDeposit`, below). A rule that pins a shared object a
+Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). For a plain SUI send (`suiPlainSend` in the vault,
+window and signer), the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
 amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
@@ -1932,7 +1938,7 @@ bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖
 transaction's base58 id), ready for `executeTransaction`.
 
 **Token sends (phase 3a, D1122; built; signed only where phase 3b's check runs, below, which is off in every env).** The vault, the window and
-the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`): a transaction with a Move call, a coin object
+the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`). In its default rule, `suiSendTransaction`, a transaction with a Move call, a coin object
 or a `FundsWithdrawal` among its inputs goes to `suiTokenSend`, anything else to `suiPlainSend` as above. The decoder
 now keeps every Move call's type arguments (`typeArguments`, canonical `SuiTypeTag`s; `suiTypeText` prints them as Sui
 does, `0x` and 64 hex characters, `::module::Name`, `<…>` joined by ", ") and refuses a module, function or type name
@@ -2229,22 +2235,20 @@ only when it is exact again (a coin spent in another tab meanwhile turns it ambe
 A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
 docs/operations.md) checks it on testnet by hand.
 
-### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163; nothing uses it yet)
+### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163)
 
-Core names both mainnets so later pieces can check that a provider is on one; nothing can ask for, approve or sign a
-mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
+Core names both mainnets for the provider checks. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
 `SUI_MAINNET_CHAIN_IDENTIFIER` (`4btiuiMP…`, exported now) sit beside the test networks' in frozen maps,
 `SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
-`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
-`isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
-request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
-(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
+`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). The port now recognizes `mainnet` on both
+networks for staff demo sends (M3d and M3e). The SDK gates
+(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and the public SDK still uses the test networks. `suiTransaction` refuses a
 testnet request's mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
 `signSolanaTransfer`'s network only picks the token list: Solana's network gates are the port and the vault's provider
 check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour, and the signers' rule lines as a tripwire (gate 6
 rewritten in M3c, below).
 
-**The rules take a required network; Solana and Sui sends are valued (M3c, D1172; nothing reaches it yet).** Every
+**The rules take a required network; Solana and Sui sends are valued (M3c, D1172).** Every
 Solana and Sui rule and signer takes the network with no default and throws a TypeError without one:
 `solanaTransaction`, `solanaTokenSend`, `buildSolanaTokenSend`, `signSolanaTransfer(seed, bytes, network)`,
 `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and `signSuiTransfer(seed, bytes, network)`. The decoder
@@ -2534,8 +2538,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
    id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
    and SUI and Circle's USDC are in `SODAX_HUB_ASSETS` (Circle's mainnet USDC on the token list). As a destination it
-   counts exactly as before (only when the receivers can receive on Sui), and the demo's bridge still names it a
-   delivery-only member. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
+   counts exactly as before (only when the receivers can receive on Sui), and the demo now lists it as a source too. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
    unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
    live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
    of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
@@ -2543,9 +2546,15 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
-   caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
-   `readSodaxDeposit` still reads a Sui request as `not_sodax`. Since piece M5d Sui has its two reviewed entries
-   (`sodax-sui-swap`, `sodax-sui-bridge`, unsigned, both waiting on piece M5e; `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
+   caller must treat as refused until piece M5g reads the balances from two providers and reads it again.
+   In M5e, core's `suiTransaction` accepts a third shape only with a trusted `sodax` option on mainnet. The
+   approval decoder's `sodaxSui` option produces `sui_tx` with `send: 'sodax'` for a swap or bridge. The
+   whole-request reader and the demo read the transaction again with their own listings and receivers. Each
+   route needs its own live Sui source entry for the demo and signer. The signer checks the key's address and
+   refuses the window's display-only mode. The vault and window do not supply the option yet (M5f), so the
+   ordinary two-send rule still applies. No change to address derivation.
+   Sui has two reviewed entries (`sodax-sui-swap`, `sodax-sui-bridge`, both unsigned, the swap also waiting on
+   S1, `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
    a destination, and Solana (from the hub-asset table since piece M6b) as a destination only while it has no entry. In the reviewed reading a swap paying out on Sui or Solana the user's
    own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
@@ -2619,13 +2628,13 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    tests `packages/core/test/solana-sodax-gate.test.ts` and `packages/core/test/solana-preview/deposit-check.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
-   the payout at the book's live price by symbol, M3f), and the demo's `sodaxBridge.payoutUsdc` (Solana's and Sui's vault members) lets the bridge deliver USDC there. The recipient is
+   M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values
+   the payout at the book's live price by symbol (M3f). The USDC bridge lists Sui as a spoke and Solana for payout only (the demo's `sodaxBridge.payoutUsdc`: Solana is a spoke network of the shared reader since M6b, whose reader the demo doesn't call). The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
    ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
-   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   networks). The window still receives only EVM and Stellar in `ownAddresses`. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -5093,7 +5102,8 @@ the result's `sendableAddresses` has them and all of these hold at the moment of
 `{enabled: false}` at once and nothing is read), its SDK is 0.6.0 or later (`UNCONFIRMED_SDK_MIN`), and the
 newest-sent `GET /v1/app` said `instantSignin: true` and `earlyAddresses: true` (`earlySwitches(app).page`) within 10 s on
 the larger of two clocks (the server-corrected clock and the monotonic one, as `consentConfirmed`); only `true` counts.
-Answers apply in the order their reads were sent, so an older `true` never overwrites a newer `false`. An answer older
+Answers apply in the order their reads were sent (by send order, `readApp`'s `seq`, never by clock: two reads sent in
+the same tick are still ordered), so an older `true` never overwrites a newer `false`. An answer older
 than 10 s is read again before the send, at most once per 2 s (`EARLY_REREAD_MS`; a failed read is off until then),
 and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. So
 that the send rarely waits for that read (0.4 to 0.8 s on sandbox-dev, paid by almost every passkey sign-in), it is
@@ -5156,7 +5166,8 @@ staff turn it off per environment with `early-close:off` (GET /v1/app's `earlyCl
 in `early-wire.ts` before the `leave` slot is reserved and before its banners read; migration 0043, D990). A page
 already open follows a change: a sign-in whose vault's newest GET /v1/app answer is POLICY_FRESH_MS (10 s) old or more
 re-reads it in the background as it starts (`reReadForSignin` in `vault.ts`, after the sign-in has taken its step-2
-answer; never awaited), and the chain step takes the newest answer (`earlyCloseNow`), the earlier one if the re-read
+answer; never awaited), and the chain step takes the newest-sent answer (`earlyCloseNow`; by send order, never by
+clock), the earlier one if the re-read
 failed or hasn't answered. The re-read is its own read (`readApp`, the same apply path as `appConfig`): the saved
 answer stays in place while it runs, so a sign-in started meanwhile takes it at once, and only a re-read that succeeds
 replaces it, when nothing newer has begun or settled. A failed or timed-out one changes nothing. At most one runs. Everything else the sign-in reads stays on its step-2 answer.
@@ -5404,7 +5415,7 @@ leg's two names first), never the sign-in. That holds in both places a window bu
 callback page's relay and the email page's (an email sign-in after a Google leg adds five names to what the entry
 carried). And an entry parked for the chooser after Cancel at Google no longer carries the cancelled leg's two names
 (`withoutFirstLeg` in `goBack`). The API's own phases are `apps/api`'s half of cut 16.
-A sign-in in D1057's order (sign-in first on a returning browser; built, switched off) adds no mark and no timing
+A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
 `relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
@@ -5806,7 +5817,7 @@ fails at the path read (`security.md` "Sign-in step 4", residual risks).
 **The staff switch.** `env_settings` name `late_match`, on by default (migration 0045; no row is on, a row with 0 is
 off). GET /v1/app sends `lateMatch: false` on the vault's read only when it is off; the vault takes only an exact
 `false` as off (`lateMatchOn`). A page already open follows a change the way D990's switch does: the sign-in's
-background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest answer read when the token
+background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest-sent answer (by send order) read when the token
 arrives and again at the decision (`lateMatchNow`). Off: the sign-in is exactly as before D995 (nothing asked of the
 providers for it, the match awaited with `link: true`, the banners read at the chain step). Commands: `admin <env>
 late-match:off --reason "<why>" [--yes]` and `late-match:on` (`docs/operations.md` "Sign-in step 4: the email match

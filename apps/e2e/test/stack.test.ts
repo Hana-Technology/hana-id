@@ -307,19 +307,23 @@ describe('the e2e env', () => {
     expect(Number(new URL(SIGNIN_FIRST_UPSTREAM).port)).toBe(PORTS.signinFirstAuth);
   });
 
-  it('builds sign-in first from a copy of signin-first.ts with only the switch changed; a source already switched on builds as it is; anything else is refused', () => {
+  it('builds sign-in first from a copy of signin-first.ts with only the switch changed; a source already switched on (as it ships) builds as it is; anything else is refused', () => {
     const real = readFileSync(fileURLToPath(new URL('../../../packages/web/src/auth/signin-first.ts', import.meta.url)), 'utf8');
-    const copy = withSigninFirst(real);
-    expect(copy).toContain(SIGNIN_FIRST_ON);
-    expect(copy).not.toContain(SIGNIN_FIRST_OFF);
-    const a = real.split('\n');
+    // Switched on as it ships (operations.md step 4, the go-live's one-line change): the copy is the source.
+    expect(real).toContain(SIGNIN_FIRST_ON);
+    expect(real).not.toContain(SIGNIN_FIRST_OFF);
+    expect(withSigninFirst(real)).toBe(real);
+    // Switched off again (the same one line): the copy changes that line only, back on.
+    const off = real.replace(SIGNIN_FIRST_ON, SIGNIN_FIRST_OFF);
+    const copy = withSigninFirst(off);
+    expect(copy).toBe(real);
+    const a = off.split('\n');
     const b = copy.split('\n');
     expect(b.length).toBe(a.length);
     expect(a.filter((line, i) => line !== b[i])).toEqual([SIGNIN_FIRST_OFF]);
-    // The go-live's one-line change (operations.md step 4): the env keeps building, unchanged.
-    expect(withSigninFirst(copy)).toBe(copy);
-    expect(() => withSigninFirst(real.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
-    expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(off.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${off}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${off}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
     expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
   });
 

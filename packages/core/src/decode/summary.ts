@@ -2223,7 +2223,7 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
   try {
     const generic = summarize(decoded, ctx);
     const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
-    const card = reviewed ? reviewedSummary(reviewed, generic, decoded) : null;
+    const card = reviewed ? reviewedSummary(reviewed, generic) : null;
     if (card) return card;
     return withMovements(generic, decoded, ctx);
   } catch {
@@ -2319,7 +2319,7 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
     case 'sui_tx': {
-      // Phase 1's plain SUI send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      if (decoded.send === 'sodax') return null; // Only a reviewed card supplies the two sides.
       // A token send's token is its type in the signed bytes; its decimals come only from the list.
       if (decoded.send === 'token') {
         const t = decoded.tokenSend;
@@ -2669,6 +2669,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       };
     }
     case 'sui_tx': {
+      if (decoded.send === 'sodax') {
+        return { ...UNEXPLAINED_SUMMARY, warnings: [cannotTell('danger')], network: [suiNetworkLabel(decoded.network)], fee: rowValue(upTo(suiDisplay(decoded.tx.gas.budget))) };
+      }
       if (decoded.send === 'token') return suiTokenSendSummary(decoded.tokenSend, decoded.network);
       // Solana's words; the fee in the EVM send's words, "Up to" the gas budget (what Sui charges is known only after
       // the transaction runs, and never more than the budget).
@@ -2770,7 +2773,7 @@ export function feePercent(fee: bigint, sent: bigint): string {
  * network, the fee and the account are the generic reading's. Null (today's view) for a card whose payout is on a
  * network Sodax doesn't have, which the reading never gives.
  */
-function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary | null {
+function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary): ApprovalSummary | null {
   const others = generic.warnings.filter((w) => w.code !== 'cannot_explain');
   if (r.kind === 'red') {
     const line: SummaryWarning =
@@ -2782,7 +2785,7 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     const { movements: _m, ...rest } = generic;
     return { ...rest, warnings: [line, ...others], explainable: false };
   }
-  const family = decoded.kind === 'stellar_tx' ? 'stellar' : 'evm';
+  const family = r.entry.chain.kind;
   const tokenOf = (side: { readonly token: string; readonly symbol: string }): SummaryMovement['token'] => (side.token === 'native' ? { kind: 'native', symbol: side.symbol } : { kind: 'listed', symbol: side.symbol, id: side.token });
   const name = verifiedContract(r.entry.chain, r.program)?.name;
   const send: SummaryMovement = {

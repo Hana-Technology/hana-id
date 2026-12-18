@@ -1,7 +1,7 @@
 ### D1057. Sign-in first, email permission second: build it behind a code constant, off until the go-live steps
-- Date 2026-12-14 · Status: **built, for review on its PR** (not merged, not deployed; **off** everywhere:
-  `SIGNIN_FIRST_FOR_RETURNING = false` in `packages/web/src/auth/signin-first.ts`, so every sign-in is today's
-  token_first until the go-live steps below are done) · Branch: `feat/signin-first-email-second`
+- Date 2026-12-14 · Status: **in force** (PR 387, on sandbox-dev since 2026-12-15, switched off there); go-live steps
+  1 to 3 done 2026-12-18 and the switch-on, with three rule changes beyond answer 3, is D1186 (PR 588, not merged, not
+  deployed) · Branch: `feat/signin-first-email-second`
 - **Decision.** The Tech Lead's four answers of 2026-12-14, each as the investigation recommended:
   1. **Build it.** On a browser that has signed in here before (a per-browser, per-Google-client marker in the auth
      origin's `localStorage`: a version and a time, never a `sub`, an address or a token), a Google sign-in asks
@@ -17,7 +17,7 @@
      identity with no wallet sees the existing "Your Google email address is needed" screen (D264), with its three
      rounds. Hana's explainer ("One more step with Google") stays for the constant-selected `second_request` only.
   4. **Before switching it on for real users:** re-run the Google spike's legs B, C and D (apps/smoke/spike-email.html,
-     on sandbox-dev's client), a security review of the built change, and a second person confirming. Then measure on
+     on sandbox-dev's client), a security review of the built change, and the Tech Lead confirms. Then measure on
      sandbox-dev (docs/operations.md "Sign-in first, email permission second").
 - **Why.** About 1.2 s off "wallet ready" for every returning Google sign-in (tokeninfo, about 0.8 s, and the silent
   second trip, about 0.42 s, leave the token's path), and about 0.6 to 0.9 s off the window's close; the largest saving
@@ -40,3 +40,5 @@
   (it refreshes the directory, staff's disagreement alert and D1043's word). A remembered `sub` with no chooser (an
   account identifier in the browser; a separate idea).
 - Address impact: **none**.
+
+Superseded by: D1186: the switch on after the go-live steps; answer 3 widened (a one-day pause on other silent-leg answers, Google's own `access_denied` as a silent error, `token_has_pii` on the first leg clearing the marker)

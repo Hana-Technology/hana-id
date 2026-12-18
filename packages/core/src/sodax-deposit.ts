@@ -24,9 +24,10 @@
 //
 // Solana and Sui (stage A1) are destinations: a swap or bridge from Base, Arbitrum or Stellar may pay out there, to the
 // user's own Solana or Sui address, when the caller's listing has that network and its wallets name that address.
-// A deposit signed on Sui mainnet is read by readSodaxSuiDeposit (piece M5b), and one signed on Solana mainnet by
+// A deposit signed on Sui mainnet is read by readSodaxSuiDeposit (piece M5b); the whole-request reader only takes a Sui
+// deposit from an explicitly decoded mainnet Sodax request. One signed on Solana mainnet is read by
 // readSodaxSolanaDeposit (piece M6b), which nothing calls yet: no entry, no signing rule and no window reads it, and
-// readSodaxDeposit (the whole request) still reads a Sui or Solana request as `not_sodax`.
+// readSodaxDeposit (the whole request) still reads a Solana request as `not_sodax`.
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { DecodedApproval } from './decode/request.ts';
@@ -153,6 +154,7 @@ function checkedNetworks(): { readonly stellar: SodaxStellarNetwork; readonly su
   return { stellar: stellar[0] as SodaxStellarNetwork, sui: sui[0] as SodaxSuiNetwork, solana: solana[0] as SodaxSolanaNetwork };
 }
 const { stellar: STELLAR_NETWORK, sui: SUI_NETWORK, solana: SOLANA_NETWORK } = checkedNetworks();
+export { SUI_NETWORK as SODAX_SUI };
 
 const networkOf = (m: SodaxUsdcVaultMember): SodaxNetwork => sodaxNetworkById(m.network) as SodaxNetwork;
 const bridgeAsset = (m: SodaxUsdcVaultMember): SodaxBridgeAsset => {
@@ -202,9 +204,9 @@ export interface SodaxListedAsset {
  * `unread` (`unlisted_asset`), and a swap into one is `unread` (`unknown_call`). The listed entry itself is returned,
  * so a caller can value it with its own fields. The listing also decides which of Sodax's networks exist for the
  * caller: a swap or bridge to a network it doesn't have (an EVM chain id it has no entry for) is read exactly as a
- * swap or bridge to a network Sodax doesn't have. `S` is the type of Sui's entries, which readSodaxSuiDeposit returns,
- * and `L` Solana's, which readSodaxSolanaDeposit returns: a caller that only pays out on Sui or Solana (the demo today)
- * lists them unpriced.
+ * swap or bridge to a network Sodax doesn't have. `S` is the type of Sui's entries, which readSodaxSuiDeposit returns
+ * (the demo lists them with prices and the reviewed reading with their network and token), and `L` Solana's, which
+ * readSodaxSolanaDeposit returns: a caller that only pays out on Solana (the demo today) lists them unpriced.
  */
 export interface SodaxAssetListing<A extends SodaxListedAsset = SodaxListedAsset, S extends SodaxListedAsset = SodaxListedAsset, L extends SodaxListedAsset = SodaxListedAsset> {
   /** By EVM chain id: the native asset and ERC-20 tokens by EIP-55 address. */
@@ -372,7 +374,7 @@ export type SodaxDepositReading<A extends SodaxListedAsset = SodaxListedAsset> =
   | (SodaxDepositFacts<A> & ({ readonly kind: 'deposit' } | { readonly kind: 'swap'; readonly swap: SodaxSwap } | { readonly kind: 'bridge'; readonly bridge: SodaxBridge }));
 
 export interface SodaxReadOptions<A extends SodaxListedAsset = SodaxListedAsset> {
-  readonly listing: SodaxAssetListing<A>;
+  readonly listing: SodaxAssetListing<A, A>;
   /** Who a bridge or swap may deliver to (SodaxReceivers); without it both are `unread`. */
   readonly receivers?: SodaxReceivers;
   /** The server-corrected time. */
@@ -884,6 +886,8 @@ const SUI_COIN_TYPE = `0x${'0'.repeat(63)}2::sui::SUI`;
 /** Options for a Sui deposit: the listing's Sui entries (`S`) are what the reading returns. */
 export interface SodaxSuiReadOptions<S extends SodaxListedAsset = SodaxListedAsset> extends Omit<SodaxReadOptions, 'listing'> {
   readonly listing: SodaxAssetListing<SodaxListedAsset, S>;
+  /** Only from agreeing providers for the exact owned coin versions. Never from a request or its hub calls. */
+  readonly wholeCoinAmount?: bigint;
 }
 
 /**
@@ -942,7 +946,7 @@ function checkSharedObject(input: SuiCallArg, pinned: { readonly objectId: strin
 }
 
 /**
- * A Sui transaction as a Sodax deposit on Sui mainnet (piece M5b; nothing calls this yet), read from the signed bytes
+ * A Sui transaction as a Sodax deposit on Sui mainnet, read from the signed bytes
  * alone. `not_sodax` unless `chainIdentifier` is Sui mainnet's and some command is a Move call into the one reviewed
  * package (sodax-networks.ts: an earlier or later version of Sodax's package, or the same bytes said to be another
  * network, is not Sodax's: the plain and token rules then refuse it as today). Then, in order:
@@ -958,7 +962,8 @@ function checkSharedObject(input: SuiCallArg, pinned: { readonly objectId: strin
  * - the Config and the connection State exactly the pinned shared objects, passed mutable;
  * - `to` one canonical `vector<u8>` of 20 bytes, the signer's own hub wallet for relay id 21; `data` one canonical
  *   `vector<u8>`, read by the shared hub-call rules (an EVM or Stellar deposit's own).
- * A whole coin is `whole_coin` (its amount isn't in the bytes: SodaxSuiWholeCoin). Never throws.
+ * A whole coin is `whole_coin` until a caller supplies its checked amount. A split always uses its own bytes.
+ * Never throws.
  */
 export function readSodaxSuiDeposit<S extends SodaxListedAsset>(tx: SuiTransactionData, chainIdentifier: string, signer: string, options: SodaxSuiReadOptions<S>): SodaxSuiDepositReading<S> {
   const network = SUI_NETWORK;
@@ -1050,6 +1055,10 @@ export function readSodaxSuiDeposit<S extends SodaxListedAsset>(tx: SuiTransacti
     checkSpokeHubWallet(spoke);
     const data = `0x${toHex(pureVector(tx.inputs[dataAt]!, 'hub calls'))}`;
     const hubWallet = sodaxHubWalletOf(network.id, signer);
+    if (amount === undefined && options.wholeCoinAmount !== undefined) {
+      amount = options.wholeCoinAmount;
+      if (typeof amount !== 'bigint' || amount <= 0n || amount > 0xffff_ffff_ffff_ffffn) return unknownCall('a Sodax deposit whose amount isn’t one number');
+    }
     if (amount === undefined) return Object.freeze({ kind: 'whole_coin', chain: 'sui', asset, native: false, coins: Object.freeze(coins), hubWallet, extraNativeValue: 0n, maxFee: tx.gas.budget, data });
     const route = hubCalls(data, asset.sodaxHubAsset, amount, options.listing, options.receivers, spoke, options.fees);
     return depositReading<S>({ chain: 'sui', asset, native, amount, hubWallet, extraNativeValue: 0n, maxFee: tx.gas.budget }, route);
@@ -1255,6 +1264,10 @@ export function readSodaxSolanaDeposit<L extends SodaxListedAsset>(message: Sola
  * or beside other operations is `unread`. Never throws.
  */
 export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApproval, signer: string, options: SodaxReadOptions<A>): SodaxDepositReading<A> {
+  if (decoded.kind === 'sui_tx' && decoded.network === 'mainnet' && decoded.send === 'sodax') {
+    const r = readSodaxSuiDeposit(decoded.tx, SUI_NETWORK.chainIdentifier, signer, options);
+    return r.kind === 'whole_coin' ? { kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit whose amount isn’t one number' } : r;
+  }
   if (decoded.kind === 'evm_tx') {
     return readSodaxEvmDeposit(decoded.tx, decoded.chainId, signer, options);
   }

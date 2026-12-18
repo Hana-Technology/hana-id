@@ -1063,8 +1063,13 @@ first leg), the callback page's two runs each mark `callback`, `relay`, `relayed
 
 ## Sign-in first, email permission second switched on: `local-e2e-signin-first` (D1057)
 
-The switch is a code constant (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, off as it
-ships), not an env field, so every other spec's pages run today's token_first. Another env, `local-e2e-signin-first`
+The switch is a code constant (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, on as it ships
+since the switch-on branch of 2026-12-18), not an env field, so every spec's pages run this order on a browser's second
+Google sign-in. Each test has a fresh browser context, so its first Google sign-in is token_first; a spec that checks
+`google.kinds` after a second sign-in in the same context checks this order's `['login', 'access']`. After a partner's
+Google sign-in the auth origin's `localStorage` holds one entry, the marker for the shared client
+(`hana.signin-first.<client id>`, a version and a time only): the Home specs that check nothing of a Home sign-in is
+stored check that it is the only entry (`MARKER_ONLY`, `LOCAL_KEYS` in `tests/home-steps.ts`). Another env, `local-e2e-signin-first`
 (`SIGNIN_FIRST_ENV` in `src/stack.ts`), is the e2e env under another name, built as the second_request env is: `src/build.ts`
 copies `@hana-id/web`'s `src` and `scripts` into `.build/base-<n>/web-signin-first/` (its `node_modules` a link to the
 package's own), sets that one constant to `true` there (`withSigninFirst` needs the switch's line exactly once, off or
@@ -1072,7 +1077,8 @@ already on, so the go-live's one-line change keeps the env building; `test/stack
 changes) and runs the copy's own `build-auth-pages.ts`, so the pages
 are built as a deploy builds them. The checkout's source is never touched. Only the auth pages are built
 (`pages/local-e2e-signin-first/auth`), served on `PORTS.signinFirstAuth` (base + 26) as if at the e2e auth origin; a
-spec calls `routeSigninFirst(context)` (`src/browser-routes.ts`). The vault is the e2e env's.
+spec calls `routeSigninFirst(context)` (`src/browser-routes.ts`). The vault is the e2e env's. It is kept with the switch
+on in the source, so `tests/signin-first.spec.ts` keeps it on if the switch is ever turned off again.
 
 `tests/signin-first.spec.ts`: a new browser signs in with token_first (`['token_first', 'id']`) and is marked (the
 auth origin's `localStorage`, a version and a time, no `sub` or address); its next sign-in is `['login', 'access']`
@@ -1081,7 +1087,10 @@ google-match with slot 1's token. A returning user whose email permission Google
 no screen and the window closes by itself, the marker is cleared, and the next sign-in is token_first again. On a
 marked browser another account with no wallet and no grant gets the vault's "Your Google email address is needed"
 (D264; "Try Google again" signs in, Cancel gives `login_cancelled` with `email_consent_declined`). A token with the
-email in it is refused before anything is relayed (`token_has_pii`, no email request). A cancel on the chooser goes
+email in it is refused before anything is relayed (`token_has_pii`, no email request) and the marker is cleared. A
+lasting Google error on the silent email request (`server_error`) fails an identity with no wallet once
+(`email_match_unavailable`) and puts the browser on today's order for a day (a one-day "not before"); its next try
+is token_first and signs in. A cancel on the chooser goes
 back to Hana's choices and Google again is token_first. An app without email login takes the same order and records
 the address with google-record. A pk_test_ app's timings for a swapped sign-in have the callback's stages and no
 `firstLoad` or `firstPrep`.

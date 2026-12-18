@@ -113,7 +113,7 @@ const STELLAR_LEDGER = 66_005_064;
 const SUI_HOSTS = RECORD.networks.sui.providers.map((p) => host(p.url));
 const SUI_REPLAY = suiReplay(NOW_S);
 /** The Sui checkpoint the check reads at: the lower of the two recorded providers'. */
-const SUI_CHECKPOINT = 357_155_996;
+const SUI_CHECKPOINT = 357_165_550;
 /** Every reviewed entry, every swap entry, every bridge entry, as the check names them. */
 const ALL_IDS = REVIEWED_PROGRAMS.map((e) => e.id);
 const SWAP_IDS = REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap').map((e) => e.id);

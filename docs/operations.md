@@ -1343,8 +1343,9 @@ It shows, per testnet env, with a verdict first and details one click away:
   build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
   Another person's steps are on their machine:
   a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
-- **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
-  (the shared record, D1051), newest first.
+- **Release**: the **COOP check** button, its run, its result and the last pass noted for a commit (below).
+- **History**: this machine's run records (each contract upgrade as one row with its legs, each COOP check as "COOP
+  check") and the env's deploy tags (the shared record, D1051), newest first.
 
 It has no deploy logic of its own: every read is the function the commands use (the one write above is wrangler's
 own, the same as `deploy-check --d1`'s), the Deploy button runs `deploy:all`'s own functions, and Build and Check run
@@ -1450,6 +1451,52 @@ crashed run goes on from, each refusal, the database steps), `test/deploy.test.t
 input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
 rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
 terminal path unchanged).
+
+**The COOP check** (the Tech Lead's 2026-12-18 choice of the release steps that move into the console; phase 3's
+first). The **Release** box's **COOP check** runs the COOP canary ([Before each release](#before-each-release-the-coop-canary))
+on the env, as a run of the console's one slot: `POST /api/release/coop` with the body `{"env": "<env>"}` and nothing
+else (any other key is refused), the env from the console's list, behind the same guards and action token as the
+deploy's start, the same lock file and one-run rule (no COOP check while a deploy runs here or in a terminal, and no
+deploy while it runs). `apps/deploy-console/src/release.ts`:
+
+- It runs `node <scripts' tsx>/cli.mjs coop-canary.ts <env>` in `scripts/` (a tsx resolved outside this checkout is
+  refused): an argv array (no shell), stdin closed, in a process group of its own, at most **5 minutes**. Its
+  environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `PLAYWRIGHT_BROWSERS_PATH` (when
+  set) and `HANA_COOP_DEADLINE_MS`: never `NODE_OPTIONS` or the console's other variables. `HANA_COOP_DEADLINE_MS`
+  (5 min 30 s) is the canary's own deadline: past it the canary prints `INCONCLUSIVE: the canary's own deadline …`
+  and exits 2, so it ends even if the console was killed without a chance to stop it (unset in a terminal: no
+  deadline). At the limit, or on **Stop** (offered the whole time), or when
+  the console stops, the whole group gets SIGTERM, then SIGKILL 5 s later; whatever is left of the group when the
+  canary exits is killed too. It doesn't go through `pnpm --filter … run`: that reports any failure as exit 1, and the
+  verdict needs the canary's own code.
+- Its output goes to the box line by line (terminal colour codes removed, each line redacted, escaped on the page) and
+  to the run's `run.log` (redacted). The result line, by exit code: **0** "COOP check passed.", **1** "COOP check found
+  a problem. Don't release.", **2** "COOP check couldn't finish. Run it again."; then the console's own: the time
+  limit "COOP check took over 5 minutes: stopped." (124), Stop "COOP check stopped." (130), and a canary that didn't
+  start or ended any other way "COOP check didn't run." (3). Only 0 passes. What a finding means is the canary's table
+  above.
+- The run has a record like the others (`.secrets/<env>/runs/<id>-coop-canary-….jsonl` and its folder: its start
+  with HEAD, one step, its end with the verdict: pass, fail for 1, 2 and the limit, stopped, error), shown in History,
+  never as the env's last deploy (it changes nothing on the env, so it gives no Resume and no checks).
+- **The noted pass**: after exit 0 only, and only when the checkout was clean (`git status --porcelain` empty) before
+  and after and HEAD and its tree didn't change while it ran, it writes `.secrets/<env>/coop-passed.json` (0600, no
+  secret): `{format: "hana-id/coop-passed/v1", env, commit, tree, passedAt, run}`, the way `contract:verify` writes
+  `contract-verified.json`. Only this code writes it. Otherwise the result line says why it wasn't noted ("Not noted:
+  the checkout has changes", "Not noted: HEAD moved while it ran"). **Any check that ends without a noted pass** (a
+  finding, inconclusive, the time limit, a canary that didn't run, a pass not noted) **removes the file** (one unlink)
+  and says "The earlier pass is removed.": the canary checks Google's pages, which change, so an earlier pass on the
+  same commit doesn't outlive a later finding. Only Stop keeps it. **A pass counts for 24 hours**
+  (`COOP_PASS_MAX_AGE_MS`): the box shows "Last pass: `<commit>` · <time> · <age> ago", or "expired" once it is older
+  (or dated in the future). The SDK tag (a later piece) requires a pass for the commit it tags, at most 24 hours old,
+  its `passedAt` a valid time not in the future (`coopPassProblem`: "Run the COOP check first.").
+- What stays outside: installing the browsers (`playwright install`, once per machine; without them the canary exits
+  2), and `--headers-only` (use the terminal).
+
+Tests: `apps/deploy-console/test/release.test.ts` (exit 0, 1 and 2 shown and recorded right, the output cleaned and
+redacted, the time limit and Stop killing a grandchild that ignores SIGTERM, the pass file only on 0 and only on a
+clean HEAD with HEAD and tree unmoved, a later non-pass removing it, its 24-hour age and a future time refused, the
+minimal environment, the one-slot rule, the strict body, the page, and a deploy staying the latest behind 100 newer
+COOP checks), `test/server.test.ts` (the path's guards), and `scripts/test/coop-canary.test.ts` (the deadline).
 
 **Build and Check from the console** (phase 3, piece P1; the Tech Lead's 2026-12-18 choice). Under the Contract
 section, two buttons that use no key and send nothing:
@@ -1626,7 +1673,9 @@ command prints, asks and sends exactly the same (tested byte for byte, `scripts/
 `contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
 migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
 runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
-contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
+contract steps, and the console's COOP checks (`coop-canary`). A day of prepares never removes a deploy, and a day of
+deploys never removes the last upgrade's steps. The console reads every kept run of every group (`RUNS_READ`, 124),
+so a day of COOP checks hides no deploy.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -14021,6 +14070,11 @@ corepack pnpm --filter @hana-id/scripts run coop-canary <env> --headers-only   #
 # the browsers, once per machine (apps/e2e's Playwright):
 corepack pnpm --filter @hana-id/e2e exec playwright install chromium firefox webkit
 ```
+
+`pnpm --filter … run` reports any failure as exit 1, so in a terminal a 2 (inconclusive) shows as 1: read the last
+lines (`FINDING:` or `COULD NOT CHECK:` / `INCONCLUSIVE`). The deploy console's **COOP check** (its Release box; "Simpler
+deploy", "The COOP check") runs the canary's script directly, so it gets the real code, shows the
+result, and notes a pass on a clean checkout's commit in `.secrets/<env>/coop-passed.json`.
 
 What it checks, signed out, on exactly the requests the product sends (the builders in
 `packages/web/src/auth/google.ts`, with the env's first `sharedGoogleClientIds` entry and `authOrigin` +

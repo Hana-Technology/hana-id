@@ -2979,7 +2979,7 @@ Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with 
 are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
 `demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
 seen working (a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked), and until
-the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; still owed: the end-to-end mainnet send test through the popup). Migration
+the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`). Migration
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
 ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
 differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
@@ -10405,6 +10405,14 @@ HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # only to pick
   refused at once: browsers never connect there. 5010 is one (its EVM RPC would be 5060); use 5110, for example.
 - CI (`.github/workflows/ci.yml`, job "Playwright") retries a failed test once to keep its trace, but a test that
   passes only on the retry fails the job (`failOnFlakyTests`). The report and traces are uploaded on failure.
+- Solana and Sui mainnet sends in the staff mainnet demo (`tests/mainnet-demo-solsui.spec.ts`, every browser, as every
+  spec in `pnpm verify --full`): one Solana and one Sui mainnet send approved through the popup ("Solana mainnet",
+  "Sui mainnet", the red banner, the balance line), each signed once with its `mainnet_signature` row written; a send
+  over the $9.99 cap refused before any popup; the staff switch turned off while the popup is open refused after
+  Approve. Its env (`SOLSUI_ENV`, `apps/e2e/src/stack.ts`) is the only one with `demoSends` on: its vault, auth pages
+  and an API with the Solana and Sui wallets on are served on base + 46 to base + 48, as if at the e2e origins, and
+  every Solana and Sui provider is a route of the test's browser (`apps/e2e/src/solsui-providers.ts`), never the real
+  network. No manifest sets `demoSends`.
 
 ### Trying the gas-free check-in by hand on the local stack (D867)
 

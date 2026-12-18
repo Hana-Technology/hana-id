@@ -55,12 +55,16 @@ describe('sui_signTransaction on the port', () => {
     expect(s).toMatchObject({ kind: 'sui_tx', chain: 'sui', address: USER_ADDRESS, context: { suiNetwork: 'testnet' } });
     expect(Buffer.from(s.bytes).equals(Buffer.from(bytes))).toBe(true);
     expect(approvalDigest({ ...s, id: 'x', parentOrigin: 'https://partner.example' })).toHaveLength(32);
-    expect(() => approvalDigest({ ...s, context: { suiNetwork: 'mainnet' } as never, id: 'x', parentOrigin: 'https://partner.example' })).toThrow();
+    // M3e: mainnet is a context of its own, so the same bytes approved for testnet are not approved for mainnet.
+    const a = approvalDigest({ ...s, id: 'x', parentOrigin: 'https://partner.example' });
+    expect(Buffer.from(approvalDigest({ ...s, context: { suiNetwork: 'mainnet' }, id: 'x', parentOrigin: 'https://partner.example' })).equals(Buffer.from(a))).toBe(false);
+    expect(() => approvalDigest({ ...s, context: { suiNetwork: 'mainnet-beta' } as never, id: 'x', parentOrigin: 'https://partner.example' })).toThrow();
   });
 
-  it('takes testnet only, base64 only, nothing else in the params', () => {
+  it('takes testnet or (M3e) mainnet only, base64 only, nothing else in the params', () => {
     expect(req(PLAIN_BYTES())).not.toBeNull();
-    for (const network of ['mainnet', 'devnet', 'localnet', null, 'sui:testnet']) expect(req(PLAIN_BYTES(), network)).toBeNull();
+    expect(req(PLAIN_BYTES(), 'mainnet')).not.toBeNull();
+    for (const network of ['Mainnet', 'mainnet-beta', 'devnet', 'localnet', null, 'sui:testnet']) expect(req(PLAIN_BYTES(), network)).toBeNull();
     expect(parsePortRequest({ v: 1, id: 'r1', method: 'sui_signTransaction', params: { transaction: base64Encode(PLAIN_BYTES()) } })).toBeNull();
     expect(parsePortRequest({ v: 1, id: 'r1', method: 'sui_signTransaction', params: { network: 'testnet', transaction: 'not base64!' } })).toBeNull();
     expect(parsePortRequest({ v: 1, id: 'r1', method: 'sui_signTransaction', params: { network: 'testnet', transaction: base64Encode(PLAIN_BYTES()), sender: USER_ADDRESS } })).toBeNull();
@@ -68,8 +72,9 @@ describe('sui_signTransaction on the port', () => {
     expect(parsePortRequest({ v: 1, id: 'r1', method: 'sui_signTransaction', params: { network: 'testnet', transaction: PLAIN_BYTES() } })).toBeNull();
   });
 
-  it('names no mainnet: testnet is the only network the port takes', () => {
+  it('a testnet request names no mainnet; a mainnet one names Sui mainnet (M3e: the vault refuses it outside the staff demo)', () => {
     expect(mainnetOfRequest(req(PLAIN_BYTES())!)).toBeNull();
+    expect(mainnetOfRequest(req(PLAIN_BYTES(), 'mainnet')!)).toEqual({ chain: 'sui', network: 'mainnet' });
   });
 
   it('the result: the bytes, a 97-byte Ed25519 serialized signature and the digest, nothing else', () => {

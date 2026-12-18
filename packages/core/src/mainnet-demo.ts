@@ -28,9 +28,8 @@
 // 5,000 lamports (one signature; a compute-budget instruction is refused, so no priority fee) and, for a token send,
 // the setup fee counted as SOLANA_TOKEN_SETUP_MAX_LAMPORTS always (it is not in the bytes); on Sui the gas budget (Sui
 // never charges more; rebates are ignored). Only a request that claims mainnet is valued: one that claims devnet or
-// testnet is no demo network. Nothing reaches these yet: no approval subject can name Solana or Sui mainnet (the port's
-// names are the test networks until M3d and M3e), so assessMainnetDemo never gets one; assessMainnetDemoDecoded, the
-// same rules on a decoded request, is what the tests (and M3d's vault) call.
+// testnet is no demo network. Since M3d (Solana) and M3e (Sui) the port takes `mainnet`, so an approval subject can
+// name either; the vault lets one reach the demo's check only under the staff demo's rule (signing.ts).
 import { type ApprovalSubject } from './approval.ts';
 import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
@@ -327,7 +326,7 @@ export type DemoNetwork =
 type WithNetwork<T, N> = T extends unknown ? Omit<T, 'network'> & { readonly network: N } : never;
 /** A decoded Solana transaction on either network a check can name (the decoder's own type names devnet only until M3d). */
 export type DemoSolanaTx = WithNetwork<Extract<DecodedApproval, { kind: 'solana_tx' }>, SolanaCheckNetwork>;
-/** A decoded Sui transaction on either network a check can name (the decoder's own type names testnet only until M3e). */
+/** A decoded Sui transaction on either network a check can name (the decoder's own type names both since M3e). */
 export type DemoSuiTx = WithNetwork<Extract<DecodedApproval, { kind: 'sui_tx' }>, SuiCheckNetwork>;
 /** What the demo reads: any decoded request, a Solana or Sui transaction on mainnet included. */
 export type DemoDecoded = DecodedApproval | DemoSolanaTx | DemoSuiTx;

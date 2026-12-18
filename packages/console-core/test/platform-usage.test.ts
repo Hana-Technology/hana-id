@@ -1,7 +1,7 @@
 // The platform usage report's shared rules (src/platform-usage.ts, D1132 phase 2): the query (defaults, the ranges at
 // and past their limits, the cursor), the allowlisted row, and the stale rule.
 import { describe, expect, it } from 'vitest';
-import { PLATFORM_QUERY_RE, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, parsePlatformUsageQuery, platformUsageCursor, platformUsageMonths, platformUsageRowOf, platformUsageStale } from '../src/index.ts';
+import { PILOT_SIGNATURE_CHAINS, PLATFORM_QUERY_RE, platformUsagePilotRow, platformUsagePilotSignatures, platformUsageRow, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, parsePlatformUsageQuery, platformUsageCursor, platformUsageMonths, platformUsageRowOf, platformUsageStale } from '../src/index.ts';
 
 const NOW = Date.parse('2026-12-17T10:00:00Z');
 const parse = (q: string, now = NOW) => parsePlatformUsageQuery(new URLSearchParams(q), now);
@@ -73,9 +73,12 @@ describe('platformUsageRowOf', () => {
     rejected: 8,
     errors: 9,
     failures_json: '{"rate_limited":8,"internal":9}',
+    approvals_json: null as string | null,
+    pilot_json: null as string | null,
   };
+  const NOW = Date.parse('2026-12-17T12:00:00Z');
   it('names every field; anything else the read gives never appears', () => {
-    expect(platformUsageRowOf({ ...sql, ...({ org_id: 'org_x', scope_id: 's1', uid: 'u1_x' } as object) })).toEqual({
+    expect(platformUsageRowOf({ ...sql, ...({ org_id: 'org_x', scope_id: 's1', uid: 'u1_x' } as object) }, NOW)).toEqual({
       appId: 'app_abc',
       environment: 'test',
       period: '2026-11-01',
@@ -88,12 +91,54 @@ describe('platformUsageRowOf', () => {
       activeUsers: 6,
       identityTokens: 7,
       failed: { rejected: 8, error: 9, byCode: { rate_limited: 8, internal: 9 } },
+      approvals: { reportedByBrowser: true, rows: [] },
+      pilotSignatures: { reportedByBrowser: true, rows: [] },
     });
   });
   it('throws on a row out of shape (a negative or fractional count, a code that isn’t one, another environment)', () => {
     for (const bad of [{ sign_ins: -1 }, { unlocks: 1.5 }, { failures_json: '{"Bad Code":1}' }, { failures_json: '[]' }, { environment: 'mainnet' }, { app_id: 'org_x' }]) {
-      expect(() => platformUsageRowOf({ ...sql, ...bad } as typeof sql), JSON.stringify(bad)).toThrow();
+      expect(() => platformUsageRowOf({ ...sql, ...bad } as typeof sql, NOW), JSON.stringify(bad)).toThrow();
     }
+  });
+  it('phase 3: the approvals block from the stored object, always marked reportedByBrowser, by chain then kind whatever the stored order, each row named field by field', () => {
+    // Stored out of order; a count past the four is never read.
+    const approvals = { 'stellar:stellar_tx': [0, 0, 0, 4], 'evm:evm_tx': [3, 2, 1, 0] };
+    const row = platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(approvals) }, NOW);
+    expect(row.approvals).toEqual({
+      reportedByBrowser: true,
+      rows: [
+        { chain: 'evm', kind: 'evm_tx', shown: 3, approved: 2, rejected: 1, auto: 0 },
+        { chain: 'stellar', kind: 'stellar_tx', shown: 0, approved: 0, rejected: 0, auto: 4 },
+      ],
+    });
+    expect(platformUsageRowOf({ ...sql, approvals_json: '{}' }, NOW).approvals).toEqual({ reportedByBrowser: true, rows: [] });
+  });
+  it('phase 3: an approvals entry out of shape throws (another chain, a kind not of the form, no colon, a negative or fractional count, a count missing or extra, not an object)', () => {
+    const bad: Record<string, unknown>[] = [
+      { 'bitcoin:btc_tx': [1, 0, 0, 0] },
+      { 'evm:Evm Tx': [1, 0, 0, 0] },
+      { 'evm:1x': [1, 0, 0, 0] },
+      { [`evm:${'k'.repeat(33)}`]: [1, 0, 0, 0] },
+      { evm_tx: [1, 0, 0, 0] },
+      { 'evm:evm_tx': [-1, 0, 0, 0] },
+      { 'evm:evm_tx': [0.5, 0, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0] },
+      { 'evm:evm_tx': [1, 0, 0, 0, 0] },
+      { 'evm:evm_tx': ['1', 0, 0, 0] },
+      { 'evm:evm_tx': { shown: 1 } },
+    ];
+    for (const b of bad) expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(b) }, NOW), JSON.stringify(b)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: '[{"chain":"evm","kind":"evm_tx","shown":1,"approved":0,"rejected":0,"auto":0}]' }, NOW)).toThrow();
+    expect(() => platformUsageRowOf({ ...sql, approvals_json: JSON.stringify(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`evm:k${i}`, [1, 0, 0, 0]]))) }, NOW)).toThrow();
+  });
+  it('phase 3: a period with approvals and no ledger row: zeros for the ledger’s counts, final by the roll-up’s 3 open days', () => {
+    const none = { ...sql, final: null, sign_ins: null, wallet_opens: null, unlocks: null, sign_outs: null, new_users: null, active_users: null, identity_tokens: null, rejected: null, errors: null, failures_json: null };
+    const at = (period: string) => platformUsageRowOf({ ...none, period }, NOW);
+    expect(at('2026-12-13')).toMatchObject({ final: true, signIns: 0, walletOpens: 0, unlocks: 0, signOuts: 0, newUsers: 0, activeUsers: 0, identityTokens: 0, failed: { rejected: 0, error: 0, byCode: {} } });
+    expect(at('2026-12-14').final).toBe(true);
+    expect(at('2026-12-15').final).toBe(false);
+    expect(at('2026-11').final).toBe(true);
+    expect(at('2026-12').final).toBe(false);
   });
 });
 
@@ -104,5 +149,39 @@ describe('platformUsageStale', () => {
     expect(platformUsageStale({ ok_at: null, created_at: NOW - ROLLUP_STALE_MS }, NOW)).toBe(true);
     expect(platformUsageStale({ ok_at: null, created_at: NOW - 1 }, NOW)).toBe(false);
     expect(platformUsageStale(null, NOW)).toBe(false);
+  });
+});
+
+describe('pilotSignatures (D1158, phase 4)', () => {
+  const NOW = Date.parse('2026-12-17T12:00:00Z');
+  const sql = {
+    app_id: 'app_abc', period: '2026-11-01', environment: 'test', final: 1, sign_ins: 0, wallet_opens: 0, unlocks: 0, sign_outs: 0, new_users: 0,
+    active_users: 0, identity_tokens: 0, rejected: 0, errors: 0, failures_json: '{}', approvals_json: null, pilot_json: null as string | null,
+  };
+  const of = (pilot: string | null) => platformUsageRowOf({ ...sql, pilot_json: pilot }, NOW).pilotSignatures;
+
+  it('counts by chain, in the chains’ order whatever the stored order; every chain a signature can carry; none: an empty block', () => {
+    expect(PILOT_SIGNATURE_CHAINS).toEqual(['evm', 'stellar']);
+    expect(of('{"stellar":2,"evm":7}')).toEqual({ reportedByBrowser: true, rows: [{ chain: 'evm', n: 7 }, { chain: 'stellar', n: 2 }] });
+    for (const chain of PILOT_SIGNATURE_CHAINS) expect(of(JSON.stringify({ [chain]: 1 })).rows).toEqual([{ chain, n: 1 }]);
+    expect(of('{}')).toEqual({ reportedByBrowser: true, rows: [] });
+    expect(of(null)).toEqual({ reportedByBrowser: true, rows: [] });
+  });
+
+  it('the schema: a row is a chain and a count, nothing else; an amount, an address, a user, a hash or a network is refused', () => {
+    expect(Object.keys(platformUsagePilotRow.shape).sort()).toEqual(['chain', 'n']);
+    expect(Object.keys(platformUsagePilotSignatures.shape).sort()).toEqual(['reportedByBrowser', 'rows']);
+    expect(Object.keys(platformUsageRow.shape)).toContain('pilotSignatures');
+    for (const extra of [{ usdMicros: 1 }, { amount: '1.00' }, { address: '0xab' }, { userId: 'hu_x' }, { txHash: '0x1' }, { network: '8453' }]) {
+      expect(platformUsagePilotRow.safeParse({ chain: 'evm', n: 1, ...extra }).success, JSON.stringify(extra)).toBe(false);
+    }
+    expect(platformUsagePilotSignatures.safeParse({ reportedByBrowser: true, rows: [], usdMicros: 5 }).success).toBe(false);
+    expect(platformUsagePilotSignatures.safeParse({ reportedByBrowser: false, rows: [] }).success).toBe(false);
+  });
+
+  it('throws on a stored object out of shape: a member not a chain (an amount among them), a count not a positive integer, not an object', () => {
+    for (const bad of ['{"usd_micros":4900000}', '{"evm":1,"usd":5}', '{"near":1}', '{"evm":0}', '{"evm":-1}', '{"evm":1.5}', '{"evm":"1"}', '{"evm":{"n":1}}', '[1]', '"evm"', '1']) {
+      expect(() => of(bad), bad).toThrow();
+    }
   });
 });

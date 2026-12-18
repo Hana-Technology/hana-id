@@ -79,7 +79,7 @@ export class FakeSolanaVault {
       if (!checked.ok) throw new HanaError(4100, checked.message, { reason: checked.reason, chain: 'solana' });
       if (checked.send === 'token' && !this.tokenSends) throw new HanaError(4100, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
       if (this.reject) throw new HanaError(4001, 'User rejected');
-      return signSolanaTransfer(this.seed, message.messageBytes);
+      return signSolanaTransfer(this.seed, message.messageBytes, 'devnet');
     }
     if (method === 'solana_signMessage') {
       if (this.reject) throw new HanaError(4001, 'User rejected');

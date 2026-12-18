@@ -96,14 +96,11 @@ import {
   unsupportedMethodId,
   SUPPORT_ID_SDK_MIN,
   API_REQUEST_ID_SDK_MIN,
+  REJECT_REASON_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
   SOLANA_SDK_MIN,
-  decodeSolanaMessage,
   SUI_SDK_MIN,
-  decodeSuiTransactionData,
-  isSuiCoinReservation,
-  suiTransaction,
   APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
@@ -129,6 +126,7 @@ import {
   vaultPayload,
   walletRecordEvmDigest,
   type FrameSite,
+  type ActivityOutcome,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
@@ -139,11 +137,12 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
+import { type ActivitySession, ActivityReporter } from './activity.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
-import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
+import { REQUEST_NOT_SIGNED, VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
 import { SigninCard } from './signin-card.ts';
 import { COPY_WARNING_NOTICE, CopyWarnings } from './copy-warning.ts';
@@ -155,10 +154,11 @@ import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginReques
 import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
-import { base58 } from '@scure/base';
 import { NearView } from './near.ts';
-import { SolanaRpcUnavailable, SolanaView } from './solana.ts';
-import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, SuiView } from './sui.ts';
+import { checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet } from './chain-network.ts';
+import { SolanaView } from './solana.ts';
+import { SuiView } from './sui.ts';
+import { SuiGrpcView } from './sui-grpc.ts';
 import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
 import {
@@ -212,7 +212,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -630,6 +630,14 @@ class ConsentRegisterTimeout extends Error {
   }
 }
 
+/**
+ * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
+ * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
+ */
+function notApproved(outcome: NotApproved): VaultError {
+  return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
+}
+
 function sessionEnded(s: Session | null | undefined, message?: string): VaultError {
   if (s?.signedOut) return new VaultError(ErrorCode.disconnected, message ?? 'This session was signed out', { reason: 'signed_out' satisfies DisconnectReason });
   return disconnected(message);
@@ -865,6 +873,8 @@ export class Vault {
    * API_REQUEST_ID_SDK_MIN or later): an older SDK gets exactly the error shapes it was built against.
    */
   private sdkTakesRequestId = false;
+  /** D1156: whether the SDK on the port takes a 4001's `data.reason` (REJECT_REASON_SDK_MIN or later). */
+  private sdkTakesRejectReason = false;
   /** D411: whether the SDK on the port knows `emailSharingChanged` (EMAIL_SHARING_SDK_MIN or later). */
   private sdkTakesEmailSharing = false;
   /**
@@ -949,9 +959,27 @@ export class Vault {
   private near: NearView | null = null;
   /** Solana phase 1: the devnet providers' reader, only in a build with the `solana` switch on (else null). */
   private solana: SolanaView | null = null;
+  /**
+   * M2d (D1166): Solana mainnet's two providers' reader (one in the staff demo, D1173), only in a demo build (a test
+   * app in a dev testnet env) whose env has `solanaMainnet` (no manifest has it); else null, and nothing is ever
+   * fetched from a mainnet provider. No request reaches it in M2: the port takes only devnet.
+   */
+  private solanaMainnet: SolanaView | null = null;
+  /** The manifest's `solanaMainnet` was refused by the view at start-up (a demo build): fail closed, chain-network.ts. */
+  private solanaMainnetRefused = false;
   /** Sui phase 1: the testnet providers' reader, only in a build with the `sui` switch on (else null). */
   private sui: SuiView | null = null;
+  /**
+   * M2e (D1166): Sui mainnet's two gRPC-web providers' reader, only in a demo build (a test app in a dev testnet env)
+   * whose env has `sui` and `suiMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet
+   * provider. No request reaches it in M2: the port takes only testnet.
+   */
+  private suiMainnet: SuiGrpcView | null = null;
+  /** As solanaMainnetRefused, for `suiMainnet`. */
+  private suiMainnetRefused = false;
   private approvals: Approvals | null = null;
+  /** D1144: the approval counter (activity.ts), made with the API at the handshake. */
+  private activity: ActivityReporter | null = null;
   private channel: Channel | null = null;
   private store: RecordStore | null = null;
   private storageBroken = false;
@@ -1114,6 +1142,8 @@ export class Vault {
     // sign-in's early part (its discard report, keepalive), never the sign-in.
     o.host.onPageHide?.((e) => {
       if (!e.persisted) this.pending?.pageHidden();
+      // D1144: the approval counts waiting go now (keepalive), whether or not the page comes back.
+      this.activityHidden();
     });
     // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
@@ -1193,6 +1223,7 @@ export class Vault {
     this.parentOrigin = e.origin;
     this.sdkTakesSupportId = sdkAtLeast(hello.sdk, SUPPORT_ID_SDK_MIN);
     this.sdkTakesRequestId = sdkAtLeast(hello.sdk, API_REQUEST_ID_SDK_MIN);
+    this.sdkTakesRejectReason = sdkAtLeast(hello.sdk, REJECT_REASON_SDK_MIN);
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
     this.sdkTakesSolana = sdkAtLeast(hello.sdk, SOLANA_SDK_MIN);
@@ -1214,9 +1245,47 @@ export class Vault {
     this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback }, this.env.signer, this.env.relayer, fetchFn);
     const sol = this.env.solana;
     this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
+    const solMainnet = this.env.solanaMainnet;
+    this.solanaMainnet = null;
+    if (sol && solMainnet && this.demoBuild) {
+      // A pair the view refuses (D1166: two https hosts) leaves mainnet off, not the vault: a mainnet request then gets
+      // 4200, still fail closed. D1173: the staff demo may name one provider (PublicNode); the view takes one only when
+      // told this is a demo build, the gate this branch already stands behind. Its freshness proof (M2g) reads the
+      // vault's server-corrected clock, so a device clock set wrong doesn't make every "no" stale.
+      try {
+        this.solanaMainnet = new SolanaView([solMainnet.rpc, ...(solMainnet.rpcFallback !== undefined ? [solMainnet.rpcFallback] : [])], fetchFn, undefined, { network: 'mainnet', demoBuild: this.demoBuild, now: () => this.clock.now() });
+      } catch (e) {
+        // Fail closed (PR 558 review): the manifest asked for the test-send check, so devnet requests are refused
+        // (`solana_mainnet_check_unavailable`) rather than let through unchecked.
+        this.solanaMainnetRefused = true;
+        console.warn(`[Journear Passport vault] Solana mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Solana devnet requests are refused until they are fixed.`);
+      }
+    }
     const sui = this.env.sui;
     this.sui = sui ? new SuiView([sui.graphql, ...(sui.graphqlFallback !== undefined ? [sui.graphqlFallback] : [])], fetchFn) : null;
+    const suiMainnet = this.env.suiMainnet;
+    this.suiMainnet = null;
+    if (sui && suiMainnet && this.demoBuild) {
+      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: a mainnet
+      // request then gets 4200, still fail closed.
+      try {
+        this.suiMainnet = new SuiGrpcView([suiMainnet.grpc, suiMainnet.grpcFallback], fetchFn, undefined, { network: 'mainnet' });
+      } catch (e) {
+        // Fail closed, as Solana's: testnet requests with a coin are refused (`sui_mainnet_check_unavailable`).
+        this.suiMainnetRefused = true;
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet requests are refused until they are fixed.`);
+      }
+    }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
+    const api = this.api;
+    this.activity = new ActivityReporter({
+      signer: this.env.signer,
+      appId: this.config.appId,
+      timers: this.timers,
+      now: () => this.clock.now(),
+      session: () => this.activitySession(),
+      send: (body, o) => api.activity(body, o),
+    });
     this.approvals = new Approvals({
       authOrigin: this.env.authOrigin,
       parentWindow: this.host.parent,
@@ -1247,6 +1316,7 @@ export class Vault {
       onWaiting: () => {
         if (this.sdkTakesWait) this.emit('approvalWaiting', null);
       },
+      onShown: (subject) => this.countActivity(subject, 'shown'),
     });
     port.onmessage = (m) => void this.onPortMessage(m.data);
     // Before storage and the unlock: the SDK's answer deadline only covers the frame's load and this hello.
@@ -1865,6 +1935,11 @@ export class Vault {
     else this.rawSign = 'off';
   }
 
+  /** A raw request, or a message that is a blind hash (which follows raw signing's rule): it needs raw signing on. */
+  private static needsRawSign(request: SignRequest): boolean {
+    return request.method === 'hana_signRaw' || isBlindHashRequest(request);
+  }
+
   /**
    * The raw-signing setting a raw request, or a blind hash message, may use: 'approval' only when GET /v1/app
    * confirmed it within POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (raw
@@ -1946,12 +2021,15 @@ export class Vault {
   private announceMainnetDemo(): void {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
-    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436).
+    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
+    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
+    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
     if (on) {
-      const book = JSON.stringify(this.mainnetDemoPrices);
+      const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
+      const book = JSON.stringify(view);
       if (book !== this.announcedDemoPrices) {
         this.announcedDemoPrices = book;
-        this.emit('mainnetDemoPrices', this.mainnetDemoPrices);
+        this.emit('mainnetDemoPrices', view);
       }
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {
@@ -2109,6 +2187,8 @@ export class Vault {
   private onVisibilityChange(): void {
     if (this.visible()) void this.checkRecordKept().catch(() => undefined);
     if (!this.visible()) {
+      // D1144: a hidden tab may never be shown again: the approval counts waiting go now.
+      this.activityHidden();
       if (!this.statusReadWanted()) {
         this.timers.clearTimeout(this.statusTimer);
         this.statusTimer = null;
@@ -2199,7 +2279,7 @@ export class Vault {
   }
 
   private replyError(id: string, e: unknown): void {
-    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId) });
+    this.port?.postMessage({ v: 1, id, error: toProtocolError(e, 'api_unavailable', this.sdkTakesRequestId, this.sdkTakesRejectReason) });
   }
 
   private async onPortMessage(data: unknown): Promise<void> {
@@ -2249,7 +2329,7 @@ export class Vault {
   private async dispatch(r: PortRequest): Promise<unknown> {
     const usesKey = isSignMethod(r.method) || Vault.KEY_METHODS.has(r.method);
     if (usesKey) {
-      this.refuseEarly(r);
+      await this.refuseEarly(r);
       if (r.method === 'hana_requestAutoApprove') {
         // Counts as activity only when it shows the consent screen (requestAutoApprove); one already in force that a
         // dormant session knows of is answered without waking it.
@@ -3011,7 +3091,9 @@ export class Vault {
       // D1009: `loading` only while the record has room (the port's limit; a released SDK refuses a longer one).
       const withLoading = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
       // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
-      result.timings = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      const withEarly = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
+      // D1152: `earlyLead`, a passkey sign-in's held lookup sent this long before its check ended; likewise only with room.
+      result.timings = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
     }
     return result;
   }
@@ -3266,6 +3348,35 @@ export class Vault {
     return s;
   }
 
+  /** D1144: the page is hidden or going away: the approval counts waiting are reported. Never throws. */
+  private activityHidden(): void {
+    try {
+      this.activity?.pageHidden();
+    } catch {
+      // Never.
+    }
+  }
+
+  /** D1144: one outcome for the approval counter. Never throws: counting never costs a request or a signature. */
+  private countActivity(subject: { chain: unknown; kind: unknown }, outcome: ActivityOutcome): void {
+    try {
+      this.activity?.count(subject, outcome);
+    } catch {
+      // Never.
+    }
+  }
+
+  /**
+   * D1144: what the approval counter signs its report with: the session in memory while within its end and its idle
+   * limit, read without ending anything (a report never ends a session; `live()` does that for the requests).
+   */
+  private activitySession(): ActivitySession | null {
+    const s = this.session;
+    const now = this.clock.now();
+    if (!s || now >= s.expiresAtMs || now - s.lastActivityAt >= this.memoryIdleMs()) return null;
+    return { privateKey: s.keyPair.privateKey, sessionPublicKey: s.sessionPk };
+  }
+
   /** The dormant session, or null (ended here once past its absolute end). */
   private liveDormant(): Dormant | null {
     const d = this.dormant;
@@ -3294,13 +3405,15 @@ export class Vault {
 
   /**
    * The refusals a key request gets before it may unlock a dormant session or count as activity (sweep VAUL-1, D112):
-   * checks that need no key. A sign request is checked as approvalSubject would with raw signing allowed (another
-   * address, a malformed request, a mainnet for a test app, a raw request or a blind hash message from a test app); a
-   * second export is busy;
+   * checks that need no key. A sign request is checked as approvalSubject would (another address, a malformed request,
+   * a mainnet for a test app, a raw request or a blind hash message from a test app), raw signing's setting included:
+   * a raw request or a blind hash message from a live app whose raw signing is off is refused here, the setting
+   * re-read first when the last confirmation is older than POLICY_FRESH_MS (GET /v1/app needs no key), so nothing
+   * wakes, no key is read and no window opens for it; a second export is busy;
    * revoke-other-devices on a share that isn't fresh (an unlocked share never is) is share_not_fresh. Logged out, it
    * does nothing: the handler answers.
    */
-  private refuseEarly(r: PortRequest): void {
+  private async refuseEarly(r: PortRequest): Promise<void> {
     const addresses = this.addresses();
     if (!addresses) return;
     if (r.method === 'evm_sendSponsored') {
@@ -3308,10 +3421,16 @@ export class Vault {
       return;
     }
     if (isSignMethod(r.method)) {
+      const request = r as SignRequest;
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
-      const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      const deferMainnet = this.demoBuild && Vault.namesMainnet(request);
+      const rules = (rawSign: RawSign) => ({ rawSign, testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
+      // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
+      if (this.rawSign === 'approval' && Vault.needsRawSign(request) && !this.testApp && (await this.freshRawSign()) !== 'approval') {
+        approvalSubject(request, this.signingAddresses(addresses), rules('off'));
+      }
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -4762,8 +4881,8 @@ export class Vault {
     if (!s) throw notLoggedIn();
     // Raw signing is re-read before every raw request and every message that is a blind hash, which follows the same
     // rule (setting it to 'off' takes effect in open tabs). A test app's is refused outright (approvalSubject), with no
-    // API read.
-    const rawSign: RawSign = (request.method === 'hana_signRaw' || isBlindHashRequest(request)) && !this.testApp ? await this.freshRawSign() : 'off';
+    // API read. refuseEarly read it already, before any wake; read again here only when that is no longer fresh.
+    const rawSign: RawSign = Vault.needsRawSign(request) && !this.testApp ? await this.freshRawSign() : 'off';
     if (this.live() !== s) throw sessionEnded(s);
     // A test app's mainnet request (D39) is signed only under the mainnet demo (D428), confirmed fresh.
     const demo = this.testApp && Vault.namesMainnet(request);
@@ -4782,16 +4901,18 @@ export class Vault {
       await this.checkNearDelegate(subject.bytes, s);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    // Solana phase 1: the message names no network either; its recent blockhash must be a current devnet one on every
-    // provider the build names, each first proved devnet by its genesis hash, before any popup.
+    // Solana phase 1: the message names no network either; its recent blockhash must be a current one of the network
+    // the request names (devnet: the port takes no other) on that network's providers, each first proved on it by its
+    // genesis hash, before any popup (chain-network.ts).
     if (request.method === 'solana_signTransaction') {
-      await this.checkSolanaBlockhash(subject.bytes);
+      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
-    // Sui testnet coins of this address on every provider the build names, each first proved testnet, before any popup.
+    // coins of this address on the network the request names (testnet: the port takes no other) on that network's
+    // providers, each first proved on it by its chain identifier, before any popup (chain-network.ts).
     if (request.method === 'sui_signTransaction') {
-      await this.checkSuiGasCoins(subject.bytes, subject.address);
+      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused }, subject.bytes, subject.address, request.params.network);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4861,11 +4982,21 @@ export class Vault {
     // signing is unchanged: this never refuses or allows anything.
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
+    // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
+    if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-    if (outcome !== 'approved') throw userRejected();
+    if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
+    // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
+    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. A refusal here
+    // signs nothing (chain-network.ts recheckSolanaMainnet).
+    if (request.method === 'solana_signTransaction') {
+      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
     const result = signRequest(s.prk, request, subject);
+    this.countActivity(subject, 'approved');
     this.maybeTouch();
     if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices);
     return result;
@@ -4879,64 +5010,6 @@ export class Vault {
    * - claimed `mainnet` (a live app; a test app's was refused before): the block must not be a testnet block, else
    *   4100 `near_network_mismatch`; Hana has no mainnet RPC, so the popup shows mainnet as the app's claim.
    */
-  /**
-   * Solana phase 1: a Solana transaction is signed only for devnet. Its message names no network, so its recent
-   * blockhash must be current on every devnet provider the build names (SolanaView: each first proved devnet by its
-   * genesis hash). Any provider failing is a failure (`api_unavailable`, reason `solana_rpc_unavailable`); a blockhash
-   * any of them doesn't vouch for is refused (4100 `solana_blockhash_unknown`): a mainnet transaction's is, or a stale one.
-   */
-  /**
-   * Sui phase 1: a Sui transaction is signed only for testnet. Its bytes name the network only through the objects it
-   * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
-   * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
-   * failure (`api_unavailable`, reason `sui_rpc_unavailable`); a coin any of them doesn't vouch for is refused (4100
-   * `sui_gas_unknown`): a mainnet transaction's is. Phase 3: a token send's coins the same way, in the same query (4100
-   * `sui_coin_unknown` for one not there as the sender's). The vault doesn't check a coin's type: a wrong one fails on
-   * chain. The check is by version, so it proves the coins exist on testnet, not that they are unspent (a spent
-   * version still answers; that transaction then fails on chain).
-   */
-  private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
-    if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
-    // The coins only: a coin reservation (the address balance) is no object to look up, and the rule already checked
-    // offline that it is this sender's testnet balance (core suiCoinReservationId). A token send's own coins (phase 3)
-    // are asked in the same query: with no gas coin at all (the fee from the address balance), they are what proves
-    // the transaction is testnet's.
-    const tx = decodeSuiTransactionData(txBytes);
-    const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
-    const checked = suiTransaction(tx, owner);
-    const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
-    let answer: SuiGasAnswer;
-    try {
-      answer = await this.sui.testnetGasCoins(coins, owner, tokenCoins);
-    } catch (e) {
-      if (!(e instanceof SuiRpcUnavailable)) throw e;
-      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' });
-    }
-    if (answer === 'not_valid') {
-      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
-    }
-    if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' });
-  }
-
-  private async checkSolanaBlockhash(messageBytes: Uint8Array): Promise<void> {
-    if (!this.solana) throw new VaultError(ErrorCode.unsupportedMethod, 'Solana is off in this Journear Passport environment');
-    const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
-    let answer: 'valid' | 'not_valid';
-    try {
-      answer = await this.solana.devnetBlockhash(blockhash);
-    } catch (e) {
-      if (!(e instanceof SolanaRpcUnavailable)) throw e;
-      throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Solana devnet, try again', { reason: 'solana_rpc_unavailable' });
-    }
-    if (answer !== 'valid') {
-      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s recent blockhash is not a current Solana devnet one: use a fresh one from a devnet RPC', {
-        reason: 'solana_blockhash_unknown',
-        chain: 'solana',
-        blockhash,
-      });
-    }
-  }
-
   private async checkNearBlock(txBytes: Uint8Array, claimed: 'testnet' | 'mainnet'): Promise<void> {
     if (this.testApp) this.requireIndependentNear();
     const blockHash = nearHashString(decodeNearTransaction(txBytes).blockHash);
@@ -5163,12 +5236,15 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
+      // D1144 with D1156: every outcome that ends in a 4001 counts `rejected`.
+      if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(approval, 'rejected');
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-      if (outcome !== 'approved') throw userRejected();
+      if (outcome !== 'approved') throw notApproved(outcome);
       await this.shareConfirmed(s);
       if (this.live() !== s) throw sessionEnded(s);
       const approved = approvedSubject(approval.bytes, shown, plan, this.clock.now());
       const signatures = signSponsored(s.prk, approved, this.sponsorChains.map((c) => c.chainId));
+      this.countActivity(approval, 'approved');
       this.maybeTouch();
       const body = await withSessionProof(s.keyPair.privateKey, 'send', sendBody(approved, signatures), proof());
       let sent: Record<string, unknown>;
@@ -5193,6 +5269,12 @@ export class Vault {
     subject: ReturnType<typeof approvalSubject>,
     policy: PolicyInForce,
   ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' } | { kind: 'paused'; consentId: string }> {
+    // Solana never auto-signs (NEVER_AUTO_APPROVED_KINDS has both Solana kinds): its signature must pass the test-send
+    // check's ask again before signing (recheckSolanaMainnet), which only the popup path makes. Pinned here too, so a
+    // change to the kinds can't skip it: refused, nothing signed.
+    if (subject.chain === 'solana' || request.method.startsWith('solana_')) {
+      throw new VaultError(ErrorCode.unauthorized, REQUEST_NOT_SIGNED, { reason: 'solana_never_auto_signed', chain: 'solana' });
+    }
     type Outcome =
       | { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> }
       | { kind: 'no_consent' }
@@ -5221,6 +5303,7 @@ export class Vault {
       return { value: { kind: 'signed', result, match }, write: withUsage(consent, usage) };
     });
     if (outcome.kind === 'signed') {
+      this.countActivity(subject, 'auto');
       this.emit('autoApproved', { kind: request.method, chain: outcome.match.chain, contract: outcome.match.contract.slice(0, 128), function: outcome.match.function.slice(0, 128) });
       this.launcher.flash(`Signed by Journear Passport under ${policy.policy.label}`, AUTO_APPROVED_FLASH_MS);
       return { kind: 'signed', result: outcome.result };

@@ -16,6 +16,11 @@
 // security event a stretch, which the admin's feed emails: raised by the failing run, and by checkRollupStale in the
 // quarter-hour run at :15 (a separate invocation), so a job that never runs is noticed too. Without `USAGE_DB` nothing
 // runs. Its cost is in docs/operations.md "Per-app usage roll-up" (one Hyperdrive connection a run).
+//
+// Phase 4 (D1158): the same batch also copies the run's apps' real-money pilot signatures, counted by chain, from the
+// hot DB's own `user_events` into `app_usage_days.pilot_json` (migration 0058; console-core pilotUsageDaysSql), for the
+// same window, before the ledger's upsert (so a row it makes final has its count) and the finalize: one more D1
+// statement, no Neon read.
 import {
   ROLLUP_APPS_SQL,
   ROLLUP_GROUPS_PER_STATEMENT,
@@ -27,6 +32,7 @@ import {
   type UsageDayRow,
   finalThrough,
   finalizeUsageDaysSql,
+  pilotUsageDaysSql,
   rollupGroups,
   rollupWindow,
   upsertUsageDaysSql,
@@ -67,6 +73,8 @@ export interface RollupResult {
   rows: number;
   /** Rows the upsert wrote (new or changed). */
   written: number;
+  /** Rows whose pilot signature counts the run wrote (new or changed; D1158). */
+  pilot: number;
   /** Open rows the run marked final. */
   finalized: number;
 }
@@ -167,13 +175,18 @@ export async function rollupUsage(env: Env, now = Date.now(), budget?: CallBudge
     return failed(env, now, 'bad_row');
   }
   const f = finalThrough(now);
-  const statements: D1PreparedStatement[] = [];
+  const ids = JSON.stringify(apps.map((a) => a.id));
+  // The pilot's signatures first (D1158): a row the ledger's upsert makes final in this run (its 3rd day) has its count
+  // already, and a period with signatures and no ledger row is made final with the rest.
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare(pilotUsageDaysSql('?1', '?2', '?3', '?4', '?5', '?6')).bind(ids, window.dayFrom, window.to, window.monthFrom.slice(0, 7), window.to.slice(0, 7), now),
+  ];
   for (let i = 0; i < rows.length; i += ROLLUP_ROWS_PER_WRITE) {
     statements.push(env.DB.prepare(upsertUsageDaysSql('?1', '?2')).bind(JSON.stringify(rows.slice(i, i + ROLLUP_ROWS_PER_WRITE)), now));
   }
   // Only the apps just read: an app of an org switched off keeps its open rows (never frozen with partial figures).
   statements.push(
-    env.DB.prepare(finalizeUsageDaysSql('?1', '?2', '?3', '?4', '?5')).bind(window.dayFrom, f.day, window.monthFrom.slice(0, 7), f.month, JSON.stringify(apps.map((a) => a.id))),
+    env.DB.prepare(finalizeUsageDaysSql('?1', '?2', '?3', '?4', '?5')).bind(window.dayFrom, f.day, window.monthFrom.slice(0, 7), f.month, ids),
     env.DB.prepare(ROLLUP_OK_SQL).bind(now),
   );
   let results: D1Result[];
@@ -182,8 +195,8 @@ export async function rollupUsage(env: Env, now = Date.now(), budget?: CallBudge
   } catch {
     return failed(env, now, 'd1_unavailable');
   }
-  const written = results.slice(0, -2).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-  const out = { apps: apps.length, slices, rows: rows.length, written, finalized: results.at(-2)?.meta.changes ?? 0 };
+  const written = results.slice(1, -2).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+  const out = { apps: apps.length, slices, rows: rows.length, written, pilot: results[0]?.meta.changes ?? 0, finalized: results.at(-2)?.meta.changes ?? 0 };
   log({ event: 'usage_rollup', outcome: 'ok', rollup: out });
   return out;
 }

@@ -12,12 +12,16 @@
 //   2  bytes: every random byte change, cut or insertion of an accepted send either fails to decode with the decoder's
 //      own error, or decodes; and whatever the rule then accepts, @mysten/sui parses too, writes back to the same bytes,
 //      and the oracle accepts with the same reading. Nothing else is ever thrown.
+//   3  inputs (M5a): random input lists (pure, owned, shared with any id, initial shared version and access, receiving)
+//      decode to exactly what @mysten/sui's parse says, a shared object's version and `mutable` included.
+//   4  pure bytes (M5a): suiPureBytes accepts exactly the byte strings that are one canonical BCS vector<u8> (those
+//      @mysten/sui reads and writes back identically), and returns the vector's own bytes.
 import { bcs } from '@mysten/sui/bcs';
 import { describe, expect, it, vi } from 'vitest';
 import { base58 } from '@scure/base';
 import { base64Decode, toHex } from '../src/bytes.ts';
 import { DecodeError } from '../src/decode/errors.ts';
-import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/sui/codec.ts';
+import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPureBytes } from '../src/sui/codec.ts';
 import { SUI_COIN_TYPE, SUI_FRAMEWORK, SUI_TRANSACTION_REFUSALS, suiTransaction } from '../src/sui/token.ts';
 import { GAS_COIN, GAS_COIN_2, OTHER_ADDRESS, RECIPIENT, USER_ADDRESS } from './sui-fixtures.ts';
 import { COPY_USDC, RESERVED_DIGEST, TESTNET_USDC, UNLISTED, VALID_DURING, validDuring, coins as manyCoins, ptbOf, serialize, tokenCoin, tokenData } from './sui-token-fixtures.ts';
@@ -65,6 +69,14 @@ const pure = (n: number, fill = 1) => ({ Pure: { bytes: new Uint8Array(n).fill(f
 const u64 = (v: bigint) => ({ Pure: { bytes: bcs.u64().serialize(v).toBytes() } });
 const address = (a: string) => ({ Pure: { bytes: bcs.Address.serialize(a).toBytes() } });
 
+const SHARED_VERSIONS = [0n, 1n, 515_353_329n, 515_353_333n, 2n ** 32n, 2n ** 64n - 1n];
+const MUTABILITIES = ['Immutable', 'Mutable', 'NonExclusiveWrite'] as const;
+/** A shared-object input with a random id, initial shared version and access. */
+const sharedInput = (g: Gen) => {
+  const mutability = g.pick(MUTABILITIES);
+  return { Object: { SharedObject: { objectId: g.next() < 0.5 ? g.pick(COIN_POOL).objectId : addr(g.int(2 ** 31)), initialSharedVersion: String(g.pick(SHARED_VERSIONS)), mutable: mutability === 'Mutable', mutability } } };
+};
+
 type Data = ReturnType<typeof tokenData>;
 type Call = { package: string; module: string; function: string; typeArguments: string[]; arguments: unknown[] };
 const callOf = (d: Data): Call | undefined => {
@@ -94,7 +106,7 @@ function mutate(g: Gen, d: Data): void {
       break;
     case 5: {
       const i = g.int(pt.inputs.length);
-      pt.inputs[i] = g.pick([pure(g.pick([4, 8, 20, 32, 33])), { Object: { ImmOrOwnedObject: g.pick(COIN_POOL) } }, { Object: { Receiving: g.pick(COIN_POOL) } }, { Object: { SharedObject: { objectId: g.pick(COIN_POOL).objectId, initialSharedVersion: '1', mutable: true } } }, { FundsWithdrawal: { reservation: { MaxAmountU64: '1' }, typeArg: { Balance: TESTNET_USDC }, withdrawFrom: { Sender: true } } }]);
+      pt.inputs[i] = g.pick([pure(g.pick([4, 8, 20, 32, 33])), { Object: { ImmOrOwnedObject: g.pick(COIN_POOL) } }, { Object: { Receiving: g.pick(COIN_POOL) } }, sharedInput(g), { FundsWithdrawal: { reservation: { MaxAmountU64: '1' }, typeArg: { Balance: TESTNET_USDC }, withdrawFrom: { Sender: true } } }]);
       break;
     }
     case 6: {
@@ -226,7 +238,7 @@ function oracle(p: Parsed, me: string): Reading | null {
 
 /** The rule's reading, or null; throws only if the rule itself throws (never expected). */
 function ours(bytes: Uint8Array): { reading: Reading | null; refusal: string | null } {
-  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS);
+  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS, 'testnet');
   if (!r.ok) {
     expect(SUI_TRANSACTION_REFUSALS[r.reason as keyof typeof SUI_TRANSACTION_REFUSALS]).toBe(r.message);
     return { reading: null, refusal: r.reason };
@@ -308,5 +320,85 @@ describe('property 2: random byte changes never get past the decoder unread, and
       expect(oracle(parsed, USER_ADDRESS), where).toEqual(mine.reading);
     }
     expect(decoded).toBeGreaterThan(100);
+  });
+});
+
+describe('property 3: every input decodes to what @mysten/sui reads, a shared object whole (M5a)', () => {
+  it('over random input lists', () => {
+    const g = generator(SEED ^ 0x5a5ed);
+    let shared = 0;
+    for (let round = 0; round < 1500 * ROUNDS; round++) {
+      const d = tokenData();
+      const pt = ptbOf(d);
+      const n = 1 + g.int(6);
+      pt.inputs = Array.from({ length: n }, () => g.pick([sharedInput(g), sharedInput(g), pure(g.int(40), g.int(256)), { Object: { ImmOrOwnedObject: g.pick(COIN_POOL) } }, { Object: { Receiving: g.pick(COIN_POOL) } }])) as never;
+      const bytes = serialize(d as never);
+      const where = `seed ${SEED ^ 0x5a5ed}, round ${round}`;
+      const ours = decodeSuiTransactionData(bytes).inputs;
+      const theirs = (bcs.TransactionData.parse(bytes) as unknown as Parsed).V1.kind.ProgrammableTransaction!.inputs;
+      expect(ours.length, where).toBe(theirs.length);
+      ours.forEach((x, i) => {
+        const t = theirs[i] as { Pure?: { bytes: string }; Object?: { SharedObject?: { objectId: string; initialSharedVersion: string; mutable: boolean }; ImmOrOwnedObject?: { objectId: string }; Receiving?: { objectId: string } } };
+        if (x.kind === 'SharedObject') {
+          shared++;
+          const s = t.Object?.SharedObject;
+          expect(s, where).toBeDefined();
+          expect([x.objectId, String(x.initialSharedVersion), x.mutable], where).toEqual([s!.objectId, s!.initialSharedVersion, s!.mutable]);
+        } else if (x.kind === 'Pure') expect(toHex(x.bytes), where).toBe(toHex(base64Decode(t.Pure!.bytes)));
+        else if (x.kind === 'ImmOrOwnedObject') expect(x.ref.objectId, where).toBe(t.Object?.ImmOrOwnedObject?.objectId);
+        else if (x.kind === 'Receiving') expect(x.ref.objectId, where).toBe(t.Object?.Receiving?.objectId);
+        else throw new Error(`${where}: unexpected ${x.kind}`);
+      });
+    }
+    expect(shared).toBeGreaterThan(1000);
+  });
+});
+
+describe('property 4: suiPureBytes accepts exactly one canonical vector<u8> (M5a)', () => {
+  const VEC = bcs.vector(bcs.u8());
+  /** @mysten/sui's reading: the vector, when the bytes are exactly its canonical writing; else null. */
+  const theirs = (b: Uint8Array): string | null => {
+    try {
+      const v = VEC.parse(b);
+      return toHex(VEC.serialize(Array.from(v)).toBytes()) === toHex(b) ? toHex(Uint8Array.from(v)) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  it('over canonical vectors with random edits, and random bytes', () => {
+    const g = generator(SEED ^ 0x9e7e);
+    let accepted = 0;
+    let refused = 0;
+    const reasons = new Set<string>();
+    for (let round = 0; round < 6000 * ROUNDS; round++) {
+      let b: number[];
+      if (g.next() < 0.2) b = Array.from({ length: g.int(12) }, () => g.int(256));
+      else {
+        const n = g.pick([0, 1, 19, 20, 21, 32, 127, 128, 129, 300]);
+        b = Array.from(VEC.serialize(Array.from({ length: n }, () => g.int(256))).toBytes());
+        const edits = g.int(3);
+        for (let i = 0; i < edits; i++) {
+          const k = g.int(10);
+          if (k < 3) b[g.int(Math.min(b.length, 3))] = g.int(256); // a length byte
+          else if (k < 5) b[g.int(b.length)] = g.int(256);
+          else if (k < 7) b.splice(g.int(b.length + 1), 0, g.int(256));
+          else if (k < 9) b.splice(g.int(b.length), 1);
+          else b.splice(1, 0, 0x80 | (b[0] ?? 0)); // the length's first byte, now with a continuation
+        }
+      }
+      const bytes = Uint8Array.from(b);
+      const where = `seed ${SEED ^ 0x9e7e}, round ${round}`;
+      const r = suiPureBytes(bytes);
+      expect(r.ok ? toHex(r.bytes) : null, where).toBe(theirs(bytes));
+      if (r.ok) accepted++;
+      else {
+        refused++;
+        reasons.add(r.reason);
+      }
+    }
+    expect(accepted).toBeGreaterThan(1000);
+    expect(refused).toBeGreaterThan(1000);
+    expect([...reasons].sort()).toEqual(['bytes_after_end', 'length_not_canonical', 'length_past_end']);
   });
 });

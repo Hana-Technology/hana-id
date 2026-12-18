@@ -3,7 +3,7 @@
 // (`@hana-id/core/derivation`), signers, approval decoders, the ID-token check and the protocol message schemas.
 
 /** Package version, kept equal to package.json (test/index.test.ts). */
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 
 export * from './addresses.ts';
 export * from './api-request-id.ts';
@@ -44,6 +44,8 @@ export * from './sui/index.ts';
 // The decoders and the auto-approve policy code live at `@hana-id/core/decode` and `@hana-id/core/policy`, so this
 // entry, which the partner client imports, never pulls in @stellar/stellar-base (test/index.test.ts checks).
 export * from './approval.ts';
+// The vault frame's browser-counted approvals report (the per-app usage report's `approvals`).
+export * from './activity.ts';
 export * from './typed-data.ts';
 export * from './demo-check-in.ts';
 export * from './verified-contracts.ts';

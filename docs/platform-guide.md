@@ -844,13 +844,16 @@ by day and 25 months by month; anything else is `400 bad_request`.
 { "available": true, "from": "2026-12-01", "to": "2026-12-17", "by": "day", "asOf": 1797500000000, "stale": false,
   "rows": [ { "appId": "app_…", "environment": "test", "period": "2026-12-16", "final": false,
               "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
-              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } } } ],
+              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } },
+              "approvals": { "reportedByBrowser": true,
+                             "rows": [ { "chain": "evm", "kind": "evm_tx", "shown": 12, "approved": 10, "rejected": 2, "auto": 0 } ] },
+              "pilotSignatures": { "reportedByBrowser": true, "rows": [ { "chain": "evm", "n": 2 } ] } } ],
   "nextCursor": null, "requestId": "…" }
 ```
 
 | Field | Meaning |
 |---|---|
-| `rows` | One per app and period that had activity (no row: nothing happened), by app id then period, 500 a page. When `nextCursor` is there, call again with `cursor=<nextCursor>` and the same `from`, `to` and `by` |
+| `rows` | One per app and period that had activity or approvals (no row: nothing happened), by app id then period, 500 a page. When `nextCursor` is there, call again with `cursor=<nextCursor>` and the same `from`, `to` and `by` |
 | `period` | A UTC day (`YYYY-MM-DD`) or month (`YYYY-MM`) |
 | `final` | `true`: the period ended over 3 days ago (a month: on the 4th of the next) and its figures never change again. `false`: still counting, updated every hour |
 | `environment` | `test` or `live`. Every app is a test app for now |
@@ -858,6 +861,8 @@ by day and 25 months by month; anything else is `400 bad_request`.
 | `newUsers`, `activeUsers` | People new to this app in the period, and people who used it. Exact counts. A month's `activeUsers` counts each person once, so it is not the sum of its days |
 | `identityTokens` | Identity tokens your partner's app was given |
 | `failed` | Requests refused (`rejected`) or failed on our side (`error`), and by error code (the 30 most common, the rest as `other`) |
+| `approvals` | Approval windows, counted by the user's browser (`reportedByBrowser` is always `true`). One row per chain and kind of request (for example `evm` `evm_tx`): `shown` (windows that showed one), `approved` (approved and signed), `rejected` (rejected, or the window was closed; this includes requests waiting in line that were dismissed before they were shown, so it can be more than `shown`), `auto` (signed by an auto-approve rule the user accepted, no window). Signatures are `approved + auto`. A month's are the sum of its days. **An estimate, never billed**: the browser sends these counts, so a user of any app on the same scope can raise an app's counts (within limits), a flood can fill an app's daily limit so that later counts that day are lost, and a closed tab can lose some. **Up to 5 minutes late**: a browser sends its counts every 5 minutes, or when the page closes. **A daily ceiling**: about 45 to 125 active users a day per app (people approving over about half an hour each); past that, the day's later counts are lost. A day with approvals and no other activity has a row too, with 0 for the other figures |
+| `pilotSignatures` | Real-money pilot signatures (Journear's mainnet demo), counted by chain: `evm` or `stellar`, and `n`, how many. No amounts. Reported by the user's browser (`reportedByBrowser` is always `true`), never billed. `rows: []`: none |
 | `asOf` | When the figures were last brought up to date (unix ms; `null` before the first time). They are up to about an hour old |
 | `stale` | `true`: they haven't been brought up to date for 6 hours. Journear is told; the figures catch up once it is fixed |
 | `available` | `false`: this environment records no usage, so there are never rows |
@@ -867,7 +872,7 @@ and there is no total of people across apps, so nothing says how much two partne
 person (no User ID, Support ID, address or email), and no money. A deleted app leaves the report at once. Each
 partner's rows are about that partner's app only, so you can pass them on as they are.
 
-**Limits.** 10 a minute and 300 a UTC day per key, on top of your key's other limits (`429`,
+**Limits.** 10 a minute and 100 a UTC day per key (100 calls a day per key, for every partner), on top of your key's other limits (`429`,
 `platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits or
 count as a failed request from your address, so your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
 
@@ -1009,7 +1014,7 @@ All limits are provisional and kept low while you have few partners. Journear ca
 | Journear's database budget for everything else | per organisation and across every organisation; never used by the partner portal | `429`, `platform:budget_org`, `platform:budget_platform` |
 | Organisations using off switches through the API in one minute | 20 (the most that can have the platform switched on) | `429`, `platform:kill_orgs` (stop things in the partner portal; tell Journear) |
 | Self-revokes | 10 a minute per key | `429`, `platform:key:revoke:minute` |
-| Usage report | 10 a minute and 300 a UTC day per key, on top of the key's requests | `429`, `platform:key:report:minute`, `platform:key:report:day` |
+| Usage report | 10 a minute and 100 a UTC day per key, on top of the key's requests | `429`, `platform:key:report:minute`, `platform:key:report:day` |
 
 Clock hours and UTC days are fixed windows; the removal limit is a rolling hour (the last 60 minutes). A refused or
 replayed write doesn't use a unit of the creation, address, key, suspension or revocation quotas, and a removal that changed nothing

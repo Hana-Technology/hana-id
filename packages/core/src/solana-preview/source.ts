@@ -4,8 +4,9 @@
 // error such as 429, a refusal, a fetch the browser blocked, as when a preflight took the second's one request) is
 // tried once more after the spacing; a malformed or unsupported answer is not. Per provider:
 //
-//   1. getGenesisHash, once per provider per page: it must be devnet's (SOLANA_DEVNET_GENESIS_HASH), else that
-//      provider is unavailable (`chain`);
+//   1. getGenesisHash, on every run (not again on the agreement's retry within it): it must be the asked network's
+//      (`network`, required: SOLANA_GENESIS_HASH_OF), else that provider is unavailable (`chain`) and
+//      Approve's re-check won't run on it until a run proves it again;
 //   2. getMultipleAccounts of the watched accounts (the user, the recipient) at `confirmed`, base64;
 //   3. simulateTransaction of the unsigned send (an all-zero signature): sigVerify false, replaceRecentBlockhash false
 //      (so a blockhash the cluster doesn't know fails the run: a second check of the network, for free), `confirmed`,
@@ -14,10 +15,15 @@
 // The two readings go through agreeSolanaReads; on "retry" both providers read steps 2 and 3 once more at the later
 // slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
 // the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
+//
+// D1173: the staff mainnet demo's test run may rest on one provider (PublicNode). Only with `oneProvider: true` and
+// `network: 'mainnet'` (the window passes it only in a demo build): its one reading stands for both sides of the same
+// agreement (agreeSolanaReads(a, a), agreeTokenReads(…, a, a, …)), so every shape, slot and exact-change rule still
+// applies, but nothing compares it with a second company. The accepted risk is D1173 point 2's.
 import { base64Encode } from '../bytes.ts';
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import type { PreviewTransport } from '../evm-preview/types.ts';
-import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
+import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, decodeSolanaMessage, isSolanaCheckNetwork, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
 import { base58 } from '@scure/base';
 import { agreeSolanaReads } from './agree.ts';
 import { SolanaReadError, parseAccounts, parseSimulation, rpcResult } from './parse.ts';
@@ -35,8 +41,20 @@ export const SOLANA_PROVIDER_SPACING_MS = 1_200;
 export const SOLANA_TEST_RUN_COMMITMENT = 'confirmed';
 
 export interface SolanaTestRunSourceOptions {
-  /** The two providers (two companies outside `local*` envs: the manifest's rule). */
-  readonly endpoints: readonly [PreviewTransport, PreviewTransport];
+  /**
+   * The two providers (two companies outside `local*` envs: the manifest's rule), or one with `oneProvider` (D1173).
+   */
+  readonly endpoints: readonly [PreviewTransport, PreviewTransport] | readonly [PreviewTransport];
+  /**
+   * D1173: the staff mainnet demo's one provider. Exactly `true`, with `network: 'mainnet'` and one endpoint; anything
+   * else with one endpoint throws, and with two it must be absent (two always agree as two).
+   */
+  readonly oneProvider?: boolean;
+  /**
+   * The network both providers must prove they are on (their genesis hash, SOLANA_GENESIS_HASH_OF); required, no default (M3c).
+   * Anything else throws at once. A check only: what may be signed is the port's and the signer's rule, not this.
+   */
+  readonly network: SolanaCheckNetwork;
   /** Default SOLANA_PROVIDER_SPACING_MS. */
   readonly spacingMs?: number;
   /** The clock (tests inject one). */
@@ -82,8 +100,8 @@ interface Endpoint {
   readonly t: PreviewTransport;
   /** When the last call to it started (null: none yet). */
   lastStart: number | null;
-  /** Its genesis hash was devnet's (asked once per source). */
-  devnet: boolean;
+  /** Its genesis hash was the asked network's on the latest run (cleared while asking and on any mismatch). */
+  proved: boolean;
   /** The previous call's end: calls to one provider never overlap. */
   tail: Promise<void>;
 }
@@ -132,10 +150,10 @@ const TOKEN_WATCHED_AFTER = 5;
  * The unsigned wire transaction and the message's keys for a token check, or null when the bytes aren't exactly the
  * token send the request names (core's own rule, solana/token.ts, read again here: the request is never trusted).
  */
-function tokenWireOf(req: SolanaTokenCheckRequest): { wire: string; keys: string[] } | null {
+function tokenWireOf(req: SolanaTokenCheckRequest, network: SolanaCheckNetwork): { wire: string; keys: string[] } | null {
   try {
     const message = decodeSolanaMessage(req.messageBytes);
-    const send = readTokenSend(message, req.send.from);
+    const send = readTokenSend(message, req.send.from, network);
     if (send === null || !sameSend(send, req.send)) return null;
     const keys = message.accountKeys.map((k) => base58.encode(k));
     if (tokenKeyIndex(send, keys) === null) return null;
@@ -148,14 +166,27 @@ function tokenWireOf(req: SolanaTokenCheckRequest): { wire: string; keys: string
 /** Every field of two token sends the same. */
 const sameSend = (a: SolanaTokenSend, b: SolanaTokenSend): boolean => (Object.keys(a) as (keyof SolanaTokenSend)[]).every((k) => a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length;
 
-/** The test run on two providers. */
+/** The test run on two providers (on one in the staff mainnet demo only, D1173). */
 export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
-  const [ta, tb] = o.endpoints;
-  if (ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
+  const network = o.network;
+  if (!isSolanaCheckNetwork(network)) throw new TypeError('solana-preview: network must be devnet or mainnet');
+  const count: number = o.endpoints.length;
+  const single = count === 1;
+  if (single) {
+    if (o.oneProvider !== true || network !== 'mainnet') throw new TypeError('solana-preview: one endpoint only for the staff mainnet demo (oneProvider, mainnet; D1173)');
+  } else if (count !== 2) {
+    throw new TypeError('solana-preview: two endpoints');
+  } else if (o.oneProvider !== undefined) {
+    throw new TypeError('solana-preview: oneProvider is for one endpoint only');
+  }
+  const ta = o.endpoints[0];
+  const tb = single ? ta : (o.endpoints[1] as PreviewTransport);
+  if (!single && ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
+  const genesisHash = SOLANA_GENESIS_HASH_OF[network];
   const spacing = o.spacingMs ?? SOLANA_PROVIDER_SPACING_MS;
   const now = o.now ?? (() => Date.now());
   const sleep = o.sleep ?? defaultSleep;
-  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, lastStart: null, devnet: false, tail: Promise.resolve() }));
+  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, lastStart: null, proved: false, tail: Promise.resolve() }));
   let nextId = 1;
 
   /**
@@ -201,12 +232,13 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
     },
   ];
 
-  async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaProviderRead> {
+  async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, prove: boolean, signal: AbortSignal): Promise<SolanaProviderRead> {
     try {
-      if (!ep.devnet) {
+      if (prove) {
+        ep.proved = false;
         const genesis = await call(ep, 'getGenesisHash', [], signal);
-        if (genesis !== SOLANA_DEVNET_GENESIS_HASH) return { kind: 'unavailable', why: 'chain' };
-        ep.devnet = true;
+        if (genesis !== genesisHash) return { kind: 'unavailable', why: 'chain' };
+        ep.proved = true;
       }
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const sim = parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0)), signal), watched.length, SOLANA_PLAIN_SEND_KEYS);
@@ -221,7 +253,10 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   async function tokenRead(ep: Endpoint, wire: string, keys: number, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaTokenProviderRead> {
     try {
       const genesis = await call(ep, 'getGenesisHash', [], signal);
-      if (genesis !== SOLANA_DEVNET_GENESIS_HASH) return { kind: 'unavailable', why: 'chain' };
+      if (genesis !== genesisHash) {
+        ep.proved = false;
+        return { kind: 'unavailable', why: 'chain' };
+      }
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const back = watched.slice(0, TOKEN_WATCHED_AFTER);
       const sim = parseTokenSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, back, Math.max(before.slot, minContextSlot ?? 0)), signal), back.length, keys);
@@ -234,7 +269,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
 
   async function simulateOnly(ep: Endpoint, wire: string, watched: readonly string[], signal: AbortSignal): Promise<SolanaSimulation | null> {
     try {
-      if (!ep.devnet) return null;
+      if (!ep.proved) return null;
       return parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, null), signal), watched.length, SOLANA_PLAIN_SEND_KEYS).simulation;
     } catch {
       return null;
@@ -242,17 +277,21 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   }
 
   return {
-    name: `agree(${ta.name}, ${tb.name})`,
+    name: single ? `one(${ta.name})` : `agree(${ta.name}, ${tb.name})`,
     async run(req, signal) {
       const wire = wireOf(req);
       if (wire === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = [req.transfer.from, req.transfer.to];
-      const both = (min: number | null) => Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, signal)));
+      // One provider (D1173): its reading stands on both sides.
+      const both = async (min: number | null, prove: boolean) => {
+        const reads = await Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, prove, signal)));
+        return single ? [reads[0], reads[0]] : reads;
+      };
       try {
-        const [a, b] = (await both(null)) as [SolanaProviderRead, SolanaProviderRead];
+        const [a, b] = (await both(null, true)) as [SolanaProviderRead, SolanaProviderRead];
         const first = agreeSolanaReads(a, b, false);
         if (first.kind !== 'retry') return first;
-        const [c, d] = (await both(first.minContextSlot)) as [SolanaProviderRead, SolanaProviderRead];
+        const [c, d] = (await both(first.minContextSlot, false)) as [SolanaProviderRead, SolanaProviderRead];
         const second = agreeSolanaReads(c, d, true);
         return second.kind === 'retry' ? { kind: 'disagree' } : second;
       } catch {
@@ -260,10 +299,13 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       }
     },
     async tokenCheck(req, signal) {
-      const w = tokenWireOf(req);
+      const w = tokenWireOf(req, network);
       if (w === null) return { kind: 'unavailable', why: 'unsupported' };
       const watched = tokenWatched(req.send, SOLANA_RENT_SYSVAR);
-      const both = (min: number | null) => Promise.all(endpoints.map((ep) => tokenRead(ep, w.wire, w.keys.length, watched, min, signal)));
+      const both = async (min: number | null) => {
+        const reads = await Promise.all(endpoints.map((ep) => tokenRead(ep, w.wire, w.keys.length, watched, min, signal)));
+        return single ? [reads[0], reads[0]] : reads;
+      };
       try {
         const [a, b] = (await both(null)) as [SolanaTokenProviderRead, SolanaTokenProviderRead];
         const first = agreeTokenReads(req.send, w.keys, a, b, false);
@@ -280,7 +322,9 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       if (wire === null) return 'cannot';
       const watched = [req.transfer.from, req.transfer.to];
       try {
-        const [a, b] = await Promise.all(endpoints.map((ep) => simulateOnly(ep, wire, watched, signal)));
+        const sims = await Promise.all(endpoints.map((ep) => simulateOnly(ep, wire, watched, signal)));
+        const a = sims[0];
+        const b = single ? a : sims[1];
         if (!a || !b) return 'cannot';
         if (!a.ok && !b.ok) return 'fails';
         return 'ok';

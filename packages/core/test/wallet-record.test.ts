@@ -476,7 +476,7 @@ describe('the Solana record', () => {
     try {
       const me = new PublicKey(ADDR.solana);
       const message = messageOf(legacyWire([solTransfer(1_000, undefined, me)], me));
-      const signed = signSolanaTransfer(s, message);
+      const signed = signSolanaTransfer(s, message, 'devnet');
       expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: base58.decode(signed.signature) })).toBeNull();
       expect(ed25519.verify(base58.decode(signed.signature), message, me.toBytes())).toBe(true);
     } finally {
@@ -607,7 +607,7 @@ describe('the Sui record', () => {
     // not a record.
     let decodedAsPlain = false;
     try {
-      decodedAsPlain = suiPlainSend(decodeSuiTransactionData(statement), ADDR.sui).ok;
+      decodedAsPlain = suiPlainSend(decodeSuiTransactionData(statement), ADDR.sui, 'testnet').ok;
     } catch {
       decodedAsPlain = false;
     }
@@ -616,7 +616,7 @@ describe('the Sui record', () => {
     const tx = serialize({ V1: { ...d.V1, sender: ADDR.sui, gasData: { ...d.V1.gasData, owner: ADDR.sui } } });
     const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
     try {
-      const signed = signSuiTransfer(seed, tx);
+      const signed = signSuiTransfer(seed, tx, 'testnet');
       expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();
     } finally {
       seed.fill(0);

@@ -14,6 +14,10 @@
 // password never reach a message). The API's D1 is reached privately (lib/d1.ts apiPrivateD1Execute), local by default,
 // --remote for the deployed database. Counts only: nothing read or written names a person. Dry run by default (reads
 // and counts); --yes writes.
+//
+// Phase 4 (D1158): with --yes it also copies the range's real-money pilot signatures, counted by chain, from the API's
+// own `user_events` into `app_usage_days.pilot_json` (migration 0058), by the hourly job's statement (console-core
+// pilotUsageDaysSql), for the same apps, days and whole months; `user_events` keeps 24 months (D433), as --from does.
 import {
   ROLLUP_APPS_SQL,
   ROLLUP_GROUPS_PER_STATEMENT,
@@ -22,6 +26,8 @@ import {
   type UsageDayRow,
   finalThrough,
   finalizeUsageDaysSql,
+  pilotUsageDaysCountSql,
+  pilotUsageDaysSql,
   isUtcDay,
   rollupGroups,
   sqlText,
@@ -63,6 +69,11 @@ export interface UsageRollupResult {
   written: number;
   /** Open rows marked final; 0 without --yes. */
   finalized: number;
+  /**
+   * Pilot signatures (D1158): with --yes, the rows whose counts were written (new or changed); without, the periods
+   * (days and whole months) of the range that have any.
+   */
+  pilot: number;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -109,7 +120,7 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
   const windows = backfillWindows(from, to, today);
   if (apps.length === 0) {
     deps.log(`No platform-made apps of orgs with the platform switch on in ${where}: nothing to copy.`);
-    return { apps: 0, months: windows.length, rows: 0, written: 0, finalized: 0 };
+    return { apps: 0, months: windows.length, rows: 0, written: 0, finalized: 0, pilot: 0 };
   }
   const conn = await deps.ledger();
   if (!conn) throw new CliError(`No ${deps.ledgerFile}: the ledger can't be read (docs/operations.md "Per-app usage roll-up")`);
@@ -133,10 +144,18 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
   } finally {
     await conn.close();
   }
+  const ids = sqlText(JSON.stringify(apps.map((a) => a.id)));
+  const whole = windows.filter((w) => w.wholeMonth).map((w) => w.monthFrom.slice(0, 7));
+  // The pilot's signatures (D1158), for the same days and whole months.
+  const [pilotFrom, pilotTo] = whole.length ? [whole[0]!, whole.at(-1)!] : ['9999-12', '0000-01'];
   if (!yes) {
-    deps.log(`Usage roll-up backfill (${where}): ${apps.length} app(s), ${windows.length} month(s), ${rows.length} row(s) read. Dry run: --yes writes them (final rows are never changed).`);
-    return { apps: apps.length, months: windows.length, rows: rows.length, written: 0, finalized: 0 };
+    const pilot = Number((await deps.apiD1(pilotUsageDaysCountSql(ids, sqlText(from), sqlText(to), sqlText(pilotFrom), sqlText(pilotTo))))[0]?.n ?? 0);
+    deps.log(`Usage roll-up backfill (${where}): ${apps.length} app(s), ${windows.length} month(s), ${rows.length} row(s) read, ${pilot} period(s) with pilot signatures. Dry run: --yes writes them (final rows are never changed).`);
+    return { apps: apps.length, months: windows.length, rows: rows.length, written: 0, finalized: 0, pilot };
   }
+  // First, so the ledger's upsert then makes the past days final with their counts in them (a final row never takes
+  // them after).
+  const pilot = (await deps.apiD1(`${pilotUsageDaysSql(ids, sqlText(from), sqlText(to), sqlText(pilotFrom), sqlText(pilotTo), String(now))} RETURNING 1 AS x`)).length;
   let written = 0;
   for (let i = 0; i < rows.length; i += BACKFILL_ROWS_PER_STATEMENT) {
     const part = JSON.stringify(rows.slice(i, i + BACKFILL_ROWS_PER_STATEMENT));
@@ -144,11 +163,9 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
   }
   // Only the range's own rows and apps: days --from..--to, the months it covered whole.
   const f = finalThrough(now);
-  const whole = windows.filter((w) => w.wholeMonth).map((w) => w.monthFrom.slice(0, 7));
   const dayTo = to < f.day ? to : f.day;
   const [monthFrom, monthTo] = whole.length ? [whole[0]!, whole.at(-1)! < f.month ? whole.at(-1)! : f.month] : ['9999-12', '0000-01'];
-  const ids = sqlText(JSON.stringify(apps.map((a) => a.id)));
   const finalized = (await deps.apiD1(`${finalizeUsageDaysSql(sqlText(from), sqlText(dayTo), sqlText(monthFrom), sqlText(monthTo), ids)} RETURNING 1 AS x`)).length;
-  deps.log(`Usage roll-up backfill (${where}): ${apps.length} app(s), ${windows.length} month(s), ${rows.length} row(s) read, ${written} written, ${finalized} marked final.`);
-  return { apps: apps.length, months: windows.length, rows: rows.length, written, finalized };
+  deps.log(`Usage roll-up backfill (${where}): ${apps.length} app(s), ${windows.length} month(s), ${rows.length} row(s) read, ${written} written, ${finalized} marked final, ${pilot} with pilot signatures written.`);
+  return { apps: apps.length, months: windows.length, rows: rows.length, written, finalized, pilot };
 }

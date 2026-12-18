@@ -14,7 +14,7 @@ export { COIN_A, COIN_B, GAS_COIN, RECIPIENT, TESTNET_USDC, USER_ADDRESS };
 
 export const AMOUNT = 25_000_000n;
 const sendOf = (bytes: Uint8Array): SuiTokenSend => {
-  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS);
+  const r = suiTransaction(decodeSuiTransactionData(bytes), USER_ADDRESS, 'testnet');
   if (!r.ok || r.send !== 'token') throw new Error('the fixture is not a token send');
   return r.tokenSend;
 };

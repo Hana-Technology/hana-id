@@ -45,7 +45,7 @@ describe('stage lists', () => {
   });
 
   it('`loading` (D1009) is added only while the record has room: a full record is left as it is, so a released SDK never refuses it', () => {
-    expect(LOGIN_TIMING_IF_ROOM).toEqual(['loading', 'early']);
+    expect(LOGIN_TIMING_IF_ROOM).toEqual(['loading', 'early', 'earlyLead']);
     expect(LOGIN_TIMING_DETAILS).toContain('loading');
     expect(LOGIN_TIMING_DETAILS).toContain('early');
     expect(timingIfRoom({ chain: 5 }, 'loading', 7)).toEqual({ chain: 5, loading: 7 });
@@ -61,6 +61,10 @@ describe('stage lists', () => {
     // D1088's `early` likewise: added with room, never past the limit.
     expect(timingIfRoom({ chain: 5 }, 'early', 3)).toEqual({ chain: 5, early: 3 });
     expect(timingIfRoom(full, 'early', 3)).toBe(full);
+    // D1152's `earlyLead` likewise.
+    expect(LOGIN_TIMING_DETAILS).toContain('earlyLead');
+    expect(timingIfRoom({ chain: 5 }, 'earlyLead', 4)).toEqual({ chain: 5, earlyLead: 4 });
+    expect(timingIfRoom(full, 'earlyLead', 4)).toBe(full);
   });
 });
 

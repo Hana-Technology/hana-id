@@ -7,13 +7,13 @@ const ME = `0x${'05'.repeat(32)}`;
 
 describe('suiSend', () => {
   it('is a plain send core reads as one', () => {
-    const r = suiPlainSend(decodeSuiTransactionData(suiSend(ME, { mist: 9n, coins: [coin(0x11), coin(0x12, 3n)] })), ME);
+    const r = suiPlainSend(decodeSuiTransactionData(suiSend(ME, { mist: 9n, coins: [coin(0x11), coin(0x12, 3n)] })), ME, 'testnet');
     expect(r).toMatchObject({ ok: true, send: { mist: 9n, to: `0x${'ab'.repeat(32)}`, gasCoins: [coin(0x11), coin(0x12, 3n)] } });
   });
 
   it('its variants are the refusals they claim', () => {
     const reason = (b: Uint8Array) => {
-      const r = suiPlainSend(decodeSuiTransactionData(b), ME);
+      const r = suiPlainSend(decodeSuiTransactionData(b), ME, 'testnet');
       return r.ok ? 'ok' : r.reason;
     };
     expect(reason(suiSend(ME, { moveCall: true }))).toBe('sui_move_call');

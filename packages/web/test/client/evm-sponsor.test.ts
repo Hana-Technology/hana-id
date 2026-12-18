@@ -124,7 +124,15 @@ describe('hana.evm.sendSponsored', () => {
   it('the user’s decline and busy keep their codes', async () => {
     await ready();
     s.vault.handle('evm_sendSponsored', () => ({ error: { code: 4001, message: 'The user rejected the request' } }));
-    expect((await rejection(s.client.evm.sendSponsored({ chainId: CHAIN, calls: [CALL] }))).code).toBe(4001);
+    const declined = await rejection(s.client.evm.sendSponsored({ chainId: CHAIN, calls: [CALL] }));
+    expect(declined.code).toBe(4001);
+    // An older vault's 4001 has no reason: unknown, never read as a Reject.
+    expect(declined.data).toBeUndefined();
+    // D1156: the vault's data.reason reaches the HanaSponsorError, each reason as it came.
+    for (const reason of ['rejected', 'window_closed', 'timed_out'] as const) {
+      s.vault.handle('evm_sendSponsored', () => ({ error: { code: 4001, message: 'The user rejected the request', data: { reason } } }));
+      expect(await rejection(s.client.evm.sendSponsored({ chainId: CHAIN, calls: [CALL] }))).toMatchObject({ code: 4001, data: { reason } });
+    }
     s.vault.handle('evm_sendSponsored', () => ({ error: { code: 'busy', message: 'Your last action is still going through. Wait for it to finish, then try again.', data: { reason: 'sponsor_in_flight' } } }));
     expect(await rejection(s.client.evm.sendSponsored({ chainId: CHAIN, calls: [CALL] }))).toMatchObject({ code: 'busy', data: { reason: 'sponsor_in_flight' } });
   });
@@ -306,6 +314,9 @@ describe('EIP-5792 on hana.ethereum (D838)', () => {
     s.vault.handle('evm_sendSponsored', () => ({ error: { code: 4001, message: 'The user rejected the request' } }));
     expect((await providerError(request('wallet_sendCalls', batch({ capabilities: { paymasterService: { url: 'x', optional: true } } })))).code).toBe(4001);
     expect(s.vault.seen('evm_sendSponsored')).toHaveLength(1);
+    // D1156: wallet_sendCalls's ProviderRpcError carries the vault's data.reason too.
+    s.vault.handle('evm_sendSponsored', () => ({ error: { code: 4001, message: 'The user rejected the request', data: { reason: 'window_closed' } } }));
+    expect(await providerError(request('wallet_sendCalls', batch()))).toMatchObject({ code: 4001, data: { reason: 'window_closed' } });
   });
 
   it('eth_sendTransaction is never sponsored (D838): it goes the ordinary way, and the source has no path to it', async () => {

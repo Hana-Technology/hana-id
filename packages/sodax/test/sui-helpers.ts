@@ -77,11 +77,11 @@ export class FakeSuiVault {
       } catch (e) {
         throw new HanaError(-32602, e instanceof Error ? e.message : 'malformed');
       }
-      const checked = suiTransaction(data, me);
+      const checked = suiTransaction(data, me, 'testnet');
       if (!checked.ok) throw new HanaError(4100, checked.message, { reason: checked.reason, chain: 'sui' });
       if (checked.send === 'token' && !this.tokenSends) throw new HanaError(4100, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
       if (this.reject) throw new HanaError(4001, 'User rejected');
-      return signSuiTransfer(this.seed, bytes);
+      return signSuiTransfer(this.seed, bytes, 'testnet');
     }
     if (method === 'sui_signPersonalMessage') {
       if (this.reject) throw new HanaError(4001, 'User rejected');
@@ -330,7 +330,7 @@ export interface SuiSignAnswer {
  * entries before anything is returned or executed (sui-sign.ts, core suiTransactionSignedBy).
  */
 export async function suiAnswerTampers(): Promise<[string, (r: SuiSignAnswer) => SuiSignAnswer][]> {
-  const other = signSuiTransfer(SEED, await plainSend({}, 7n).build());
+  const other = signSuiTransfer(SEED, await plainSend({}, 7n).build(), 'testnet');
   const flip = (text: string, at: number): string => {
     const b = base64Decode(text);
     b[at]! ^= 1;

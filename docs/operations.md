@@ -14,6 +14,13 @@ Commands and flags are from `scripts/`, `apps/api/scripts/gen-wrangler.ts`, `app
 
 Never print, log, paste or commit any of these. The scripts never print them either.
 
+wrangler's own logs: every wrangler the scripts start runs with `WRANGLER_LOG_SANITIZE=true`. With `false`, wrangler
+copies each request's body, a `secret put`'s value included, to its debug log file; the shell's value is dropped, and
+a `.env` file wrangler loads can't turn it back off. The scripts that upload a secret's value (`env-secrets`,
+`vault-kek`, `email-issuer`, `identity-key`, `usage-setup`) also set `WRANGLER_WRITE_LOGS=false`, so wrangler writes
+no log file for them (`packages/env/src/wrangler-env.ts`, PR 528's security review). A secret upload typed by hand
+(the playbooks' `wrangler secret put`/`bulk` commands) gets neither: run it in a shell without `WRANGLER_LOG_SANITIZE`.
+
 | Secret | Where | Written by |
 |---|---|---|
 | Full-access keys of `signer`, `relayer`, `owner` | `~/.near-credentials/testnet/<account>.json` (or `<account>/*.json`) | near CLI `save-to-legacy-keychain`; scripts only read them |
@@ -104,13 +111,23 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node | ≥ 22 | `engines` in `package.json` |
+| Node | ≥ 22.12 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
 | Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
-| wrangler | 4.151.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
+| wrangler | 4.172.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
 | gitleaks | 8.30.1 (CI) | `brew install gitleaks`; commits are blocked without it |
+
+First `deploy:all sandbox-dev` with wrangler 4.172.1 (it refuses Node older than 22.12.0): watch that
+- every Worker step ends with `Current Version ID:`;
+- the API step shows exactly one `schedule: * * * * *`;
+- `deploy-check sandbox-dev --d1` shows one version at 100% per Worker;
+- Ctrl-C shows "interrupted (exit 130)";
+- source maps upload for the Workers with observability and not for demo and stamps;
+- the auth pages' hashed files keep the one-hour `Cache-Control`;
+- new harmless output: secrets labelled `Secret` in the bindings table, and possibly "…retrying for up to 12 seconds";
+- a `--strict` rehearsal still stops with "Aborting the upload operation because of conflicts".
 
 ```sh
 corepack pnpm install          # also sets core.hooksPath=.githooks (gitleaks pre-commit)
@@ -995,13 +1012,44 @@ accidents, not someone set on going ahead with access to `.secrets/`.
 
 - a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
   be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
-- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
-  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
-  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
-  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
-  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
-  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
-  upgrade comes after this deploy).
+- no `contract:verify` pass noted for this env, its signer account and network, and this checkout's
+  `contracts/hana-signer` source, whose code hash the signer runs now (`contract:verify` notes each pass in
+  `.secrets/<env>/contract-verified.json`, "Upgrading the contract"; a pass for another signer account or network, or
+  one noted before passes named them, is refused with `contract:verify` to run again). `deploy:all` reads the signer's
+  live code hash from the manifest's RPC, a public `view_account`, when such a pass is noted, after checking the RPC's
+  chain id is the manifest's network (testnet), each request cut off after 15 s; a hash it can't read, another
+  network, or no such account is a refusal too. **This holds whether the source changed since
+  the env's last deploy tag or not** (since 2026-12-17, D1157, PR 526's security review L1): after a release that put
+  the upgrade off (`--contract-after`, or a deploy step by step), the next deploy tag carries the new source, so "no
+  change since the tag" says nothing about the live code.
+  - **Changed since the tag** (or no earlier deploy tag to compare with, so a change can't be ruled out): upgrade the
+    contract first, or, when the release's own section puts the contract after the Workers (the v5 → v7 upgrade
+    does), run it with `--contract-after` (the summary then says the upgrade comes after this deploy).
+  - **Unchanged since the tag** (or changed only in test-only files, below): the refusal lists what to run, one choice
+    a line: nothing owed (the signer already runs this source's build): `corepack pnpm contract:verify <env>`, which
+    only reads and notes the pass; if `.secrets/<env>/contract-upgrade.json` is gone, `corepack pnpm contract:prepare
+    <env>` at this commit first (it says the signer "already runs this build"), then `contract:verify`; the upgrade
+    owed: `contract:prepare` and the steps it prints; or `--contract-after` from a terminal. When the noted pass is for
+    other source and the signer still runs that pass's code, the refusal says so first: "An earlier release put the
+    contract upgrade off …, or this source's change since builds to the same code" when that pass's commit is in this
+    checkout's history (`git merge-base --is-ancestor`), neutral words naming the commit otherwise. Its one remedy
+    then is `contract:prepare <env>` at this commit: if it says the signer already runs this build, `contract:verify`
+    notes it; if not, the steps it prints are the upgrade. With a pass, the summary says
+    `unchanged since <tag>: no contract upgrade in this release; contract:verify passed on <env> for this source …, and
+    <signer> runs that code (<hash>)`.
+  - The deploy console can't pass `--contract-after`: its run is refused the same way, and its log shows the
+    refusal, one choice a line. Its Contract panel shows the same reason, line by line, but never runs the cargo check
+    of the test-only rule (below): where the answer needs it, the panel says "needs a cargo check (runs at deploy)".
+  - The cargo check's result (which files the wasm build reads) is kept by commit, its `contracts/hana-signer` tree
+    and cargo-near's build flags in `contracts/hana-signer/target/test-only-check/sources-read.json` (gitignored), so
+    the summary, the re-read after the question and the `--confirm` run check once. Only a successful check is kept,
+    and a kept list is used only when it lists `src/lib.rs`, as the check itself requires; a file that doesn't match
+    exactly runs the check again. The file is safe to delete: `cargo clean` in the crate removes it, and the next run
+    checks again.
+  - **sandbox-dev's first `deploy:all` after this needs one `corepack pnpm contract:verify sandbox-dev`** (or the
+    allocator upgrade, which ends with one): its only `contract:verify`, the v7 upgrade of 2026-12-14, ran before
+    passes were noted (D1051). That pass, for the build made at `48a92ee0`, differs from today's source only in
+    `src/tests/`, so the same-build rule below takes it.
 
   **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
   wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
@@ -1046,7 +1094,8 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   `deploy:migrate`, `deploy:env`) still works.
 
   Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
-  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. Otherwise the
+  contract: no contract upgrade in this release`, and the gate asks the same as for an unchanged source: a noted pass
+  whose code the signer runs (D1157; before 2026-12-17 none was needed). Otherwise the
   refusal names why. Any file off the list, alone or with test-only files, is refused exactly as before. A noted pass
   for a build this checkout differs from only in test-only files (the same three points, and the pass's commit has the
   source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
@@ -1080,7 +1129,7 @@ names `contract:prepare`, when `contracts/hana-signer` changed since the last de
 
 **`deploy:prepare <env>`** changes nothing on the env. First `deploy:env`'s own checks, from local files and git only (a
 testnet env, never mainnet; a clean tree; HEAD on `origin/develop` or a deploy tag; a recorded `verify --full` pass on
-this tree; `CLOUDFLARE_ENV` and `WRANGLER_CI_OVERRIDE_NAME` unset): any of them failing stops it before it reads
+this tree; `CLOUDFLARE_ENV`, `WRANGLER_CI_OVERRIDE_NAME` and wrangler's endpoint settings unset, D1159): any of them failing stops it before it reads
 anything (there is no `--skip-verify-check` here: database changes never go ahead without a full check). Then, in order:
 
 | Read | Command (as the summary prints it) |
@@ -1221,7 +1270,7 @@ It shows, per testnet env, with a verdict first and details one click away:
   your HEAD, `origin/develop` and the env's last deploy tag (your refs as of your last `git fetch`). The admin and the
   watchdog, and each database's waiting migrations, only on its button: they need your wrangler login. It runs the
   same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
-  <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
+  <db> --remote`, which in wrangler 4.172.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
   a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
   180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
   closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
@@ -1240,7 +1289,10 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
-  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`), with the gate's own
+  reason and commands, one a line (since 2026-12-17, D1157: also when the source is unchanged but no `contract:verify`
+  pass shows the signer runs it). It never runs a cargo check: when the test-only rule would need one, it says "needs
+  a cargo check (runs at deploy)".
 - **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
   waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
   restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
@@ -1281,7 +1333,8 @@ before its upload, and nothing after it runs. The box:
   `deploy:prepare` or `deploy:migrate` started, not ended, its process alive; not only the newest record), the
   buttons are off: "A deploy is running in a terminal." The check is one-way (D1094 point 4): a deploy started in a
   terminal while the console runs one is **not** blocked, so don't start one.
-- What it can't do from the page: `--contract-after`, `--only` and `--skip-verify-check` (use the terminal), an env
+- What it can't do from the page: `--contract-after` (a deploy the contract gate refuses without it is refused here,
+  its log showing the gate's lines; D1157), `--only` and `--skip-verify-check` (use the terminal), an env
   that isn't `sandbox*` or has a Worker off `workers.dev` (`--strict` refuses it), and stopping mid-step (Ctrl-C in the
   console's terminal does that).
 
@@ -1330,7 +1383,10 @@ is not a secret name. Only after a KEY or AUTH name (`relayer key`, `auth worker
 ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words), a grammar word, an env
 name or a `<placeholder>`, and never in quotes or after `=`. After any other secret name (PASS, PWD, SECRET, TOKEN,
 CRED, …) every value is cut, as a password is often words: `PASSWORD: correct horse battery staple` is cut to the
-comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. A line is looked at up to 4,000 characters (cut at
+comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. The bare words `pass` and
+`passes` (any case) before a space are the commands' own verdicts, not a secret's name (since 2026-12-17, PR 530's
+review L4): `no contract:verify pass is noted`, `Code: PASS  <signer> runs …` stay as they are, while `pass=x`, `pass:
+x`, `--pass x`, `passphrase x`, `password x` and `db_pass x` are still cut. A line is looked at up to 4,000 characters (cut at
 a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
 slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
@@ -1405,7 +1461,7 @@ corepack pnpm deploy:env <env>
 
 **`deploy:env <env> --strict`** (opt-in; what the deploy console's Deploy button runs, below; D1094): every Worker step's `wrangler deploy` gets
 wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
-wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+wrangler 4.172.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
 Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
 the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
 `Aborting the upload operation because of conflicts`), and the run stops there:
@@ -1416,7 +1472,7 @@ resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (p
 command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
 stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
 `--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
-`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+`wrangler pages deploy`), and 4.172.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
 wrangler's questions have no strict stop and would be answered yes without a terminal: a gradual rollout in progress
 is replaced, and a custom domain or DNS record held by another Worker is taken over. `--strict` checks both first
 (D1094 point 3; the plan's `!!! --strict` lines say so):
@@ -1550,7 +1606,7 @@ printed).
 
 **The deploys run on the terminal**, as by hand. wrangler asks before it overwrites what was changed in the dashboard
 (vars, bindings) or a gradual rollout, but only when its input and output are both a terminal: with its output piped
-it answers its own question "yes" and goes on (wrangler 4.151.1). So a deploy step gets the terminal: on macOS
+it answers its own question "yes" and goes on (wrangler 4.172.1). So a deploy step gets the terminal: on macOS
 through `script -q <log> <command>` (the command gets a terminal of its own; its output is shown, copied to the step's
 log, 0600, and read back); elsewhere with the terminal inherited and no copy (the step's log says so).
 
@@ -1582,20 +1638,56 @@ nothing else in the pre-flight writes.
   deploy tags of go-live 1.3); it prints the commit and why it qualifies;
 - `CLOUDFLARE_ENV` or `WRANGLER_CI_OVERRIDE_NAME` set (they change what wrangler deploys; the commands also run
   without them);
+- one of wrangler's endpoint settings set, in the shell or in an app folder's `.env` or `.env.local` (D1159):
+  `CLOUDFLARE_API_BASE_URL` (`CF_API_BASE_URL`), `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`,
+  `WRANGLER_API_ENVIRONMENT` (staging) and `CLOUDFLARE_COMPLIANCE_REGION`. These send wrangler's API calls, or the login
+  and its token, to another host. The refusal names the setting and where it is set, never its value ("<NAME> is set
+  (in apps/api/.env): it sends wrangler's API calls or login elsewhere; unset it and run again."). Only `.env` and
+  `.env.local` count: they are the files wrangler loads from the folder it runs in (it adds `.env.<env>` only with
+  `--env`, which no script passes), so a tracked `.env.example` that names a setting refuses nothing. One of those two
+  that can't be read (no permission, a folder, a broken link) is refused too, because it could set one. The same
+  refusal comes from the stamped deploy, from the demo's and the stamps' gens (their deploy is a plain `wrangler
+  deploy` after the gen), from every secret uploader and wrangler read before it writes anything, and from every
+  wrangler child process (with that folder's `.env` and `.env.local`). Files are named repo-relative, never by their
+  absolute path;
 - no recorded `pnpm verify --full` pass on this tree (below); the plan lists the steps that run skipped (a missing
   Foundry or anvil, say), from the record;
 - for the stamps step, a manifest with `near.demoStamps` but no `near.demoStampsPublishableKey`, or
   `HANA_STAMPS_PUBLISHABLE_KEY` set in the shell to another key.
 
-The plan names any of `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`, `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_API_TOKEN` that are set in the shell (names only, never values): every command gets them, and they change
-where a site points or which account wrangler acts on. When the manifest names `cloudflare.accountId` (sandbox-dev
+The plan names any of these that are set in the shell or in a `.env`/`.env.*` file in an app's folder (wrangler loads
+`.env` and `.env.local` from the folder it runs in into its own environment; such a name shows as
+`apps/api/.env:NAME`, PR 528's security review). Names only, never values, and never a value read from those files.
+The files are read whatever environment the command is given: only a caller that passes `dotEnv: null` (the tests)
+skips them, so a caller with its own `env` still has them read (`deploy-env.ts` `dotEnvScanOf`, PR 528's review).
+deploy:prepare, deploy:migrate and deploy:all name them too, and deploy:all's confirmation code covers the names set,
+so a variable set after the summary refuses its code. The line ends with the names (`… values not shown; check they
+are meant for <env>: A, B`), so the run record's redaction keeps it whole. Every command gets them, and they change
+where a site points, which login and account wrangler acts with, which API it calls, how it connects or what it
+builds. Several carry credentials. The wrangler ones are those of wrangler 4.172.1 that change the account, the API
+endpoint, the login, the credentials or the built code (PR 527's review), with the old `CF_*` names it still reads
+when the new one is unset:
+
+- the sites: `HANA_STAMPS_ORIGIN`, `HANA_DEMO_ORIGIN`, `HANA_DEMO_PUBLISHABLE_KEY`;
+- the account and login: `CLOUDFLARE_ACCOUNT_ID` (`CF_ACCOUNT_ID`), `CLOUDFLARE_API_TOKEN` (`CF_API_TOKEN`),
+  `CLOUDFLARE_API_KEY` (`CF_API_KEY`) and `CLOUDFLARE_EMAIL` (`CF_EMAIL`), `CLOUDFLARE_AUTH_PROFILE` (another saved
+  wrangler login; the account is pinned, so a login without it is refused by wrangler), `CLOUDFLARE_AUTH_USE_KEYRING`
+  (where the saved login is read from);
+- the API: `CLOUDFLARE_API_HEADERS` (headers wrangler adds to every API call, which can carry credentials);
+- the login, its refresh and Access: `WRANGLER_CLIENT_ID` (a deploy with no saved login starts the login flow),
+  `WRANGLER_CF_AUTHORIZATION_TOKEN`, `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`;
+- the bundle: `WRANGLER_BUILD_CONDITIONS`, `WRANGLER_BUILD_PLATFORM`, `NODE_ENV`;
+- the connection: `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NODE_EXTRA_CA_CERTS`,
+  `NODE_TLS_REJECT_UNAUTHORIZED`.
+
+When the manifest names `cloudflare.accountId` (sandbox-dev
 since 2026-12-09), every step on the API's account (the gens, the rollback point, the migration lists, the deploys of
 files, api, pages, email-issuer, console, console-auth, admin, demo and stamps, and `check`) gets
 `CLOUDFLARE_ACCOUNT_ID=<that id>`, shown in the plan. The watchdog's steps (its gen, its D1 list, its deploy,
 `check-watchdog`) get `watchdog.cloudflare.accountId` (after PR 273's review); `usage-migrate` and the NEAR checks get
 nothing added. The pre-flight refuses a shell `CLOUDFLARE_ACCOUNT_ID` naming another account than either (its message
-names only the manifest's account): unset it, or set it to that account. Both gens always run, so with the watchdog on
+names only the manifest's account): unset it, or set it to that account. `CF_ACCOUNT_ID`, wrangler's old name for it, is
+checked the same way (PR 528's security review). Both gens always run, so with the watchdog on
 its own account the shell's must be unset. It also prints what changed since the env's previous
 `<env>-YYYY-MM-DD` tag: migration files (a note;
 the pre-flight asks each database which are pending) and a loud warning when `contracts/hana-signer` changed (a
@@ -1955,11 +2047,16 @@ layout version (`STATE_VERSION` of the recorded commit), no pending upgrade, the
 as before; `true` means links are refused until the council's `accept_unrecorded_wallets`) and the balance; it also
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
-git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
-test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the non-test wasm build doesn't read
-them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks.
+git tree of `contracts/hana-signer` there, the code hash, the time, and since 2026-12-17 the signer account and the
+chain id its RPC answered, format `hana-id/contract-verified/v2`; an older pass is refused until `contract:verify`
+runs again) for `deploy:all`, which goes ahead only with a pass
+for this checkout's contract source whose code hash the signer still runs, or with `--contract-after` (D1051), whether
+the source changed since the last deploy tag or not (D1157: an upgrade an earlier release put off is not forgotten). A
+pass for a build the checkout differs from only in test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`,
+the test fixtures, the crate's `tests/`; "Simpler deploy", D1117) counts for it when the non-test wasm build doesn't
+read them (two `cargo check` runs, about 10 s cold) and the crate passes the rule's other checks. Running
+`contract:verify` again after a pass, with the same `contract-upgrade.json`, only notes the pass again: that is how an
+env whose live code was never noted (sandbox-dev's v7 upgrade predates the record) gets one.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -2249,7 +2346,8 @@ open question 3).
    `usage-setup sandbox-dev hyperdrive --account-id <id>` (plan), then the same with `--yes`. Pass `--account-id`
    whenever the manifest's `cloudflare.accountId` is unset (sandbox-dev: `f0b1e2c42c3e5bd63992958a19d4abca`): a token
    with only Hyperdrive Edit can't list its accounts, so without it `--yes` stops with "The token lists no account"
-   (nothing created; seen 2026-11-06): it creates `hana-id-usage-writer-sandbox-dev` and
+   (nothing created; seen 2026-11-06). Without either, the shell's `CLOUDFLARE_ACCOUNT_ID` (else `CF_ACCOUNT_ID`) is
+   used, and refused by name, value not shown, unless it is 32 lowercase hex characters (PR 532's review). It creates `hana-id-usage-writer-sandbox-dev` and
    `hana-id-usage-admin-sandbox-dev` (the manifest's `usage` block names once it has one), caching disabled, through
    Cloudflare's API (`POST /accounts/<id>/hyperdrive/configs`) from the role files: each password goes only in the
    HTTPS body (Cloudflare keeps it write-only), never a process argument as `wrangler hyperdrive create
@@ -2666,7 +2764,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
 the migration, switch or not: the API since then requires it (it **requires 0061** now, which comes after it: next
-section and "The API cron's call budget"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
 opens Sui, nor the reverse.
@@ -2751,10 +2849,11 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
   0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
-  since M3b it requires 0061 ("Solana and Sui mainnet demo signatures").
+  since M3b it requires 0061 ("Solana and Sui mainnet demo signatures"; before it, D1162 part B's 0060, "A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
-  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
+  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write
+  (phase 4, D1158: its first statement copies the pilot signatures from the hot DB's `user_events`, below).
   It reads at most **40 apps a run**: with more, the apps are cut into slices of 40 and each hour's run takes its
   slice in turn (each app recomputed every `slices` hours: hourly up to 40 apps, at least daily up to 960).
   Each run recomputes the days from today − 3 to today and the current month (with the previous month through the
@@ -2794,11 +2893,12 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054, 0055 and 0056; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
---yes`), then 0054, 0055 and 0056 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
-adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054, 0055, 0056, 0057 and 0058; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054, 0055, 0056, 0057 and 0058 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep;
+0057 one table, the browser-counted approvals below; 0058 one column, the pilot signatures below), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054, 0055 and 0056 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
+is affected), 0054, 0055, 0056, 0057 and 0058 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
 retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
 (PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
 raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
@@ -2824,7 +2924,7 @@ corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM
 
 | Line | Meaning | Action |
 |---|---|---|
-| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, finalized}`) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
+| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, pilot, finalized}`; `pilot`: rows whose pilot signature counts it wrote, D1158) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
 | `usage_rollup_failed` (`code`: `connection`, `pg_…` as sent, stored lower case, `d1_unavailable`, `bad_row`; then `state_unwritten` or `stale_unwritten` when the state or the notice couldn't be written) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
 | `usage_rollup_check` (`code` `d1_unavailable`, warn) | the :15 check couldn't read the state | the hot DB's status |
 | `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours (`code` `not_run`: none failed, the job didn't run); once per stretch | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
@@ -2832,14 +2932,96 @@ corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM
 **Retention**: rows are kept 25 months, and deleted 30 days after their app is deleted, by the admin Worker's monthly
 job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) doesn't touch the copy: it holds
 no person, only counts. Final rows keep counting the erased person; an open row (the last 3 days, the current month)
-recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted).
+recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted), nor
+their pilot signatures (`uid-erase` deletes their `user_events` rows; a final row keeps them).
 
 **Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
 app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months. The
 platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
-minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
+minute and 100 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
 copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
+
+### Browser-counted approvals (hot-DB migration 0057, D1144, the report's phase 3)
+
+**Built 2026-12-17 (`feat/sodax-usage-approvals`); deployed nowhere yet.** The vault frame counts its approval windows
+(shown, approved, rejected, auto) by chain and kind and reports them to `POST /v1/vault/activity` (`docs/api.md`);
+the platform usage report shows them on each row under `approvals`, marked `reportedByBrowser: true`: an estimate,
+**never billed** and never a figure to act on alone (a user of any app on the same scope can raise an app's counts,
+within the caps, or use the caps up so that later counts that day are lost).
+
+- Hot-DB migration `apps/api/migrations/0057_app_activity_days.sql`: one table, `app_activity_days` (one row per app
+  and period, a UTC day or month, holding that period's counts as a JSON object `{"<chain>:<kind>": [shown,
+  approved, rejected, auto]}`, and the app's org), its index on `period`, and six triggers (the object's shape on
+  insert and on update, a count never shrinks or disappears, no INSERT OR REPLACE / REPLACE INTO around those, the keys
+  never change, a delete only after 25 months or 30 days after the app's deletion, by the database's clock). Additive: no other table or row changes; an older API runs on top unchanged (it never writes
+  or reads the table). No usage-ledger (Neon) migration. **Deploy order**: after 0056, before the API (the API's deploy
+  now requires the newest, 0060, D1162 part B, which sorts after this file; wrangler applies a file not yet in `d1_migrations` by
+  name, so 0057 is applied on a database that already has 0059 and 0060, and nothing in it depends on them (it creates a new table and
+  reads `apps` only when a delete runs); the vault page ships with the API (an older page
+  sends no reports; a newer page on an older API gets `404` and drops its counts, silently). No ledger table changes
+  (`ledger-check` compares as before).
+- Nothing to configure: no binding, var, secret or cron trigger. The endpoint's windows live in the existing rate
+  limiter: 40 reports an hour and 2 000 counted events a UTC day a session, 50 000 events a UTC day an app, and rows
+  read and written a UTC day (per session 20 000 and 400, per app 100 000 and 2 000, for the env 500 000 and 10 000: a
+  tenth of D1's free tier, D417; D1151), each report reserving 400 read and 6 written and settled to D1's `meta` (an
+  overage always added, a failed write keeping its reserve). That is a ceiling: about 370 to 1 000 reports a day an
+  app (about 45 to 125 people approving over half an hour, at the vault's one report every 5 minutes), 74 to 200 a
+  session. Durable Object calls: 7 an accepted report, 2 to 6 a refused one (the Free plan allows
+  100 000 a day).
+- **Once on a deployed env (a person, not an agent)**: miniflare counts `json_each` rows in `rows_read`, so check
+  production's count for one merge with `wrangler d1 execute <db> --remote --json` and compare with `docs/api.md`'s
+  measured costs (330 read for the costliest report). The windows settle to whatever D1 reports, so a difference
+  changes how many reports fit, never the budget.
+- **Watch for**: `activity_unrecorded` (`code` `write_failed`, warn): a report's write failed (the hot DB's status);
+  that report's counts are lost (the vault never retries). Many `429`s on `/v1/vault/activity` from one app: a session
+  or a script inflating its counts; the caps hold it, and the report's figures for that app are an estimate anyway.
+  Once an app's or the env's daily cap is full, honest reports are refused until UTC midnight too (their counts lost):
+  5 sessions sending the costliest reports fill an app's day, 25 on 5 apps the env's.
+- **Retention**: the admin Worker's monthly job purges them with the per-app usage copy (`AdminRpc.purgeUsageDays`,
+  step `usage_days`: `activityDaysExpired`, `activityDaysDeletedApps`; an API without 0057 answers 0).
+- **Checking it** (on an env with a platform-made app): sign in on the app and approve two requests, wait 5 minutes (or
+  hide the tab), then `SELECT period, approvals_json FROM app_activity_days WHERE app_id = '<app id>'` (through
+  `wrangler d1 execute <db> --remote`) lists today's row and the month's, each with `shown` 2 and `approved` 2; the
+  platform usage report shows them under that app's `approvals` for today.
+
+### Real-money pilot signatures (hot-DB migration 0058, D1158, the report's phase 4)
+
+**Built 2026-12-17 (`feat/usage-pilot-signatures`); deployed nowhere yet.** The platform usage report's rows carry
+`pilotSignatures`: the staff mainnet demo's signatures (D428; the vault's reports, `POST /v1/mainnet-demo/events`,
+stored as `mainnet_signature` rows of `user_events`), **counted by chain (`evm`, `stellar`), no amounts** (D1132 item
+10). Marked `reportedByBrowser: true`, never billed on.
+
+- Hot-DB migration `apps/api/migrations/0058_app_usage_pilot.sql`: one column, `app_usage_days.pilot_json` (`{"evm":
+  n, "stellar": n}`, a chain only when above 0, `{}` when none; its CHECK takes no other member, no amount, no zero and
+  nothing but digits and the object's own characters). Every existing row reads `{}`. Additive: no other table or row
+  changes; an older API runs on top unchanged (it never names the column). No usage-ledger (Neon) migration: the
+  events are in the hot DB already. **Deploy order**: after 0054 (the table it alters), before the API; the API's deploy
+  now requires the newest, 0060 (D1162 part B), which sorts after this file, so 0058 is applied by name on a database that
+  already has 0059 and 0060, and nothing in it depends on them or on 0057. No ledger table changes (`ledger-check` compares as before).
+- **The copy**: the hourly roll-up's D1 batch (above) starts with one statement that counts the run's apps' signatures
+  in `user_events` (down its index `user_events_app`, by app, kind and time) per UTC day and month of its window, and
+  writes them to the same rows: a period with signatures and no ledger row gets a row of zeros for the ledger's counts,
+  an open row whose signatures are gone (an erasure) is cleared, a final row never changes. First, so a day the run makes
+  final already has its count. **No Neon read and no extra wake-up**: the platform report still reads D1 only. The
+  backfill (`admin <env> usage:rollup ... --yes`) runs the same statement first for its range (days and whole months);
+  its dry run counts the periods with signatures (`pilot` in its result and its last line).
+- **Cost**: one more D1 statement a run, no outbound call. It reads each `mainnet_signature` row of the run's apps in
+  its window **once** (down `user_events_app`; the days and the months are both counted from the per-day counts, PR
+  529's review), from the 1st of the window's first month (at most about 35 days back), plus the run's apps' open rows
+  that already have counts. So a run reads about as many rows as the window has signatures: a handful for the staff
+  demo. The ceiling is the demo's cap of 120 reports an app an hour: one app at the cap all month is at most about
+  100 800 rows a run and 2.4 M a day (24 runs), half of D1's free 5 M (D417); before the review the statement read
+  them twice. Watch D1's rows read if the demo is ever used at volume.
+- **Retention**: copied, not read live, so the counts follow the row's rules (25 months, 30 days after the app's
+  deletion, `AdminRpc.purgeUsageDays`) while `user_events` itself keeps 24 months (D433, unchanged).
+- **Rows already final at the migration** keep `{}`: the next run fills the open ones (today − 3 on, the current
+  month); a backfill over older days can't change their final rows. So a period before the migration may read no pilot
+  signatures while its month row (if still open) counts them.
+- **Checking it** (on an env with the mainnet demo on for a platform-made app of an org whose switch is on): make one
+  demo signature, wait for the next hourly run, then `SELECT period, pilot_json FROM app_usage_days WHERE app_id =
+  '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) shows today's row and the month's with
+  `{"evm":1}` (or `stellar`); the platform usage report shows them under that app's `pilotSignatures`.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -4012,7 +4194,7 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
-**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive.** It is committed so the probe can run the
+**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive (parked with the chain, D1161: not run for now).** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
 a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the pinned code (<hash>), awaiting the Tech Lead's re-derive …` (a pass of that check, never "the known code"), and
 the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_TECH_LEAD`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
@@ -4041,6 +4223,11 @@ and an explorer, in a PR the Tech Lead re-derives before it merges (the only sig
 the pin is a check, never the re-derive).
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
+
+**Parked (D1161, the Tech Lead 2026-12-17).** Switching on OP Sepolia and Arbitrum Sepolia waits until the Sodax work is done or a
+partner asks (Sodax runs on mainnets, where the preview doesn't run). Nothing below is owed now: not the OP Sepolia probe run
+and pin re-derive, not Arbitrum Sepolia's gates A1 to A4 or its Permit2 re-derive. The steps stay as the way to do it when it is
+unparked; both chains stay probe-only candidates. Polygon Amoy, BNB testnet and Sonic testnet are added only when a partner asks.
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -4140,7 +4327,10 @@ reads: `getGenesisHash` (must be devnet's), a CORS preflight and POST from the e
 `getMultipleAccounts` of the two, and `simulateTransaction` of an unsigned plain send of 1 lamport built locally
 (`sigVerify: false`). It also sends one preflight and POST back to back, as a browser does, and reports what each
 endpoint does with it (not a failure). Then it runs the window's own engine on both together and Approve's re-check.
-Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent.
+Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent. Every request
+carries the generic User-Agent `chain-provider-probe` and no user data; a provider's first rate-limit refusal (429) is
+printed with its limit headers (`Retry-After`, `X-RateLimit-*`), once per provider: a later 429 from the same provider,
+at another step, is not printed again. `--network devnet` is the default; `--network mainnet` is below.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
@@ -4152,6 +4342,23 @@ It ends with `result: both endpoints support the Solana test run` (exit 0) or na
 <address> --to <address>` probes a send between two accounts of your choice instead; `--record <dir>` writes every
 request and answer (public data only). Its tests (`scripts/test/solana-provider-probe.test.ts`) use a scripted fetch.
 
+`--vault-origin <the env's vaultOrigin>` (M2d, D1166) runs the vault's own network check too, through the vault's
+reader (`packages/web/src/vault/solana.ts` `SolanaView`, the code that gates signing), with that `Origin`: a CORS
+preflight and POST per endpoint, then (after a pause of the spacing, so the probe's own calls don't count against
+the vault's) the check on a fresh blockhash from the first endpoint (must be `valid`), on the other network's genesis
+hash (must be `not_valid`), and 10 times in a row as the vault asks, each line with any 429 and the two endpoints'
+slot gap. It checks the probe's `--network` (devnet by default); on mainnet the view itself refuses a gap over 32
+slots and re-asks once on a split. Its tests are `scripts/test/solana-vault-probe.test.ts`.
+
+**2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
+PublicNode `https://solana-rpc.publicnode.com` and Tatum `https://solana-mainnet.gateway.tatum.io`: CORS ok on both;
+a fresh hash `valid` (slots 1 apart), devnet's genesis hash `not_valid` (slots 0 apart). **Tatum's keyless gateway
+allows 5 requests a minute** ("You have exceeded your limit of 5 requests per minute", `retry-after: 60`), and the
+vault's check is 2 calls per provider (4 with the re-ask), so about two checks a minute per IP, and the 10 in a row
+fail from the third on: a fact for the Tech Lead's provider choice (D1137 point 2) before the pair goes into a
+manifest. Devnet, the Foundation and OnFinality: OnFinality refused most of the vault's checks with 429 (its one
+request a second; the vault's two calls go back to back), 1 of 10 passed.
+
 **2026-12-16 (Claude, read-only):** the Solana Foundation's `https://api.devnet.solana.com` and OnFinality's
 `https://solana-devnet.api.onfinality.io/public`, origin sandbox-dev's `authOrigin`: both devnet, CORS ok for both,
 each alone simulated the 1-lamport send correctly (sender −5,001 lamports, recipient +1; OnFinality returns the
@@ -4162,6 +4369,60 @@ the window's first call there each 10 minutes uses its one retry. OnFinality's k
 CORS preflight counted; two calls at once get 429) and **1,000 a day per IP**. A window uses about 5 or 6 of them, so
 about 170 approvals a day per user's IP before the test run goes quiet (unavailable: the window then shows nothing).
 The person's own run is still owed before the block goes into sandbox-dev's manifest.
+
+### The probe on mainnet (`--network mainnet`, M2c, D1163; by hand, read-only, nothing signed or sent)
+
+For the mainnet sub-block's `solana.mainnet.preview` pair (M2; switched off everywhere, nothing can ask for a mainnet
+Solana signature until M3). The same checks as above against mainnet-beta's genesis hash
+(`SOLANA_GENESIS_HASH_OF.mainnet`, `5eykt4Us…`); the window's engine runs with `network: 'mainnet'`. An endpoint
+that answers another genesis hash fails (`…, not mainnet's …: stopping`); the other endpoint's genesis hash is still
+asked, then the probe stops (exit 1) before any other call. The 1-lamport send is still a simulation between two
+delinquent mainnet validators' identities (public System accounts; read 10 at a time, PublicNode's keyless limit for
+`getMultipleAccounts`, through as many as it takes to find two), or `--from` / `--to` (any two
+mainnet addresses, only the addresses: never a key). `--token-from` is refused on mainnet for now: the token run's
+mints, frozen account and token list are devnet's, and mainnet's token list comes with M3.
+
+**One provider: the staff demo's mode (D1173).** The staff mainnet demo runs Solana mainnet on PublicNode alone
+(Tatum is dropped; the code takes any one https endpoint meeting the rules, PublicNode is the chosen one), so with
+`--network mainnet` `--rpc` may be given once (on devnet, or more than two, the probe
+refuses). The output's first and last lines say so: `one provider: the staff mainnet demo's one-provider mode
+(D1173). Its accepted risk: …; live apps need a second independent provider before they sign on Solana mainnet
+(docs/mainnet-readiness.md row 7.31)`. The checks are the same on the one endpoint; the window's engine runs on it
+alone (`oneProvider`, as a demo build's window does), and `--vault-origin` builds the vault's reader as a demo
+build's vault does (`demoBuild: true`; its lines say there is no slot gap to compare). A pass in this mode is a pass
+for the staff demo only.
+
+The Tech Lead's step (the M2 plan's step 2, test-run part, and the vault's check), for the staff demo:
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe --network mainnet \
+  --rpc https://solana-rpc.publicnode.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --vault-origin https://hana-id-vault-sandbox-dev.tingtc.workers.dev --record /tmp/solana-mainnet-probe
+```
+
+(Take both origins from `envs/sandbox-dev.json`, `authOrigin` and `vaultOrigin`.) A pass: the one-provider line
+first; `…: mainnet (genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d)`; `CORS ok`; `… alone: ok: …, the sender
+−5001 (the amount and the 5000-lamport fee), the recipient +1`; `the window’s engine on the one provider: the run,
+read at slot …`; `Approve’s re-check: ok`; the vault's check `valid` on the fresh hash, `not_valid` on devnet's genesis
+hash and 10 `valid` in a row; no `refused for its rate limit` line; `result: the one endpoint supports the Solana
+mainnet test run and the vault’s network check in the one-provider mode (D1173: the staff demo only)` (exit 0); and
+the one-provider line last. **Any `refused for its rate limit` line means no pass, even at exit 0** (the M2 plan's
+"no 429"): the window would hit that limit too. Write the line down (it carries the provider's own limit headers and
+words). With two `--rpc` endpoints the probe checks a pair as before (the pass line then says `both endpoints`): the
+run a second independent provider needs before live apps sign (row 7.31). The vault's own check from the vault's origin is `--vault-origin` (M2d,
+above: the plan's step 2 in full).
+
+**2026-12-17 (Claude, read-only, origin `https://auth.example`):** PublicNode (`https://solana-rpc.publicnode.com`)
+and Tatum (`https://solana-mainnet.gateway.tatum.io`) both mainnet, CORS ok for both (preflight 204, cached 172,800 s
+and 86,400 s), each alone simulated the send correctly (sender −5,001, recipient +1; about 2.3 s and 1.2 s). **The
+pair fails on Tatum's keyless limit**: `refused for its rate limit (HTTP 429; retry-after: 60): "… You have exceeded
+your limit of 5 requests per minute …"` on the probe's sixth POST within the minute (the preflights seemed not to
+count), so `both together: unavailable (refused)` and the re-check `cannot`. A window run asks each provider 3 POSTs
+(genesis, accounts, simulation) and the re-check 3 more, so 5 a minute per IP carries about one approval a minute, and
+the vault's check (2 calls) shares it. Per the M2 plan's step 2 that is a stop: no keyless spare Solana mainnet provider
+is planned. PublicNode refuses a `getMultipleAccounts` of more than 10 addresses (HTTP 403, "A maximum of 10 accounts
+is allowed"); the window names at most 6.
 
 ### The probe's token run (Solana phase 3b, D1113; by hand, read-only, simulation only)
 
@@ -4231,7 +4492,10 @@ it on each endpoint alone, then runs the window's own engine on both together an
 that both say a send with a stale coin (its digest changed) fails, and a send of the whole coin fails for want of
 funds, and prints how each endpoint answers those (a gRPC refusal, and whether the window knows its words, or a failed
 execution). A refusal in words the window doesn't know fails the check: add the text to core's `SUI_OBJECT_REFUSALS`
-only if it means a stale or missing object. Nothing is signed or sent.
+only if it means a stale or missing object. Nothing is signed or sent. Every request carries the generic User-Agent
+`chain-provider-probe` and no user data; a provider's first rate-limit refusal (429) is printed with its limit headers,
+once per provider (a later 429 from it, at another step, is not printed again). `--network testnet` is the default;
+`--network mainnet` is below.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
@@ -4245,6 +4509,76 @@ SUI; only its address is needed, never a key), `--to <address>` names another re
 request and answer (public data only). Its tests (`scripts/test/sui-provider-probe.test.ts`) use a scripted fetch.
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
+
+`--vault-origin <the env's vaultOrigin>` (M2e, D1166's Sui note) runs the vault's own network check too, through the
+vault's reader (`packages/web/src/vault/sui-grpc.ts` `SuiGrpcView`, the code that will gate mainnet signing), with
+that `Origin` and the generic User-Agent `chain-provider-probe`: a gRPC-web CORS preflight and POST per endpoint
+(`grpc-status` and `grpc-message` must be exposed), then the check on the send's coin (must be `valid`), on the same
+coin with its digest changed, at its version - 1 and as another address's (each must be `not_valid`), and 10 times in
+a row as the vault asks; each line prints what each node said of the coin (there, or its per-object gRPC status), its
+checkpoint height, the gap, any 429 and the time. It checks the probe's `--network` (testnet by default); on
+mainnet the view refuses a gap over 60 checkpoints and re-asks once on a split. Its tests are
+`scripts/test/sui-vault-probe.test.ts`.
+
+**Switch-on step for `solana.mainnet` (M2g, the staff demo).** Before the staff demo's manifest gets a
+`solana.mainnet` sub-block, the probe above runs with `--network mainnet --vault-origin` against exactly that
+provider. Then, after the deploy, a person makes one smoke run of the test-send check in the staff demo build:
+1. Send one Solana devnet test transaction from a test app: it must reach the popup and, after Approve, be signed.
+   The browser's network panel shows the mainnet provider asked twice (before the popup and after Approve), each time
+   `getGenesisHash`, `isBlockhashValid`, `getSlot`, `getBlockTime`.
+2. Send one built on a fresh mainnet blockhash (read from the same provider) as devnet: it must be refused before any
+   popup, `solana_is_mainnet`.
+3. If either fails, or the console says "Solana mainnet is off: its providers were refused", take the block out
+   again (with refused providers every devnet request is refused).
+Record the date, the provider and both outcomes here.
+
+**Switch-on step for `sui.mainnet` (M2g).** Before any manifest gets a `sui.mainnet` sub-block, a person runs this
+probe with `--vault-origin` on mainnet against **exactly the pair going into the manifest** and checks that both
+providers answer the held coin `valid` (and the changed ones `not_valid`). The demo build's test-send check refuses a
+Sui testnet request when either mainnet provider holds its coins, and lets it go when neither does: a provider that
+answers "not there" for every coin would make that check pass everything, so the pair must first be seen to find a
+coin that is there.
+
+**2026-12-17 (Claude, read-only, the vault's reader from this machine, origin `https://vault.example`):** mainnet,
+Mysten `https://fullnode.mainnet.sui.io` and Suiscan `https://rpc-mainnet.suiscan.xyz`, on a validator's SUI coin:
+CORS ok on both (preflight, and `grpc-status`/`grpc-message` exposed); the coin `valid`; its digest changed, another
+owner and version - 1 `not_valid` (both nodes answer version - 1 with `OUT_OF_RANGE`, 11); 3 more in a row `valid`;
+checkpoint gap 0 to 2; about 0.5 s a check (two calls per provider); no 429 over the 7 checks. The Tech Lead's run from
+the real vault origin is still owed before a pair goes into a manifest.
+
+### The probe on mainnet (`--network mainnet`, M2c, D1163; by hand, read-only, nothing signed or sent)
+
+For the mainnet sub-block's `sui.mainnet.preview` pair (M2: gRPC-web on both, Mysten and Suiscan; switched off
+everywhere, nothing can ask for a mainnet Sui signature until M3). The same checks as above against mainnet's chain
+identifier (`SUI_CHAIN_IDENTIFIER_OF.mainnet`, `4btiuiMP…`); the window's engine runs with `network: 'mainnet'`. An
+endpoint that names another chain fails (`…, not mainnet's …: stopping`); the other endpoint's chain is still asked,
+then the probe stops (exit 1) before the CORS checks. The 1-MIST send is still a simulation, its fee from an active mainnet validator's SUI coin (public data), or
+from `--from`'s (any mainnet address holding at least 0.05 SUI; only the address). `--token-from` is refused on
+mainnet for now: the token run's coin type, faucet and expiry are testnet's, and mainnet's token list comes with M3.
+
+The Tech Lead's step (the M2 plan's step 3, test-run part):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe --network mainnet \
+  --grpc https://fullnode.mainnet.sui.io --grpc https://rpc-mainnet.suiscan.xyz \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/sui-mainnet-probe
+```
+
+A pass: both lines `…: mainnet (chain 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S), checkpoint …, epoch …, sui-node/…`
+(write down each node's version); `CORS ok` for both; each `… alone: ok: exactly the send`; `both together: the run,
+agreed in epoch …`; `Approve’s re-check: ok`; for the stale coin, each endpoint `refused before running, gRPC status 3:
+… (a stale or missing object: the window counts it as "fails")` and `both together, a stale coin: would fail, as it
+should`; for the whole coin, `both together, a send of the whole coin: would fail, for want of funds, as it should`;
+no `refused for its rate limit` line; and the last line `result: both endpoints support the Sui mainnet test run`
+(exit 0). **Any `refused for its rate limit` line means no pass, even at exit 0** (the M2 plan's "no 429"). The vault's
+own check from the vault's origin is `--vault-origin` (M2e, above).
+
+**2026-12-17 (Claude, read-only, origin `https://auth.example`):** Mysten (`https://fullnode.mainnet.sui.io`,
+`sui-node/1.86.1`) and Suiscan (`https://rpc-mainnet.suiscan.xyz`, `sui-node/1.85.3`, one release behind) both mainnet,
+checkpoints 2 apart, CORS ok for both (`grpc-status` and `grpc-message` exposed); each alone simulated the send exactly
+(fee 1,088,099 MIST), both together agreed (about 0.55 s), the re-check was ok; the stale coin was refused by both
+with `Invalid Object digest for object …` (words the window knows), and the whole coin failed in execution for want of
+funds on both. The pass line was printed. The Tech Lead's own run from sandbox-dev's `authOrigin` is still owed.
 
 ### Sui token sends (phase 3, D1122; built, switched off in every env)
 
@@ -4867,6 +5201,17 @@ the environment is switched on (with the demo's app switched on too):
      arrived; **`window-left` to `wallet-ready`** is the wait with no window ("Timing the load after the window
      closed" above). `hana-early:card-lines` is gone with the card's lines.
 
+   **A passkey sign-in (D1152):** its lookup leaves when the passkey's answer reaches the vault, beside the vault's
+   own check, and is held until that check passes. So `hana-early:start` (set when the check has passed) comes after
+   the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
+   lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
+   from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
+   one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
+   request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`
+   limit (60 a minute); none of the lookup budgets.
+
    Since step 0 there is no display deadline (it was 2.5 s), so `looked-up` and `checked` can come **after**
    `settled`: then nothing was shown in that sign-in, and the records are still confirmed once the lookup answers.
    No `released` with `looked-up` after `settled` means the lookup is what kept the display away.
@@ -4899,7 +5244,8 @@ the environment is switched on (with the demo's app switched on too):
 5. **The API's side of the lookup.** While signing in, keep
    `corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format json --search '"endpoint":"/v1/wallets/lookup"'`
    running in a terminal. Each lookup logs one `request` line with `latencyMs` and `phases` (no address, token or
-   `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
+   `sub`). A passkey sign-in logs two since D1152: the one whose key has no record ends at `tokenCheck` with code
+   `lookup_passkey_no_record` (expected, not a fault; it reaches no budget; easy to confuse with the existing `lookup_no_record`: the new one means no passkey record on chain, for the wrong candidate key, and is expected on every passkey sign-in, while the existing one means the wallet has no rows); the other is the one to time. Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
    Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
@@ -5113,7 +5459,7 @@ environment.
 
 ## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
 
-**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); live on sandbox-dev since the `sandbox-dev-2026-12-15c` deploy.** The owner's
 `set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
 not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
 end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,
@@ -5241,6 +5587,50 @@ browser unlocked from before a raise opens the wallet again until its sign-in's 
 raise of `sessions_valid_from_ms` is within the longest session of any app (23 h 50 min, or 7 days on an app raised);
 if one is, don't roll back below this build. Migration 0050 stays (rows from it are harmless to an older API, and
 shares made by the older API meanwhile have no open time, so this build judges them by the safe rule again).
+
+## A share follows its session on the chain (hot-DB migration 0060, D1162 part B)
+
+**Built 2026-12-17 (`feat/cutoff-background-check`); deployed nowhere yet.** After an unlock or wake has answered, the
+API reads the share's session on the chain (`get_session` for its session key, at `final`) behind the answer, at most
+once per share per 15 minutes. The contract answers `null` for a session that can no longer derive (revoked, below
+the owner's floor, or cut off per wallet since contract layout v7: a passkey's removal in force, or an unlink); the API
+then revokes the share (key blanked), so that browser's **next** unlock is `410 share_revoked` and it shows the usual
+"signed out". The first unlock after the cut-off still succeeds (one unlock late, the Tech Lead's choice). It covers
+an unlink or removal sent straight to the contract and a revoke that failed after a change the API relayed (part A,
+D1162, ends the shares of a removal taking force from the cron). `apps/api/src/vault/session-check.ts`;
+`docs/security.md` "A share follows its session on the chain".
+
+**Cost.** One `get_session` view per share per 15 minutes at most, only for shares that are unlocked or woken in that
+time, never on the answer's path; no D1 statement of its own (the claim rides the unlock's counter move), one D1 write
+only when it ends a share. Not a cron job: it takes nothing from the cron's call budget (D1141).
+
+**Deploy.** Migration 0060 adds `vault_shares.session_checked_at` and `session_check_counter` (nullable, no backfill:
+a share never checked counts from its creation). Migration order: 0057 (`app_activity_days`, PR 515) → 0058
+(`app_usage_pilot`, PR 529) → 0059 (`passkey_removals`, D1162 part A, PR 538) → 0060 (this); the numbers are taken
+in that order whichever merges first. `pnpm deploy:prepare <env>` lists the ones not applied; `pnpm
+deploy:migrate <env>` applies them in order, 0060 before the API (the API's deploy requires it: `--require-migrations
+DB:0060_share_session_checked.sql`). Additive: an older API runs on top unchanged. Nothing to configure (no binding,
+var, secret or trigger). Existing shares are first read at their first unlock or wake from 15 minutes after their
+creation, so the hour after the deploy reads about one view per active share.
+
+**What an operator sees.**
+
+| Log line (level) | Means | Do |
+|---|---|---|
+| `share_session_ended` (warn: `requestId`, `appId`, `endpoint`, `code` `session_gone`) | The chain no longer has that share's session; the share was revoked behind the answer of `requestId`. That browser's next unlock is `410 share_revoked` (the user signs in again). No share id, key or session key is logged | Nothing: expected after an unlink, a passkey's removal taking force, a session revoked on chain, or the owner's "end every session". Many at once with none of those: a provider may be answering `null` wrongly (below) |
+| `share_session_check_failed` (warn: `code`, and `blockAgeMs` for a stale block) | Nothing changed; that share is read again at an unlock 15 minutes on. `code`: the read gave no answer (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`), the node's own error (`rpc_error`, e.g. a contract panic), `internal`; the answer was neither `null` nor a session (`malformed`); or a `null` that wasn't trusted because its block is 60 s old or more (`old_block`), not newer than the share (`block_before_share`), or its time couldn't be read (`no_block_time`, or `block_<reason>` for the block call). A timeout also has that isolate ask the provider last for 30 s | Nothing while it comes and goes. `old_block` repeating: a provider is stuck behind the chain; replace it (`apiRpcFallbacks`). `malformed` or `rpc_error` repeating: check `get_session` on each provider |
+| `share_session_check_failed` (error: `code` `storage_unavailable`) | The chain said `null` but the revoke's D1 write failed; the share is untouched | Check D1; the next due unlock reads again |
+
+A `share_revoked` refusal for such a share is the same as for any sign-out: nothing tells this cause apart in the
+answer (on purpose). The request log line of the unlock that caused it has the same `requestId`.
+
+**A provider answering `null` wrongly** signs those users out (they sign in again; nothing is exposed; accepted, as
+D1082's floor risk). Many `share_session_ended` lines with no unlink, removal or floor raise behind them: read
+`get_session` for one affected key on each provider by hand, and replace the provider that disagrees
+(`apiRpcFallbacks`, "Ending every session reaches the unlock" step 4).
+
+**Rolling the API back below this build** stops the background check, nothing else; the migration stays (an older API
+ignores the columns).
 
 ## Mainnet demo and key export events (hot-DB migration 0013, D428–D430)
 
@@ -5974,7 +6364,7 @@ the same with `CONSOLE_DB:0007_origin_confirm_step_up.sql`; the wrapper resolves
 `wrangler d1 migrations list <that config's database> --remote -c <that config>`, and refuses the deploy if that
 migration (or one before it) isn't applied, or if it can't tell. It then runs `wrangler deploy -c <that config,
 absolute>`. Extra arguments are limited to `-c <file>` (once) and `--dry-run`; anything else (`--var`, `--env`,
-`--cwd`, `--secrets-file`, an entry file, …) is refused, and so are `CLOUDFLARE_ENV` and `WRANGLER_CI_OVERRIDE_NAME`
+`--cwd`, `--secrets-file`, an entry file, …) is refused, and so are `CLOUDFLARE_ENV`, `WRANGLER_CI_OVERRIDE_NAME` and wrangler's endpoint settings (D1159)
 in the shell or a `.env` file there, a config with an `env` section, and the required migration missing from the
 config's migrations folder. `--dry-run` skips the deploy, not the migration check: it still runs `wrangler d1
 migrations list … --remote`, so it needs the account's credentials and reads the remote D1 (wrangler creates its
@@ -6335,6 +6725,45 @@ corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remo
 ```
 
 Rollback: an older API ignores the table; it can stay.
+
+**A passkey removal taking force ends the wallet's shares (hot-DB migration 0059, D1162 part A; not merged, not
+deployed).** `apps/api/migrations/0059_passkey_removals.sql` creates `passkey_removals` and two indexes, empty; no other
+table or row changes. The API writes one row per wallet when it relays a `retire_root` that succeeded (the contract's
+due time); a write that fails logs `passkey_removal_record_failed` (error) and changes no answer. The cron's removal
+cut-off (`apps/api/src/removal-cutoff.ts`; the late outcomes' minutes but :05, the first backlog job, at most 2 rows a
+run, 8 calls worst: "The API cron's call budget") reads `get_account` at `final` for each row that has come due: in
+force, the wallet's shares opened before it took force end (`link_shares_revoked`, endpoint `cron:removal_cutoff`,
+with the count) and the row closes `ended`. In force but not yet recorded on chain (during a pause: an unpause that
+raises the unlock floor can send it back to waiting, PR 538's review M1), the shares end the same way but the row stays
+`waiting`, read again hourly until the chain records it or 14 days pass (`unrecorded` in the line; past the 14 days
+`passkey_removal_cutoff_unrecorded` `gave_up`, warn, and the row closes `ended`). No removal: `cancelled` (nothing
+ends). Still waiting: read again at the chain's own time, a day on at most. No answer (or a moment of taking force past
+the API's clock + 2 minutes): read again a minute on, and 14 days past due `expired` (`passkey_removal_cutoff_expired`,
+error). A row whose D1 writes fail is moved on the same way, as best it can be (`passkey_removal_cutoff_failed`, warn,
+with `what`: the error's class and first line, so `no such table` tells apart from a D1 outage). Hourly at :10, rows
+closed 30 days ago are deleted. **Its line:** `passkey_removal_cutoff` with `removalCutoff: {read, ended, unrecorded,
+cancelled, waiting, failed, deferred, expired}`, only on a run that had a row due; `info`, `warn` when a read failed
+or a row gave up. **Capacity:** 2 rows a run × 51 runs an hour = **102 rows an hour**. A `deferred` above 0 run after
+run means more removals come due than that: tell the developer team. **After an unpause** every removal that came due
+during the pause shows as in force unrecorded, then (if the unlock floor moved) waiting again; each such row is read
+hourly, so a pause over N due removals adds about N reads an hour (at 102 an hour, up to about 100 such wallets keep
+pace; more are read over the following hours, never lost). A `failed` that keeps coming back is the RPC
+(`near_rpc_failover` lines). With
+`PASSKEYS` off nothing writes the table; the cron finds it empty (one indexed query, no outside call).
+
+**Deploy:** the API of PR 538's build **required 0059** (`--require-migrations DB:0059_passkey_removals.sql`; now 0060), applied
+after 0056 (0057 and 0058, on their own branches, come between when they merge first; the API requires whichever is
+last). `pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel
+bookmark first), then `pnpm deploy:env <env>` (or `pnpm deploy:all <env>`). Either API runs on either schema: the
+older one never names the table. A removal requested before this build has no row: its wait-time sign-ins end at their
+own limit, as before. To see the rows (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_removals GROUP BY state"
+```
+
+Rollback: an older API neither writes nor reads the table; it can stay (waiting rows are read again by the next API
+of this build or later).
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
@@ -7493,12 +7922,15 @@ trigger left (5 of 5). So the jobs are **spread over the minutes of the one trig
 worst case passes **40 calls** (D1141, the Tech Lead's 40 of 50, as the admin crons). The table is
 `apps/api/src/cron-schedule.ts`; `apps/api/test/cron-budget.test.ts` recounts it from the jobs' own caps and
 measures real runs at each minute twice: once with every endpoint failing (the worst case) and once with every
-endpoint answering (each job's normal reads, counted exactly per read). Where a job's cap is enforced in code (the
-floor, issuer keys, late outcomes, NEAR billing, the safety checks, the usage copies), a call past it is refused before
-it is sent and the test sees the stop; where it is only counted (the usage partitions' one statement, the roll-up,
-the EVM check's chain reads with sponsorship on), an added call shows only as a changed measured count. So the test
-catches an added call in the paths it runs, not in every branch a job could take: phase 2's shared budget (below)
-is what holds in every branch.
+endpoint answering (each job's normal reads, counted exactly per read). Both measured runs have every backlog full,
+the EVM billing copy's too (more records than its 5 statements take; the worst case has the ledger refusing them, so
+the one-by-one retries reach the cap), and check three things: each job's calls as the run's `api_cron_budget` line
+counted them, each ledger statement by what it is (the partitions' one, the copies', the roll-up's, the NEAR and EVM
+billing copies'), and that **every call the run sent was charged to the run's budget**. That last check is what makes
+the jobs with no cap of their own measured rather than assumed: the hourly D1 jobs have no share at all, so one
+outside call added to them fails it, and so does a ledger statement sent without its take. A call past a job's cap
+is refused before it is sent and the test sees the stop. So the test catches an added call in the paths it runs, not
+in every branch a job could take: phase 2's shared budget (below) is what holds in every branch.
 
 **One shared budget a run (D1141, phase 2).** Every run has one budget of 40 (`CronBudget`, `apps/api/src/call-limit.ts`;
 the run itself is `apps/api/src/cron-run.ts`), and every outside call takes one from it before it is sent: each NEAR
@@ -7510,7 +7942,8 @@ phases:
    (4), the relay funds (4), the billing nonce check (one read per relay key, at most 10), then the issuer keys (23).
    They run side by side (the D1-only hourly jobs start with them).
 2. When they are all done, what they did not use goes back to the pool. Then the **backlog jobs** get their ceiling
-   or what is left, in this order: late outcomes (21), the billing reads and copy (10 less the nonce reads, + 1),
+   or what is left, in this order: the passkey removals that came due (8, D1162), late outcomes (21), the billing
+   reads and copy (10 less the nonce reads, + 1),
    usage (partitions and the two copies, 5), the roll-up (1), the EVM relay check (5 for its copy, + 8 a sponsored
    chain).
 
@@ -7529,13 +7962,28 @@ work left, so it never gives a false `deferred`. With sponsorship switched on (D
 8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
 balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
 whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
-`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0056,
-`evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
-block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
-still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
-its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
-no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
-deploy required 0056 (applied after 0055, before the API; since M3b it requires 0061); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+`out_of_budget`, warn, counted in `deferred`). A row's receipts are all read in **one run, or not at all** (D1146): its hashes (up to 80) go in JSON-RPC
+batches of 20 (`evmReceiptBatch`; `receiptsBatch`, one call of the chain's 8 each, so at most 4), and the row is read
+only when all its batches and one read for a settlement's block time fit in what is left of the share; otherwise it
+is left untouched for the next run (`deferred`). So a `lost` rests only on reads made seconds before, whatever the
+number of hashes, and a row with many hashes at the head of the queue leaves room for the rows behind it (80 hashes
+take 4 of the 6 or 7 left after the balance: the endpoint's chain-ID check takes one when this isolate hasn't cached
+it; a batch it leaves without room makes the row `deferred`, never `none`). A batch whose answer isn't exactly one good entry per hash (a missing, extra
+or repeated entry, an error entry such as a provider's per-second limit, a receipt of another transaction, not an
+array, an HTTP error) counts as unknown, never as "no receipt": the row stays open. Batches to one read endpoint are
+at least 1 s apart, whichever client sends them (the reconciler builds one per row), counted from the end of the last
+one, failed or not. Provider limits, tried 2026-12-17 with 10 to 100 receipts a batch: Base's public
+`sepolia.base.org` took them but answered past 25 a second with error entries (code -32007); publicnode took 100;
+dRPC's free plan refuses any batch over 3 (HTTP 400). dRPC is only ever a broadcast fallback here (reads go to the
+one read endpoint, `EVM_SPONSOR_RPC_<chainId>`), so **the provider chosen for that secret must take batches of 20, at about 20 entries a second plus a few single
+reads (the balance, the chain-ID check, a block's time)**
+before sponsorship goes on: with one that refuses them, rows are never settled from a receipt by the cron (they stay
+open, and an hourly `evm_relay_stuck` row of their own, beside any other for that chain and hour, counts them:
+`receiptsUnread` for a failed read, `receiptsDeferred` for rows past their give-up point left for lack of room; the
+playbook's EVM relayer step 5 says to ask an engineer, who checks the provider and the share). Such a row can still settle from the relayer's `mined` verdict or
+inline; it is only never given up as `lost`. Migration 0056's `evm_sponsor_polls` (a row's reads carried over between runs, by
+the first build of phase 2) is no longer written; `pruneEvmSponsorSends` deletes any row left in it (hourly). A receipt found with no read left for its block's time leaves the row open for the next run (never billed
+without the time). 0056 is applied after 0055, and the API's deploy now requires 0061 (M3b; it was 0060 for D1162 part B, 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -7551,6 +7999,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Sessions floor (`vault/floor.ts`) | every minute | 2 a provider + 2 retries a run (`FLOOR_RUN_RETRIES`) | 10 |
 | Issuer keys (`issuer-keys.ts`) | :00 :15 :30 :45 | 3 JWKS fetches + 3 views + **8 for the transactions** (`ISSUER_TX_FETCHES`: the nonce read, sends, polls) | 23 |
 | Late outcomes (`passkey/late.ts`) | every minute but the 8 below | `lateCallBudget`: 20, or one row's worst case (2 × endpoints + 13) | 21 |
+| Removal cut-off (`removal-cutoff.ts`, D1162) | the late outcomes' minutes but :05 (51 an hour) | `REMOVALS_PER_RUN` 2 rows, one `get_account` each (× endpoints); a row starts only when its whole view fits | 8 |
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements (its retries included); on: + 8 reads a chain (`EVM_RELAY_CHECK_CHAIN_CALLS`), the run's last share | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (`ROLLUP_CALLS`, D1132) | 6 |
@@ -7563,12 +8012,16 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
 | :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
 | :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
-| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest) |
-| :10 | floor + late outcomes + the hourly D1 jobs | 31 |
-| every other minute | floor + late outcomes | 31 |
+| :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest, with the 51 below) |
+| :10 | floor + late outcomes + removal cut-off + the hourly D1 jobs | 39 |
+| every other minute | floor + late outcomes + removal cut-off | 39 |
 
-Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes and 2 to the safety
-minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
+So **52 of the 60 minutes are now at 39 of 40** (every late-outcome minute: :05 and the 51 removal cut-off minutes);
+only the 8 quarter-hour and billing minutes have more room (33, 32, 26). A job added to those 52 minutes must take
+from an existing cap first.
+
+Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes, 2 to the removal cut-off
+and 2 to the safety minute: four is the most the API takes (`MAX_RPC_FALLBACKS` 3). Before D1141 every job but the floor and the late
 outcomes ran at :00 (69 calls worst, 57 at the other quarter hours, and an issuer-key change with no bound at all).
 
 What moved, and what it costs: a late outcome waits up to 2 more minutes on the 8 busy minutes an hour; the billing
@@ -7582,8 +8035,17 @@ schedule would never run the jobs at :01, :05 or :10. `gen` writes it (`scripts/
 version, so a schedule changed by hand stays until the next deploy (a `wrangler rollback` doesn't restore it). Two
 checks:
 
-- `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output shows exactly `schedule: * * * * *` under
-  "Deployed … triggers" (`judgeApiDeploy`). Without script(1) the output isn't read: then check by hand.
+- `deploy:env` (and `deploy:all`, and the deploy console's Deploy and Resume) fails the API step unless wrangler's output has exactly one `Deployed <worker>
+  triggers (<s> sec)` line, naming the manifest's API Worker (`cloudflare.workerName`), and the indented target lines
+  right under it list exactly one schedule, `schedule: * * * * *` (`judgeApiDeploy`, wrangler 4.172.1's shape).
+  Anything it doesn't know fails the step: no such line, two, or one for another Worker; the time in another format;
+  any line outside the block that starts with `schedule:` (any case or indentation); a target in the block that
+  names schedules or crons in other words; another schedule or a second one. The step fails after the API is live: check the trigger by hand (below), then resume with the command
+  deploy:env prints. Without script(1) the output isn't read: then check by hand.
+- A wrangler upgrade that rewords those lines fails the scripts' tests before any deploy: `scripts/test/deploy-env.test.ts`
+  reads the installed wrangler's `cli.js` for the calls that print them (`triggersDeploy`, `formatTime`, the
+  schedules' PUT). If it fails after a bump, re-check one real API deploy's output and update `judgeApiDeploy` and
+  `scripts/test/wrangler-output.ts` together (the deploy console's tests use it too).
 - At run time, a run fired by any other schedule logs `cron_trigger_unexpected` (error).
 
 By hand, after a deploy whose output wasn't read or whenever in doubt: Cloudflare dashboard → Workers & Pages → the
@@ -8099,7 +8561,7 @@ before the alerts, taking at most 12 of the run's 40 outbound calls (D280): `str
 `ops.purge_expired` and `retention_due` on Neon, then the deleted apps' `app_users` (`AdminRpc.deletedApps`), the
 wallet directory of scopes left without apps (`AdminRpc.purgeDirectory`, D363; with it the deleted apps' email
 consents, name shares and, D919, `end_user_apps` rows 30 days after the app's deletion), the `user_events` older than 24 months
-and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago (`AdminRpc.purgeUsageDays`, D1132; an API before it fails that step only, one without migration 0054 answers zeros) and the audit purges of the hot DB and the
+and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago, with the browser-counted approvals by the same two rules (`AdminRpc.purgeUsageDays`, D1132, D1144; an API before it fails that step only, one without migration 0054 or 0057 answers zeros for that table) and the audit purges of the hot DB and the
 console (`purgeAudit`, D364). A run that runs out of calls ends `partial` and the next run continues; a `failed` run
 is retried an hour later; a run still `running` after 30 minutes was killed and is closed as `failed` (`abandoned`).
 Every step is idempotent, so a repeat never deletes twice or more than D90 allows (each RPC also clamps its cutoff).
@@ -10058,6 +10520,10 @@ corepack pnpm --filter @hana-id/demo run build && corepack pnpm --filter @hana-i
   && corepack pnpm --filter @hana-id/demo exec wrangler deploy --dry-run   # check without deploying
 ```
 
+The demo deploys with a plain `wrangler deploy`, outside deploy:env's pre-flight, so its gen checks for itself: it
+refuses wrangler's endpoint settings (D1159) in the shell or in `apps/demo/.env` or `.env.local` before anything is
+written or deployed. Both commands above run the gen first; never run `wrangler deploy` in `apps/demo` without it.
+
 - The Worker sets the page's CSP (`frame-src` exactly `vaultOrigin`, `connect-src` exactly the EVM RPC, the env's
   NEAR `rpc` and `rpcFallback` and its `apiUrl` (for `hana.near.relay` and `activate`), no inline code,
   `frame-ancestors 'none'`, Trusted Types) and `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, COOP
@@ -10195,7 +10661,8 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
 
    To check without deploying: `… run build`, `… run gen`, then `corepack pnpm --filter @hana-id/stamps exec wrangler
    deploy --dry-run` (each with the variable). Like the hosted demo it deploys with plain `wrangler deploy` (not one of
-   an env's Workers, so not in `deploy-check`). Redeploy after a change to `envs/<env>.json` or `@hana-id/web`.
+   an env's Workers, so not in `deploy-check`), and its gen refuses wrangler's endpoint settings (D1159) in the shell
+   or in `apps/stamps/.env` or `.env.local` first, so always run the gen before `wrangler deploy`. Redeploy after a change to `envs/<env>.json` or `@hana-id/web`.
 8. **The hand check** (below), every stamp once.
 9. **Lock the contract** once the hand check passed (deletes every key on the account: its code and passports are then
    final; it can still be topped up), then delete the key file:
@@ -10969,14 +11436,15 @@ The statement never goes in a process argument (`ps` and endpoint monitoring wou
   0700; `.secrets/` is gitignored), runs `wrangler d1 execute <issuer D1> --local --json --file <it>`, and deletes it
   in a `finally`. A run killed mid-way (Ctrl-C while wrangler runs) can leave its file: the next run removes this
   helper's files older than 15 minutes, or delete `.secrets/tmp/d1-*.sql` by hand.
-- **`--remote`**: not wrangler's `--remote --file`, which in wrangler 4.151.1 is D1's import (the file uploaded to
+- **`--remote`**: not wrangler's `--remote --file`, which in wrangler 4.172.1 is D1's import (the file uploaded to
   Cloudflare's import bucket, the database unavailable to queries while it runs) and answers with counts, never rows.
   The CLI reads the operator's credentials with `wrangler auth token --json` (over a pipe, never printed: an OAuth
   token from `wrangler login`, refreshed if expired, or `CLOUDFLARE_API_TOKEN`, or `CLOUDFLARE_API_KEY` +
   `CLOUDFLARE_EMAIL`), finds the account (the manifest's `cloudflare.accountId` when it names one, refusing a shell
   `CLOUDFLARE_ACCOUNT_ID` naming another; else `CLOUDFLARE_ACCOUNT_ID`, or the credentials' only account) and the database
   by `emailIssuer.cloudflare.d1Name`, and POSTs the statement to D1's REST query endpoint (HTTPS body, 30 s timeout).
-  `CLOUDFLARE_API_BASE_URL` overrides the public API (needed for FedRAMP or Cloudflare's staging API). Errors name
+  The calls always go to Cloudflare's public API: wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, staging, a
+  compliance region, the login's URLs) are refused, not followed (D1159). Errors name
   Cloudflare's codes and messages with every quoted span replaced by `'…'`, so they never quote the statement.
 
 wrangler runs with `WRANGLER_WRITE_LOGS=false` (it otherwise copies its output, the rows or the token included, to
@@ -11531,11 +11999,13 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
   choosing). The hostnames must have no DNS record yet (`wrangler deploy` creates the record and the certificate).
 - Access to both accounts from the same machine. Either one wrangler login that is a member of both (wrangler then
   asks or takes `CLOUDFLARE_ACCOUNT_ID`), or wrangler's named profiles (`wrangler auth create personal`, `wrangler auth
-  create company`, experimental in 4.151.1; `d1-move --from-profile/--to-profile`), or one API token per account
+  create company`, experimental in 4.172.1; `d1-move --from-profile/--to-profile`), or one API token per account
   (Workers Scripts, D1, Workers Routes/Zone DNS for the Custom Domains, Hyperdrive, R2 and Access as needed), kept in
   the shell only as `HANA_FROM_CLOUDFLARE_API_TOKEN` / `HANA_TO_CLOUDFLARE_API_TOKEN` for `d1-move` and as
   `CLOUDFLARE_API_TOKEN` for the other commands. Revoke both tokens after the move. Every `gen` refuses a shell
-  `CLOUDFLARE_ACCOUNT_ID` that isn't the manifest's account for that Worker, so set it per step:
+  `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`, wrangler's old name) that isn't the manifest's account for that Worker
+  (the message names the variable and the manifest's account, never the shell's value, as the deploy scripts' do),
+  so set it per step:
 
   ```sh
   export OLD=<old account id> NEW=<new account id> ENV=sandbox-dev
@@ -11679,6 +12149,8 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
     corepack pnpm --filter @hana-id/scripts run admin $ENV app:changes:announce <gc id> --remote
     HANA_DEMO_ORIGIN=<new demo origin> corepack pnpm --filter @hana-id/demo run deploy
     ```
+
+    (`run deploy` runs the demo's gen first, which refuses wrangler's endpoint settings, D1159.)
 
 12. **Smoke test:** `apps/smoke` and the demo against the new origins: a Google login and an email login (a code by
     mail), a reload unlock, a signature, an export, `admin $ENV app:list --remote`. The two test users' addresses must
@@ -13068,7 +13540,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `403 origin_not_allowed` from a loopback origin | `pk_live_` key or a non-dev env name; or no `x-hana-parent-origin` from a Hana page | use `pk_test_` in `sandbox*`/`local*`; list the origin |
 | `403 scope_conflict` | a `pk_test_` app shares its scope with a `pk_live_` app | separate scopes |
 | 4100 `raw_not_allowed_for_test_apps` / `mainnet_not_allowed` from the vault | a `pk_test_` app asked for a raw signature (whatever `raw_sign` says), or for a mainnet Stellar passphrase or an EVM chain outside the testnet allowlist (D39) | expected for test apps; use a test network |
-| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign` or Stellar message that is a bare 32-byte hash (or only its hex as text): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
+| 4100 `hash_message_not_allowed_for_test_apps` / `hash_message_off` from the vault | a `personal_sign`, Stellar, Solana or Sui message that is a bare 32-byte hash (or only its hex as text; for Stellar also its canonical base64; for Solana and Sui also 32 bytes in base58, a bare address included; for Solana an off-chain message's body too): a `pk_test_` app (whatever `raw_sign` says), or a live app whose `raw_sign` is off (D1145, D1147; refused before a dormant session wakes) | expected; the partner signs readable text instead, or a live app's owner turns raw signing on |
 | `429 rate_limited` "(per IP per minute)" or "(share per minute)" on `/v1/vault/*` with `retry-after: 60` | the vault's per-location flood limits (60/min per IP per app, 10/min per share; D95), counted per Cloudflare location and approximate | wait; not visible in the dashboard, so count the 429s in the request logs |
 | `429 rate_limited` "Too many key exports" on `/v1/login` from the export window | more than 3 exports in an hour for one user path in one app (D59) | wait for `retry-after` |
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
@@ -13083,7 +13555,9 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | the same commands: "couldn't check that Worker <name> is on account <id> (login or network, or an account id this login can't open …)" | `wrangler secret list` failed for another reason (not logged in, the network, Cloudflare's API, or an id the login can't open: "Authentication error [code: 10000]"): its last lines are shown | `wrangler whoami` (is the id among its accounts?), log in again or wait, then run it again (not with `--new-worker`) |
 | the same commands: "<app>/wrangler.jsonc deploys to <old id>, not cloudflare.accountId <id>: run its gen again" | the manifest's account changed but the app's config was generated before | run that app's `gen <env>` again, then the command |
 | `deploy:env`, `deploy:prepare`: "… watchdog.cloudflare.accountId …: name cloudflare.accountId in envs/<env>.json" | the shell has `CLOUDFLARE_ACCOUNT_ID`, the manifest names no API account and the watchdog has its own: one shell value can't serve both | add `cloudflare.accountId` to `envs/<env>.json`, `unset CLOUDFLARE_ACCOUNT_ID`, run its gens and the command again |
-| any deploy or `--remote` script: "CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/<env>.json cloudflare.accountId" | the shell's `CLOUDFLARE_ACCOUNT_ID` isn't the manifest's account (left over from another env or an account move) | `unset CLOUDFLARE_ACCOUNT_ID` (the scripts name the account themselves), then run it again |
+| any deploy (the demo's and the stamps' gens too), secret upload, `--remote` or wrangler-running script: "<NAME> is set (in the shell / in apps/<app>/.env): it sends wrangler's API calls or login elsewhere; unset it and run again." Or "<file> can't be read, so it can't be checked for wrangler's endpoint settings" | one of wrangler's endpoint settings (`CLOUDFLARE_API_BASE_URL`, `CF_API_BASE_URL`, `WRANGLER_TOKEN_URL`, `WRANGLER_AUTH_DOMAIN`, `WRANGLER_AUTH_URL`, `WRANGLER_API_ENVIRONMENT`, `CLOUDFLARE_COMPLIANCE_REGION`) is set; they send the login's token or API calls to another host (D1159). Only `.env` and `.env.local` count | `unset <NAME>`, or remove its line from the `.env` file named (or make that file readable, or remove it), then run it again |
+| `usage-setup hyperdrive`: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell is not a Cloudflare account id" | with no `--account-id` and no manifest account, the plan takes the shell's account id, which must be 32 lowercase hex characters; the value is never shown | fix or `unset` it, or pass `--account-id <id>` |
+| any deploy, `gen` or `--remote` script: "CLOUDFLARE_ACCOUNT_ID (or CF_ACCOUNT_ID) in your shell names another Cloudflare account than … cloudflare.accountId (<id>)" | that shell variable isn't the manifest's account (left over from another env or an account move); the message never shows its value | `unset` the variable it names (the scripts name the account themselves), then run it again |
 | `admin user:* --remote`: "Cloudflare … failed (HTTP 401/403)" | the token lacks D1 access on that account | `wrangler whoami`; a token with D1 read on the issuer's account |
 | `admin user:* --remote`: "No D1 database named …" | another account, or the issuer's D1 not created | check `CLOUDFLARE_ACCOUNT_ID` and `wrangler d1 list` |
 | `admin user:*`: "D1 error: no such table: user_emails" | migration 0002 not applied | "Applying migration 0002" in "User directory (D269)" |
@@ -13206,7 +13680,10 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    (`packages/core/src/protocol.ts`, `0.8.0`) is the first release whose SDK takes a passkey (`login({method:
    'passkey'})`, `passkeyRemoval`, `'passkey'` as a provider); 0.8.0 carries all of it, checked at that release
    (D1050). A version below it is never offered a passkey, so never cut a release at or above it from a commit
-   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Say what changed for partners in the PR. Merge it
+   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
+   first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
+   `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the

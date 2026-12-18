@@ -197,7 +197,7 @@ describe('hana.sui.tokenSend', () => {
     const before = s.vault.requests.length;
     const tx = s.client.sui.tokenSend(args());
     expect(tx).toBeInstanceOf(Uint8Array);
-    const checked = suiTransaction(decodeSuiTransactionData(tx), SUI);
+    const checked = suiTransaction(decodeSuiTransactionData(tx), SUI, 'testnet');
     expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { from: SUI, to: TO, coinType: USDC, amount: 25_000_000n, gasBudget: 5_000_000n, gasPrice: 1000n, feeFromBalance: false } });
     expect(tx).toEqual(encodeSuiTokenSend(core()));
     expect(buildSuiTokenSend(core())).toMatchObject({ ok: true, transaction: tx });
@@ -220,7 +220,7 @@ describe('hana.sui.tokenSend', () => {
     const data = decodeSuiTransactionData(tx);
     expect(data.gas.payment).toEqual([]);
     expect(data.expiration).toMatchObject({ kind: 'ValidDuring' });
-    expect(suiTransaction(data, SUI)).toMatchObject({ ok: true, send: 'token', tokenSend: { feeFromBalance: true, coins: [{ objectId: COIN.objectId }, { objectId: ref(0x22).objectId }] } });
+    expect(suiTransaction(data, SUI, 'testnet')).toMatchObject({ ok: true, send: 'token', tokenSend: { feeFromBalance: true, coins: [{ objectId: COIN.objectId }, { objectId: ref(0x22).objectId }] } });
     const nonce = new DataView(tx.buffer, tx.byteOffset + tx.length - 4).getUint32(0, true);
     expect(tx).toEqual(encodeSuiTokenSend(core({ coins: [{ ...COIN, version: 5n }, { ...ref(0x22), version: 5n }], gasPayment: [], epoch: 812n, nonce })));
   });

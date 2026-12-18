@@ -151,8 +151,12 @@ table is `mainnet_demo_unpriced` ("No price for this token, so the demo won't si
 Tech Lead's words, 2026-12-17); after 2027-01-28 a send leaning on a fixed SOL or SUI price is
 `mainnet_demo_prices_stale` (a Solana USDC send's fees are in SOL). A request that claims devnet or testnet is valued
 by nothing. The two USDC ids are also on Journear's token list for mainnet now (the same unchecked source), so a
-devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). No approval
-can name either mainnet until M3d and M3e, and `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). Since M3d an
+approval can name Solana mainnet, signed only under the staff demo in a build with the env's `solana.mainnet.demoSends`
+flag, the mainnet providers and the test-send check (`docs/security.md`, "Solana mainnet sends in the staff demo"; no
+manifest sets the flag). Sui mainnet waits for M3e. `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+A Solana mainnet signature's event (`chain` `solana`, `network` `mainnet`, `kind` `solana_tx`) carries a wallet proof
+made by the same key in the same derivation as the signature, not a stored one.
 
 The two Stellar asset contract ids are checked in a unit test against `Asset.contractId(pubnet passphrase)`, so they
 can't drift from the classic assets they wrap. Sodax addresses (asset managers, intents contract

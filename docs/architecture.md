@@ -1675,9 +1675,13 @@ Solana request and export is refused (4200), no provider is asked. The block may
 `EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
 (a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
 (D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
-app in a dev testnet env; else none, and no mainnet provider is ever asked), and no mainnet request reaches it: the
-port still takes only `devnet` (M3 opens mainnet). In such a build each devnet request is also asked of it (M2g, the
-test-send check, below).
+app in a dev testnet env; else none, and no mainnet provider is ever asked). Since M3d the port takes `mainnet`, and
+a mainnet request reaches the view only under the staff demo: the env's `solana.mainnet.demoSends` flag
+(`HanaEnv.solanaMainnetSends`), the test-send check wired (`solanaTestSendWired`), a demo build and the staff switch
+(`vault.ts` `solanaMainnetRules`, `signing.ts` `solanaMainnetAllowed`; any other app or build gets `mainnet_not_allowed`
+before any popup). The subject's network is the one value the providers, the window and the signer see; a mainnet
+request is asked of mainnet's view before the popup and again before signing. In such a build each devnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -2557,7 +2561,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    session on chain and single use, and stores a `mainnet_signature` row naming the session's user, shown to staff
    as "reported by the vault". Since M3b (hot-DB migration 0061) the API also takes a Solana or Sui report (`network`
    `mainnet`, `solana_tx` / `sui_tx`, the Sui proof's 97 bytes), only where the env has that chain's wallet switch on;
-   no vault sends one until the Solana and Sui mainnet sends (M3d, M3e) are built and switched on.
+   since M3d the vault sends a Solana one (its wallet proof made with the signature, by the same key), once the
+   switch-on sets `demoSends`; Sui's is M3e's.
 
 ### Revoke and logout
 

@@ -8845,7 +8845,9 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   and agreeing. Sonic may record a third: then any two answering, and every one that answers agreeing, is a pass, so a
   Sonic pass no longer needs Sonic Labs' own node (`rpc.soniclabs.com`). Residual: two third-party providers agreeing
   is enough, so two operators serving the same wrong answer, or one operator behind both, would pass; the record only
-  checks that the hosts and the named operators differ. A network with no full pass for more than 2 days gets a
+  checks that the hosts and the named operators differ. Sonic's third is dRPC (`sonic.drpc.org`), a gateway that
+  passes each request to one of several node operators, which may include PublicNode: then two of the three answers
+  can come from PublicNode's nodes, and PublicNode alone could make a pass. A network with no full pass for more than 2 days gets a
   `SWITCH OFF NOW` line. Residual: the switch (`approvalWindow.reviewedPrograms`) is global (it turns off every
   network's reviewed calls, not that network's), a person's step and a pages deploy; the record of last passes is local
   to the checkout that runs the check (another checkout starts with no record, and deleting the file restarts the

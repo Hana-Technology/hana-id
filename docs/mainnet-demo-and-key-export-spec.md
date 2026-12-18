@@ -204,7 +204,9 @@ it decodes (the same `assessMainnetDemo`), never from a number the vault sends.
 
 The balance: the popup reads it from pinned public endpoints, not the partner's RPC (a partner could make it say
 anything): Base `https://mainnet.base.org` (`eth_getBalance`, and `eth_call balanceOf` for USDC), Stellar
-`https://horizon.stellar.org/accounts/{G…}`. Each read has a 4 s limit; the CSP `connect-src` of `/approve` lists
+`https://horizon.stellar.org/accounts/{G…}`; Solana and Sui mainnet (M3g) from the build's pinned mainnet providers
+for the window (`solana.mainnet.preview`, `sui.mainnet.preview`), each proving mainnet first and all agreeing: SOL plus
+the user's USDC token account, SUI plus USDC (`StateService/GetBalance`). Each read has a 4 s limit; the CSP `connect-src` of `/approve` lists
 those two origins only in dev-env builds. Above $10: "This wallet holds about $N: keep test funds under $10 — move
 the rest out." Unreadable: "Balance unknown." The balance never blocks anything.
 

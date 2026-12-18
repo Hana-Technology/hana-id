@@ -5,6 +5,9 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ACTION_PATHS, BODY_MAX, type ConsoleActions, type ConsoleData, SECURITY_HEADERS, TOKEN_HEADER, cookieName, cookieValue, guard, startConsoleServer, staticFiles, tokenMatches } from '../src/server.ts';
+import { type NextActions, deployController } from '../src/deploy.ts';
+import { publicNext } from '../src/resume.ts';
+import { tempDir } from './temp.ts';
 
 const TOKEN = 'k'.repeat(20) + 'Q7xZ_2-abcDEFghiJKLmn';
 /** A made-up database password, built here so no fake is written in this file (.gitleaks.toml). */
@@ -438,5 +441,48 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     } finally {
       await new Promise<void>((r) => s2.server.close(() => r()));
     }
+  });
+});
+
+describe('a lost run\'s Resume through the server: the step is the server\'s own', () => {
+  let server: Server;
+  let port: number;
+  let cookie: string;
+  const ran: { argv: readonly string[]; expect: unknown }[] = [];
+  const HEAD = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
+  const next: NextActions = { resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] }, expect: { head: HEAD, tree: 'b'.repeat(40) } };
+  const c = deployController({
+    envs: () => ['sandbox-dev'],
+    runningElsewhere: () => false,
+    next: () => next,
+    lockDir: () => tempDir(),
+    echo: () => undefined,
+    recorder: () => ({ onEvent: () => undefined, log: () => undefined, logDir: () => '/nowhere', id: () => null, finish: () => undefined }) as never,
+    deployEnv: async (argv, deps) => (ran.push({ argv, expect: deps?.expect }), 0),
+  });
+  const actions: ConsoleActions = { state: (env) => ({ ...c.state(env), next: publicNext(next) }), start: c.start, answer: c.answer, stop: c.stop, build: (b, t) => c.startContract('contract-prepare', b, t), check: (b, t) => c.startContract('contract-verify', b, t), coop: (b, t) => c.startRelease('coop-canary', b, t), sdkTag: (b, t) => c.startRelease('sdk-tag', b, t), tarballs: (b, t) => c.startRelease('sdk-tarballs', b, t) };
+  const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
+  beforeAll(async () => {
+    const s = await startConsoleServer({ token: TOKEN, port: 0, data, actions });
+    server = s.server;
+    port = s.port;
+    cookie = ((await raw(port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+  const headers = () => ({ cookie, origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', [TOKEN_HEADER]: c.state('sandbox-dev').token });
+
+  it('the page never gets the commit binding; a crafted step is refused, a crafted commit ignored', async () => {
+    const page = (await raw(port, '/api/deploy?env=sandbox-dev', { headers: { cookie } })).body;
+    expect(JSON.parse(page).next).toEqual({ resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] } });
+    expect(page).not.toContain(HEAD);
+    for (const from of ['files', 'api', 'check', 'pages --only api', 'install']) {
+      const r = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from }) });
+      expect(r.status, from).toBe(from === 'pages --only api' || from === 'install' ? 400 : 409);
+    }
+    expect(ran).toEqual([]);
+    const ok = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from: 'pages', expect: { head: 'f'.repeat(40), tree: 'f'.repeat(40) }, head: 'f'.repeat(40) }) });
+    expect(ok.status).toBe(200);
+    await c.idle();
+    expect(ran).toEqual([{ argv: ['sandbox-dev', '--strict', '--from', 'pages'], expect: { head: HEAD, tree: 'b'.repeat(40) } }]);
   });
 });

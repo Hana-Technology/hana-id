@@ -146,6 +146,19 @@ describe('sanitizeEvent', () => {
     expect(sanitizeEvent({ type: 'step-ended', step: 'api', kind: 'deploy', verdict: 'pass', ms: 1, log: '../../.env' })).not.toHaveProperty('log');
   });
 
+  it('a restore point: a D1 bookmark only in its exact format, whole; the ledger with nothing but its key', () => {
+    const bm = '000026e0-0000000c-0000513b-6f2179c430d0b34503a5f651e5fbb254';
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bm, extra: CF_TOKEN })).toEqual({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bm });
+    expect(sanitizeEvent({ type: 'restore-point', key: 'ledger' })).toEqual({ type: 'restore-point', key: 'ledger' });
+    for (const bad of [`${bm} x`, bm.toUpperCase(), CF_TOKEN, bm.slice(0, -1), `${bm}0`, '../x', '']) {
+      expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bad }), bad).toBeNull();
+    }
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: '../x', bookmark: bm })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev' })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: 'ledger', db: 'x', bookmark: bm })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: '../x', db: 'hana-id-sandbox-dev', bookmark: bm })).toBeNull();
+  });
+
   it("run-ended's strict stop: the Worker and the reason, redacted and cut; dropped when either is missing", () => {
     const e = sanitizeEvent({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', stop: { worker: 'hana-id-api-sandbox-dev', reason: `a gradual rollout ${CF_TOKEN} ${'y'.repeat(2000)}`, extra: 'x' } });
     const stop = (e as { stop: { worker: string; reason: string } }).stop;

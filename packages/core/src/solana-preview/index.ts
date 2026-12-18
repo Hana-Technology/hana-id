@@ -26,7 +26,7 @@ export type {
 // Phase 3b (D1113): the token send's check, which holds Approve.
 export { W as TOKEN_WATCHED, agreeTokenReads, recipientKind, tokenKeyIndex, tokenVerdict, tokenWatched } from './token-check.ts';
 export { SOLANA_RENT_SYSVAR, SOLANA_SYSVAR_OWNER, freshTokenAccount, parseMint, parseRent, parseTokenAccount, parseTokenBalances, parseTokenSimulation, rentMinimum } from './token-parse.ts';
-export { sameTokenCheck, solanaTokenCheckHolds } from './token-view.ts';
+export { sameTokenCheck, solanaTokenCheckHolds, solanaTokenSetupOverMax } from './token-view.ts';
 export { notAsShown, solanaTestRunView } from './view.ts';
 // The EVM preview's transport, shared: no credentials, no referrer, no cache, no redirects, answers size-capped.
 export { fetchTransport, isEndpointUrl } from '../evm-preview/transport.ts';

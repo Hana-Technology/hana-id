@@ -1341,6 +1341,12 @@ describe('deploy:all: the run as events, for the run record (D1086)', () => {
     const steps = r.events.flatMap((e) => (e.type === 'step-started' ? [e.step] : []));
     expect(steps.filter((x) => /^(?:waiting|apply|restore)-|^(?:ledger-snapshot|ledger-compare|app-names|secrets)$/u.test(x))).toEqual([]);
     expect(r.events.some((e) => e.type === 'step-started' && (e.kind === 'read' || e.kind === 'apply'))).toBe(false);
+    // Only deploy:migrate's restore points come in, inside the migrate leg: a crashed run can name its exact restore.
+    const points = r.events.filter((e) => e.type === 'restore-point');
+    expect(points.length).toBeGreaterThan(0);
+    const migrate = r.events.findIndex((e) => e.type === 'leg-started' && e.leg === 'migrate');
+    for (const p of points) expect(r.events.indexOf(p)).toBeGreaterThan(migrate);
+    expect(r.events.indexOf(points.at(-1)!)).toBeLessThan(workers);
   });
 
   it('a refused code: run-ended refused with why, no leg changes anything', async () => {

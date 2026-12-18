@@ -14169,6 +14169,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
   before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
   are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
+  **Dependabot alerts #68, #71 and #53, 2026-12-18** (branch `chore/deps-ws-zod-semver`): all three are dev or test
+  only (`pnpm -r why <pkg> --prod` finds no ws or semver, and only zod 4.6.7, already patched), so `pnpm deps:audit`
+  never listed them. `pnpm-workspace.yaml` now has `overrides` scoped to the vulnerable ranges: `ws@>=8.0.0 <8.23.0`
+  to `^8.23.0` (#68, GHSA-37g9-w4hg-h9qr; ws 8.21.0 came in through miniflare, wrangler, the Cloudflare Vitest pool,
+  @solana/web3.js and the e2e wallet kit; now 8.23.1) and `semver@>=7.0.0 <7.8.6` to `^7.8.6` (#71,
+  GHSA-rfgr-cjwv-66j6; 7.7.1 to 7.7.3 came in through the e2e wallet kit's freighter-api, reown and Ledger packages;
+  now 7.8.6). ws 7.5.14 (WalletConnect, jayson) is already outside the advisory. zod (#53, GHSA-mrhx-c7xc-m3w5,
+  `< 4.6.6`) stays open: the flagged copies are zod 3.22.4 and 3.25.76, pulled only into `apps/e2e` by Stellar Wallets
+  Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
+  those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
+  `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

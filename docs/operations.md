@@ -1534,7 +1534,9 @@ manifest only".
   least 90 s after the send. Meanwhile Propose, Approve and Execute on that env are refused ("Not sure yet.
   Checking…"), also after a restart: the check is saved in `.secrets/<env>/deploy-console-unsure.json` (public values
   only) and taken up again by a console started with `--sign`. If the console says it can't read that file, see where
-  things stand (`corepack pnpm contract:prepare <env>`), then remove the file. **Try again** (shown only after Not
+  things stand (`corepack pnpm contract:prepare <env>`), then remove the file. A readable check can also stay Not sure
+  yet for good, when the signer key's nonce moved for another reason (the same key used in a terminal) or the key is
+  gone: see where things stand the same way, stop the console, then remove the file. **Try again** (shown only after Not
   sent.) presses the same button again: new reads, a new plan, a new code to type. Sends are never retried by
   themselves.
 - After an Execute that went through, the Deploy box says "Live: new code. Checking…" and runs **Check**
@@ -1552,7 +1554,8 @@ and its code. The plan is made only by a press, never by the page's refresh, so 
 mainnet, a stage-like and a renamed manifest, among others, refused before any step or read; the transaction checks;
 `--sign` off refuses every press before the env is read), `test/contract-run.test.ts` (the whole upgrade against the
 simulated chain with test keys in temp folders, one send per code, a stale or other-run code refused, "Not sure yet"
-blocking Try again until the check reads both providers, the check's verdicts), `test/server.test.ts` (the three paths
+blocking Try again until the check reads both providers, the check's verdicts, the library given the manifest text
+the gate checked even when the file changes after it), `test/server.test.ts` (the three paths
 guarded) and `test/render.test.ts`.
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write

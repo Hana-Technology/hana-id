@@ -893,7 +893,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits and admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -9860,9 +9860,17 @@ on mainnet only), on **two public providers per network** that must both answer 
 | Avalanche | `api.avax.network/ext/bc/C/rpc` (Ava Labs; its C-Chain path), `avalanche-c-chain-rpc.publicnode.com` | the same reads as on Base: its own Asset Manager `0x5bDD…af86`, the message layer `0x4555…88eD`, the Safe |
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
+| Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and the SUI and USDC rate limits (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout); each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
 
-Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
-`getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
+Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`,
+`getLedgerEntries`, and Sui's `GetServiceInfo` and `GetObject`: nothing signs and nothing is sent. On Sui, each
+provider must be on Sui mainnet's chain identifier, its latest checkpoint at most 5 minutes old and the two at most
+480 checkpoints apart (about two minutes); objects are read at their latest version, and an object version below the
+record's is a stale or replayed answer: it fails. A Sui answer out of shape (a field missing or unrecorded, an answer
+about another object, a value nested too deep, a value of another JSON type than recorded) fails too: a missing or
+unreadable answer is never "unchanged". The object reads are not tied to the checkpoint the heads were checked at
+(GetObject reads an object's latest version, with no checkpoint in its answer): a provider that answers fresh heads
+but stale objects is caught only by the two providers disagreeing, or by a version below the record's. Before reading, each provider's latest block (EVM) or ledger
 (Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
 blocks on Sonic, Base and Optimism, 480 on Arbitrum, 80 on Polygon, 270 on BNB Chain, 125 on Avalanche, 10 on
 Ethereum, 24 ledgers on Stellar: about two minutes on most, about 12 seconds on Base and Optimism at their 2026-12
@@ -10040,6 +10048,52 @@ Ethereum's asset manager; the full values are in the record file.
 wallet's `recvMessage` runs calls for the manager's MPC caller (`setMpcCaller`). One Safe transaction does both, with
 no upgrade. The check watches `relayMode` for each of the eight relay ids (all 0 today); the MPC caller itself is not
 watched (a mapping by address), and only matters once a mode is on.
+
+**Watched on Sui, not compared: each cap's object version.** The four `UpgradeCap`s and the connection's and rate
+limits' `AdminCap`s move only when the multisig uses them: a higher version than the record prints a `NOTICE` naming
+the cap, its Suiscan page and the one-line edit (`objectVersion: <n>` in its entry), as for the Safe's counter. The
+asset manager's `AdminCap` is the exception: it can add an executor, a new dynamic field that a read by id can't see,
+so any use of it **fails** the check (`moveFails`); a person reads its transactions, records any new executor, and
+accepts the new version in a reviewed PR. A lower version fails for every cap (above). The shared objects (Config,
+State, rate limits) and the dynamic fields move with deposits, deliveries or payouts: only a version below the record
+fails.
+
+### When Sodax upgrades its Sui package
+
+Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
+to a new version reads as not Sodax's, and the approval window refuses it, with no one acting. The watch tells a person
+first: `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+it, the Config's `latest_package_id`). Then:
+
+1. Tell the Tech Lead. Nothing needs switching off for safety (the refusal is automatic), but Sui deposits stay
+   refused until a re-review is pinned and released.
+2. Find the new package id: the cap's `package` in the `FAIL` line.
+3. Run the diff tool (read-only, both providers):
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run sui-package-diff <old id> <new id> --out /tmp/sui-diff
+   ```
+
+   It prints each module's old and new sha256, the linkage tables side by side, whether `asset_manager`,
+   `transfer_msg` and the linked connection package are byte-identical, and the `sui move disassemble` command for
+   each module it wrote. It exits 1 if a read fails or the providers disagree: then nothing was compared.
+4. Choose the size of the re-review (`docs/program-review.md`):
+   - **Short:** the linkage is unchanged and the disassembly of the deposit path (`transfer`, `transfer_msg::new`,
+     `transfer_msg::encode`, `enforce_version`, `get_type_string`, `connectionv3::send_message`) reads the same in
+     both versions. Then a short note saying so, a new pin and a new signature.
+   - **Anything else:** the full review. A module's hash changes when any of its functions changes, so equal hashes
+     will be rare: the disassembly is what is compared.
+5. The re-pin is a code release and a page deploy (there is no remote list): core's Sui row, the record's package,
+   cap and Config entries (with the new checkpoint in `read`), in one reviewed PR with the note. Record the new Sui
+   answers for the tests once, by hand (read-only, the probes' generic client name):
+   `cd scripts && corepack pnpm exec tsx test/fixtures/capture-sui-programs.ts`; the tests only replay them.
+
+**Not watched on Sui yet:** the rate limits of tokens other than SUI and USDC (the table's size is compared, so a
+token added or removed fails; their limits are not read), the code of the connection and rate-limit packages the
+reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched), and the hub's words
+for relay id 21 on Sonic (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`):
+they need a Sonic read. A guard makes them due: once any reviewed entry is on Sui or names a Sui record (piece M5d),
+the record check fails until they are recorded.
 
 **Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
 it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D; on the hub asset manager, the

@@ -6009,7 +6009,7 @@ call, so it rests on gates that all fail closed:
   once and every coin its own object (no transfer of a remainder, no second call); the sender as the signer and gas owner; `to` as exactly the
   signer's own 20-byte hub wallet for relay id 21 before any hub call is read; and `data` through the same hub-call
   rules as EVM and Stellar. What the bytes can't prove: where the Config sends the message (its stored hub chain and
-  hub asset manager, which the multisig can change with no upgrade: the upgrade watch's job, piece M5c), and a whole
+  hub asset manager, which the multisig can change with no upgrade: the upgrade watch compares both, piece M5c), and a whole
   coin's amount (`whole_coin`, never guessed, and refused by any caller until it is read again with an amount: piece
   M5g). Tests: every hostile case with its exact refusal, and a one-byte mutation fuzz over every byte of each built
   deposit with a seeded sample of values. Adding Sui changed nothing for any EVM or Stellar request:
@@ -8731,7 +8731,15 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   Safe re-points with no upgrade: a message layer that takes any message would release the spoke's deposits) and its
   rate-limit contract, and the message layer's code, owner and validator sets (EVM) and the Wasm
   hash, the admin's signers and every other value the instance stores (`Connection`, `Executor`, `HubAssetManager`,
-  `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar) with the record, read-only, after checking that both providers are fresh and
+  `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar), and on Sui (piece M5c) the reviewed
+  package's version, digest, module hashes and linkage, its `UpgradeCap` (a new version fails before Sodax switches the
+  Config), the Config's package, version gate and hub, the connection State's validators and threshold, the rate
+  limits' state with its SUI and USDC limits, the Config's executor (dynamic fields, ids derived offline), each admin cap's owner (any use
+  of the asset manager's fails: it can add an executor a read by id can't see), the linked packages' UpgradeCaps, and the
+  multisig's address recomputed offline from its keys (2 of 4 in form, in effect 2 of 3: the fourth key, "maven" and
+  zero bytes, is not a valid Ed25519 point); object reads are not tied to the checked checkpoint, so a provider with
+  stale objects is caught only by disagreement or a version below the record; a Sui
+  object read below its recorded version (a stale or replayed answer) or an answer out of shape fails, with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the

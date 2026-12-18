@@ -55,6 +55,11 @@ export const SOLANA_MAINNET_MAX_STATE_AGE_MS = 30_000;
  * this many before it, under the same age rule.
  */
 export const SOLANA_BLOCK_TIME_FALLBACK_SLOTS = 4;
+/**
+ * The wait before the one re-ask of a provider whose answer was read behind its own finalized slot (a load-balanced
+ * endpoint: the node that answered lags the one that gave the finalized slot by a slot or two).
+ */
+export const SOLANA_MIN_SLOT_REASK_MS = 800;
 /** Mainnet (D1166): the wait before the one re-ask of both providers when exactly one said `false` (the keyless spacing). */
 export const SOLANA_MAINNET_REASK_MS = 1_200;
 
@@ -294,6 +299,15 @@ export class SolanaView {
     return { valid: r.value, slot };
   }
 
+  /** isBlockhashValid on one mainnet provider at `minContextSlot` or later (its genesis hash already proved). */
+  private async validAt(url: string, blockhash: string, minContextSlot: number, limits: CallLimits): Promise<{ readonly valid: boolean; readonly slot: number }> {
+    const r = await this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed', minContextSlot }], limits);
+    if (!isObj(r) || typeof r.value !== 'boolean') throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered out of shape');
+    const slot = isObj(r.context) ? r.context.slot : undefined;
+    if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered no slot');
+    return { valid: r.value, slot };
+  }
+
   /** Every provider's answer, the providers side by side (each one's calls in turn); throws when any fails. */
   private answers(blockhash: string): Promise<ProviderAnswer[]> {
     return Promise.all(this.endpoints.map((url) => this.validOn(url, blockhash)));
@@ -335,16 +349,14 @@ export class SolanaView {
   }
 
   /**
-   * The freshness proof of one provider's "no" (M2g, L1): its finalized slot (a safe non-negative integer, no later
-   * than `answerSlot`, the slot its "no" was read at: a load-balanced endpoint whose answering node lags is caught
-   * here) and that slot's block time, within SOLANA_MAINNET_MAX_STATE_AGE_MS of the vault's clock. A JSON-RPC error
-   * answer for the block time (the node lacks that block, or the slot was skipped) is asked once more about the slot
-   * SOLANA_BLOCK_TIME_FALLBACK_SLOTS before it, under the same rule. Else unavailable.
+   * A provider's finalized slot, proved fresh (M2g, L1): a safe non-negative integer whose block time is within
+   * SOLANA_MAINNET_MAX_STATE_AGE_MS of the vault's clock. A JSON-RPC error answer for the block time (the node lacks
+   * that block, or the slot was skipped) is asked once more about the slot SOLANA_BLOCK_TIME_FALLBACK_SLOTS before it,
+   * under the same rule. Else unavailable. An answer read at this slot or later (atOrAfter) is then fresh.
    */
-  private async freshOn(url: string, answerSlot: number, limits: CallLimits): Promise<void> {
+  private async freshFinalized(url: string, limits: CallLimits): Promise<number> {
     const finalized = await this.call(url, 'getSlot', [{ commitment: 'finalized' }], limits);
     if (typeof finalized !== 'number' || !Number.isSafeInteger(finalized) || finalized < 0) throw new SolanaRpcUnavailable('Solana RPC: getSlot answered out of shape');
-    if (finalized > answerSlot) throw new SolanaRpcUnavailable('Solana RPC: the answer was read behind the provider’s own finalized slot');
     let time: unknown;
     try {
       time = await this.call(url, 'getBlockTime', [finalized], limits);
@@ -354,6 +366,27 @@ export class SolanaView {
     }
     if (typeof time !== 'number' || !Number.isSafeInteger(time)) throw new SolanaRpcUnavailable('Solana RPC: getBlockTime answered no time');
     if (Math.abs(this.now() - time * 1000) > SOLANA_MAINNET_MAX_STATE_AGE_MS) throw new SolanaRpcUnavailable('Solana RPC: the provider’s state is not fresh');
+    return finalized;
+  }
+
+  /**
+   * `ask`'s answer read at `minSlot` or later: `ask` passes it as `minContextSlot`, and the answer's own slot must be
+   * at least it. A load-balanced endpoint may route the ask to a node a slot or two behind the one that gave `minSlot`:
+   * that node refuses with a JSON-RPC error (or answers from an earlier slot), and the provider is asked again after
+   * SOLANA_MIN_SLOT_REASK_MS, `asks` times in all (an earlier plain ask that came back behind counts as one: pass 1).
+   * Behind every time: unavailable. Any other failure is thrown as it is.
+   */
+  private async atOrAfter<T extends { readonly slot: number }>(minSlot: number, asks: 1 | 2, ask: (minContextSlot: number) => Promise<T>): Promise<T> {
+    for (let left = asks; ; left--) {
+      if (left < asks || asks === 1) await this.sleep(SOLANA_MIN_SLOT_REASK_MS);
+      try {
+        const a = await ask(minSlot);
+        if (a.slot >= minSlot) return a;
+      } catch (e) {
+        if (!(e instanceof SolanaRpcErrorAnswer)) throw e;
+      }
+      if (left <= 1) throw new SolanaRpcUnavailable('Solana RPC: the answer was read behind the provider’s own finalized slot');
+    }
   }
 
   /**
@@ -363,10 +396,11 @@ export class SolanaView {
    * 'current' as soon as any provider proved the network by its genesis hash and called the blockhash current
    * (whatever the other answered, or if it failed: no answer can soften it); 'not_current' only when every provider
    * proved the network and answered `false` (two: within SOLANA_MAX_SLOT_GAP slots of each other, as a provider that
-   * far behind may not have seen a fresh blockhash), and each "no" proved fresh (freshOn: the provider's finalized
+   * far behind may not have seen a fresh blockhash), and each "no" proved fresh (read at or after the provider's own finalized slot, that
    * block no older than SOLANA_MAINNET_MAX_STATE_AGE_MS, so a node stuck behind can't answer "no"). One provider (the
    * staff demo, D1173) or two. Each provider's genesis hash is asked first, every time; one round, never re-asked (a
-   * split is already 'current'); the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current'
+   * split is already 'current'), except a "no" read behind the provider's own finalized slot, asked once more at that
+   * slot or later (`minContextSlot`, atOrAfter); the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. A point in time: 'not_current'
    * means no provider calls it current now; a provider up to roughly 15-20 s behind the tip (its finalized block under 30 s old) may not have seen a very fresh blockhash
    * yet (the vault asks again just before signing, chain-network.ts).
    *
@@ -386,10 +420,14 @@ export class SolanaView {
     try {
       const limits = { deadline, signal: stop.signal };
       const settled = await Promise.allSettled(
-        this.endpoints.map(async (url) => {
+        this.endpoints.map(async (url): Promise<ProviderAnswer> => {
           const a = await this.validOn(url, blockhash, limits);
-          if (!a.valid) await this.freshOn(url, a.slot as number, limits);
-          return a;
+          if (a.valid) return a;
+          // A "no" counts only when fresh: read at or after the provider's own finalized slot, proved fresh. Read
+          // before it (a node behind a balancer), it is asked again at that slot or later (atOrAfter).
+          const finalized = await this.freshFinalized(url, limits);
+          if ((a.slot as number) >= finalized) return a;
+          return this.atOrAfter(finalized, 1, (min) => this.validAt(url, blockhash, min, limits));
         }),
       );
       if (stop.signal.aborted) throw new SolanaRpcUnavailable('Solana RPC: the check was stopped');
@@ -411,30 +449,33 @@ export class SolanaView {
 
   /**
    * The Sodax upgrade check (the first of a Solana Sodax deposit's two gates) on one provider: it proves mainnet by its
-   * genesis hash, answers the sliced getMultipleAccounts (core sodaxSolanaUpgradeParams) at a context slot in shape,
-   * and proves that slot fresh (freshOn: its finalized slot no later, that block under SOLANA_MAINNET_MAX_STATE_AGE_MS
-   * old), so a node stuck before an upgrade can't vouch for the old code. Its verdict is core's
-   * (sodaxSolanaUpgradeCheck). Throws SolanaRpcUnavailable when it can't answer.
+   * genesis hash, then its finalized slot fresh (freshFinalized: that block under SOLANA_MAINNET_MAX_STATE_AGE_MS old),
+   * then answers the sliced getMultipleAccounts (core sodaxSolanaUpgradeParams) at that slot or later (atOrAfter:
+   * `minContextSlot`, one re-ask when the node that answered is behind), so a node stuck before an upgrade can't vouch
+   * for the old code. Its verdict is core's (sodaxSolanaUpgradeCheck). Throws SolanaRpcUnavailable when it can't answer.
    */
   private async upgradeOn(url: string, limits: CallLimits): Promise<{ verdict: SodaxSolanaUpgradeVerdict; slot: number }> {
     const genesis = await this.call(url, 'getGenesisHash', [], limits);
     if (genesis !== this.genesisHash) throw new SolanaRpcUnavailable(`Solana RPC: the provider is not on ${this.network}`);
-    const result = await this.call(url, 'getMultipleAccounts', sodaxSolanaUpgradeParams(), limits);
-    const slot = isObj(result) && isObj(result.context) ? result.context.slot : undefined;
-    if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) throw new SolanaRpcUnavailable('Solana RPC: getMultipleAccounts answered no slot');
+    const finalized = await this.freshFinalized(url, limits);
+    const { result, slot } = await this.atOrAfter(finalized, 2, async (min) => {
+      const r = await this.call(url, 'getMultipleAccounts', sodaxSolanaUpgradeParams(min), limits);
+      const at = isObj(r) && isObj(r.context) ? r.context.slot : undefined;
+      if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) throw new SolanaRpcUnavailable('Solana RPC: getMultipleAccounts answered no slot');
+      return { result: r, slot: at };
+    });
     const verdict = sodaxSolanaUpgradeCheck(parseSodaxSolanaUpgradeAnswer(result));
     if (verdict === 'unavailable') throw new SolanaRpcUnavailable('Solana RPC: getMultipleAccounts answered out of shape');
-    await this.freshOn(url, slot, limits);
     return { verdict, slot };
   }
 
   /**
    * The Sodax upgrade check (M6g) on the mainnet view: 'unchanged' only when every provider (one in the staff demo,
-   * else both) proved mainnet and a fresh state and read every pinned account exactly as pinned, the two within
-   * SOLANA_MAX_SLOT_GAP slots of each other; 'changed' as soon as any provider that proved mainnet read any account
+   * else both) proved mainnet and read every pinned account exactly as pinned, at or after its own finalized slot
+   * proved fresh; 'changed' as soon as any provider that proved mainnet read any account
    * otherwise (whatever the other answered: no answer can soften a change). Throws SolanaRpcUnavailable (fail closed)
    * otherwise: a provider that failed, timed out, answered out of shape or over the size cap, isn't on mainnet, or
-   * whose state isn't fresh, or the two too far apart; the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. Asked of a
+   * whose state isn't fresh, or whose answer stayed behind its own finalized slot; the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. Asked of a
    * devnet view, a plain Error (a caller's mistake). Read only: nothing is signed or sent.
    */
   async sodaxUpgradeCheck(): Promise<'unchanged' | 'changed'> {
@@ -447,9 +488,9 @@ export class SolanaView {
       if (r.status === 'rejected') throw r.reason instanceof SolanaRpcUnavailable ? r.reason : new SolanaRpcUnavailable('Solana RPC: the Sodax upgrade check failed');
       answers.push(r.value);
     }
-    if (answers.length === 2 && Math.abs((answers[0] as { slot: number }).slot - (answers[1] as { slot: number }).slot) > SOLANA_MAX_SLOT_GAP) {
-      throw new SolanaRpcUnavailable('Solana RPC: the two providers are too many slots apart');
-    }
+    // No slot-gap rule between the two: each answer was read at or after its own provider's finalized slot, proved
+    // under SOLANA_MAINNET_MAX_STATE_AGE_MS old, which bounds how old either state can be; two honest providers' slots
+    // part by more than SOLANA_MAX_SLOT_GAP often enough that comparing them would refuse good deposits.
     if (answers.length === 0 || !answers.every((a) => a.verdict === 'unchanged')) throw new SolanaRpcUnavailable('Solana RPC: the Sodax upgrade check has no answer');
     return 'unchanged';
   }

@@ -10686,8 +10686,10 @@ unsigned it is refused before any popup anyway. M6h's window says `own: 3`; it c
 before it (an older vault ignores `own: 3`, so the window would get no details and show nothing it could approve).
 The staff demo's Solana deposits also need the env's `solana.mainnet` (the view), `solana.mainnet.demoSends` and the
 window's mainnet check (`solanaMainnetPreview`); without any one the vault reads a deposit as before (refused).
-Gate 1 asks every mainnet provider one `getMultipleAccounts` (about 2 KiB) plus `getGenesisHash`, `getSlot` and
-`getBlockTime` before the popup and again before the key.
+Gate 1 asks every mainnet provider `getGenesisHash`, `getSlot` and `getBlockTime`, then one `getMultipleAccounts`
+(about 2 KiB, `minContextSlot` the provider's finalized slot; asked once more after 800 ms when the node that answers is
+behind it), before the popup and again before the key. Measured read-only on mainnet 2026-12-18: 50 of 50 checks
+passed (25 PublicNode alone, 25 with both providers), typically about 1 s.
 
 ### When Sodax upgrades its Sui package
 

@@ -48,6 +48,8 @@ import SODAX_SOLANA_GATE_RUNS from '../../../core/test/fixtures/sodax-solana-gat
  * read only), which the fake Solana mainnet providers give by default: Sodax's programs and config as pinned.
  */
 export const SODAX_SOLANA_UPGRADE_RESULT: unknown = (JSON.parse(SODAX_SOLANA_GATE_RUNS.upgradeCheck[0]!.answer) as { result: unknown }).result;
+/** The recorded upgrade answer's context slot (mainnet, 2026-12-18): the fake Solana providers' slots sit around it. */
+export const SOLANA_ANSWER_SLOT = (SODAX_SOLANA_UPGRADE_RESULT as { context: { slot: number } }).context.slot;
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
@@ -348,6 +350,14 @@ export class FakeBackend {
    * a function of how many times it was asked (1 first) giving either.
    */
   readonly solanaUpgrade = new Map<string, unknown>();
+  /**
+   * Each Solana provider's finalized slot (`getSlot`) and the context slot its `isBlockhashValid` answers at (a
+   * function of how many times it was asked, 1 first). Defaults as on mainnet: the answers at the recorded upgrade
+   * answer's slot (SOLANA_ANSWER_SLOT), finalized 3 slots behind. A call that names `minContextSlot` above the
+   * answer's slot gets the node's JSON-RPC error (-32016), as a real node behind it does.
+   */
+  readonly solanaFinalized = new Map<string, number>();
+  readonly solanaBlockhashSlot = new Map<string, number | ((n: number) => number)>();
   /**
    * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
    * genesis checkpoint's digest (testnet's unless a test sets another), the providers that fail, and every call made.
@@ -876,15 +886,26 @@ export class FakeBackend {
       this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
       if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
       if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? genesisDefault });
-      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 100 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
-      if (b.method === 'getSlot') return json(200, { jsonrpc: '2.0', id: b.id, result: 68 });
+      const minSlot = (b.params[1] as { minContextSlot?: unknown } | undefined)?.minContextSlot;
+      const behind = { jsonrpc: '2.0', id: b.id, error: { code: -32016, message: 'Minimum context slot has not been reached' } };
+      if (b.method === 'isBlockhashValid') {
+        const asked = this.solanaCalls.filter((c) => c.endpoint === url.origin && c.method === 'isBlockhashValid').length;
+        const set = this.solanaBlockhashSlot.get(url.origin);
+        const slot = typeof set === 'function' ? set(asked) : (set ?? SOLANA_ANSWER_SLOT);
+        if (typeof minSlot === 'number' && minSlot > slot) return json(200, behind);
+        return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      }
+      if (b.method === 'getSlot') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaFinalized.get(url.origin) ?? SOLANA_ANSWER_SLOT - 3 });
       if (b.method === 'getBlockTime') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaBlockTime.get(url.origin) ?? Math.floor(this.serverNow() / 1000) - 13 });
       if (b.method === 'getMultipleAccounts') {
         const asked = this.solanaCalls.filter((c) => c.endpoint === url.origin && c.method === 'getMultipleAccounts').length;
         const set = this.solanaUpgrade.get(url.origin);
         const given = typeof set === 'function' ? (set as (n: number) => unknown)(asked) : set;
         if (given === 'error') return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32005, message: 'unavailable' } });
-        return json(200, { jsonrpc: '2.0', id: b.id, result: given ?? SODAX_SOLANA_UPGRADE_RESULT });
+        const result = given ?? SODAX_SOLANA_UPGRADE_RESULT;
+        const at = (result as { context?: { slot?: unknown } } | null)?.context?.slot;
+        if (typeof minSlot === 'number' && typeof at === 'number' && minSlot > at) return json(200, behind);
+        return json(200, { jsonrpc: '2.0', id: b.id, result });
       }
       return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
     }

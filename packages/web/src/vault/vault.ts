@@ -5286,16 +5286,17 @@ export class Vault {
       await recheckSolanaMainnet(this.solanaViews(), subject.bytes, solanaNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    // M6g: gate 1 again, just before the key is used (a program upgraded while the popup was up signs nothing); then
-    // the signer gets the option's receivers and the demo's state read fresh after the popup, and runs the demo's whole
-    // assessment again on the same bytes and details before deriving the key (signing.ts signRequest).
+    // M6g: the demo's state read fresh after the popup (its time and prices are what the signer values the deposit
+    // with), then gate 1 again as the last wait before the key is used (a program upgraded while the popup was up signs
+    // nothing). The signer runs the demo's whole assessment again on the same bytes and details before deriving the key
+    // (signing.ts signRequest).
     let solanaSodax: SolanaSodaxSigning | null = null;
     if (solanaDeposit) {
-      await checkSodaxSolanaUpgrade(this.solanaViews());
-      if (this.live() !== s) throw sessionEnded(s);
       const fresh = await this.freshMainnetDemo();
       if (this.live() !== s) throw sessionEnded(s);
       if (!fresh) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      await checkSodaxSolanaUpgrade(this.solanaViews());
+      if (this.live() !== s) throw sessionEnded(s);
       solanaSodax = { receivers: solanaDeposit.receivers, nowMs: fresh.nowMs, prices: fresh.prices };
     }
     // M3d: a Solana (M3e: or Sui) mainnet demo signature's wallet proof is made in the same derivation as the signature

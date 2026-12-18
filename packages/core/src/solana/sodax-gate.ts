@@ -73,9 +73,16 @@ export function sodaxSolanaUpgradeAccounts(): readonly string[] {
   return Object.freeze([n.assetManager.program, n.assetManager.programData, n.connection.program, n.connection.programData, n.config]);
 }
 
-/** The getMultipleAccounts parameters of the upgrade check (one call). */
-export function sodaxSolanaUpgradeParams(): unknown[] {
-  return [[...sodaxSolanaUpgradeAccounts()], { commitment: SODAX_SOLANA_UPGRADE_COMMITMENT, encoding: 'base64', dataSlice: { offset: 0, length: SODAX_SOLANA_UPGRADE_SLICE } }];
+/**
+ * The getMultipleAccounts parameters of the upgrade check (one call). `minContextSlot` (a safe non-negative integer):
+ * the node must answer at that slot or later (the caller passes the provider's own finalized slot, proved fresh).
+ */
+export function sodaxSolanaUpgradeParams(minContextSlot?: number): unknown[] {
+  if (minContextSlot !== undefined && (!Number.isSafeInteger(minContextSlot) || minContextSlot < 0)) throw new TypeError('sodaxSolanaUpgradeParams: minContextSlot must be a safe non-negative integer');
+  return [
+    [...sodaxSolanaUpgradeAccounts()],
+    { commitment: SODAX_SOLANA_UPGRADE_COMMITMENT, encoding: 'base64', dataSlice: { offset: 0, length: SODAX_SOLANA_UPGRADE_SLICE }, ...(minContextSlot !== undefined ? { minContextSlot } : {}) },
+  ];
 }
 
 class OutOfShape extends Error {}

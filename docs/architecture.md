@@ -1755,11 +1755,14 @@ and data are as above.
 `solanaMainnet`), every devnet request is also asked of mainnet's view about the same recent blockhash, started at the
 same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
 the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
-`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
-answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
-`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
-server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
-within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
+`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` and `getBlockTime` of it
+(on a JSON-RPC error answer, once more for the slot `SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within
+`SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's server-corrected clock (`Clock`), so a node stuck behind can't
+answer "no". A "no" read at a slot before that finalized slot (a load-balanced endpoint: the node that answered is a
+slot or two behind the one that gave the finalized slot, common on mainnet) is asked once more after
+`SOLANA_MIN_SLOT_REASK_MS` (800 ms) with `minContextSlot` set to it; behind again, a node error (-32016) or any other
+failure is unavailable (`SolanaView.atOrAfter`). One round otherwise, no other re-ask, the whole check
+within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to five calls a provider, 8 s each), aborted
 as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
 (whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
 fresh with no "current" from the other, or two "no" more than 32 slots apart, is `api_unavailable`
@@ -2719,11 +2722,17 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    after the blockhash check and before any popup, sends the window the wide `ownAddresses` (with `solana`, the request's
    address) and the details only to a window that posted `hana:approve-takes { own: 3 }` (any other ends `reload`, 4100
    `solana_reload`, "Reload this page and try again."; without the wide form it is refused before any popup), asks the
-   blockhash and gate 1 again after the popup, reads the staff switch fresh, and passes `signRequest` a
+   blockhash again after the popup, reads the staff switch fresh (its time and prices), then asks gate 1 again as the
+   last wait before the key, and passes `signRequest` a
    `SolanaSodaxSigning` (the option's receivers, the fresh time and prices). `signRequest` takes the details from the
    same request object, converted once, runs `assessMainnetDemo` on the approved bytes and those details with the
    session's wallets, and derives the key only if that is ok; details or the option without the other, off mainnet or
-   with `'shown'` receivers are refused before the key, as the guard before M6g did. Tests:
+   with `'shown'` receivers are refused before the key, as the guard before M6g did. Gate 1 on each provider
+   (`SolanaView.upgradeOn`): the genesis hash, then its finalized slot proved fresh (`getSlot` at `finalized`, that
+   block's time within 30 s), then the sliced `getMultipleAccounts` with `minContextSlot` set to that slot
+   (`sodaxSolanaUpgradeParams(minContextSlot)`); a node behind it (error -32016, or an answer from an earlier slot) is
+   asked once more after 800 ms, then unavailable. No slot-gap rule between the two providers: each is held to its own
+   fresh finalized slot. Tests:
    `packages/web/test/vault/solana-sodax-vault.test.ts`, `solana-sodax-signer.test.ts`, `approvals-takes.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since

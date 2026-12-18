@@ -11,14 +11,14 @@
 // Offline: the fake providers answer from core's recorded, read-only upgrade-check answer. Nothing is sent anywhere.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, SOLANA_MAINNET_OFF, SOLANA_REFUSALS, SOLANA_SDK_MIN, SOLANA_SODAX_NEEDS_DATA, SUI_TRANSACTION_REFUSALS, base64Encode, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { ErrorCode, SOLANA_MAINNET_OFF, sodaxSolanaUpgradeParams, SOLANA_REFUSALS, SOLANA_SDK_MIN, SOLANA_SODAX_NEEDS_DATA, SUI_TRANSACTION_REFUSALS, base64Encode, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
 import * as ownAddresses from '../../../core/src/sodax-own-addresses.ts';
-import { SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_MIN_SLOT_REASK_MS, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 import { NOW_MS, changed, encodeMessage, solSwapFor, withPrice } from '../../../core/test/solana-sodax-fixtures.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { Browser, ENV, type Google, SODAX_SOLANA_UPGRADE_RESULT, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { Browser, ENV, type Google, SODAX_SOLANA_UPGRADE_RESULT, SOLANA_ANSWER_SLOT, SOLANA_MAINNET_RPC, SOLANA_MAINNET_RPC_FALLBACK, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -173,6 +173,19 @@ describe('both ends forced live, and a window that takes the details (own: 3)', 
     expect(gateAsked(s.t, SOLANA_MAINNET_RPC_FALLBACK)).toBe(0);
   });
 
+  it('each provider’s node a slot behind its own finalized slot at both asks (a balancer): re-asked once each time, signed', async () => {
+    live();
+    const s = await session();
+    s.t.browser.backend.solanaFinalized.set(SOLANA_MAINNET_RPC, SOLANA_ANSWER_SLOT + 1);
+    // Odd asks from the node behind (the harness answers -32016 to its minContextSlot), even ones from one caught up.
+    s.t.browser.backend.solanaUpgrade.set(SOLANA_MAINNET_RPC, (n: number) => (n % 2 === 1 ? undefined : { ...(SODAX_SOLANA_UPGRADE_RESULT as object), context: { slot: SOLANA_ANSWER_SLOT + 2 } }));
+    const d = deposit(s);
+    const { reply } = await approve(s, params(d, hex(d.data)));
+    expect(reply.result).toBeDefined();
+    expect(gateAsked(s.t, SOLANA_MAINNET_RPC)).toBe(4);
+    expect(gateAsked(s.t, SOLANA_MAINNET_RPC_FALLBACK)).toBe(2);
+  });
+
   it('H no details: the Tech Lead’s line, before any popup and before gate 1', async () => {
     live();
     const s = await session();
@@ -289,7 +302,7 @@ describe('gate 1 (the Sodax upgrade check)', () => {
     ['an answer without its slot', (s) => s.t.browser.backend.solanaUpgrade.set(SOLANA_MAINNET_RPC, { value: (SODAX_SOLANA_UPGRADE_RESULT as { value: unknown[] }).value })],
     ['an answer over the size limit', (s) => s.t.browser.backend.solanaUpgrade.set(SOLANA_MAINNET_RPC, { ...(SODAX_SOLANA_UPGRADE_RESULT as object), pad: 'x'.repeat(17 * 1024) })],
     ['a provider whose state isn’t fresh', (s) => s.t.browser.backend.solanaBlockTime.set(SOLANA_MAINNET_RPC, Math.floor(NOW_MS / 1000) - 600)],
-    ['the two providers too many slots apart', (s) => s.t.browser.backend.solanaUpgrade.set(SOLANA_MAINNET_RPC, { ...(SODAX_SOLANA_UPGRADE_RESULT as object), context: { slot: 482964387 + 33 } })],
+    ['a provider whose accounts stay behind its own finalized slot (-32016 twice)', (s) => s.t.browser.backend.solanaFinalized.set(SOLANA_MAINNET_RPC, 482964387 + 2)],
   ];
   it.each(unavailable)('H %s: the mainnet check’s unavailable answer, nothing shown or signed', async (_name, arrange) => {
     live();
@@ -351,41 +364,156 @@ describe('gate 1 (the Sodax upgrade check)', () => {
 
 describe('gate 1 on the view itself (SolanaView.sodaxUpgradeCheck)', () => {
   const GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
-  /** A fetch answering each method from `answers` (by method; a function gets the provider's origin), logging calls. */
-  function fake(answers: Record<string, unknown>, calls: string[] = []): typeof fetch {
+  /** The recorded answer's context slot (mainnet, 2026-12-18): the fakes' slots sit around it, as real ones do. */
+  const ANSWER_SLOT = (SODAX_SOLANA_UPGRADE_RESULT as { context: { slot: number } }).context.slot;
+  /** The recorded answer at another context slot. */
+  const at = (slot: number) => ({ ...(SODAX_SOLANA_UPGRADE_RESULT as object), context: { slot } });
+  const BEHIND = { error: { code: -32016, message: 'Minimum context slot has not been reached' } };
+  type Call = { origin: string; method: string; params: unknown };
+  /**
+   * A fetch answering each method from `answers` (by method; a function gets the provider's origin and how many times
+   * that provider was asked that method, 1 first; `BEHIND` answers the node's JSON-RPC error), logging calls.
+   */
+  function fake(answers: Record<string, unknown>, calls: Call[] = []): typeof fetch {
     return (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown };
       const origin = new URL(String(input)).origin;
-      calls.push(`${origin} ${b.method}`);
+      calls.push({ origin, method: b.method, params: b.params });
+      const n = calls.filter((c) => c.origin === origin && c.method === b.method).length;
       const a = answers[b.method];
-      const result = typeof a === 'function' ? (a as (o: string) => unknown)(origin) : a;
+      const result = typeof a === 'function' ? (a as (o: string, n: number) => unknown)(origin, n) : a;
+      if (result === BEHIND) return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, ...BEHIND }), { status: 200 });
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result }), { status: 200 });
     }) as typeof fetch;
   }
-  const good = { getGenesisHash: GENESIS, getMultipleAccounts: SODAX_SOLANA_UPGRADE_RESULT, getSlot: 68, getBlockTime: Math.floor(NOW_MS / 1000) - 13 };
-  const view = (f: typeof fetch, endpoints = PROVIDERS) => new SolanaView(endpoints, f, undefined, { network: 'mainnet', demoBuild: true, now: () => NOW_MS });
+  /** Realistic: the provider's finalized slot a few slots behind the confirmed one its accounts are read at. */
+  const good = { getGenesisHash: GENESIS, getMultipleAccounts: SODAX_SOLANA_UPGRADE_RESULT, getSlot: ANSWER_SLOT - 3, getBlockTime: Math.floor(NOW_MS / 1000) - 13 };
+  const view = (f: typeof fetch, endpoints = PROVIDERS, waits: number[] = []) =>
+    new SolanaView(endpoints, f, undefined, { network: 'mainnet', demoBuild: true, now: () => NOW_MS, sleep: async (ms) => void waits.push(ms) });
+  const of = (calls: Call[], p: string) => calls.filter((c) => c.origin === p);
 
-  it('unchanged: each provider proves mainnet first, then reads the accounts, then proves its state fresh', async () => {
-    const calls: string[] = [];
-    expect(await view(fake(good, calls)).sodaxUpgradeCheck()).toBe('unchanged');
-    for (const p of PROVIDERS) expect(calls.filter((c) => c.startsWith(p)).map((c) => c.split(' ')[1])).toEqual(['getGenesisHash', 'getMultipleAccounts', 'getSlot', 'getBlockTime']);
+  it('unchanged: each provider proves mainnet, then its finalized slot fresh, then reads the accounts at that slot or later', async () => {
+    const calls: Call[] = [];
+    const waits: number[] = [];
+    expect(await view(fake(good, calls), PROVIDERS, waits).sodaxUpgradeCheck()).toBe('unchanged');
+    for (const p of PROVIDERS) {
+      expect(of(calls, p).map((c) => c.method)).toEqual(['getGenesisHash', 'getSlot', 'getBlockTime', 'getMultipleAccounts']);
+      expect(of(calls, p)[1]!.params).toEqual([{ commitment: 'finalized' }]);
+      expect(of(calls, p)[3]!.params).toEqual(sodaxSolanaUpgradeParams(ANSWER_SLOT - 3));
+      expect((of(calls, p)[3]!.params as [unknown, { minContextSlot: number }])[1].minContextSlot).toBe(ANSWER_SLOT - 3);
+    }
+    expect(waits).toEqual([]);
+  });
+
+  it('the finalized slot ahead of the node that answers (a balancer, a slot or two): asked once more after a short wait', async () => {
+    const calls: Call[] = [];
+    const waits: number[] = [];
+    // The first node refuses the minimum (-32016) on one provider, answers from an earlier slot on the other.
+    const f = fake({ ...good, getSlot: ANSWER_SLOT + 2, getMultipleAccounts: (o: string, n: number) => (n === 1 ? (o === SOLANA_MAINNET_RPC ? BEHIND : at(ANSWER_SLOT + 1)) : at(ANSWER_SLOT + 3)) }, calls);
+    expect(await view(f, PROVIDERS, waits).sodaxUpgradeCheck()).toBe('unchanged');
+    for (const p of PROVIDERS) expect(of(calls, p).map((c) => c.method)).toEqual(['getGenesisHash', 'getSlot', 'getBlockTime', 'getMultipleAccounts', 'getMultipleAccounts']);
+    expect(waits).toEqual([SOLANA_MIN_SLOT_REASK_MS, SOLANA_MIN_SLOT_REASK_MS]);
+  });
+
+  it.each<[string, unknown]>([
+    ['H the node refuses the minimum twice', BEHIND],
+    ['H the answer from an earlier slot twice (a node that ignores minContextSlot)', at(ANSWER_SLOT + 1)],
+  ])('%s: unavailable, never a third ask', async (_, answer) => {
+    const calls: Call[] = [];
+    await expect(view(fake({ ...good, getSlot: ANSWER_SLOT + 2, getMultipleAccounts: answer }, calls)).sodaxUpgradeCheck()).rejects.toThrow('behind the provider’s own finalized slot');
+    for (const p of PROVIDERS) expect(of(calls, p).filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(2);
+  });
+
+  it('H behind once, then a changed account: changed', async () => {
+    const changedAnswer = { ...(upgradeWith(0, (data, v) => withData(v, Uint8Array.from(data, (b, i) => (i === 0 ? b ^ 1 : b)))) as object), context: { slot: ANSWER_SLOT + 4 } };
+    const f = fake({ ...good, getSlot: ANSWER_SLOT + 2, getMultipleAccounts: (o: string, n: number) => (n === 1 ? BEHIND : o === SOLANA_MAINNET_RPC ? changedAnswer : at(ANSWER_SLOT + 4)) });
+    expect(await view(f).sodaxUpgradeCheck()).toBe('changed');
+  });
+
+  it('H a provider whose finalized block is stale: unavailable, and its accounts are never read', async () => {
+    const calls: Call[] = [];
+    const f = fake({ ...good, getBlockTime: (o: string) => Math.floor(NOW_MS / 1000) - (o === SOLANA_MAINNET_RPC ? 120 : 13) }, calls);
+    await expect(view(f).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(of(calls, SOLANA_MAINNET_RPC).map((c) => c.method)).not.toContain('getMultipleAccounts');
+  });
+
+  it('two providers far apart in slots (each fresh against its own finalized slot): unchanged', async () => {
+    const f = fake({ ...good, getSlot: (o: string) => (o === SOLANA_MAINNET_RPC ? ANSWER_SLOT + 40 : ANSWER_SLOT - 3), getMultipleAccounts: (o: string) => (o === SOLANA_MAINNET_RPC ? at(ANSWER_SLOT + 43) : SODAX_SOLANA_UPGRADE_RESULT) });
+    expect(await view(f).sodaxUpgradeCheck()).toBe('unchanged');
   });
 
   it('H a provider on another network: unavailable, and its accounts are never read', async () => {
-    const calls: string[] = [];
+    const calls: Call[] = [];
     const f = fake({ ...good, getGenesisHash: (o: string) => (o === SOLANA_MAINNET_RPC ? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' : GENESIS) }, calls);
     await expect(view(f).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
-    expect(calls).not.toContain(`${SOLANA_MAINNET_RPC} getMultipleAccounts`);
+    expect(of(calls, SOLANA_MAINNET_RPC).map((c) => c.method)).toEqual(['getGenesisHash']);
   });
 
-  it('H a provider whose finalized slot is after its answer’s slot (a lagging node behind a balancer): unavailable', async () => {
-    await expect(view(fake({ ...good, getSlot: 482964387 + 1 })).sodaxUpgradeCheck()).rejects.toBeInstanceOf(SolanaRpcUnavailable);
-  });
 
   it('asked of a devnet view: a caller’s mistake, never an answer', async () => {
     const devnet = new SolanaView([SOLANA_RPC], fake(good));
     await expect(devnet.sodaxUpgradeCheck()).rejects.toThrow('asks a mainnet view');
     await expect(devnet.sodaxUpgradeCheck()).rejects.not.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+});
+
+// The signer values the deposit with the demo's time and prices read after the popup, not the ones read before it.
+describe('the signer’s time and prices are read after the popup', () => {
+  /** The API's price book: SOL at `sol` (USD micros), the rest live and in bounds. */
+  const book = (atMs: number, sol: string) => ({
+    atMs,
+    assets: {
+      ETH: { usdMicros: '2251798500', source: 'live' },
+      XLM: { usdMicros: '155400', source: 'live' },
+      USDC: { usdMicros: '1000000', source: 'live' },
+      EURC: { usdMicros: '1165500', source: 'live' },
+      SOL: { usdMicros: sol, source: 'live' },
+      SUI: { usdMicros: '1617000', source: 'live' },
+    },
+  });
+  /**
+   * 0.02 SOL plus a priority fee of about 0.04 SOL: about $3.50 with SOL at $56, over the $9.99 cap at $250 or at the
+   * fixed table's $300.
+   */
+  const FEE_PRICE = 30_000_000n;
+  async function priced(sol: string) {
+    live();
+    const browser = new Browser();
+    browser.backend.serverNow = () => NOW_MS;
+    browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: book(NOW_MS, sol) };
+    const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env: ON, config: makeConfig({ serverTimeMs: NOW_MS }) });
+    tabs.push(t);
+    const { reply } = await login(t, g, { iat: Math.floor(NOW_MS / 1000), exp: Math.floor(NOW_MS / 1000) + 3600 });
+    if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
+    const a = (reply.result as { addresses: { solana: string; evm: string } }).addresses;
+    for (const p of PROVIDERS) browser.backend.solanaBlockhashes.set(p, new Set([base58.encode(MAINNET_HASH)]));
+    const s: S = { t, solana: a.solana, evm: a.evm };
+    const d = deposit(s, { price: FEE_PRICE });
+    const pending = t.request('solana_signTransaction', params(d, hex(d.data)));
+    await waitLauncher(t, 'Review in Journear Passport');
+    const popup = openApproval(t, { takes: 3 });
+    const m = await popup.next('hana:approve-request');
+    return { s, d, m, popup, pending };
+  }
+
+  it('H SOL’s price rises past the cap while the popup is up: refused by the signer at the new price, nothing signed', async () => {
+    const { s, m, popup, pending } = await priced('56112000');
+    // Shown at $56 (under the cap). While the popup is up the API's book moves SOL to $250.
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: book(NOW_MS + 11_000, '250000000') };
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    const reply = await pending;
+    expect(reply.result).toBeUndefined();
+    expect(reply.error).toMatchObject({ data: { reason: 'mainnet_demo_over_cap' } });
+  });
+
+  it('the same deposit with SOL still at $56 after the popup: signed (valued at the live book, not the fixed table)', async () => {
+    const { s, d, m, popup, pending } = await priced('56112000');
+    s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: book(NOW_MS + 11_000, '56112000') };
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    const r = (await pending).result as { signature: string };
+    expect(ed25519.verify(base58.decode(r.signature), d.bytes, parseSolanaAddress(s.solana))).toBe(true);
   });
 });
 

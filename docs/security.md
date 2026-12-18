@@ -4508,12 +4508,14 @@ handshake removes the frame and closes its port, as `destroy()` does.
   `solana_is_mainnet`) or if the view can't answer (down, out of time, out of shape, not on mainnet, a "no" not proved
   fresh, two "no" more than 32 slots apart: `api_unavailable` `solana_mainnet_check_unavailable`, fail closed); only
   every mainnet provider answering "no" passes (`SolanaView.blockhashOnAny`: the genesis hash first every time, one
-  round, never re-asked). **A "no" counts only when the provider's state is fresh:** its finalized slot, no later than
-  the slot its answer was read at, must have a block time within 30 s of the vault's server-corrected clock
-  (`SOLANA_MAINNET_MAX_STATE_AGE_MS`), so a node stuck behind, which answers "no" to everything, is unavailable, and so
-  is a load-balanced endpoint whose answering node lags its own finalized slot. **The same question is asked again
+  round, never re-asked but for the case below). **A "no" counts only when the provider's state is fresh:** its
+  finalized slot must have a block time within 30 s of the vault's server-corrected clock
+  (`SOLANA_MAINNET_MAX_STATE_AGE_MS`), so a node stuck behind, which answers "no" to everything, is unavailable, and
+  the "no" must be read at that slot or later: a load-balanced endpoint whose answering node lags its own finalized
+  slot (a slot or two, common on mainnet) is asked once more after 800 ms with `minContextSlot` set to it, and is
+  unavailable if it is still behind or refuses the minimum. **The same question is asked again
   just before signing** (`recheckSolanaMainnet`, after Approve, right before the key is used), with the same refusals,
-  and a refusal then signs nothing. Each provider asks up to four calls in turn (8 s each); the 20 s budget for the
+  and a refusal then signs nothing. Each provider asks up to five calls in turn (8 s each); the 20 s budget for the
   whole check is what bounds them. If the provider answers `getBlockTime` of its latest finalized slot with a JSON-RPC
   error (a load-balanced node without that block yet, or a skipped slot), it is asked once about the slot 4 before,
   under the same 30 s rule; any other failure is unavailable. In a demo build whose manifest names `solana.mainnet` but
@@ -6263,8 +6265,11 @@ call, so it rests on gates that all fail closed:
   (`SubjectRules.sodaxSolana`: a demo build with `solana`, the mainnet view, the Solana mainnet rule and the window's
   mainnet check, under the staff switch). Gate 1 (`checkSodaxSolanaUpgrade`: every mainnet provider proves mainnet by
   its genesis hash, reads the two programs, their code's head and size, and the asset manager's config exactly as
-  pinned, at a slot it proves fresh, two providers within 32 slots) runs after the blockhash check and before any popup,
-  and again after the popup beside the blockhash re-check: a change is 4100 `solana_sodax_changed` ("Sodax changed this
+  pinned, read with `minContextSlot` at its own finalized slot, which it first proves fresh (that block's time within
+  30 s; a node behind the minimum is asked once more after 800 ms, then unavailable); no slot-gap rule between the
+  two providers, as each is held to its own fresh finalized slot) runs after the blockhash check and before any popup,
+  and again after the popup as the last wait before the key (after the blockhash re-check and the staff switch's
+  fresh read, so the time and prices the signer uses are read before it): a change is 4100 `solana_sodax_changed` ("Sodax changed this
   program since Journear checked it."), no answer is the mainnet check's `solana_rpc_unavailable`. The details and the
   wide `ownAddresses` go only to a window that posted `hana:approve-takes { own: 3 }` (today's window says 2: a deposit
   ends `solana_reload`, never shown). Immediately before the signer, `signRequest` runs the demo's whole assessment

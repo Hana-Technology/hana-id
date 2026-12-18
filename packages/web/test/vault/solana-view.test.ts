@@ -2,7 +2,7 @@
 // hash and vouch for the blockhash; anything else fails closed.
 import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH } from '@hana-id/core';
 import { describe, expect, it, vi } from 'vitest';
-import { SOLANA_BLOCK_TIME_FALLBACK_SLOTS, SOLANA_MAINNET_CHECK_BUDGET_MS, SOLANA_MAINNET_MAX_STATE_AGE_MS, SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_BLOCK_TIME_FALLBACK_SLOTS, SOLANA_MAINNET_CHECK_BUDGET_MS, SOLANA_MAINNET_MAX_STATE_AGE_MS, SOLANA_MAINNET_REASK_MS, SOLANA_MAX_SLOT_GAP, SOLANA_MIN_SLOT_REASK_MS, SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -665,7 +665,6 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     ['H says no, a block time that isn’t an integer', { valid: false, time: NOW / 1000 - 13.5 }, 'unavailable'],
     ['H says no, getSlot down', { valid: false, finalized: 'down' }, 'unavailable'],
     ['H says no, getSlot out of shape', { valid: false, finalized: '68' }, 'unavailable'],
-    ['H says no, its answer read behind its own finalized slot (a lagging node behind a load balancer)', { valid: false, slot: SLOT, finalized: SLOT + 1 }, 'unavailable'],
     ['says yes: no freshness asked (a refusal either way)', { valid: true, time: null }, 'current'],
     ['down', { valid: 'down' }, 'unavailable'],
     ['out of shape', { valid: 'shape' }, 'unavailable'],
@@ -676,6 +675,67 @@ describe('SolanaView.blockhashOnAny (M2g, the test-send check)', () => {
     if (want === 'unavailable') await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
     else expect(await v.blockhashOnAny(HASH)).toBe(want);
     expect(calls.filter((c) => c.method === 'isBlockhashValid').length).toBeLessThanOrEqual(1);
+  });
+
+  // A load-balanced endpoint: the node that answered the blockhash may be a slot or two behind the one that gives the
+  // finalized slot (measured on mainnet: often, by 1 or 2). Its "no" is asked once more at that slot or later.
+  describe('a "no" read behind the provider’s own finalized slot', () => {
+    const REAL = 482_964_387;
+    const behind = (turns: Turn[]) => turns.map((t) => ({ finalized: REAL, ...t }));
+
+    it('asked once more at the finalized slot or later (minContextSlot), after a short wait: a fresh no counts', async () => {
+      const { v, calls, waits } = one(behind([{ valid: false, slot: REAL - 2 }, { valid: false, slot: REAL + 1 }]));
+      expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+      const asks = calls.filter((c) => c.method === 'isBlockhashValid').map((c) => c.params);
+      expect(asks).toEqual([[HASH, { commitment: 'processed' }], [HASH, { commitment: 'processed', minContextSlot: REAL }]]);
+      expect(waits).toEqual([SOLANA_MIN_SLOT_REASK_MS]);
+      expect(methods(calls, A)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime', 'isBlockhashValid']);
+    });
+
+    it('a re-ask that says yes: current (a refusal either way)', async () => {
+      const { v } = one(behind([{ valid: false, slot: REAL - 1 }, { valid: true, slot: REAL }]));
+      expect(await v.blockhashOnAny(HASH)).toBe('current');
+    });
+
+    it('a "no" read exactly at the finalized slot: no re-ask', async () => {
+      const { v, calls, waits } = one(behind([{ valid: false, slot: REAL }]));
+      expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+      expect(calls.filter((c) => c.method === 'isBlockhashValid')).toHaveLength(1);
+      expect(waits).toEqual([]);
+    });
+
+    it.each<[string, Turn[]]>([
+      ['H behind twice (a node that ignores minContextSlot)', [{ valid: false, slot: REAL - 1 }, { valid: false, slot: REAL - 1 }]],
+      ['H behind, then out of shape', [{ valid: false, slot: REAL - 1 }, { valid: 'shape' }]],
+      ['H behind, then down', [{ valid: false, slot: REAL - 1 }, { valid: 'down' }]],
+    ])('%s: unavailable, never a third ask', async (_, turns) => {
+      const { v, calls } = one(behind(turns));
+      await expect(v.blockhashOnAny(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+      expect(calls.filter((c) => c.method === 'isBlockhashValid')).toHaveLength(2);
+    });
+
+    it('H behind, and the node refuses the minimum (JSON-RPC -32016) twice: unavailable', async () => {
+      const calls: string[] = [];
+      let asked = 0;
+      const f = (async (_: RequestInfo | URL, init?: RequestInit) => {
+        const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+        calls.push(b.method);
+        const answer = (result: unknown) => new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result }), { status: 200 });
+        if (b.method === 'getGenesisHash') return answer(SOLANA_MAINNET_GENESIS_HASH);
+        if (b.method === 'getSlot') return answer(REAL);
+        if (b.method === 'getBlockTime') return answer(NOW / 1000 - 13);
+        if (asked++ === 0) return answer({ context: { slot: REAL - 2 }, value: false });
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32016, message: 'Minimum context slot has not been reached' } }), { status: 200 });
+      }) as typeof fetch;
+      const v = new SolanaView([A], f, undefined, { network: 'mainnet', demoBuild: true, sleep: async () => undefined, now: () => NOW });
+      await expect(v.blockhashOnAny(HASH)).rejects.toThrow('behind the provider’s own finalized slot');
+      expect(calls.filter((m) => m === 'isBlockhashValid')).toHaveLength(2);
+    });
+
+    it('two providers, each a slot behind once (the common mainnet case): both re-asked, not_current', async () => {
+      const { v } = pair(behind([{ valid: false, slot: REAL - 1 }, { valid: false, slot: REAL + 2 }]), behind([{ valid: false, slot: REAL - 2 }, { valid: false, slot: REAL }]));
+      expect(await v.blockhashOnAny(HASH)).toBe('not_current');
+    });
   });
 
   it('H the caller’s signal aborts: every call in flight stopped, unavailable', async () => {

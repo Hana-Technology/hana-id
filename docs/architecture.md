@@ -2593,10 +2593,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Sui has two reviewed entries (`sodax-sui-swap`, `sodax-sui-bridge`, both unsigned, the swap also waiting on
    S1, `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
-   a destination, and Solana (from the hub-asset table since piece M6b) as a destination only while it has no entry. In the reviewed reading a swap paying out on Sui or Solana the user's
+   a destination, and Solana (from the hub-asset table since piece M6b) likewise, with its own two entries since piece M6d. In the reviewed reading a swap paying out on Sui or Solana the user's
    own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
    the generic red unless a window that takes the wide form gets the user's Sui or Solana address (M5f); a card on Sui needs Sui's
-   entry of the reading live and the user's own Sui address; Solana never has a card. The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
+   entry of the reading live and the user's own Sui address, and a card on Solana the same on Solana (below, piece M6d; Solana's entries are unsigned and wait on M6h, so none shows today). The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
    `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
    multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
@@ -2623,9 +2623,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    asset manager), read from two providers 2026-12-18 and each derived again offline by a test. Its USDC member joins
    `SODAX_USDC_VAULT_MEMBERS`, and SOL and Circle's USDC join `SODAX_HUB_ASSETS`, so the reviewed listing's Solana
    comes from the table. As a destination nothing changes (only where the receivers can receive on Solana), and the
-   demo's bridge still names Solana's and Sui's members delivery-only (`MAINNET_DEMO.sodaxBridge.payoutUsdc`). No entry
-   is on Solana or names a Solana record (not even its USDC member's hub asset) until pieces M6c and M6d, so no entry's
-   `code` changes here. `readSodaxSolanaDeposit(message, genesisHash, signer, { listing, receivers, nowMs, fees, data })`
+   demo's bridge still names Solana's and Sui's members delivery-only (`MAINNET_DEMO.sodaxBridge.payoutUsdc`). Solana's
+   records and entries came later (pieces M6c and M6d, below). `readSodaxSolanaDeposit(message, genesisHash, signer, { listing, receivers, nowMs, fees, data })`
    reads a Solana mainnet deposit from the signed message and the details the app hands over: `not_sodax` unless the
    genesis hash is mainnet's and an instruction calls the pinned asset manager; then no lookup table; one signer, not
    read-only, the session's own address (key 0, so it pays); exactly three instructions, the compute-unit limit, the
@@ -2663,6 +2662,21 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    the vault the row's pin, the token account the signer's derived one; not the seats or the details, which are the
    reader's). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;
    tests `packages/core/test/solana-sodax-gate.test.ts` and `packages/core/test/solana-preview/deposit-check.test.ts`.
+   Piece M6d gives Solana its two reviewed entries, `sodax-solana-swap` and `sodax-solana-bridge` (`reviewed-programs.ts`),
+   unsigned, both waiting on `M6h` (a deposit signed on Solana read as a Sodax deposit with both gates around it), the
+   swap on S1 too: `ContractChain` gains `{ kind: 'solana', genesisHash }` (`verified-contracts.ts`, compared exactly, as
+   are program ids), the asset manager program is on the verified list as "Sodax Asset Manager" on Solana mainnet (Solscan
+   its explorer), each entry's program is that id and its function `transfer(amount: u64, to: bytes, data: bytes)` with
+   its eleven seats named, and its `code` is every Solana record of the upgrade watch (the three programs, the two
+   configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the multisig,
+   the three published interfaces) then the hub's and each destination's. Every other entry now delivers on Solana, so
+   its `code` names Solana's records too (a swap, Solana's two hub assets; every bridge, Solana's USDC vault member, as
+   the vault holds it). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS` in
+   `sodax-hub-assets.ts` beside the reviewed listing (on, as before; off: no entry delivers on Solana or names its
+   records, unless it is Solana's own, and `destinationCovered` refuses Solana, so no card pays out there whatever is
+   signed). A card paying out on Solana needs Solana's own entry of that reading live, the switch on, and the user's
+   own Solana address; nothing signed on Solana is read by the reviewed reading or `sodaxOwnAddresses` yet (the request
+   decoder refuses a Sodax deposit on Solana until piece M6f). Tests: `packages/core/test/reviewed-programs-solana.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
    M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values

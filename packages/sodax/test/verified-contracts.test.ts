@@ -12,6 +12,8 @@ type Expectation = readonly [chain: ContractChain, name: string, address: string
 
 const SONIC: ContractChain = { kind: 'evm', chainId: 146 };
 const STELLAR: ContractChain = { kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE };
+/** Solana mainnet, by its genesis hash. */
+const SOLANA: ContractChain = { kind: 'solana', genesisHash: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' };
 const spokes = spokeChainConfig as unknown as Record<string, { chain: { chainId: number | string }; addresses: Record<string, string>; bnUSD: string }>;
 
 /** EVM spoke chains Hana lists, and whether the docs list their Connection contract too. */
@@ -63,6 +65,8 @@ const EXPECTED: readonly Expectation[] = [
   }),
   [STELLAR, 'Sodax Asset Manager', spokes[ChainKeys.STELLAR_MAINNET]?.addresses.assetManager as string],
   [STELLAR, 'Sodax bnUSD', spokes[ChainKeys.STELLAR_MAINNET]?.bnUSD as string],
+  // Solana: the asset manager program only (its bnUSD mint and the connection are no program a deposit calls).
+  [SOLANA, 'Sodax Asset Manager', spokes[ChainKeys.SOLANA_MAINNET]?.addresses.assetManager as string],
 ];
 
 /** Sodax's Sui network (core's row): its package is read from the chain, its `Config` and `State` named by the config. */
@@ -77,7 +81,7 @@ describe('verified Sodax contracts vs @sodax/types', () => {
     }
   });
 
-  it.each(EXPECTED.map((x) => [`${x[1]} on ${x[0].kind === 'evm' ? x[0].chainId : 'Stellar'}`, ...x] as const))('%s', (_, chain, name, address) => {
+  it.each(EXPECTED.map((x) => [`${x[1]} on ${x[0].kind === 'evm' ? x[0].chainId : x[0].kind === 'solana' ? 'Solana' : 'Stellar'}`, ...x] as const))('%s', (_, chain, name, address) => {
     expect(address).toBeTruthy();
     expect(verifiedContract(chain, address)?.name).toBe(name);
   });
@@ -93,8 +97,18 @@ describe('verified Sodax contracts vs @sodax/types', () => {
     expect(verifiedContract({ kind: 'sui', chainIdentifier: SUI_ROW.chainIdentifier }, (SUI_CONFIG.assetManager as string).split('::')[0] as string)).toBeNull();
   });
 
+  it('Solana’s entry is the config’s asset manager, the program core’s Solana row pins, on Solana mainnet', () => {
+    const row = SODAX_NETWORKS.find((n) => n.kind === 'solana');
+    if (row?.kind !== 'solana') throw new Error('no Solana row');
+    expect(spokes[ChainKeys.SOLANA_MAINNET]?.addresses.assetManager).toBe(row.assetManager.program);
+    expect(spokes[ChainKeys.SOLANA_MAINNET]?.addresses.connection).toBe(row.connection.program);
+    const solana = VERIFIED_CONTRACTS.filter((e) => e.protocol === 'Sodax' && e.chain.kind === 'solana');
+    expect(solana.map((e) => [e.chain, e.address, e.name])).toEqual([[{ kind: 'solana', genesisHash: row.genesisHash }, row.assetManager.program, 'Sodax Asset Manager']]);
+  });
+
   it('every Sodax entry is one of the checked addresses', () => {
-    const key = (c: ContractChain, a: string) => (c.kind === 'evm' ? `evm:${c.chainId}|${a.toLowerCase()}` : c.kind === 'stellar' ? `stellar:${c.networkPassphrase}|${a}` : `sui:${c.chainIdentifier}|${a}`);
+    const key = (c: ContractChain, a: string) =>
+      c.kind === 'evm' ? `evm:${c.chainId}|${a.toLowerCase()}` : c.kind === 'stellar' ? `stellar:${c.networkPassphrase}|${a}` : c.kind === 'sui' ? `sui:${c.chainIdentifier}|${a}` : `solana:${c.genesisHash}|${a}`;
     const checked = new Set(EXPECTED.map(([c, , a]) => key(c, a)));
     // Sui's one entry is checked above (its package is the chain's, not the config's).
     const sodax = VERIFIED_CONTRACTS.filter((e) => e.protocol === 'Sodax' && e.chain.kind !== 'sui');

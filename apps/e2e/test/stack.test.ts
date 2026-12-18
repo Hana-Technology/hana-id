@@ -360,8 +360,16 @@ describe('the e2e env', () => {
 
   it('the fixture’s records pass the gate only with its own notes table, and name notes that don’t exist (so they can’t pass for real reviews)', async () => {
     const { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } = await import('../src/reviewed-calls-fixture.ts');
-    const { PROGRAM_REVIEW_NOTES, isLiveReviewedCall } = await import('@hana-id/core/decode');
-    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(17);
+    const { PROGRAM_REVIEW_NOTES, REVIEWED_PROGRAMS, isLiveReviewedCall } = await import('@hana-id/core/decode');
+    // Every built entry, in the build's order, each the same entry but for its waits and its record: an entry still
+    // waiting on a piece not built yet (Sui's, Solana's) is signed here too, so its card can be seen once the piece lands.
+    expect(WINDOW_REVIEWED_PROGRAMS.map((e) => e.id)).toEqual(REVIEWED_PROGRAMS.map((e) => e.id));
+    WINDOW_REVIEWED_PROGRAMS.forEach((e, i) => {
+      const { waitsOn: _w, review: _r, ...identity } = e;
+      const { waitsOn: _rw, review: _rr, ...realIdentity } = REVIEWED_PROGRAMS[i]!;
+      expect(identity, e.id).toEqual(realIdentity);
+      expect(e.waitsOn, e.id).toEqual([]);
+    });
     for (const e of WINDOW_REVIEWED_PROGRAMS) {
       expect(isLiveReviewedCall(e, WINDOW_REVIEW_NOTES), e.id).toBe(true);
       expect(isLiveReviewedCall(e, PROGRAM_REVIEW_NOTES), e.id).toBe(false);
@@ -388,6 +396,8 @@ describe('the e2e env', () => {
       ['sodax-ethereum-bridge', false],
       ['sodax-sui-swap', true],
       ['sodax-sui-bridge', false],
+      ['sodax-solana-swap', true],
+      ['sodax-solana-bridge', false],
     ]);
   });
 

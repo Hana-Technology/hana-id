@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { STRKEY_VERSION, decodeStrKey } from '../src/addresses.ts';
 import { checksumAddress, parseHex0x } from '../src/decode/hex.ts';
 import { STELLAR_MAINNET_PASSPHRASE, TEST_EVM_CHAINS } from '../src/networks.ts';
+import { SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH } from '../src/solana/codec.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
 import { POLICY_NAME_MAX } from '../src/policy/validate.ts';
 import {
@@ -74,10 +75,14 @@ describe('VERIFIED_CONTRACTS entries', () => {
     } else if (e.chain.kind === 'stellar') {
       expect([STELLAR_MAINNET_PASSPHRASE, STELLAR_TESTNET_PASSPHRASE]).toContain(e.chain.networkPassphrase);
       expect(() => decodeStrKey(STRKEY_VERSION.contract, e.address)).not.toThrow();
-    } else {
+    } else if (e.chain.kind === 'sui') {
       // Sui: a package id in its one spelling, on Sui mainnet.
       expect(e.chain.chainIdentifier).toBe(SUI_MAINNET_CHAIN_IDENTIFIER);
       expect(e.address).toMatch(/^0x[0-9a-f]{64}$/u);
+    } else {
+      // Solana: a program id (32 bytes in base58, its one spelling), on Solana mainnet.
+      expect(e.chain.genesisHash).toBe(SOLANA_MAINNET_GENESIS_HASH);
+      expect(e.address).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u);
     }
   });
 
@@ -90,7 +95,8 @@ describe('VERIFIED_CONTRACTS entries', () => {
     for (const e of VERIFIED_CONTRACTS.filter((x) => x.protocol === 'Sodax')) {
       if (e.chain.kind === 'evm') expect(Object.hasOwn(TEST_EVM_CHAINS, e.chain.chainId)).toBe(false);
       else if (e.chain.kind === 'stellar') expect(e.chain.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
-      else expect(e.chain.chainIdentifier).toBe(SUI_MAINNET_CHAIN_IDENTIFIER);
+      else if (e.chain.kind === 'sui') expect(e.chain.chainIdentifier).toBe(SUI_MAINNET_CHAIN_IDENTIFIER);
+      else expect(e.chain.genesisHash).toBe(SOLANA_MAINNET_GENESIS_HASH);
     }
   });
 });
@@ -193,6 +199,23 @@ describe('explorers', () => {
     expect(verifiedContract({ kind: 'sui', chainIdentifier: '4c78adac' }, pkg)).toBeNull();
     expect(verifiedContract(SUI, '0xa17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922')).toBeNull();
     expect(verifiedContract({ kind: 'stellar', networkPassphrase: SUI_MAINNET_CHAIN_IDENTIFIER }, pkg)).toBeNull();
+  });
+
+  it('links Solana programs on mainnet only, and finds a Solana program only in its exact spelling on that chain', () => {
+    const SOLANA: ContractChain = { kind: 'solana', genesisHash: SOLANA_MAINNET_GENESIS_HASH };
+    const program = 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH';
+    expect(explorerContractUrl(SOLANA, program)).toBe(`https://solscan.io/account/${program}`);
+    expect(explorerContractUrl({ kind: 'solana', genesisHash: SOLANA_DEVNET_GENESIS_HASH }, program)).toBeNull();
+    expect(explorerContractUrl({ kind: 'solana', genesisHash: 'toString' }, program)).toBeNull();
+    expect(verifiedContract(SOLANA, program)?.name).toBe('Sodax Asset Manager');
+    // Another spelling, devnet, the connection program, the SDK's closed rate-limit id, or the same text as another
+    // kind of chain's key: nothing.
+    expect(verifiedContract(SOLANA, program.toLowerCase())).toBeNull();
+    expect(verifiedContract({ kind: 'solana', genesisHash: SOLANA_DEVNET_GENESIS_HASH }, program)).toBeNull();
+    expect(verifiedContract(SOLANA, 'GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB')).toBeNull();
+    expect(verifiedContract(SOLANA, '2Vyy3A3Teju2EMCkdnappEeWqBXyAaF5V2WsrU4hDtsk')).toBeNull();
+    expect(verifiedContract({ kind: 'sui', chainIdentifier: SOLANA_MAINNET_GENESIS_HASH }, program)).toBeNull();
+    expect(verifiedContract({ kind: 'stellar', networkPassphrase: SOLANA_MAINNET_GENESIS_HASH }, program)).toBeNull();
   });
 
   it('has no link for an unknown chain or network', () => {

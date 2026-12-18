@@ -8845,9 +8845,15 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   and agreeing. Sonic may record a third: then any two answering, and every one that answers agreeing, is a pass, so a
   Sonic pass no longer needs Sonic Labs' own node (`rpc.soniclabs.com`). Residual: two third-party providers agreeing
   is enough, so two operators serving the same wrong answer, or one operator behind both, would pass; the record only
-  checks that the hosts and the named operators differ. A network with no full pass for more than 2 days gets a
+  checks that the hosts and the named operators differ. With dRPC as Sonic's third (`sonic.drpc.org`, its own
+  change), when Sonic Labs' own RPC doesn't answer the pass rests on dRPC and PublicNode, and dRPC is a gateway that may
+  route to PublicNode, so PublicNode alone could make that pass; Polygon and Ethereum already have the same pairing.
+  Kept as decided (D1188); later the watch also runs from a second network where Sonic's own RPC answers, which covers
+  Polygon and Ethereum too (its runner is a decision of its own: CI is off, the personal accounts stay on free tiers).
+  A network with no full pass for more than 2 days gets a
   `SWITCH OFF NOW` line. Residual: the switch (`approvalWindow.reviewedPrograms`) is global (it turns off every
-  network's reviewed calls, not that network's), a person's step and a pages deploy; the record of last passes is local
+  network's reviewed calls, not that network's; a per-network switch comes when more than one network's reviewed
+  calls are live, D1189), a person's step and a pages deploy; the record of last passes is local
   to the checkout that runs the check (another checkout starts with no record, and deleting the file restarts the
   count), and nothing runs the check on a schedule, so the limit holds only as often as someone runs it.
 

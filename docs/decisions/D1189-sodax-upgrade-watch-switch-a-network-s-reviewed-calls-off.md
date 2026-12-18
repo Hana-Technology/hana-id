@@ -9,6 +9,10 @@
      written only when that network fully passes. When a network's last full pass is more than 2 days old and this run
      didn't fully pass it, the check prints `SWITCH OFF NOW: <network> …` with the step. Its exit code stays what it
      would be (1 or 2). With no record yet for a network it says nothing about the limit.
+- **For now, one switch for every network (the Tech Lead, 2026-12-18).** The switch is the global
+  `approvalWindow.reviewedPrograms: false` plus a pages deploy, so a limit passed on one network turns off every
+  network's reviewed calls. A per-network switch gets built later, when more than one network's reviewed calls are
+  live.
 - **Why.** A provider down for days leaves a network checked by one provider or none, so a real change there could go
   unseen while the reviewed calls stay on.
 - **Rejected.** 7 days: too long for programs that can be upgraded at any time. No limit: an outage would leave the

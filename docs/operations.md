@@ -10245,7 +10245,10 @@ down; so is a third answering wrongly (another chain, stuck, behind, another blo
 only a provider not answering is left out. Every read is at the lowest head that answered; when the provider that
 named it then doesn't answer at that height, the check couldn't run (exit 2, `<provider>, whose latest block N is the
 height every read is at, didn't answer at it: run the check again`) rather than read at a height no counted provider
-named. Networks with two providers keep the rule above: both.
+named. Networks with two providers keep the rule above: both. Residual (kept, D1188): when `rpc.soniclabs.com` doesn't
+answer, a Sonic pass rests on the other two, and dRPC may route to PublicNode, as on Polygon and Ethereum (dRPC and
+PublicNode there); later the watch also runs from a second network where Sonic's own RPC answers (its runner is its own
+decision).
 
 **The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
 until a full check passes again. A full check of a network is a run in which it has no failure of its own and none of
@@ -10264,8 +10267,10 @@ The exit code stays what it would be (2, or 1). A network with no record yet (a 
 passed there) gets no line: the limit counts from the first full pass this checkout saw. A record that can't be read
 prints a `NOTE` naming the file and isn't rewritten: fix or delete it. A network's recorded time that isn't a time, or
 is later than now, counts as no record (no line for it) and prints a `NOTE` saying so. A record that can't be written
-prints a `NOTE` (this run's full pass isn't kept); the `FAIL` lines, the last line and the exit code are as without it. The switch is a person's step, and the only one
-there is covers every network: the check never writes anything outside the checkout.
+prints a `NOTE` (this run's full pass isn't kept); the `FAIL` lines, the last line and the exit code are as without it.
+The switch is a person's step, and for now the only one there is covers every network, so one network past the limit
+turns off every network's reviewed calls; a per-network switch comes when more than one network's reviewed calls are
+live (D1189). The check never writes anything outside the checkout.
 
 **It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old when its answer arrives; each head is aged then, as a run can take minutes) or behind the other

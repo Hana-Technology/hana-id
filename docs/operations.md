@@ -1634,26 +1634,34 @@ the terminal's, the RPC allow-list, `spawnCargo`'s process group gone after Stop
 **The Release panel** (phase 3, piece P5; read only; held PRs from a label, D1187). At the top of the Release box,
 refreshed every minute with the builds (the server keeps a read for 30 s). It shows:
 
-- how many commits `origin/next` is ahead of `origin/develop` (this checkout's refs as last fetched: `git fetch` first
-  for a fresh count);
-- the **held** PRs: the open PRs with the GitHub label `hold`, at most 10 listed (the rest counted), titles cleaned
-  and escaped. **To hold a PR out of a release, add the `hold` label on GitHub; remove it to release it.** No commit
-  needed;
+- when this checkout last fetched (FETCH_HEAD's time). The console never fetches: `git fetch` first for fresh numbers;
+- how many commits `origin/next` is ahead of `origin/develop`;
+- the **held** PRs: the open PRs with the GitHub label `hold` (up to 100 read, 10 listed, the rest counted), titles
+  cleaned and escaped. **To hold a PR out of a release, add the `hold` label on GitHub; remove it to release it.** No
+  commit needed;
 - the newest release branch (`origin/release/<YYYY-MM-DD>`, a real date; any other name is ignored), its PR's number
-  and state (open, merged or closed), its base, whether it can merge, and its head;
+  and state (open, merged or closed), whether it can merge, and its head. Only a PR from a branch of this repository
+  counts: a fork's PR from a branch of the same name is skipped (the repository is public). A PR whose base isn't
+  `develop` shows "not into develop" and no full-check line. When GitHub's head differs from the fetched branch's
+  commit, the panel says so (fetch, or check the PR);
 - whether `verify --full` is recorded as passed for `origin/next`'s tree and for the release PR head's tree (the
-  stamp `deploy:env` reads, `<git common dir>/hana-verify/`; "commit not fetched here" when the head isn't local).
+  stamp `deploy:env` reads, `<git common dir>/hana-verify/`): "passed", "passed, with N skipped, N passed only on a
+  retry, N failed in an earlier run" (each listed under Details, as `deploy:env` prints them), "too old", "dated in
+  the future", "no full check yet", or "commit not fetched here".
 
 How: git runs only reads (`rev-parse`, `rev-list --count`, `for-each-ref`); `gh` runs three fixed argvs, no shell,
-`--repo Hana-Technology/hana-id` pinned, no prompts, 20 s each: `gh pr list --label hold --state open --json
-number,title`, `gh pr list --head <release branch> --state all --json number,headRefName --limit 10` (the number is
-the newest PR whose head is exactly that branch), and `gh pr view <n> --json state,headRefOid,baseRefName,mergeable`.
-`gh` is not run at all while `GH_HOST`, `GH_REPO`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` is set (they
-would point it at another host or repository): the panel says which, so unset it and restart the console. It writes
-nothing and has no Merge button (D1180 point 4): merging stays on GitHub. Its route, `GET /api/release`, is refused
-for HEAD (it runs `gh`) and is not an action. Code: `apps/deploy-console/src/release-panel.ts`; tests:
+host and repository pinned with `--repo github.com/Hana-Technology/hana-id`, no prompts, 20 s each:
+`gh pr list --label hold --state open --json number,title --limit 100`, `gh pr list --head <release branch> --state
+all --json number,headRefName,isCrossRepository,headRepositoryOwner --limit 10` (the number is the newest PR whose
+head is exactly that branch, not cross-repository, owner `Hana-Technology`), and `gh pr view <n> --json
+state,headRefOid,baseRefName,mergeable` (its exit code is honoured). `gh` is not run at all while `GH_HOST`,
+`GH_REPO`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` is set: the panel names it ("Unset it"; unset it in the
+shell that starts the console, then start it again). A `gh` failure shows one fixed line, never `gh`'s own output. It
+writes nothing and has no Merge button (D1180 point 4): merging stays on GitHub. Its route, `GET /api/release`, is
+refused for HEAD (it runs `gh`) and is not an action. Code: `apps/deploy-console/src/release-panel.ts`; tests:
 `test/release-panel.test.ts` (the env refusals, the fixed argvs, the release branch and PR number parse with hostile
-names, escaping, nothing written; `gh` and git are stubs) and `test/server.test.ts` (the route).
+names and forks, a base other than develop, a head mismatch, old, future and mixed stamps, escaping, nothing written;
+`gh` and git are stubs) and `test/server.test.ts` (the route).
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and

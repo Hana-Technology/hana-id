@@ -1,27 +1,38 @@
 // The Release panel: read only. What it shows, and where from:
 //   - how far origin/next is ahead of origin/develop (git rev-list --count, this checkout's refs: nothing is fetched);
 //   - the PRs held out of the release: the open PRs with the GitHub `hold` label (one `gh pr list`);
-//   - the newest release branch (origin/release/<YYYY-MM-DD>), its PR's number (`gh pr list --head <branch>`) and that
-//     PR's state (`gh pr view <n> --json state,headRefOid,baseRefName,mergeable`);
+//   - the newest release branch (origin/release/<YYYY-MM-DD>), its PR's number (`gh pr list --head <branch>`, only a
+//     PR from a branch of this repository, never a fork's) and that PR's state (`gh pr view <n> --json
+//     state,headRefOid,baseRefName,mergeable`), checked against the fetched branch's commit;
 //   - the recorded `verify --full` pass for origin/next's tree and the release PR head's tree (the stamp deploy:env
-//     reads, ../../../scripts/verify-stamp.mjs).
+//     reads, ../../../scripts/verify-stamp.mjs), with what it skipped, retried or failed earlier;
+//   - when this checkout last fetched (FETCH_HEAD's time). The console never fetches.
 //
-// Rules: git runs only read commands; gh runs with a fixed argv (no shell), the repository pinned with --repo, and not
-// at all while GH_HOST, GH_REPO or GH_ENTERPRISE_TOKEN (or GITHUB_ENTERPRISE_TOKEN) is set, as they would point gh at
-// another host or repository. Nothing is written: no file, no ref, no GitHub change. No Merge button.
+// Rules: git runs only read commands; gh runs with a fixed argv (no shell), host and repository pinned with
+// `--repo github.com/Hana-Technology/hana-id`, and not at all while GH_HOST, GH_REPO or GH_ENTERPRISE_TOKEN (or
+// GITHUB_ENTERPRISE_TOKEN) is set: the --repo pin already overrides GH_HOST and GH_REPO, but a set one means the shell
+// is aimed elsewhere, and an enterprise token would be sent to an enterprise host. Nothing is written: no file, no ref,
+// no GitHub change. No Merge button.
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { STAMP_FOLDER, readStamp, stampProblem } from '@hana-id/scripts/verify-stamp.mjs';
 import { commitsAhead } from './git.ts';
 import { GITHUB_REPO } from './sdk-release.ts';
 
+/** The repository every gh read names, host included. */
+export const GH_REPO_ARG = `github.com/${GITHUB_REPO}`;
+/** The only owner a release PR's head may belong to (a fork's PR from a branch of the same name is not ours). */
+export const REPO_OWNER = GITHUB_REPO.split('/')[0]!;
 /** The env names that would send gh to another host or repository: gh is not run while any is set. */
 export const GH_REFUSED_ENV = ['GH_HOST', 'GH_REPO', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'] as const;
 /** The label that holds a PR out of the release. */
 export const HOLD_LABEL = 'hold';
 /** The most held PRs listed; the rest are counted. */
 export const HELD_MAX = 10;
+/** The most held PRs read (so the count past HELD_MAX is right). */
+export const HELD_READ = 100;
 /** The longest PR title shown. */
 export const TITLE_MAX = 120;
 /** How long one gh read may take. */
@@ -36,11 +47,11 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2
 /** Why gh may not run with this env, or null. */
 export function ghEnvProblem(env: NodeJS.ProcessEnv): string | null {
   const set = GH_REFUSED_ENV.filter((k) => env[k] !== undefined);
-  return set.length ? `GitHub not read: ${set.join(', ')} ${set.length > 1 ? 'are' : 'is'} set. Unset and restart the console.` : null;
+  return set.length ? `GitHub not read: ${set.join(', ')} ${set.length > 1 ? 'are' : 'is'} set. Unset ${set.length > 1 ? 'them' : 'it'}.` : null;
 }
 
 /** gh's argv for the held PRs. */
-export const heldArgv = (): string[] => ['pr', 'list', '--repo', GITHUB_REPO, '--label', HOLD_LABEL, '--state', 'open', '--json', 'number,title'];
+export const heldArgv = (): string[] => ['pr', 'list', '--repo', GH_REPO_ARG, '--label', HOLD_LABEL, '--state', 'open', '--json', 'number,title', '--limit', String(HELD_READ)];
 
 /** A release branch's name (release/<YYYY-MM-DD>, a real date), or null for anything else. */
 export function releaseBranch(name: unknown): string | null {
@@ -54,7 +65,7 @@ export function releaseBranch(name: unknown): string | null {
 /** gh's argv to find the PR of a release branch (any state). Throws on anything but a release branch. */
 export function releasePrListArgv(branch: string): string[] {
   if (releaseBranch(branch) === null) throw new Error('not a release branch');
-  return ['pr', 'list', '--repo', GITHUB_REPO, '--head', branch, '--state', 'all', '--json', 'number,headRefName', '--limit', '10'];
+  return ['pr', 'list', '--repo', GH_REPO_ARG, '--head', branch, '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '10'];
 }
 
 /** A PR number: a positive safe integer, or null. */
@@ -65,10 +76,14 @@ export function prNumber(v: unknown): number | null {
 /** gh's argv for a PR's state. Throws on anything but a PR number. */
 export function prViewArgv(n: number): string[] {
   if (prNumber(n) === null) throw new Error('not a PR number');
-  return ['pr', 'view', String(n), '--repo', GITHUB_REPO, '--json', 'state,headRefOid,baseRefName,mergeable'];
+  return ['pr', 'view', String(n), '--repo', GH_REPO_ARG, '--json', 'state,headRefOid,baseRefName,mergeable'];
 }
 
-/** The release branch's PR number from `gh pr list --head`'s JSON: the newest PR whose head is exactly that branch. */
+/**
+ * The release branch's PR number from `gh pr list --head`'s JSON: the newest PR whose head is exactly that branch of
+ * this repository. A fork's PR (cross-repository, or another head owner) is skipped: anyone can open one from a branch
+ * of the same name.
+ */
 export function releasePrNumber(json: string, branch: string): number | null {
   if (releaseBranch(branch) === null) return null;
   let v: unknown;
@@ -81,6 +96,9 @@ export function releasePrNumber(json: string, branch: string): number | null {
   let best: number | null = null;
   for (const p of v) {
     if (!p || typeof p !== 'object' || (p as { headRefName?: unknown }).headRefName !== branch) continue;
+    if ((p as { isCrossRepository?: unknown }).isCrossRepository !== false) continue;
+    const owner = (p as { headRepositoryOwner?: { login?: unknown } | null }).headRepositoryOwner?.login;
+    if (typeof owner !== 'string' || owner.toLowerCase() !== REPO_OWNER.toLowerCase()) continue;
     const n = prNumber((p as { number?: unknown }).number);
     if (n !== null && (best === null || n > best)) best = n;
   }
@@ -89,8 +107,9 @@ export function releasePrNumber(json: string, branch: string): number | null {
 
 /** A line of text from GitHub, made safe to show: no control or direction characters, at most `max`. */
 export const cleanText = (v: unknown, max = TITLE_MAX): string => {
-  const s = String(v ?? '').replace(CONTROL, '').trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  // By code point, so a character outside the BMP (an emoji) is never cut in half.
+  const cps = Array.from(String(v ?? '').replace(CONTROL, '').trim());
+  return cps.length > max ? `${cps.slice(0, max - 1).join('')}…` : cps.join('');
 };
 
 export interface HeldPrs {
@@ -126,6 +145,8 @@ export interface PrState {
   head: string;
   base: string;
   mergeable: (typeof MERGEABLE)[number];
+  /** Whether its base is develop (a release PR's must be). */
+  intoDevelop: boolean;
 }
 
 /** `gh pr view --json state,headRefOid,baseRefName,mergeable`'s answer, checked field by field, or null. */
@@ -139,7 +160,14 @@ export function parsePrState(json: string, n: number): PrState | null {
   if (!v || typeof v !== 'object' || prNumber(n) === null) return null;
   const { state, headRefOid, baseRefName, mergeable } = v;
   if (!(STATES as readonly unknown[]).includes(state) || typeof headRefOid !== 'string' || !HEX40.test(headRefOid) || typeof baseRefName !== 'string') return null;
-  return { number: n, state: state as PrState['state'], head: headRefOid, base: cleanText(baseRefName, 100), mergeable: (MERGEABLE as readonly unknown[]).includes(mergeable) ? (mergeable as PrState['mergeable']) : 'UNKNOWN' };
+  return {
+    number: n,
+    state: state as PrState['state'],
+    head: headRefOid,
+    base: cleanText(baseRefName, 100),
+    mergeable: (MERGEABLE as readonly unknown[]).includes(mergeable) ? (mergeable as PrState['mergeable']) : 'UNKNOWN',
+    intoDevelop: baseRefName === 'develop',
+  };
 }
 
 export type GhExec = (file: string, args: string[], o: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number; shell: false; windowsHide: true }) => Promise<{ code: number; stdout: string }>;
@@ -187,10 +215,19 @@ export function newestReleaseBranch(git: GitRun): string | null {
 
 export interface StampView {
   tree: string;
-  /** pass: a full pass that counts; old: one that no longer counts; none: no record. */
-  status: 'pass' | 'old' | 'none';
+  /** pass: a full pass that counts; old: older than its limit; future: dated ahead of now; none: no record. */
+  status: 'pass' | 'old' | 'future' | 'none';
   finishedAt: string | null;
+  /** How many verify runs it was assembled from (1: one run). */
+  runs: number;
+  /** What the run skipped, the tests that passed only on a retry, the earlier runs' failures (as deploy:env lists them). */
+  skipped: string[];
+  flaky: string[];
+  earlierFailures: string[];
 }
+/** The most of each list shown. */
+export const STAMP_LIST_MAX = 5;
+const FUTURE_SLACK_MS = 5 * 60_000;
 
 /** The recorded full pass for a commit's tree, or null when the commit isn't here. Reads one file at most. */
 export function stampFor(git: GitRun, commit: string, o: { cwd: string; now: number }): StampView | null {
@@ -200,17 +237,41 @@ export function stampFor(git: GitRun, commit: string, o: { cwd: string; now: num
   if (!tree || !HEX40.test(tree) || !common) return null;
   const dir = join(isAbsolute(common) ? common : resolve(o.cwd, common), STAMP_FOLDER);
   const stamp = readStamp(dir, tree);
-  if (!stamp) return { tree, status: 'none', finishedAt: null };
-  return { tree, status: stampProblem(stamp, { tree, now: o.now }) === null ? 'pass' : 'old', finishedAt: stamp.finishedAt };
+  if (!stamp) return { tree, status: 'none', finishedAt: null, runs: 0, skipped: [], flaky: [], earlierFailures: [] };
+  const status = Date.parse(stamp.finishedAt) - o.now > FUTURE_SLACK_MS ? 'future' : stampProblem(stamp, { tree, now: o.now }) === null ? 'pass' : 'old';
+  const list = (l: string[]) => l.slice(0, STAMP_LIST_MAX).map((x) => cleanText(x, 200));
+  return { tree, status, finishedAt: stamp.finishedAt, runs: stamp.runs, skipped: list(stamp.skipped), flaky: list(stamp.flaky), earlierFailures: list(stamp.earlierFailures) };
+}
+
+/** When this checkout last fetched (FETCH_HEAD's time, ISO), or null. Reads the file's time only. */
+export function lastFetched(git: GitRun, cwd: string): string | null {
+  const p = one(git, ['rev-parse', '--git-path', 'FETCH_HEAD']);
+  if (!p) return null;
+  try {
+    return statSync(isAbsolute(p) ? p : resolve(cwd, p)).mtime.toISOString();
+  } catch {
+    return null;
+  }
 }
 
 export interface ReleasePanel {
   readAt: string;
+  /** When the refs below were last fetched. */
+  fetchedAt: string | null;
   next: { commit: string | null; ahead: number | null; stamp: StampView | null };
   /** The held PRs, or why they couldn't be read. */
   held: HeldPrs | { error: string };
   /** The newest release branch and its PR, or null when there is none. */
-  release: { branch: string; pr: PrState | null; stamp: StampView | null; error?: string } | null;
+  release: {
+    branch: string;
+    /** The fetched origin/release/<date> commit. */
+    local: string | null;
+    pr: PrState | null;
+    /** Whether GitHub's head is the fetched commit (null: no PR read). */
+    headMatches: boolean | null;
+    stamp: StampView | null;
+    error?: string;
+  } | null;
 }
 
 export interface PanelDeps {
@@ -220,7 +281,8 @@ export interface PanelDeps {
   now?: () => number;
 }
 
-const ghError = (e: unknown): string => {
+/** What a gh failure shows: the env refusal as written, anything else as one fixed line (never gh's own text). */
+export const ghError = (e: unknown): string => {
   const m = (e as Error)?.message ?? '';
   return m.startsWith('GitHub not read:') ? m : "Couldn't read GitHub.";
 };
@@ -246,7 +308,8 @@ export async function readReleasePanel(d: PanelDeps): Promise<ReleasePanel> {
   const branch = newestReleaseBranch(d.git);
   let release: ReleasePanel['release'] = null;
   if (branch) {
-    release = { branch, pr: null, stamp: null };
+    const local = one(d.git, ['rev-parse', '--verify', '--quiet', `${RELEASE_REF_PREFIX}${branch.slice('release/'.length)}^{commit}`]);
+    release = { branch, local: local && HEX40.test(local) ? local : null, pr: null, headMatches: null, stamp: null };
     try {
       const list = await d.gh(releasePrListArgv(branch));
       const n = list.code === 0 ? releasePrNumber(list.stdout, branch) : null;
@@ -258,12 +321,14 @@ export async function readReleasePanel(d: PanelDeps): Promise<ReleasePanel> {
         if (!pr) release.error = "Couldn't read GitHub.";
         else {
           release.pr = pr;
-          release.stamp = stampFor(d.git, pr.head, { cwd: d.cwd, now });
+          release.headMatches = release.local === pr.head;
+          // A PR not into develop is not a release PR: no pass shown for it.
+          if (pr.intoDevelop) release.stamp = stampFor(d.git, pr.head, { cwd: d.cwd, now });
         }
       }
     } catch (e) {
       release.error = ghError(e);
     }
   }
-  return { readAt: new Date(now).toISOString(), next, held, release };
+  return { readAt: new Date(now).toISOString(), fetchedAt: lastFetched(d.git, d.cwd), next, held, release };
 }

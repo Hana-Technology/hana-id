@@ -88,10 +88,11 @@ async function loadLanded() {
 async function loadReleasePanel() {
   try {
     state.releasePanel = await get('/api/release');
+    keepOpen('release-panel', renderReleasePanel(state.releasePanel));
   } catch (e) {
     state.releasePanel = { error: e.message };
+    $('release-panel').innerHTML = renderReleasePanel(state.releasePanel);
   }
-  $('release-panel').innerHTML = renderReleasePanel(state.releasePanel);
 }
 async function loadContract() {
   try {

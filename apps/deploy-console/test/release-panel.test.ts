@@ -16,6 +16,7 @@ import {
   type GhExec,
   type GhRun,
   cleanText,
+  ghError,
   ghEnvProblem,
   ghRunner,
   heldArgv,
@@ -27,10 +28,13 @@ import {
   releaseBranch,
   releasePrListArgv,
   releasePrNumber,
+  stampFor,
 } from '../src/release-panel.ts';
 import { tempDir } from './temp.ts';
 
-const REPO = 'Hana-Technology/hana-id';
+const REPO = 'github.com/Hana-Technology/hana-id';
+const OURS = { isCrossRepository: false, headRepositoryOwner: { login: 'Hana-Technology' } };
+const NONE = { runs: 0, skipped: [], flaky: [], earlierFailures: [] };
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const NEXT = '1'.repeat(40);
 const HEAD = '2'.repeat(40);
@@ -52,7 +56,7 @@ describe('gh: env refusals', () => {
     }
   });
   it('names every one set', () => {
-    expect(ghEnvProblem({ GH_HOST: 'x', GH_REPO: 'a/b' })).toBe('GitHub not read: GH_HOST, GH_REPO are set. Unset and restart the console.');
+    expect(ghEnvProblem({ GH_HOST: 'x', GH_REPO: 'a/b' })).toBe('GitHub not read: GH_HOST, GH_REPO are set. Unset them.');
     expect(ghEnvProblem({ GH_TOKEN: 't', PATH: '/bin' })).toBeNull();
   });
   it('a refusal shows on the panel, and nothing is asked of GitHub', async () => {
@@ -71,8 +75,8 @@ describe('gh: env refusals', () => {
 
 describe('gh: fixed argv', () => {
   it('the three reads, the repository pinned', () => {
-    expect(heldArgv()).toEqual(['pr', 'list', '--repo', REPO, '--label', 'hold', '--state', 'open', '--json', 'number,title']);
-    expect(releasePrListArgv('release/2026-12-18')).toEqual(['pr', 'list', '--repo', REPO, '--head', 'release/2026-12-18', '--state', 'all', '--json', 'number,headRefName', '--limit', '10']);
+    expect(heldArgv()).toEqual(['pr', 'list', '--repo', REPO, '--label', 'hold', '--state', 'open', '--json', 'number,title', '--limit', '100']);
+    expect(releasePrListArgv('release/2026-12-18')).toEqual(['pr', 'list', '--repo', REPO, '--head', 'release/2026-12-18', '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '10']);
     expect(prViewArgv(563)).toEqual(['pr', 'view', '563', '--repo', REPO, '--json', 'state,headRefOid,baseRefName,mergeable']);
   });
   it('refuses to build an argv from anything but a release branch or a PR number', () => {
@@ -127,13 +131,18 @@ describe('the release PR number', () => {
   });
   it("takes the newest PR whose head is exactly the branch; another head's or a bad number is ignored", () => {
     const list = JSON.stringify([
-      { number: 600, headRefName: 'release/2026-12-18x' },
+      { number: 600, headRefName: 'release/2026-12-18x', ...OURS },
+      // Forks: a higher number, the same branch name, never taken.
+      { number: 700, headRefName: 'release/2026-12-18', isCrossRepository: true, headRepositoryOwner: { login: 'Hana-Technology' } },
+      { number: 701, headRefName: 'release/2026-12-18', isCrossRepository: false, headRepositoryOwner: { login: 'attacker' } },
+      { number: 702, headRefName: 'release/2026-12-18', headRepositoryOwner: { login: 'Hana-Technology' } },
+      { number: 703, headRefName: 'release/2026-12-18', isCrossRepository: false, headRepositoryOwner: null },
       { number: 601, headRefName: 'evil:release/2026-12-18' },
-      { number: 560, headRefName: 'release/2026-12-18' },
-      { number: 563, headRefName: 'release/2026-12-18' },
-      { number: '999', headRefName: 'release/2026-12-18' },
-      { number: 1e300, headRefName: 'release/2026-12-18' },
-      { number: -4, headRefName: 'release/2026-12-18' },
+      { number: 560, headRefName: 'release/2026-12-18', ...OURS },
+      { number: 563, headRefName: 'release/2026-12-18', ...OURS },
+      { number: '999', headRefName: 'release/2026-12-18', ...OURS },
+      { number: 1e300, headRefName: 'release/2026-12-18', ...OURS },
+      { number: -4, headRefName: 'release/2026-12-18', ...OURS },
       null,
     ]);
     expect(releasePrNumber(list, 'release/2026-12-18')).toBe(563);
@@ -150,7 +159,9 @@ describe('the release PR number', () => {
   });
   it("the PR view is checked field by field", () => {
     const ok = { state: 'OPEN', headRefOid: HEAD, baseRefName: 'develop', mergeable: 'MERGEABLE' };
-    expect(parsePrState(JSON.stringify(ok), 563)).toEqual({ number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE' });
+    expect(parsePrState(JSON.stringify(ok), 563)).toEqual({ number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE', intoDevelop: true });
+    expect(parsePrState(JSON.stringify({ ...ok, baseRefName: 'main' }), 563)?.intoDevelop).toBe(false);
+    expect(parsePrState(JSON.stringify({ ...ok, baseRefName: `develop\u202e${EVIL}${'x'.repeat(300)}` }), 563)?.base).toMatch(/^develop<img[^\u202e]{0,98}…$/u);
     expect(parsePrState(JSON.stringify({ ...ok, mergeable: 'WHATEVER' }), 563)?.mergeable).toBe('UNKNOWN');
     for (const bad of [{ ...ok, state: 'DRAFT' }, { ...ok, headRefOid: 'zz' }, { ...ok, baseRefName: 5 }]) expect(parsePrState(JSON.stringify(bad), 563)).toBeNull();
     expect(parsePrState('nope', 563)).toBeNull();
@@ -175,9 +186,10 @@ describe('the page: every value escaped', () => {
   it('hostile titles, branch, base and errors never open markup', () => {
     const html = renderReleasePanel({
       readAt: 'x',
-      next: { commit: EVIL, ahead: 3, stamp: { tree: EVIL, status: 'pass', finishedAt: EVIL } },
+      next: { commit: EVIL, ahead: 3, stamp: { tree: EVIL, status: 'pass', finishedAt: EVIL, runs: 2, skipped: [EVIL], flaky: [EVIL], earlierFailures: [EVIL] } },
+      fetchedAt: EVIL,
       held: { prs: [{ number: EVIL, title: EVIL }], more: 2 },
-      release: { branch: EVIL, pr: { number: EVIL, state: EVIL, head: EVIL, base: EVIL, mergeable: EVIL }, stamp: null },
+      release: { branch: EVIL, local: EVIL, headMatches: false, pr: { number: EVIL, state: EVIL, head: EVIL, base: EVIL, mergeable: EVIL, intoDevelop: false }, stamp: null },
     });
     expect(html).not.toContain('<img');
     expect(html).not.toContain(EVIL);
@@ -191,9 +203,10 @@ describe('the page: every value escaped', () => {
   });
   it('says it plainly', () => {
     const html = renderReleasePanel({
-      next: { commit: NEXT, ahead: 1, stamp: { tree: NEXT_TREE, status: 'old', finishedAt: null } },
+      next: { commit: NEXT, ahead: 1, stamp: { tree: NEXT_TREE, status: 'old', finishedAt: null, ...NONE } },
       held: { prs: [], more: 0 },
-      release: { branch: 'release/2026-12-18', pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'CONFLICTING' }, stamp: { tree: HEAD_TREE, status: 'none', finishedAt: null } },
+      fetchedAt: null,
+      release: { branch: 'release/2026-12-18', local: HEAD, headMatches: true, pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'CONFLICTING', intoDevelop: true }, stamp: { tree: HEAD_TREE, status: 'none', finishedAt: null, ...NONE } },
     });
     expect(html).toContain('next is 1 commit ahead of develop.');
     expect(html).toContain('Full check too old');
@@ -202,6 +215,8 @@ describe('the page: every value escaped', () => {
     expect(html).toContain('has conflicts');
     expect(html).toContain('No full check yet.');
     expect(html).toContain('add the <code>hold</code> label');
+    expect(html).toContain('Never fetched here.');
+    expect(html).not.toContain('differs');
   });
 });
 
@@ -210,6 +225,7 @@ describe('nothing written', () => {
     const common = tempDir();
     const stamps = join(common, STAMP_FOLDER);
     mkdirSync(stamps);
+    writeFileSync(join(common, 'FETCH_HEAD'), 'x');
     const now = Date.parse('2026-12-18T10:00:00Z');
     writeFileSync(join(stamps, `full-${HEAD_TREE}.json`), JSON.stringify({ kind: 'verify --full', commit: HEAD, tree: HEAD_TREE, finishedAt: '2026-12-18T09:00:00Z', ms: 1 }));
     const before = snapshot(common);
@@ -217,8 +233,9 @@ describe('nothing written', () => {
     const git = stubGit({ release: 'refs/remotes/origin/release/2026-12-18', common, calls: gitCalls });
     const { gh, calls } = stubGh();
     const p = await readReleasePanel({ git, gh, cwd: common, now: () => now });
-    expect(p.next).toEqual({ commit: NEXT, ahead: 7, stamp: { tree: NEXT_TREE, status: 'none', finishedAt: null } });
-    expect(p.release).toEqual({ branch: 'release/2026-12-18', pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE' }, stamp: { tree: HEAD_TREE, status: 'pass', finishedAt: '2026-12-18T09:00:00Z' } });
+    expect(p.next).toEqual({ commit: NEXT, ahead: 7, stamp: { tree: NEXT_TREE, status: 'none', finishedAt: null, ...NONE } });
+    expect(p.fetchedAt).toBe(statSync(join(common, 'FETCH_HEAD')).mtime.toISOString());
+    expect(p.release).toEqual({ branch: 'release/2026-12-18', local: HEAD, headMatches: true, pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE', intoDevelop: true }, stamp: { tree: HEAD_TREE, status: 'pass', finishedAt: '2026-12-18T09:00:00Z', runs: 1, skipped: [], flaky: [], earlierFailures: [] } });
     expect(p.held).toEqual({ prs: [{ number: 547, title: EVIL }], more: 0 });
     expect(new Set(gitCalls.map((a) => a[0]))).toEqual(new Set(['rev-parse', 'rev-list', 'for-each-ref']));
     for (const a of gitCalls) expect(a.join(' ')).not.toMatch(/--write|fetch|push|update-ref|tag |branch |checkout|reset|config/u);
@@ -236,8 +253,71 @@ describe('nothing written', () => {
   });
 });
 
+describe('review follow-ups', () => {
+  it('a release PR not into develop: said plainly, no pass shown', async () => {
+    const { common } = stampFixture({ finishedAt: '2026-12-18T09:00:00Z' });
+    const p = await readReleasePanel({ git: stubGit({ release: 'refs/remotes/origin/release/2026-12-18', common }), gh: stubGh({ base: 'main' }).gh, cwd: common, now: () => Date.parse('2026-12-18T10:00:00Z') });
+    expect(p.release?.pr?.intoDevelop).toBe(false);
+    expect(p.release?.stamp).toBeNull();
+    const html = renderReleasePanel(p);
+    expect(html).toContain('not into develop');
+    expect(html).not.toContain('Full check passed');
+  });
+  it("GitHub's head not the fetched branch's commit: said plainly", async () => {
+    const p = await readReleasePanel({ git: stubGit({ release: 'refs/remotes/origin/release/2026-12-18', localRelease: '5'.repeat(40) }), gh: stubGh().gh, cwd: '/nowhere', now: () => 0 });
+    expect(p.release?.headMatches).toBe(false);
+    expect(renderReleasePanel(p)).toContain('differs from the fetched branch');
+  });
+  it("pr view's exit code is honoured: a failure with JSON on stdout is still a failure", async () => {
+    const p = await readReleasePanel({ git: stubGit({ release: 'refs/remotes/origin/release/2026-12-18' }), gh: stubGh({ viewCode: 1 }).gh, cwd: '/nowhere', now: () => 0 });
+    expect(p.release?.pr).toBeNull();
+    expect(p.release?.error).toBe("Couldn't read GitHub.");
+  });
+  it("ghError never passes gh's own text through; only the env refusal", () => {
+    expect(ghError(new Error(`HTTP 401: token ghp_secret ${EVIL}`))).toBe("Couldn't read GitHub.");
+    expect(ghError('weird')).toBe("Couldn't read GitHub.");
+    expect(ghError(new Error(ghEnvProblem({ GH_HOST: 'x' })!))).toBe('GitHub not read: GH_HOST is set. Unset it.');
+  });
+  it('an old stamp, a future one, and a pass with skipped, retried and earlier-failed steps', () => {
+    const now = Date.parse('2026-12-18T10:00:00Z');
+    const old = stampFixture({ finishedAt: '2026-12-01T00:00:00Z' });
+    expect(stampFor(old.git, HEAD, { cwd: old.common, now })?.status).toBe('old');
+    const fut = stampFixture({ finishedAt: '2026-12-19T00:00:00Z' });
+    const f = stampFor(fut.git, HEAD, { cwd: fut.common, now })!;
+    expect(f.status).toBe('future');
+    const mixed = stampFixture({ finishedAt: '2026-12-18T09:00:00Z', skipped: ['e2e', 'audit'], flaky: ['api: a test'], earlierFailures: ['api: b'], runs: 2, oldestPassAt: '2026-12-18T08:00:00Z' });
+    const m = stampFor(mixed.git, HEAD, { cwd: mixed.common, now })!;
+    expect(m).toMatchObject({ status: 'pass', runs: 2, skipped: ['e2e', 'audit'], flaky: ['api: a test'], earlierFailures: ['api: b'] });
+    const html = (st: object) => renderReleasePanel({ next: { commit: NEXT, ahead: 0, stamp: st }, held: { prs: [], more: 0 }, release: null });
+    expect(html(m)).toContain('Full check passed');
+    expect(html(m)).toContain('with 2 skipped, 1 passed only on a retry, 1 failed in an earlier run.');
+    expect(html(f)).toContain('Full check dated in the future');
+    expect(html(f)).not.toContain('too old');
+    expect(html({ ...m, skipped: [], flaky: [], earlierFailures: [] })).not.toContain(', with');
+  });
+  it('cleanText never cuts a surrogate pair', () => {
+    const t = cleanText(`${'a'.repeat(TITLE_MAX - 2)}😀😀😀`);
+    expect(Array.from(t)).toHaveLength(TITLE_MAX);
+    expect(t.endsWith('😀…')).toBe(true);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/u.test(t)).toBe(false);
+  });
+  it('the fetch time is shown; the console says it does not fetch', () => {
+    const html = renderReleasePanel({ fetchedAt: '2026-12-18T09:00:00Z', next: { ahead: 0 }, held: { prs: [], more: 0 }, release: null });
+    expect(html).toContain('Last fetched');
+    expect(html).toContain("The console doesn't fetch.");
+  });
+});
+
+/** A stamp folder holding one record for HEAD's tree, and a git that names it. */
+function stampFixture(st: { finishedAt: string; skipped?: string[]; flaky?: string[]; earlierFailures?: string[]; runs?: number; oldestPassAt?: string }): { common: string; git: GitRun } {
+  const common = tempDir();
+  mkdirSync(join(common, STAMP_FOLDER));
+  writeFileSync(join(common, STAMP_FOLDER, `full-${HEAD_TREE}.json`), JSON.stringify({ kind: 'verify --full', commit: HEAD, tree: HEAD_TREE, ms: 1, ...st }));
+  return { common, git: stubGit({ release: 'refs/remotes/origin/release/2026-12-18', common }) };
+}
+
 /** A stub git answering the panel's reads; records each argv. */
-function stubGit(o: { release: string; common?: string; calls?: string[][] }): GitRun {
+function stubGit(o: { release: string; common?: string; calls?: string[][]; localRelease?: string }): GitRun {
   return (args) => {
     o.calls?.push(args);
     const k = args.join(' ');
@@ -247,18 +327,20 @@ function stubGit(o: { release: string; common?: string; calls?: string[][] }): G
     if (k === `rev-parse --verify --quiet ${NEXT}^{tree}`) return { status: 0, stdout: NEXT_TREE };
     if (k === `rev-parse --verify --quiet ${HEAD}^{tree}`) return { status: 0, stdout: HEAD_TREE };
     if (k === 'rev-parse --git-common-dir') return o.common ? { status: 0, stdout: o.common } : { status: 1, stdout: '' };
+    if (k === 'rev-parse --git-path FETCH_HEAD') return o.common ? { status: 0, stdout: join(o.common, 'FETCH_HEAD') } : { status: 1, stdout: '' };
+    if (k === 'rev-parse --verify --quiet refs/remotes/origin/release/2026-12-18^{commit}') return { status: 0, stdout: o.localRelease ?? HEAD };
     return { status: 1, stdout: '' };
   };
 }
 
 /** A stub gh: the held list, the release branch's PRs and PR 563's view; records each argv. */
-function stubGh(): { gh: GhRun; calls: string[][] } {
+function stubGh(o: { base?: string; head?: string; viewCode?: number } = {}): { gh: GhRun; calls: string[][] } {
   const calls: string[][] = [];
   const gh: GhRun = async (args) => {
     calls.push(args);
     if (args[1] === 'list' && args.includes('--label')) return { code: 0, stdout: JSON.stringify([{ number: 547, title: EVIL }]) };
-    if (args[1] === 'list') return { code: 0, stdout: JSON.stringify([{ number: 563, headRefName: 'release/2026-12-18' }]) };
-    if (args[1] === 'view') return { code: 0, stdout: JSON.stringify({ state: 'OPEN', headRefOid: HEAD, baseRefName: 'develop', mergeable: 'MERGEABLE' }) };
+    if (args[1] === 'list') return { code: 0, stdout: JSON.stringify([{ number: 563, headRefName: 'release/2026-12-18', ...OURS }]) };
+    if (args[1] === 'view') return { code: o.viewCode ?? 0, stdout: JSON.stringify({ state: 'OPEN', headRefOid: o.head ?? HEAD, baseRefName: o.base ?? 'develop', mergeable: 'MERGEABLE' }) };
     return { code: 1, stdout: '' };
   };
   return { gh, calls };

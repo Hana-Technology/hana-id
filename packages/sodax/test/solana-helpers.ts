@@ -258,15 +258,15 @@ export function sodaxSendMessageIxs(): TransactionInstruction[] {
 const MEMO = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 const memo = (text: string) => new TransactionInstruction({ programId: MEMO, keys: [], data: Buffer.from(text) });
 
-/** Transactions Journear refuses, each with the reason the vault gives. */
-export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: string }[] {
+/** Transactions Journear refuses, each with the reason the vault gives; `sodaxDeposit` when the add-on's words name the raw-mode member. */
+export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: string; sodaxDeposit?: true }[] {
   const table = new AddressLookupTableAccount({ key: Keypair.fromSeed(new Uint8Array(32).fill(4)).publicKey, state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses: [RECIPIENT] } });
   return [
     ...moreRefusedFixtures(),
-    { name: 'a Sodax native deposit (v0, as the kit signs it)', bytes: v0(sodaxDepositIxs()).serialize(), reason: 'solana_not_one_instruction' },
-    { name: 'a Sodax token deposit', bytes: v0(sodaxDepositIxs(USDC_DEVNET)).serialize(), reason: 'solana_not_one_instruction' },
+    { name: 'a Sodax native deposit (v0, as the kit signs it)', bytes: v0(sodaxDepositIxs()).serialize(), reason: 'solana_not_one_instruction', sodaxDeposit: true },
+    { name: 'a Sodax token deposit', bytes: v0(sodaxDepositIxs(USDC_DEVNET)).serialize(), reason: 'solana_not_one_instruction', sodaxDeposit: true },
     { name: 'a Sodax message to the hub (send_message)', bytes: v0(sodaxSendMessageIxs()).serialize(), reason: 'solana_not_one_instruction' },
-    { name: 'a Sodax deposit, legacy', bytes: unsignedLegacy(legacy(sodaxDepositIxs())), reason: 'solana_not_one_instruction' },
+    { name: 'a Sodax deposit, legacy', bytes: unsignedLegacy(legacy(sodaxDepositIxs())), reason: 'solana_not_one_instruction', sodaxDeposit: true },
     { name: 'a compute-budget step before a plain send', bytes: v0([ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }), transfer()]).serialize(), reason: 'solana_not_one_instruction' },
     { name: 'a memo after a plain send', bytes: unsignedLegacy(legacy([transfer(), memo('hi')])), reason: 'solana_not_one_instruction' },
     { name: 'a call to another program', bytes: unsignedLegacy(legacy([memo('hi')])), reason: 'solana_other_program' },

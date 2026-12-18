@@ -134,7 +134,7 @@ describe('the Solana entry (@hana-id/sodax/solana)', () => {
   });
 
   it('exports the networks, their Wallet Standard chain ids (frozen), registerSodaxSolanaWallet and createSodaxSolanaProvider', () => {
-    expect(Object.keys(solana).sort()).toEqual(['SODAX_SOLANA_CHAINS', 'SOLANA_CONFIRM_POLL_MS', 'SOLANA_CONFIRM_TIMEOUT_MS', 'createSodaxSolanaProvider', 'registerSodaxSolanaWallet']);
+    expect(Object.keys(solana).sort()).toEqual(['SODAX_DEPOSIT_NEEDS_RAW_MODE', 'SODAX_DEPOSIT_NOT_ON_DEVNET', 'SODAX_SOLANA_CHAINS', 'SOLANA_CONFIRM_POLL_MS', 'SOLANA_CONFIRM_TIMEOUT_MS', 'createSodaxSolanaProvider', 'registerSodaxSolanaWallet']);
     expect(solana.registerSodaxSolanaWallet).toBeTypeOf('function');
     expect(solana.createSodaxSolanaProvider).toBeTypeOf('function');
     expect([solana.SOLANA_CONFIRM_POLL_MS, solana.SOLANA_CONFIRM_TIMEOUT_MS]).toEqual([2_000, 60_000]);

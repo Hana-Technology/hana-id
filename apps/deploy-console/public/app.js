@@ -1,13 +1,13 @@
 // The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
 // Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
 // script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
-// Deploy box's and the Release box's COOP check: a JSON POST with the console's token (start, COOP check) or the run's
-// (answer, stop), read from /api/deploy.
-import { answerFits, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderRun, runSectionTitle } from './render.js';
+// Deploy box's, the Release box's steps and the contract's Build and Check: a JSON POST with the console's token (start,
+// COOP check, build, check) or the run's (answer, stop), read from /api/deploy.
+import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', sending: false };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', sending: false, buildConfirm: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -44,10 +44,26 @@ function paintContract() {
   const chainNow = c && c.blockMs ? c.blockMs + (Date.now() - state.contractAt) : Date.now();
   // Keep open <details> open across the countdown's repaint.
   const open = [...$('contract').querySelectorAll('details')].map((d) => d.open);
-  $('contract').innerHTML = renderContract(c, chainNow);
+  const typing = $('build-confirm-input');
+  const typed = typing ? { value: typing.value, focus: document.activeElement === typing } : null;
+  $('contract').innerHTML = renderContract(c, chainNow, { actions: contractActions() });
+  const input = $('build-confirm-input');
+  if (input && typed) {
+    input.value = typed.value;
+    if (typed.focus) input.focus();
+  }
+  fitBuild();
   [...$('contract').querySelectorAll('details')].forEach((d, i) => {
     if (open[i] !== undefined) d.open = open[i];
   });
+}
+
+/** Build and Check: offered once the deploy state is read; off while anything runs or a request is out. */
+function contractActions() {
+  const d = state.deploy;
+  if (!d || d.error || !d.token) return null;
+  const off = state.sending || Boolean(d.busy) || Boolean(d.elsewhere) || Boolean(d.contractElsewhere);
+  return { off, elsewhere: Boolean(d.contractElsewhere), confirming: state.buildConfirm && !off };
 }
 
 /** Repaints a section without closing what the person opened. */
@@ -103,6 +119,7 @@ function paintDeploy() {
   fitAnswer();
   const lines = $('deploy-lines');
   if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
+  paintContract();
   paintRelease();
 }
 /** Repaints the Release box, keeping the output scrolled to the end. */
@@ -143,6 +160,30 @@ async function act(fn, where = 'deployError') {
 }
 const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
 const startCoop = () => act(() => post('/api/release/coop', state.deploy?.token, { env: state.env }), 'releaseError');
+const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
+/** Build asks first while an upgrade is under way (the env name typed); Check never does. */
+function startContract(b) {
+  const step = b.dataset.step === 'check' ? 'check' : 'build';
+  if (step === 'build' && buildUnderWay(state.contract)) {
+    state.buildConfirm = true;
+    paintContract();
+    $('build-confirm-input')?.focus();
+    return;
+  }
+  void postContract(step);
+}
+/** The confirm's Build is on only once the env name is typed. */
+function fitBuild() {
+  const input = $('build-confirm-input');
+  const b = document.querySelector('button[data-act="build-confirm"]');
+  if (input && b) b.disabled = state.sending || !answerFits(input.value, '', input.dataset.env);
+}
+function confirmBuild() {
+  const input = $('build-confirm-input');
+  if (!input || !answerFits(input.value, '', input.dataset.env)) return;
+  state.buildConfirm = false;
+  void postContract('build');
+}
 const answer = () => {
   const r = state.deploy?.run;
   const input = $('confirm-input');
@@ -191,13 +232,21 @@ document.addEventListener('click', (ev) => {
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
   else if (act === 'start') void startRun(b);
   else if (act === 'coop') void startCoop();
+  else if (act === 'contract') startContract(b);
+  else if (act === 'build-confirm') confirmBuild();
+  else if (act === 'build-cancel') {
+    state.buildConfirm = false;
+    paintContract();
+  }
   else if (act === 'confirm') void answer();
   else if (act === 'stop-run') void stopRun();
 });
 document.addEventListener('input', (ev) => {
   if (ev.target?.id === 'confirm-input') fitAnswer();
+  if (ev.target?.id === 'build-confirm-input') fitBuild();
 });
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target?.id === 'build-confirm-input') return confirmBuild();
   if (ev.key !== 'Enter' || ev.target?.id !== 'confirm-input') return;
   const b = document.querySelector('button[data-act="confirm"]');
   if (b && !b.disabled) void answer();

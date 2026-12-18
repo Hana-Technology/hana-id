@@ -233,7 +233,12 @@ export function isSuiHashMessage(bytes: Uint8Array): boolean {
 export { isHashMessage, isStellarHashMessage };
 
 /** A mainnet a test app may not sign for, as the request names it. */
-export type MainnetRefusal = { chain: 'stellar'; networkPassphrase: string } | { chain: 'evm'; chainId: number } | { chain: 'near'; network: string };
+export type MainnetRefusal =
+  | { chain: 'stellar'; networkPassphrase: string }
+  | { chain: 'evm'; chainId: number }
+  | { chain: 'near'; network: string }
+  | { chain: 'solana'; network: 'mainnet' }
+  | { chain: 'sui'; network: 'mainnet' };
 
 /**
  * The mainnet this sign request is for, or null when a test app may sign it (a test network, or a request that names
@@ -268,13 +273,15 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
     case 'near_signMessage':
       return null;
     case 'solana_signTransaction':
-      // Phase 1 (D1095): every app's Solana request names devnet, the only network the port takes; the vault checks
-      // the transaction's recent blockhash on the env's devnet providers before any popup.
-      return null;
+      // Phase 1 (D1095): a request naming devnet is a test one; the vault checks the transaction's recent blockhash on
+      // the env's devnet providers before any popup. M3d: one naming mainnet is mainnet's, so a test app signs it only
+      // under the mainnet demo (valued under its cap), after both mainnet providers vouch for the blockhash.
+      return request.params.network === 'mainnet' ? { chain: 'solana', network: 'mainnet' } : null;
     case 'sui_signTransaction':
-      // Phase 1 (D1095): every app's Sui request names testnet, the only network the port takes; the vault checks the
-      // transaction's gas coins on the env's testnet provider before any popup.
-      return null;
+      // Phase 1 (D1095): a request naming testnet is a test one; the vault checks the transaction's coins on the env's
+      // testnet providers before any popup. M3e: one naming mainnet is mainnet's, so a test app signs it only under the
+      // mainnet demo (valued under its cap), after both mainnet providers vouch for its coins.
+      return request.params.network === 'mainnet' ? { chain: 'sui', network: 'mainnet' } : null;
     case 'solana_signMessage':
     case 'sui_signPersonalMessage':
       // A message names no network (as personal_sign and NEP-413).

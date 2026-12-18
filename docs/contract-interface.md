@@ -22,8 +22,8 @@ the Google and email exit clients in force, ran v5 from 2026-12-09 to 2026-12-14
 (below); nothing is on mainnet. Its code hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh` until 2026-12-08,
 then `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3` (the toolchain step and the identity-key refusal, D969, one
 governed upgrade, `state_version` still 4) until 2026-12-09, then `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (v5,
-`state_version` 5) until 2026-12-14, and since then is `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (v7,
-`state_version` 7; `operations.md` "What sandbox-dev runs").
+`state_version` 5) until 2026-12-14, then `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (v7, `state_version` 7) until 2026-12-18, and since then is `FU7KVxU2WYjL3SwvMCtweNjsPtArcnfNMp5hvzSEJEgA` (v7, 730,648 bytes; `operations.md` "What sandbox-dev
+runs").
 The toolchain step (2026-12-04, PR 197; deployed to sandbox-dev 2026-12-08) builds the same v4 source
 with near-sdk 5.30.2 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, event, state layout, byte layout, path or
 derivation changed, so **no address changes**; the sandbox test
@@ -2142,7 +2142,7 @@ with `cargo near build non-reproducible-wasm --no-abi` (Rust 1.95.0, cargo-near 
 carries (`operations.md` "Upgrading the signer to v7"), and the one sandbox-dev runs since 2026-12-14
 (`contract:prepare` built the same hash there); a later commit to the contract's source gives another hash.
 
-**The v7 build on Rust's standard allocator** (2026-12-17, D1150; built, not deployed): the same v7 source with
+**The v7 build on Rust's standard allocator** (2026-12-17, D1150; on sandbox-dev since 2026-12-18: council proposal #26, `execute_upgrade` transaction `7GjUvGXYk1MvokSSywTyPdZzzpgAeYhKGkimBhnWqc3P`, `contract:verify` all PASS): the same v7 source with
 `default-features = false` on near-sdk 5.30.2 in `contracts/hana-signer/Cargo.toml`, which drops near-sdk's only
 default feature, `wee_alloc` (unmaintained, RUSTSEC-2022-0054). The wasm then uses Rust's standard allocator
 (dlmalloc). wee_alloc and the 5 crates only it pulled in (`memory_units`, `cfg-if` 0.1, `winapi` and its two target

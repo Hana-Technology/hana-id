@@ -68,6 +68,12 @@ export const solanaMainnetSchema = z
     rpcFallback: urlString().optional(),
     /** Optional: the approval window's mainnet test run (solanaMainnetPreviewSchema). */
     preview: solanaMainnetPreviewSchema.optional(),
+    /**
+     * M3d: `true` lets the staff mainnet demo sign Solana mainnet sends in this env (a demo build; each app still needs
+     * the staff switch). Absent, every Solana mainnet request is refused before any popup. Never set before the
+     * test-send check (D1165) is deployed and seen working (docs/operations.md, the switch-on steps).
+     */
+    demoSends: z.literal(true).optional(),
   })
   .strict();
 

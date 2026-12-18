@@ -61,7 +61,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Its Release box's COOP check (`src/release.ts`) runs the COOP canary in the same slot (fixed argv, own process group, 5-minute limit) and notes a pass for a clean commit in `.secrets/<env>/coop-passed.json` | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-coop-check` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "The COOP check") |
+| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Its Release box's COOP check (`src/release.ts`) runs the COOP canary in the same slot (fixed argv, own process group, 5-minute limit) and notes a pass for a clean commit in `.secrets/<env>/coop-passed.json`. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-coop-check`, `feat/console-contract-build-check` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "The COOP check", "Build and Check from the console") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -1675,9 +1675,13 @@ Solana request and export is refused (4200), no provider is asked. The block may
 `EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
 (a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
 (D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
-app in a dev testnet env; else none, and no mainnet provider is ever asked), and no mainnet request reaches it: the
-port still takes only `devnet` (M3 opens mainnet). In such a build each devnet request is also asked of it (M2g, the
-test-send check, below).
+app in a dev testnet env; else none, and no mainnet provider is ever asked). Since M3d the port takes `mainnet`, and
+a mainnet request reaches the view only under the staff demo: the env's `solana.mainnet.demoSends` flag
+(`HanaEnv.solanaMainnetSends`), the test-send check wired (`solanaTestSendWired`), a demo build and the staff switch
+(`vault.ts` `solanaMainnetRules`, `signing.ts` `solanaMainnetAllowed`; any other app or build gets `mainnet_not_allowed`
+before any popup). The subject's network is the one value the providers, the window and the signer see; a mainnet
+request is asked of mainnet's view before the popup and again before signing. In such a build each devnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
@@ -1744,7 +1748,7 @@ AdvanceNonceAccount in both shapes (a plain send's second instruction, a token s
 the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
 mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
 The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
-{recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
+{recipient}", the network "Solana (test network)", or "Solana mainnet" for a staff mainnet demo request (D1178), the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
@@ -1836,8 +1840,13 @@ block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/REA
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
 run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
 `suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
-and no mainnet request reaches it: the port still takes only `testnet` (M3 opens mainnet). In such a build each
-testnet request is also asked of it (M2g, the test-send check, below).
+Since M3e the port takes `mainnet`, and a mainnet request reaches the view only under the staff demo: the env's
+`sui.mainnet.demoSends` flag (`HanaEnv.suiMainnetSends`), the test-send check wired (`suiTestSendWired`), a demo build
+and the staff switch (`vault.ts` `suiMainnetRules`, `signing.ts` `suiMainnetAllowed`; any other app or build gets
+`mainnet_not_allowed` before any popup). The subject's network is the one value the providers (with the signing rule
+run for it), the window and the signer see; a Sui send has no ask again before signing (a coin at its version and
+digest is a fixed fact). A mainnet send's network row reads "Sui mainnet". In such a build each testnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1916,7 +1925,7 @@ one shape with no coin object, a plain SUI send paid by the address balance's re
 mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
 with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path asks mainnet the same way
 ("Solana requests" above). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
-network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
+network "Sui (test network)" ("Sui mainnet" for a mainnet send, M3e), the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
@@ -2254,11 +2263,13 @@ and the hub, not yet checked against Circle's page by a person; Sui's from Circl
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
 and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
-reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
-sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
+reads "The demo can't value this, so it won't sign it", a send from another wallet "This send is from another wallet,
+so the demo won't sign it." (`DEMO_OTHER_WALLET_WORDS`, the Tech Lead's wording, D1175 point 1, still
+`mainnet_demo_unknown_call` with `detail` "a send from another address") and a missing price "No price for this
+token, so the demo won't sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
-a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
-`assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
+a devnet or testnet request is valued by nothing. Since M3d (Solana) and M3e (Sui) the port takes `mainnet`, and the
+vault lets such a request reach this code only under the staff demo's rule.
 
 The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` or `mainnet`; required
 since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
@@ -2540,7 +2551,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
    (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a, which nothing reads yet: the deposit on the source chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
+   the payout at the book's live price by symbol, M3f), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
@@ -2551,13 +2563,22 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
+   **A swap's minimum (M3f, D1174).** Last, after the cap: a swap whose deposited and output assets both have live
+   prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
+   rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
+   with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
+   price fixed there is no floor. Sends, transfers, approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Never auto-approved.
 4. After signing, the vault reports `POST /v1/mainnet-demo/events` (chain, network, kind, USD value), signed by the
    session key with the session's wallet proof of the address; no key or bytes. The API checks the proofs, the
    session on chain and single use, and stores a `mainnet_signature` row naming the session's user, shown to staff
-   as "reported by the vault".
+   as "reported by the vault". Since M3b (hot-DB migration 0061) the API also takes a Solana or Sui report (`network`
+   `mainnet`, `solana_tx` / `sui_tx`, the Sui proof's 97 bytes), only where the env has that chain's wallet switch on;
+   since M3d the vault sends a Solana one and since M3e a Sui one (each wallet proof made with the signature, by the
+   same key; it shows the session controls the address and is not tied to the transaction), once the switch-on sets
+   `demoSends`.
 
 ### Revoke and logout
 

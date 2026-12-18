@@ -357,3 +357,36 @@ describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 
     }
   });
 });
+
+describe('every token limit is recorded (security review of PR 562)', () => {
+  const limits = sui.filter((p): p is SuiObjectRecord => p.kind === 'sui-object' && p.dynamicField?.parent === (RATE_STATE.fields.token_configs as { id: string }).id);
+  const RL_CAP = sui.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limits-admin-cap')!;
+  const swap = (f: (p: (typeof R.programs)[number]) => (typeof R.programs)[number] | null): ReviewedProgramRecord => ({ ...R, programs: R.programs.map(f).filter((p): p is (typeof R.programs)[number] => p !== null) });
+
+  it('as many as the table holds, each at the id its key makes, offline', () => {
+    expect(limits).toHaveLength(Number((RATE_STATE.fields.token_configs as { size: string }).size));
+    for (const p of limits) expect(suiDynamicFieldId(p.dynamicField!.parent, p.dynamicField!.keyType, p.dynamicField!.key), p.id).toBe(p.object);
+    expect(new Set(limits.map((p) => p.object)).size).toBe(limits.length);
+  });
+
+  it('a raised limit on any token fails, not only SUI and USDC', async () => {
+    for (const p of limits.filter((x) => x.id !== SUI_LIMIT.id).slice(0, 3)) {
+      const r = await run(objectTweak(p.object, (o) => ({ ...o, json: { ...o.json, value: { ...(o.json!.value as object), rate_per_second: '999999999999' } } })));
+      expect(r.failures.filter((f) => f.startsWith(`reviewed-programs ${p.id}: fields is`)), p.id).toHaveLength(2);
+    }
+  });
+
+  it('one limit fewer than the table: the record fails unless a use of the rate limits’ AdminCap fails the check', () => {
+    const fewer = swap((p) => (p.id === limits.at(-1)!.id ? null : p));
+    expect(recordNetworkProblems(fewer)).toEqual([`reviewed-programs ${RL_CAP.id}: ${limits.length - 1} of the ${limits.length} token limits are recorded: record them all, or make a use of this cap fail the check (moveFails)`]);
+    const strict = swap((p) => (p.id === limits.at(-1)!.id ? null : p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
+    expect(recordNetworkProblems(strict)).toEqual([]);
+  });
+
+  it('with moveFails, a use of the rate limits’ AdminCap fails', async () => {
+    const strict = swap((p) => (p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
+    const r = await run(objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n })), strict);
+    expect(r.failures).toHaveLength(2);
+    for (const f of r.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${RL_CAP.id}: object version .* it was used since the record`, 'u'));
+  });
+});

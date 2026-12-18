@@ -2,10 +2,9 @@
 // valued under the $9.99 cap with the largest fee each can pay, the offline network refusal both ways, the signers
 // that take a required network and are still no network gate, and the hostile shapes each refused with its own reason.
 //
-// Nothing here can reach the vault: no approval subject can name Solana or Sui mainnet yet (the port's names are the
-// test networks until M3d and M3e; solsui-mainnet-pins.test.ts gate 2). So a mainnet request is decoded here with the
-// same rules the decoder runs, on mainnet's token list, and valued with assessMainnetDemoDecoded, the same checks
-// assessMainnetDemo runs after its decode.
+// Written before the port took Solana or Sui mainnet (M3d, M3e), so a mainnet request is decoded here with the same
+// rules the decoder runs, on mainnet's token list, and valued with assessMainnetDemoDecoded, the same checks
+// assessMainnetDemo runs after its decode. The vault's end-to-end path is in packages/web's *-mainnet-demo tests.
 import { bcs } from '@mysten/sui/bcs';
 import { ComputeBudgetProgram, PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
@@ -23,6 +22,7 @@ import {
   assessSolana,
   assessSui,
   DEMO_CANT_VALUE_WORDS,
+  DEMO_OTHER_WALLET_WORDS,
   DEMO_NO_PRICE_WORDS,
   demoNetworkOf,
   usdOf,
@@ -31,11 +31,12 @@ import {
 import { decodeSolanaMessage } from '../src/solana/codec.ts';
 import { signSolanaTransfer } from '../src/solana/sign.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS, solanaTokenSend, solanaTransaction } from '../src/solana/token.ts';
-import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiTransactionDigest } from '../src/sui/codec.ts';
+import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiTransactionDigest } from '../src/sui/codec.ts';
+import { signSuiTransfer } from '../src/sui/sign.ts';
 import { suiTokenSend, suiTransaction } from '../src/sui/token.ts';
 import { OTHER, PublicKey as SolanaKey, RECIPIENT as SOLANA_RECIPIENT, USER_ADDRESS as SOLANA_USER, USER_SEED as SOLANA_SEED, advanceNonce, legacyWire, lookupTable, messageOf, transfer, v0Wire } from './solana-fixtures.ts';
 import { NATIVE_MINT, TOKEN_2022_PROGRAM_ID, TOKEN_SEND_LEGACY, USDC as DEVNET_USDC, UNLISTED as UNLISTED_MINT, tokenSendIxs } from './solana-token-fixtures.ts';
-import { GAS_COIN, OTHER_ADDRESS, RECIPIENT as SUI_RECIPIENT, USER_ADDRESS as SUI_USER, plainData, serialize } from './sui-fixtures.ts';
+import { GAS_COIN, OTHER_ADDRESS, RECIPIENT as SUI_RECIPIENT, USER_ADDRESS as SUI_USER, USER_SEED as SUI_SEED, plainData, serialize } from './sui-fixtures.ts';
 import { COIN_A, TESTNET_USDC, UNLISTED as UNLISTED_TYPE, edited } from './sui-token-fixtures.ts';
 
 const { createCoinReservationRef } = (await import(new URL('../node_modules/@mysten/sui/dist/utils/coin-reservation.mjs', import.meta.url).href)) as {
@@ -334,6 +335,45 @@ describe('hostile Sui requests', () => {
     expect(reasonOf(sui(reserved(SUI_TESTNET_CHAIN_IDENTIFIER), 'testnet'))).toBe('ok');
   });
 
+  // M3e (PR 565 review): a payment of the reservation alone spends no owned object, so on mainnet it needs the empty
+  // payment's bounded, chain-naming expiration; testnet's rule is unchanged.
+  describe('a reservation-only payment on mainnet needs a bounded expiration naming mainnet (replay)', () => {
+    const only = (chain: string, expiration: unknown = { None: true }) => {
+      const d = plainData(1n);
+      return serialize({ V1: { ...d.V1, gasData: { ...d.V1.gasData, payment: [createCoinReservationRef(10_000_000n, SUI_USER, chain, 10)] }, expiration } as never });
+    };
+    const during = (minEpoch: string | null, maxEpoch: string | null, chain = SUI_MAINNET_CHAIN_IDENTIFIER) => ({ ValidDuring: { minEpoch, maxEpoch, minTimestamp: null, maxTimestamp: null, chain, nonce: 7 } });
+
+    it('no expiration: refused on mainnet (sui_no_gas_payment), still signed on testnet', () => {
+      expect(sui(only(SUI_MAINNET_CHAIN_IDENTIFIER), 'mainnet')).toMatchObject({ ok: false, reason: 'sui_no_gas_payment' });
+      expect(reasonOf(sui(only(SUI_TESTNET_CHAIN_IDENTIFIER), 'testnet'))).toBe('ok');
+      expect(() => signSuiTransfer(SUI_SEED, only(SUI_MAINNET_CHAIN_IDENTIFIER), 'mainnet')).toThrow(SUI_REFUSALS.sui_no_gas_payment);
+    });
+
+    it('ValidDuring naming mainnet, this epoch and the next (or the one): passes and signs', () => {
+      expect(reasonOf(sui(only(SUI_MAINNET_CHAIN_IDENTIFIER, during('10', '11')), 'mainnet'))).toBe('ok');
+      expect(reasonOf(sui(only(SUI_MAINNET_CHAIN_IDENTIFIER, during('10', '10')), 'mainnet'))).toBe('ok');
+      expect(() => signSuiTransfer(SUI_SEED, only(SUI_MAINNET_CHAIN_IDENTIFIER, during('10', '11')), 'mainnet')).not.toThrow();
+    });
+
+    it.each([
+      ['an open end', during('10', null)],
+      ['an open start', during(null, '11')],
+      ['epochs out of order', during('11', '10')],
+      ['a window of three epochs', during('10', '12')],
+    ])('H %s: refused (sui_no_gas_payment)', (_name, expiration) => {
+      expect(reasonOf(sui(only(SUI_MAINNET_CHAIN_IDENTIFIER, expiration), 'mainnet'))).toBe('sui_no_gas_payment');
+    });
+
+    it('H a bounded expiration naming testnet in a mainnet request: sui_other_network', () => {
+      expect(reasonOf(sui(only(SUI_MAINNET_CHAIN_IDENTIFIER, during('10', '11', SUI_TESTNET_CHAIN_IDENTIFIER)), 'mainnet'))).toBe('sui_other_network');
+    });
+
+    it('a coin object beside the reservation spends an owned object: no expiration needed, as before', () => {
+      expect(reasonOf(sui(reserved(SUI_MAINNET_CHAIN_IDENTIFIER), 'mainnet'))).toBe('ok');
+    });
+  });
+
   it('an expiration naming the other chain: sui_other_network both ways', () => {
     expect(reasonOf(sui(expiring(SUI_TESTNET_CHAIN_IDENTIFIER), 'mainnet'))).toBe('sui_other_network');
     expect(reasonOf(sui(expiring(SUI_MAINNET_CHAIN_IDENTIFIER), 'testnet'))).toBe('sui_other_network');
@@ -359,19 +399,21 @@ describe('only the signer’s own send is valued (a direct caller can’t value 
     const s = decoded(sui(suiSend(1n)));
     const st = decoded(sui(suiUsdc(1n)));
     for (const d of [sol, tok]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'solana', network: 'mainnet' } });
-      expect(thrown(() => assessSolana(d, OTHER_SOLANA, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
+      expect(assessMainnetDemoDecoded(d, OTHER_SOLANA, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, detail: 'a send from another address', network: { chain: 'solana', network: 'mainnet' } });
+      expect(thrown(() => assessSolana(d, OTHER_SOLANA, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSolana(d, SOLANA_USER, value)).not.toThrow();
     }
     for (const d of [s, st]) {
-      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, detail: 'a send from another address', network: { chain: 'sui', network: 'mainnet' } });
-      expect(thrown(() => assessSui(d, OTHER_ADDRESS, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_CANT_VALUE_WORDS, extra: { detail: 'a send from another address' } });
+      expect(assessMainnetDemoDecoded(d, OTHER_ADDRESS, NOW)).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, detail: 'a send from another address', network: { chain: 'sui', network: 'mainnet' } });
+      expect(thrown(() => assessSui(d, OTHER_ADDRESS, value))).toEqual({ reason: 'mainnet_demo_unknown_call', message: DEMO_OTHER_WALLET_WORDS, extra: { detail: 'a send from another address' } });
       expect(() => assessSui(d, SUI_USER, value)).not.toThrow();
     }
   });
 
   it('the approved short lines; each case stays in `detail` (and the token in `token`) for developers', () => {
     expect(DEMO_CANT_VALUE_WORDS).toBe('The demo can’t value this, so it won’t sign it');
+    // The Tech Lead's 2026-12-18 wording for a send from another wallet; its case stays in `detail`.
+    expect(DEMO_OTHER_WALLET_WORDS).toBe('This send is from another wallet, so the demo won’t sign it.');
     expect(DEMO_NO_PRICE_WORDS).toBe('No price for this token, so the demo won’t sign it');
     // Another network, reached only by a direct caller (the entry point refuses a test network first).
     const devnet = decoded(solana(solSend(1n), 'devnet'));

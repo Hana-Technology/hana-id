@@ -8,8 +8,8 @@
 // ceiling: the highest price, and so the strictest cap.
 //
 // SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
-// Sui sends later; a price alone enables nothing (no Solana or Sui mainnet request is signed until M3d, M3e and the
-// Tech Lead's switch-on). The SDK's page gets a four-asset view of the book (mainnetDemoPagePrices): a 0.9.0 SDK
+// Sui sends (M3c); a price alone enables nothing (no Solana or Sui mainnet request is signed before the Tech Lead's
+// switch-on of the env's `demoSends` flags). The SDK's page gets a four-asset view of the book (mainnetDemoPagePrices): a 0.9.0 SDK
 // checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and EURC and drops anything else.
 
 /** The assets the mainnet demo can value, by the symbol the vault's config uses. */

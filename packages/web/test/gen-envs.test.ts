@@ -677,6 +677,25 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     expect(env).not.toHaveProperty('suiMainnetPreview');
   });
 
+  it('M3d: `demoSends` becomes solanaMainnetSends / suiMainnetSends, only when the manifest says true; no manifest in envs/ has it', async () => {
+    const sends = manifest({ solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: true } }, sui: { ...sui, mainnet: { ...sui.mainnet, demoSends: true } } });
+    const env = hanaEnv(sends)!;
+    expect(env.solanaMainnetSends).toBe(true);
+    expect(env.suiMainnetSends).toBe(true);
+    const { solanaMainnetSends: _s, suiMainnetSends: _u, ...rest } = env;
+    expect(rest).toEqual(hanaEnv(on));
+    expect(hanaEnv(on)).not.toHaveProperty('solanaMainnetSends');
+    expect(hanaEnv(on)).not.toHaveProperty('suiMainnetSends');
+    const all = JSON.stringify(await generated(loadManifests()));
+    expect(all).not.toMatch(/MainnetSends|demoSends/u);
+    for (const m of loadManifests()) expect(JSON.stringify(m)).not.toContain('demoSends');
+    // Only `true`, only inside the mainnet block (which is itself dev-env only).
+    expect(() => manifest({ solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: false } } } as never)).toThrow();
+    expect(() => manifest({ solana: { ...solana, demoSends: true } } as never)).toThrow();
+    expect(() => manifest({ sui: { ...sui, mainnet: { ...sui.mainnet, demoSends: 'yes' } } } as never)).toThrow();
+    expect(() => manifest({ name: 'staging', solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: true } } } as never)).toThrow();
+  });
+
   it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
     expect(() => envsModule([{ ...on, name: 'staging' } as Manifest])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
     expect(() => envsModule([{ ...on, name: 'staging', solana: undefined } as Manifest])).toThrow(/sui is for local\*\/sandbox\* envs only/u);

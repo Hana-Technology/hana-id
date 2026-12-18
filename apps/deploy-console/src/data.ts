@@ -224,12 +224,15 @@ export function contractRunning(env: string, o: { root?: string; alive?: (pid: n
 }
 
 /** The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
-export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
+export function consoleActions(controller: DeployController, o: { root?: string; envs?: () => string[] } = {}): ConsoleActions {
   return {
     state: (env) => {
-      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const runs = read(env);
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere: !s.busy && anyContractRunning(runs), next: nextActions(runs.latest) };
+      // A contract step in a terminal on any env: Build writes the wasm path they all share.
+      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (o.envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: nextActions(runs.latest) };
     },
     start: controller.start,
     answer: controller.answer,

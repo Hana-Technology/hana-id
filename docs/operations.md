@@ -1379,6 +1379,13 @@ section, two buttons that use no key and send nothing:
   with the same checks before and after (`cargoBuildWasmAsync`, `scripts/lib/deploy-run.ts`), run as a child of its own
   process group with stdin closed; its output goes to the console's terminal, and the page gets "building: <time> so
   far, <n> crates compiled" every 15 s. It writes `.secrets/<env>/contract-upgrade.json`, as the terminal does.
+  After the build it reads HEAD and its tree again and fails, writing no record, if either moved (the terminal's
+  `contract:prepare` too): the page says "Don't switch branches while it builds." A switch and a switch back within
+  one build (A to B to A) leaves the same HEAD and tree and is not caught.
+- While the Contract section shows an upgrade in flight (a proposal for a build, or a passed one waiting to execute),
+  **Build** asks first: "An upgrade is under way. Build again? It replaces the build the council is voting on. Type
+  `<env>` to build." with **Build** (on once the env name is typed) and **Cancel**. The ask is the page's; the server
+  takes the env only, as for every Build.
 - **Check** runs `contract:verify <env>`: the same `contractVerify`, which writes the same
   `.secrets/<env>/contract-verified.json` pass `deploy:all` needs (D1157), through the lib's own code. It is a button
   for now; it will run by itself after the console's Execute, once that exists. It is the primary button once the
@@ -1386,13 +1393,19 @@ section, two buttons that use no key and send nothing:
 - Both are runs of the Deploy box's one slot: their output shows there ("Building", "Checking"), then "Built." or
   "Build failed: <reason>", "Check passed." or "Check failed: <reason>". One run at a time, as for a deploy: refused
   while the console runs anything (any env), while a deploy runs in a terminal on this machine, while a contract step
-  runs in a terminal on this machine ("A step is running in a terminal."), and under another console's lock. A
-  running Build or Check refuses a deploy ("a contract step runs already (<env>)").
-- **Stop** works at any time (not only at a question): the step's RPC refuses every read from then on, and the build's
-  whole process group gets SIGTERM, then SIGKILL 5 s later. The step fails and writes no record. Ctrl-C in the
-  console's terminal does the same (the build is in its own group, so the console ends it).
-- Neither asks a question: the console gives them `interactive` false and an `ask` that answers nothing, and their
-  RPC refuses any send. The record is the step's own, events only, as from the terminal (`createRecorder(…, { folder:
+  runs in a terminal on this machine ("a contract step runs in a terminal now (<env>)"; for Build on **any** env, as
+  every env's steps share the one wasm path, `contracts/hana-signer/target`; for Check on its own env), and under
+  another console's lock. A running Build or Check refuses a deploy ("a contract step runs already (<env>)"). The
+  check is one-way: the terminal's `contract:*` commands don't check the console, so don't start one while the console
+  builds.
+- **Stop** works at any time (not only at a question). Stop ends the build and any read still to come; a step past its
+  last read finishes. The build's whole process group gets SIGTERM, then SIGKILL 5 s later, and Build fails with no
+  record written ("Build failed: stopped from the deploy console", also when Stop lands just after the build ended
+  well). Each NEAR request has a 30 s limit, so Stop never waits longer on a read. Ctrl-C in the console's terminal
+  does the same (the build is in its own group, so the console ends it).
+- Neither asks a question: the console gives them `interactive` false and an `ask` that answers nothing. Their RPC is
+  an allow-list of the reads they make (`chainId`, `account`, `accessKeys`, `view`, `codeSize`, `blockTimeMs`);
+  anything else, a send or a raw `call` included, is refused. The record is the step's own, events only, as from the terminal (`createRecorder(…, { folder:
   false })`), so they show in the upgrade's legs and History like a terminal run.
 - The signing steps (Propose, Approve, Execute) are not in the console: run them in your terminal.
 
@@ -1401,8 +1414,10 @@ start does (the session cookie, `Origin`, `Sec-Fetch-Site`, JSON only, 4 KiB, th
 Their body is `{ "env": "<env>" }` and nothing else (any other field is refused), the env one of the console's list;
 the deploy's `/api/deploy/start` takes only the deploy's kinds. The console loads the contract-upgrade library only
 when a step runs. Tests: `apps/deploy-console/test/contract-run.test.ts` (the slot against a running deploy and the
-other way round, tokens, the lock, Stop, the real `contractPrepare` and `contractVerify` against the simulated chain,
-the same `contract-verified.json` bytes as the terminal's, `spawnCargo`'s process group), `test/server.test.ts`
+other way round, a terminal's contract step on another env, tokens, the lock, Stop (also after a build that passed),
+the real `contractPrepare` and `contractVerify` against the simulated chain, the same `contract-verified.json` bytes as
+the terminal's, the RPC allow-list, `spawnCargo`'s process group gone after Stop, a grandchild's included),
+`scripts/test/contract-upgrade.test.ts` (HEAD or tree moved during the build), `test/server.test.ts`
 (the new paths guarded like the deploy's: wrong Origin, no token, a stale token) and `test/render.test.ts`.
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
@@ -2006,7 +2021,8 @@ tries before it was over did nothing), `execute_upgrade`, reading the code hash 
 session-pool relay keys so they could call the new method. The Tech Lead asked for fewer hand-run commands, as D989 did
 for the databases. Now it is five commands, each run by a person in their own terminal, from a clean checkout of the
 commit being deployed (as for `deploy:prepare`), after `corepack pnpm verify --full`. Steps 1 and 5 can also run from
-the deploy console's **Build** and **Check** buttons (the same functions; "Build and Check from the console"):
+the deploy console's **Build** and **Check** buttons (the same functions; "Build and Check from the console").
+`contract:prepare` fails, writing no record, if HEAD or its tree moved while it built: don't switch branches meanwhile.
 
 ```sh
 corepack pnpm contract:prepare sandbox-dev                                                  # 1. builds and reads only: one summary, the next command

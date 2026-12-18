@@ -70,6 +70,9 @@ interface GitState {
   statusAfterBuild?: string;
   /** git can't read the contract's source at the record's commit. */
   noSource?: boolean;
+  /** HEAD and its tree after the build (a checkout switched while it built). */
+  headAfterBuild?: string;
+  treeAfterBuild?: string;
 }
 /** The git tree of contracts/hana-signer at HEAD (contract:verify notes it, D1051). */
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
@@ -81,8 +84,8 @@ function fakeGit(): GitRun {
   const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
   return (args) => {
     const k = args.join(' ');
-    if (k === 'rev-parse --verify HEAD') return ok(gitState.head ?? HEAD);
-    if (k === 'rev-parse --verify HEAD^{tree}') return ok(TREE);
+    if (k === 'rev-parse --verify HEAD') return ok(built && gitState.headAfterBuild !== undefined ? gitState.headAfterBuild : (gitState.head ?? HEAD));
+    if (k === 'rev-parse --verify HEAD^{tree}') return ok(built && gitState.treeAfterBuild !== undefined ? gitState.treeAfterBuild : TREE);
     if (k.startsWith('status ')) return { status: 0, stdout: built && gitState.statusAfterBuild !== undefined ? gitState.statusAfterBuild : (gitState.status ?? '') };
     if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return gitState.develop === null ? { status: 1, stdout: '' } : ok(gitState.develop ?? HEAD);
     if (k.startsWith('tag --points-at')) return ok('');
@@ -378,8 +381,26 @@ describe('contract:prepare', () => {
     rmSync(recordFile(ENV, roots.secretsRoot));
     const rejected = await prepare({ deps: { build: () => Promise.reject(new Error('Wasm build failed (exit null)')) } });
     expect(rejected.code).toBe(1);
-    expect(rejected.out).toContain('FAILED: the build failed: Wasm build failed (exit null)');
+    expect(rejected.out).toContain('FAILED: Wasm build failed (exit null)');
+    expect(rejected.out).not.toContain('the build failed: Wasm build failed');
     expect(() => readFileSync(recordFile(ENV, roots.secretsRoot))).toThrow();
+  });
+
+  it('fails without a record when the checkout moved to another commit or tree while it built (PR 568\'s review, M1)', async () => {
+    gitState.headAfterBuild = 'b'.repeat(40);
+    const moved = await prepare();
+    expect(moved.code).toBe(1);
+    expect(moved.out).toContain(`FAILED: the checkout changed while it built (HEAD was ${HEAD.slice(0, 12)} before the build, ${'b'.repeat(12)} after)`);
+    expect(moved.out).toContain("Don't switch branches while it builds");
+    expect(() => readFileSync(recordFile(ENV, roots.secretsRoot))).toThrow();
+    gitState.headAfterBuild = undefined;
+    built = false;
+    gitState.treeAfterBuild = 'c'.repeat(40);
+    expect((await prepare()).code).toBe(1);
+    expect(() => readFileSync(recordFile(ENV, roots.secretsRoot))).toThrow();
+    gitState.treeAfterBuild = undefined;
+    built = false;
+    expect((await prepare()).code).toBe(0);
   });
 
   it('fails without a record when the build fails, dirties the tree, or makes a wasm that must not go on chain', async () => {

@@ -36,7 +36,7 @@ async function main(): Promise<number> {
   const token = randomBytes(32).toString('base64url');
   const data = consoleData();
   const controller = deployController({ envs: () => envs, runningElsewhere: (e) => deployRunning(e), contractRunningElsewhere: (e) => contractRunning(e), next: (e) => nextActions(readRuns(e, { tags: [] }).latest) });
-  const actions = consoleActions(controller);
+  const actions = consoleActions(controller, { envs: () => envs });
   let started;
   try {
     started = await startConsoleServer({ token, port: args.port ?? DEFAULT_PORT, data, actions });

@@ -589,7 +589,17 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
   try {
     wasmPath = await (deps.build ?? cargoBuildWasm)(log);
   } catch (e) {
-    return fail([`the build failed: ${(e as Error).message}`]);
+    const why = (e as Error).message;
+    // cargoBuildWasm's own "Wasm build failed (exit n)" already says it.
+    return fail([/^wasm build failed/iu.test(why) ? why : `the build failed: ${why}`]);
+  }
+  // The commit and tree again (PR 568's review, M1): a checkout switched while it built (another terminal, an editor)
+  // would make the record name one commit and the wasm another's. A switch and a switch back within one build (A to B
+  // to A) leaves the same commit and tree and is not caught.
+  const headAfter = git(['rev-parse', '--verify', 'HEAD']);
+  const treeAfter = git(['rev-parse', '--verify', 'HEAD^{tree}']);
+  if (headAfter.status !== 0 || headAfter.stdout.trim() !== pre.head || treeAfter.status !== 0 || treeAfter.stdout.trim() !== pre.tree) {
+    return fail([`the checkout changed while it built (HEAD was ${pre.head.slice(0, 12)} before the build, ${headAfter.status === 0 ? headAfter.stdout.trim().slice(0, 12) : 'unreadable'} after): the wasm may be another commit's. Don't switch branches while it builds`]);
   }
   const status = git(['status', '--porcelain=v1', '--untracked-files=normal']);
   if (status.status !== 0 || status.stdout.trim() !== '') return fail(['the build changed files in this checkout (git status is not clean): the code hash would not be this commit\'s']);

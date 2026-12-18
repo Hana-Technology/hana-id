@@ -16,7 +16,7 @@ import { fakeSignerWasm } from '@hana-id/scripts/test/wasm-fixture.ts';
 import type { Stamp } from '@hana-id/scripts/verify-stamp.mjs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderDeploy } from '../public/render.js';
-import { type ContractKind, type ContractRunContext, NO_SEND, STOPPED, runContractStep, spawnCargo, stoppableRpc } from '../src/contract-run.ts';
+import { type ContractKind, type ContractRunContext, NO_SEND, READ_METHODS, RPC_TIMEOUT_MS, STOPPED, consoleRpc, runContractStep, spawnCargo, stoppableRpc } from '../src/contract-run.ts';
 import { LOCK_FILE, deployController } from '../src/deploy.ts';
 import { tempDir } from './temp.ts';
 
@@ -35,7 +35,7 @@ interface StepCall {
   ctx: ContractRunContext;
 }
 
-function setup(o: { elsewhere?: boolean; contractElsewhere?: boolean; lockDir?: string; alive?: (pid: number) => boolean } = {}) {
+function setup(o: { elsewhere?: boolean; contractElsewhere?: boolean | ((env: string) => boolean); lockDir?: string; alive?: (pid: number) => boolean } = {}) {
   const made: string[] = [];
   const finished: number[] = [];
   const steps: StepCall[] = [];
@@ -51,7 +51,7 @@ function setup(o: { elsewhere?: boolean; contractElsewhere?: boolean; lockDir?: 
   const c = deployController({
     envs: () => [ENV, 'sandbox-x'],
     runningElsewhere: () => o.elsewhere ?? false,
-    contractRunningElsewhere: () => o.contractElsewhere ?? false,
+    contractRunningElsewhere: (e) => (typeof o.contractElsewhere === 'function' ? o.contractElsewhere(e) : (o.contractElsewhere ?? false)),
     next: () => ({ resume: null, checks: true }),
     recorder: ((cmd: string): Recorder => {
       made.push(cmd);
@@ -163,11 +163,19 @@ describe('Build and Check in the console\'s one run slot', () => {
     const d = setup({ elsewhere: true });
     expect(d.c.startContract('contract-prepare', { env: ENV }, t(d))).toEqual({ ok: false, status: 409, why: 'a deploy runs in a terminal now' });
     const c = setup({ contractElsewhere: true });
-    expect(c.c.startContract('contract-prepare', { env: ENV }, t(c))).toEqual({ ok: false, status: 409, why: 'A step is running in a terminal.' });
-    expect(c.c.startContract('contract-verify', { env: ENV }, t(c))).toEqual({ ok: false, status: 409, why: 'A step is running in a terminal.' });
+    expect(c.c.startContract('contract-prepare', { env: ENV }, t(c))).toEqual({ ok: false, status: 409, why: 'a contract step runs in a terminal now (sandbox-dev)' });
+    expect(c.c.startContract('contract-verify', { env: ENV }, t(c))).toEqual({ ok: false, status: 409, why: 'a contract step runs in a terminal now (sandbox-dev)' });
     expect(c.c.start({ env: ENV, kind: 'deploy' }, t(c))).toMatchObject({ ok: true });
     expect(d.steps).toEqual([]);
     expect(c.steps).toEqual([]);
+  });
+
+  it('Build checks every env for a contract step in a terminal (the wasm path is shared); Check only its own env (review, L5)', async () => {
+    const s = setup({ contractElsewhere: (e) => e === 'sandbox-x' });
+    expect(s.c.startContract('contract-prepare', { env: ENV }, t(s))).toEqual({ ok: false, status: 409, why: 'a contract step runs in a terminal now (sandbox-x)' });
+    expect(s.c.startContract('contract-verify', { env: ENV }, t(s))).toMatchObject({ ok: true });
+    await s.c.idle();
+    expect(s.steps.map((x) => x.kind)).toEqual(['contract-verify']);
   });
 
   it('the lock file: another live console holding it refuses Build; it is held while Build runs and goes after', { retry: 0 }, async () => {
@@ -368,7 +376,7 @@ describe('runContractStep: the lib\'s own contract:prepare and contract:verify',
     stopped = true;
     end(null);
     expect(await p).toBe(1);
-    expect(x.lines.join('\n')).toMatch(/FAILED: the build failed: Wasm build failed \(exit null\)/u);
+    expect(x.lines.join('\n')).toContain(`FAILED: the build failed: ${STOPPED}`);
     expect(existsSync(recordFile(ENV, roots.secretsRoot))).toBe(false);
     expect(x.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail' });
   });
@@ -424,6 +432,22 @@ describe('runContractStep: the lib\'s own contract:prepare and contract:verify',
     expect(chain.sent).toEqual([]);
   });
 
+  it('Stop landing after a build that exited 0: the step fails, no record (review, L3)', async () => {
+    let stopped = false;
+    const x = ctx({ stopped: () => stopped });
+    const run: typeof spawnCargo = async (_args, _env, so) => {
+      so.onAbort(() => undefined);
+      writeFileSync(wasmPath, wasm);
+      stopped = true;
+      so.onAbort(null);
+      return 0;
+    };
+    expect(await runContractStep('contract-prepare', ENV, x.c, { extra: extra(), spawnCargo: run, cargoVersion: () => `cargo-near-near ${CARGO_NEAR_VERSION}`, wasm: wasmPath })).toBe(1);
+    expect(x.lines.join('\n')).toContain(`FAILED: the build failed: ${STOPPED}`);
+    expect(existsSync(recordFile(ENV, roots.secretsRoot))).toBe(false);
+    expect(x.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail' });
+  });
+
   it('Check before any Build: refused by the lib, nothing written', async () => {
     const x = ctx();
     expect(await runContractStep('contract-verify', ENV, x.c, { extra: extra() })).toBe(1);
@@ -450,6 +474,20 @@ describe('runContractStep: the lib\'s own contract:prepare and contract:verify',
 });
 
 describe('stoppableRpc: reads only, and none after Stop', () => {
+  it('an allow-list: the steps\' reads only; a raw call, a send, any other member is refused (review, L1)', async () => {
+    const rpc = stoppableRpc(chain.rpc(), () => false) as unknown as Record<string, unknown>;
+    for (const k of ['call', 'sendTx', 'url', 'timeoutMs', 'broadcast', 'status']) await expect((rpc[k] as () => Promise<unknown>)(), k).rejects.toThrow(NO_SEND);
+    expect(READ_METHODS).toEqual(['chainId', 'account', 'accessKeys', 'view', 'codeSize', 'blockTimeMs']);
+    // Not a thenable: awaiting it gives it back.
+    expect((rpc as { then?: unknown }).then).toBeUndefined();
+    expect(chain.sent).toEqual([]);
+  });
+
+  it('the console\'s NEAR RPC gives up on a request after 30 s (review, L6)', () => {
+    expect(consoleRpc('https://rpc.testnet.near.org').timeoutMs).toBe(RPC_TIMEOUT_MS);
+    expect(RPC_TIMEOUT_MS).toBe(30_000);
+  });
+
   it('a send is refused; a read goes through until stopped, then is refused', async () => {
     let stopped = false;
     const rpc = stoppableRpc(chain.rpc(), () => stopped);
@@ -484,14 +522,27 @@ describe('spawnCargo: no terminal, its own process group, progress for the page,
     expect(lines.some((l) => /^ {2}building: \d+ s so far, 2 crates compiled$/u.test(l))).toBe(true);
   });
 
-  it('Stop ends the whole group (the child and what it started) and resolves', { retry: 0 }, async () => {
+  it('Stop ends the whole group: the child and what it started are gone (review, L2)', { retry: 0, timeout: 15_000 }, async () => {
     let abort: (() => void) | null = null;
-    const script = "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' }); setTimeout(() => {}, 60000);";
+    const pidFile = join(tempDir(), 'grandchild.pid');
+    const grand = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`;
+    // The grandchild holds the pipes too (stdio inherited): spawnCargo must not wait for them.
+    const script = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grand)}], { stdio: 'inherit' }); setTimeout(() => {}, 60000);`;
     const p = spawnCargo(['-e', script], process.env, { log: () => undefined, onAbort: (f) => (abort = f), program: process.execPath, cwd: tempDir(), out: sink().stream, err: sink().stream });
-    await until(() => abort !== null);
-    await new Promise((r) => setTimeout(r, 200));
-    abort!();
+    await until(() => abort !== null && existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== '', 5_000);
+    const gpid = Number(readFileSync(pidFile, 'utf8'));
+    expect(() => process.kill(gpid, 0)).not.toThrow();
+    (abort as unknown as () => void)();
     expect(await p).toBeNull();
     expect(abort).toBeNull();
+    const gone = () => {
+      try {
+        process.kill(gpid, 0);
+        return false;
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'ESRCH';
+      }
+    };
+    await until(gone, 5_000);
   });
 });

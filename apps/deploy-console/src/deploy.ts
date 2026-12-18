@@ -304,7 +304,10 @@ export function deployController(deps: ControllerDeps): DeployController {
     if (interrupted) return refuse(409, 'the console is stopping');
     if (active) return refuse(409, `${isContractKind(active.kind) ? 'a contract step' : 'a deploy'} runs already (${active.env})`);
     if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
-    if (isContractKind(kind) && deps.contractRunningElsewhere?.(env)) return refuse(409, 'A step is running in a terminal.');
+    // Build writes the one wasm path every env's steps read (contracts/hana-signer/target): a contract step running in a
+    // terminal on any env refuses it; Check reads only its own env's record.
+    const contractBusy = kind === 'contract-prepare' ? deps.envs().find((e) => deps.contractRunningElsewhere?.(e)) : isContractKind(kind) && deps.contractRunningElsewhere?.(env) ? env : undefined;
+    if (contractBusy !== undefined) return refuse(409, `a contract step runs in a terminal now (${contractBusy})`);
     const file = lockFile(env);
     if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
     const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null };

@@ -3,14 +3,14 @@
 // (scripts/lib/contract-upgrade.ts contractPrepare, contractVerify), with the console's log, onEvent, ask and
 // interactive. The console has no contract logic of its own:
 //
-//   - Neither step uses a key or sends a transaction. The RPC they get refuses every send, and every read once Stop
-//     was pressed.
+//   - Neither step uses a key or sends a transaction. The RPC they get has the reads they use only (READ_METHODS: no
+//     send, no raw call), each with a 30 s limit, and refuses every read once Stop was pressed.
 //   - Neither asks a question; the ask given answers none (a step that asked would stop), and `interactive` is false,
 //     so a step that needs a terminal refuses as it does without one.
 //   - Build runs cargo-near as the terminal does (the same checks before and after: cargoBuildWasmAsync), in a child of
 //     its own process group with stdin closed and its output on the console's terminal. The page gets a progress line
-//     now and then; Stop (or the console stopping) ends the build's whole group, and the step fails with no record
-//     written.
+//     now and then. Stop (or the console stopping) ends the build and any read still to come; a step past its last
+//     read finishes.
 //   - Check writes contract-verified.json through the lib's own code, as the terminal does.
 // They run in the console's one run slot (./deploy.ts), with the deploy's lock and run record rules.
 import { spawn } from 'node:child_process';
@@ -31,15 +31,26 @@ export const PROGRESS_MS = 15_000;
 /** How long cargo's group has after SIGTERM before SIGKILL. */
 export const KILL_GRACE_MS = 5_000;
 
+/** The reads contract:prepare and contract:verify make (readChain, the passkey reads): the only RPC methods given. */
+export const READ_METHODS = ['chainId', 'account', 'accessKeys', 'view', 'codeSize', 'blockTimeMs'] as const;
+/** Each NEAR RPC request's limit in the console, so Stop never waits long on a read. */
+export const RPC_TIMEOUT_MS = 30_000;
+
+/** The NEAR RPC the console's steps read from: each request aborted after RPC_TIMEOUT_MS. */
+export const consoleRpc = (url: string): NearRpc => new NearRpc(url, RPC_TIMEOUT_MS);
+
 /**
- * The RPC the steps read through: every send refused (these steps never send), and every call refused once `stopped`.
+ * The RPC the steps read through: an allow-list (READ_METHODS). Anything else (a send, a raw `call`, a property) is
+ * refused, and every read is refused once `stopped`.
  */
 export function stoppableRpc(rpc: UpgradeRpc, stopped: () => boolean): UpgradeRpc {
   return new Proxy(rpc, {
-    get(target, key, receiver) {
-      if (key === 'sendTx') return () => Promise.reject(new Error(NO_SEND));
-      const v = Reflect.get(target, key, receiver) as unknown;
-      if (typeof v !== 'function') return v;
+    get(target, key) {
+      // Not a thenable, and nothing for inspection: only the reads are functions.
+      if (key === 'then' || typeof key === 'symbol') return undefined;
+      if (!(READ_METHODS as readonly (string | symbol)[]).includes(key)) return () => Promise.reject(new Error(key === 'sendTx' ? NO_SEND : `${NO_SEND}: ${String(key)} is not a read they use`));
+      const v = Reflect.get(target, key) as unknown;
+      if (typeof v !== 'function') return () => Promise.reject(new Error(`${String(key)} is not a read here`));
       return (...args: unknown[]) => {
         if (stopped()) return Promise.reject(new Error(STOPPED));
         return (v as (...a: unknown[]) => unknown).apply(target, args);
@@ -132,7 +143,9 @@ export function spawnCargo(args: readonly string[], env: NodeJS.ProcessEnv, o: S
       o.log(`  could not start ${o.program ?? 'cargo'}: ${e.message}`);
       end(127);
     });
-    child.on('close', (code) => end(code));
+    // On exit, not close: a process cargo started that still holds the pipes can't keep this waiting. The group is
+    // killed in end().
+    child.on('exit', (code) => end(code));
   });
 }
 
@@ -162,11 +175,17 @@ export interface ContractRunDeps {
 /** Runs contract:prepare (Build) or contract:verify (Check) on `env` for the console; resolves with its exit code. */
 export async function runContractStep(kind: ContractKind, env: string, ctx: ContractRunContext, deps: ContractRunDeps = {}): Promise<number> {
   const extra = deps.extra ?? {};
-  const rpcOf = extra.rpc ?? ((u: string) => new NearRpc(u));
+  const rpcOf = extra.rpc ?? consoleRpc;
   const build = async (log: (line: string) => void): Promise<string> => {
     if (ctx.stopped()) throw new Error(STOPPED);
     const run = (args: readonly string[], e: NodeJS.ProcessEnv) => (deps.spawnCargo ?? spawnCargo)(args, e, { log, onAbort: ctx.onAbort, ...(deps.progressMs ? { progressMs: deps.progressMs } : {}) });
-    const wasm = await cargoBuildWasmAsync(log, { run, ...(deps.wasm ? { wasm: deps.wasm } : {}) }, ...(deps.cargoVersion ? [deps.cargoVersion] : []));
+    let wasm: string;
+    try {
+      wasm = await cargoBuildWasmAsync(log, { run, ...(deps.wasm ? { wasm: deps.wasm } : {}) }, ...(deps.cargoVersion ? [deps.cargoVersion] : []));
+    } catch (e) {
+      // A build Stop ended says so, not "exit null".
+      throw ctx.stopped() ? new Error(STOPPED) : e;
+    }
     if (ctx.stopped()) throw new Error(STOPPED);
     return wasm;
   };

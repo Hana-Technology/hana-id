@@ -1,6 +1,6 @@
 // The page's views (D1086): a verdict first, details on demand, every value escaped.
 import { describe, expect, it } from 'vitest';
-import { answerFits, duration, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
+import { answerFits, buildUnderWay, duration, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
 
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
@@ -141,9 +141,29 @@ describe('renderContract', () => {
     const executed = renderContract(contract({ build: { codeHash: 'x', from: 'executed' } }), BLOCK, { actions: { off: false } });
     expect(executed).toContain('jp-btn-primary" data-act="contract" data-step="check"');
     expect(executed).toContain('jp-btn-secondary" data-act="contract" data-step="build"');
-    expect(renderContract(contract(), BLOCK, { actions: { off: true, elsewhere: true } })).toContain('A step is running in a terminal.');
+    expect(renderContract(contract(), BLOCK, { actions: { off: true, elsewhere: true } })).toContain('A contract step is running in a terminal.');
+    expect(on).toContain("Don't switch branches while it builds.");
     // Not offered when the env has no contract to read.
     expect(renderContract(contract({ problem: 'not a council env' }), BLOCK, { actions: { off: false } })).not.toContain('data-act="contract"');
+  });
+  it('Build while an upgrade is under way asks first, the env name typed (review, L7)', () => {
+    for (const from of ['proposal', 'pending']) {
+      const c = contract({ build: { codeHash: NEW, from } });
+      expect(buildUnderWay(c), from).toBe(true);
+      expect(renderContract(c, BLOCK, { actions: { off: false } })).toContain('data-step="build"');
+      const ask = renderContract(c, BLOCK, { actions: { off: false, confirming: true } });
+      expect(ask).toContain('An upgrade is under way. Build again? It replaces the build the council is voting on. Type <code>sandbox-dev</code> to build.');
+      expect(ask).toContain('data-act="build-confirm" disabled>Build');
+      expect(ask).toContain('data-act="build-cancel"');
+      expect(ask).toContain('data-env="sandbox-dev"');
+      expect(ask).not.toContain('data-step="build"');
+    }
+    for (const build of [null, { codeHash: NEW, from: 'prepared' }, { codeHash: NEW, from: 'executed' }]) {
+      const c = contract({ build });
+      expect(buildUnderWay(c)).toBe(false);
+      expect(renderContract(c, BLOCK, { actions: { off: false, confirming: true } })).not.toContain('build-confirm');
+    }
+    noInjection(renderContract(contract({ env: EVIL, build: { codeHash: NEW, from: 'pending' }, pending: { codeHash: NEW, proposedAtMs: BLOCK, executableAtMs: BLOCK, readyAtMs: BLOCK } }), BLOCK, { actions: { off: false, confirming: true } }));
   });
 });
 

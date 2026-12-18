@@ -297,16 +297,31 @@ export function upgradeLegs(c, chainNow) {
 function contractButtons(c, a) {
   if (!a) return '';
   const checkFirst = c.build?.from === 'executed';
-  const btn = (step, label, primary) => `<button type="button" class="jp-btn ${primary ? 'jp-btn-primary' : 'jp-btn-secondary'}" data-act="contract" data-step="${step}"${a.off ? ' disabled' : ''}>${label}</button>`;
-  const note = a.elsewhere ? '<p class="muted">A step is running in a terminal.</p>' : '';
-  return `${note}<div class="actions">${btn('build', 'Build', !checkFirst)}${btn('check', 'Check', checkFirst)}</div>
-    <p class="muted">Build: <code>contract:prepare</code>. Check: <code>contract:verify</code>. No keys; output under Deploy.</p>`;
+  const off = a.off ? ' disabled' : '';
+  const btn = (step, label, primary) => `<button type="button" class="jp-btn ${primary ? 'jp-btn-primary' : 'jp-btn-secondary'}" data-act="contract" data-step="${step}"${off}>${label}</button>`;
+  const note = a.elsewhere ? '<p class="muted">A contract step is running in a terminal.</p>' : '';
+  // Build again while the council votes on (or has passed) a build: asked first, the env name typed.
+  const ask = a.confirming && buildUnderWay(c)
+    ? `<div class="jp-alert jp-alert-warning confirm">
+        <p>An upgrade is under way. Build again? It replaces the build the council is voting on. Type <code>${esc(c.env)}</code> to build.</p>
+        <div class="actions"><input id="build-confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-env="${esc(c.env)}">
+        <button type="button" class="jp-btn jp-btn-primary" data-act="build-confirm" disabled>Build</button>
+        <button type="button" class="jp-btn jp-btn-secondary" data-act="build-cancel">Cancel</button></div>
+      </div>`
+    : '';
+  return `${note}${ask || `<div class="actions">${btn('build', 'Build', !checkFirst)}${btn('check', 'Check', checkFirst)}</div>`}
+    <p class="muted">Build: <code>contract:prepare</code>. Check: <code>contract:verify</code>. No keys; output under Deploy.</p>
+    <p class="muted">Don't switch branches while it builds.</p>`;
 }
+
+/** An upgrade is in flight: a proposal for a build, or a passed one waiting to execute. Build then asks first. */
+export const buildUnderWay = (c) => c?.build?.from === 'proposal' || c?.build?.from === 'pending';
 
 /**
  * @param {any} c the contract view
  * @param {number} chainNow the chain's time now (ms): its block time plus the time since
- * @param {{actions?: {off: boolean, elsewhere?: boolean}|null}} [o] the Build and Check buttons (none: status only)
+ * @param {{actions?: {off: boolean, elsewhere?: boolean, confirming?: boolean}|null}} [o] the Build and Check buttons
+ *   (none: status only); confirming: Build was pressed while an upgrade is under way
  */
 export function renderContract(c, chainNow, o = {}) {
   if (!c) return '<p class="muted">Reading…</p>';

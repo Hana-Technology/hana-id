@@ -23,17 +23,28 @@
 // artifact of this repository's public source (the contract is deployed at that deterministic address and its runtime
 // code hash checked before a chain is pinned).
 //
+// Sodax's asset manager on Sui is a package, which no @sodax/types release names: the config gives the package where
+// its types were first published (`0xa17a…f922`), which no deposit calls, and the asset manager's shared `Config`
+// object. Its entry is the package that `Config` names as its latest (`latest_package_id`), read from two Sui
+// providers and held by the upgrade watch (scripts/lib/reviewed-programs-record.ts), with the config file that names the
+// `Config` as a source (packages/sodax/test/verified-contracts.test.ts checks the `Config` id against it).
+//
 // Keys: EVM entries by chainId and address, compared lowercase (stored EIP-55); Stellar entries by network passphrase
-// and contract StrKey, compared exactly.
+// and contract StrKey, compared exactly; Sui entries by chain identifier and package id ("0x" and 64 lowercase hex
+// characters), compared exactly.
 import { DEMO_CHECK_IN } from './demo-check-in.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { SUI_MAINNET_CHAIN_IDENTIFIER } from './sui/codec.ts';
 
-/** A chain a policy contract lives on: an EVM chain ID, or a Stellar network passphrase. */
-export type ContractChain = { readonly kind: 'evm'; readonly chainId: number } | { readonly kind: 'stellar'; readonly networkPassphrase: string };
+/** A chain a policy contract lives on: an EVM chain ID, a Stellar network passphrase, or a Sui chain identifier. */
+export type ContractChain =
+  | { readonly kind: 'evm'; readonly chainId: number }
+  | { readonly kind: 'stellar'; readonly networkPassphrase: string }
+  | { readonly kind: 'sui'; readonly chainIdentifier: string };
 
 export interface VerifiedContract {
   readonly chain: ContractChain;
-  /** EVM: EIP-55. Stellar: contract StrKey (C…). */
+  /** EVM: EIP-55. Stellar: contract StrKey (C…). Sui: a package id ("0x" and 64 lowercase hex characters). */
   readonly address: string;
   /** Shown as "✓ {name}". Self-describing: it names the protocol. */
   readonly name: string;
@@ -73,6 +84,9 @@ export const DEMO_CHECK_IN_NAME = 'Journear demo check-in';
 /** Its source: the checked-in artifact (address, runtime code hash, ABI) at the commit that pinned it. */
 const CHECK_IN_SOURCE = 'https://github.com/Hana-Technology/hana-id/blob/c6b434f4/contracts/evm-delegate/artifacts/CheckIn.json';
 const STELLAR = { kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE } as const;
+const SUI = { kind: 'sui', chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER } as const;
+/** Sodax's asset manager package on Sui (version 11), the `Config`'s `latest_package_id` read 2026-12-17 and 2026-12-18. */
+const SODAX_SUI_ASSET_MANAGER = '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72';
 
 /** Spoke chains: `spokeChainConfig[chain].addresses.assetManager` and `.bnUSD`, the docs' AssetManager and bnUSD rows. */
 const SPOKES: readonly (readonly [chainId: number, assetManager: string, bnUSD: string])[] = [
@@ -138,6 +152,16 @@ export const VERIFIED_CONTRACTS: readonly VerifiedContract[] = deepFreeze([
   // Stellar: spokeChainConfig.stellar.addresses.assetManager and .bnUSD (docs "Stellar" AssetManager, bnUSD).
   sodax(STELLAR, 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3', 'Sodax Asset Manager', SODAX_CHAINS),
   sodax(STELLAR, 'CD6YBFFWMU2UJHX2NGRJ7RN76IJVTCC7MRA46DUBXNB7E6W7H7JRJ2CX', 'Sodax bnUSD', SODAX_CHAINS),
+  // Sui: the package the asset manager's `Config` (spokeChainConfig.sui.addresses.assetManagerConfigId) names as its
+  // latest, on the explorer @sodax/types links packages to.
+  {
+    chain: SUI,
+    address: SODAX_SUI_ASSET_MANAGER,
+    name: 'Sodax Asset Manager',
+    protocol: 'Sodax',
+    sources: [SODAX_CHAINS, `https://suivision.xyz/package/${SODAX_SUI_ASSET_MANAGER}`],
+    added: '2026-12-18',
+  },
   // Journear's demo check-in, on every chain where it is pinned.
   ...Object.entries(DEMO_CHECK_IN).map(([chainId, c]) => ({
     chain: evm(Number(chainId)),
@@ -149,8 +173,17 @@ export const VERIFIED_CONTRACTS: readonly VerifiedContract[] = deepFreeze([
   })),
 ] satisfies VerifiedContract[]);
 
-const chainKey = (chain: ContractChain): string => (chain.kind === 'evm' ? `evm:${chain.chainId}` : `stellar:${chain.networkPassphrase}`);
-/** The lookup key: EVM addresses lowercase, Stellar contract IDs exact. */
+const chainKey = (chain: ContractChain): string => {
+  switch (chain.kind) {
+    case 'evm':
+      return `evm:${chain.chainId}`;
+    case 'stellar':
+      return `stellar:${chain.networkPassphrase}`;
+    case 'sui':
+      return `sui:${chain.chainIdentifier}`;
+  }
+};
+/** The lookup key: EVM addresses lowercase, Stellar contract IDs and Sui package ids exact. */
 export const verifiedContractKey = (chain: ContractChain, address: string): string =>
   `${chainKey(chain)}|${chain.kind === 'evm' ? address.toLowerCase() : address}`;
 
@@ -272,9 +305,14 @@ export const STELLAR_EXPLORERS: Readonly<Record<string, Explorer>> = deepFreeze(
   [STELLAR_TESTNET_PASSPHRASE]: { name: 'StellarExpert (testnet)', contractUrl: 'https://stellar.expert/explorer/testnet/contract/' },
 });
 
+/** Sui explorers by chain identifier: Suivision's package pages (@sodax/types@2.4.0 `baseChainInfo` sui `contractUrl`). */
+export const SUI_EXPLORERS: Readonly<Record<string, Explorer>> = deepFreeze({
+  [SUI_MAINNET_CHAIN_IDENTIFIER]: { name: 'Suivision', contractUrl: 'https://suivision.xyz/package/' },
+});
+
 export function explorerFor(chain: ContractChain): Explorer | null {
-  const table: Readonly<Record<string | number, Explorer>> = chain.kind === 'evm' ? EVM_EXPLORERS : STELLAR_EXPLORERS;
-  const key = chain.kind === 'evm' ? chain.chainId : chain.networkPassphrase;
+  const table: Readonly<Record<string | number, Explorer>> = chain.kind === 'evm' ? EVM_EXPLORERS : chain.kind === 'stellar' ? STELLAR_EXPLORERS : SUI_EXPLORERS;
+  const key = chain.kind === 'evm' ? chain.chainId : chain.kind === 'stellar' ? chain.networkPassphrase : chain.chainIdentifier;
   return Object.hasOwn(table, key) ? (table[key] ?? null) : null;
 }
 

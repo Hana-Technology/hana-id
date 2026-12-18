@@ -45,7 +45,7 @@ import { limiter } from '../src/handlers.ts';
 import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
 import { SCOPE_WARM_COOLDOWN_MS, cachedScopeForClient, clearViewCaches, forgetScope, getScope, scopeForClient, warmScopeView } from '../src/views.ts';
-import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
+import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, newKey, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -87,11 +87,11 @@ interface Setup {
 }
 
 /** A fresh app whose own Google client is `aud`, on a v5 chain (unless `v4`), with the env's switch on (unless `off`). */
-async function setup(o: { v4?: boolean; off?: boolean; sub?: string } = {}): Promise<Setup> {
+async function setup(o: { v4?: boolean; off?: boolean; sub?: string; key?: string } = {}): Promise<Setup> {
   const scope = `s${uid()}`;
   const aud = `${uid()}.apps.googleusercontent.com`;
   const near = chain({ [aud]: scope }, { fingerprints: !o.v4 });
-  const app = await seedApp({ scope });
+  const app = await seedApp({ scope, ...(o.key ? { key: o.key } : {}) });
   if (!o.off) await setSwitch('instant_signin', true);
   const userId = await walletOf(scope, o.sub ?? G_SUB);
   return { near, app, aud, scope, userId };
@@ -533,7 +533,7 @@ describe('POST /v1/wallets/lookup', () => {
     const res = await lookup(s, body);
     expect(res.status).toBe(200);
     expect(res.headers.get('access-control-allow-origin')).toBe(VAULT);
-    const b = await json(res);
+    const { timings: _t, ...b } = await json(res);
     expect(b).toEqual({
       known: true,
       path: pathFor(s.scope),
@@ -554,6 +554,33 @@ describe('POST /v1/wallets/lookup', () => {
     expect(await json(await lookup(s2, body2))).toEqual({ known: false });
     // A "no" for a known wallet is still a lookup of it (with no chains).
     expect(await lookupsOf(body2.sessionPublicKey as number[])).toEqual([{ app_id: s2.app.id, user_id: s2.userId, chains: '' }]);
+  });
+
+  it('a pk_test_ app’s wallet answer carries the request’s own timings (durations only); a "no" and a pk_live_ app’s answer carry none', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'stellar', a.stellar, 'confirmed');
+    const { timings, ...answer } = await json(await lookup(s, await lookupBody(s)));
+    expect(answer).toMatchObject({ known: true, path: pathFor(s.scope) });
+    // The shape the vault takes (core `isServerTimings`): exactly a total and the phases.
+    expect(Object.keys(timings as object).sort()).toEqual(['phases', 'totalMs']);
+    const t = timings as { totalMs: number; phases: Record<string, number> };
+    // The phases the vault groups (LOOKUP_SERVER_GROUPS): the gate, the per-IP limit, the token's check, the budgets,
+    // `get_identity`, D1's wallet rows and the insert. Numbers only: nothing of the token, the path or a row.
+    expect(Object.keys(t.phases)).toEqual(expect.arrayContaining(['app', 'ipLimit', 'tokenCheck', 'budgets', 'standing', 'rowsRead', 'record']));
+    for (const ms of [t.totalMs, ...Object.values(t.phases)]) expect(Number.isFinite(ms) && ms >= 0).toBe(true);
+    expect(JSON.stringify(timings)).not.toContain(a.stellar);
+
+    // Every "no" stays exactly `{known: false}`: no phases that would tell which step said no.
+    const none = await setup();
+    expect(await json(await lookup(none, await lookupBody(none)))).toEqual({ known: false });
+
+    // A pk_live_ app never gets them.
+    const live = await setup({ key: newKey('pk_live_') });
+    await putRow(live.userId, 'stellar', a.stellar, 'confirmed');
+    const liveAnswer = await json(await lookup(live, await lookupBody(live)));
+    expect(liveAnswer).toMatchObject({ known: true });
+    expect(liveAnswer).not.toHaveProperty('timings');
   });
 
   it('serves the member pin rule as the env sets it', async () => {

@@ -20,24 +20,42 @@
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
 //   - Build and Check (contract:prepare, contract:verify: ./contract-run.ts) are runs of this same slot, with the same
 //     lock, token and record rules; neither uses a key. They can be stopped at any time (Stop ends the build).
+//   - Propose, Approve and Execute (contract:propose, contract:approve, contract:execute: ./contract-run.ts
+//     runSigningStep) are runs of this slot too, on only when the console was started with `--sign`, for an env the
+//     sandbox gate passes (./sign-gate.ts). The page names the env, the member and the proposal, nothing else; the
+//     question is the transaction's code, and the answer must carry the code the page was shown. A send that ended
+//     unclear ("Not sure yet") is checked by its hash until it is settled, and no signing step runs on that env
+//     until then; the check is saved in .secrets/<env>/ (public values only) and taken up again after a restart. An
+//     Execute that went through runs Check (contract:verify) by itself; nothing executes by itself.
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { type DeployAllDeps, codeInQuestion, deployAll } from '@hana-id/scripts/lib/deploy-all.ts';
 import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunResult, SELECTABLE, deployEnv, spawnRunner } from '@hana-id/scripts/lib/deploy-env.ts';
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type Recorder, type RunCommand, createRecorder, isContractCommand, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
-import { type ContractKind, CONTRACT_KIND_COMMAND, CONTRACT_KINDS, isContractKind } from './contract-kinds.ts';
-import type { ContractRunDeps, runContractStep } from './contract-run.ts';
+import { type ContractKind, CONTRACT_KIND_COMMAND, CONTRACT_KINDS, isContractKind, isSignKind, SIGN_KIND_COMMAND, SIGN_KINDS, type SignKind } from './contract-kinds.ts';
+import type { checkSend, ContractRunDeps, runContractStep, runSigningStep, SignInput, SignRunDeps, SignView } from './contract-run.ts';
+import { type Look, type PendingCheck, parsePendingCheck, type SendState, settleLook } from './pending-check.ts';
+import { SANDBOX_ONLY, SIGN_OFF, committedProblem, signGate } from './sign-gate.ts';
 import { processAlive } from './runs.ts';
 import { tokenMatches } from './server.ts';
 
 /** The deploy buttons' kinds (POST /api/deploy/start). */
 export const RUN_KINDS = ['deploy', 'resume', 'checks'] as const;
-/** Every kind of run in the console's one slot: the deploy's, and Build and Check (POST /api/contract/build|check). */
-export type RunKind = (typeof RUN_KINDS)[number] | ContractKind;
-export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...CONTRACT_KINDS];
+/**
+ * Every kind of run in the console's one slot: the deploy's, Build and Check (POST /api/contract/build|check), and
+ * Propose, Approve and Execute (POST /api/contract/propose|approve|execute).
+ */
+export type RunKind = (typeof RUN_KINDS)[number] | ContractKind | SignKind;
+export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...CONTRACT_KINDS, ...SIGN_KINDS];
+/** What "Not sure yet" says while a send is checked by its hash; Propose, Approve and Execute wait for it on that env. */
+export const NOT_SURE = 'Not sure yet. Checking…';
+/** When an unclear send is checked again after the one at once: then every last value, until it is settled. */
+export const CHECK_DELAYS_MS = [10_000, 30_000, 60_000] as const;
+/** An unclear send's saved check, in .secrets/<env>/ (0600, public values only), until it is settled. */
+export const UNSURE_FILE = 'deploy-console-unsure.json';
 
 /** The lock file of a console's run, in .secrets/<env>/. */
 export const LOCK_FILE = 'deploy-console.lock';
@@ -52,9 +70,11 @@ export type ActionResult = { ok: true; id?: string } | { ok: false; status: numb
 /** The question waiting for the page: deploy:all's (the plan's code or the env name) or deploy:env's (the env name). */
 export interface QuestionView {
   id: string;
-  /** The plan's code (deploy:all), or null when only the env name is asked (deploy:env). */
+  /** The plan's code (deploy:all, or the transaction's for a signing step), or null when only the env name is asked (deploy:env). */
   code: string | null;
   env: string;
+  /** A signing step's "What is signed" (public values only), or null. */
+  sign: SignView | null;
 }
 
 export interface RunStateView {
@@ -74,6 +94,10 @@ export interface RunStateView {
   recordId: string | null;
   /** Whether Stop is offered now: at a question, or any time in Build and Check (until Stop was pressed). */
   stoppable: boolean;
+  /** A signing step's member and proposal (what Try again sends again), or null. */
+  input: SignInput | null;
+  /** How a signing step's send ended (null: not a signing step, or not ended); 'unsure' until checked. */
+  send: SendState | null;
 }
 
 export interface DeployStateView {
@@ -83,6 +107,10 @@ export interface DeployStateView {
   run: RunStateView | null;
   /** The env a run of this console is busy with, or null. */
   busy: string | null;
+  /** The console was started with --sign: Propose, Approve and Execute are on. */
+  sign: boolean;
+  /** An unclear send on this env is being checked: Propose, Approve and Execute wait. */
+  unsure: boolean;
 }
 
 interface Run {
@@ -94,6 +122,8 @@ interface Run {
   startedAt: string;
   lines: string[];
   question: (QuestionView & { resolve: (answer: string) => void; timer: NodeJS.Timeout }) | null;
+  input: SignInput | null;
+  send: SendState | null;
   done: boolean;
   exit: number | null;
   error: string | null;
@@ -136,6 +166,18 @@ export interface ControllerDeps {
   contractRun?: typeof runContractStep;
   /** Stand-ins for tests, for runContractStep. */
   contractDeps?: ContractRunDeps;
+  /** The console was started with --sign (default false: Propose, Approve and Execute are refused). */
+  sign?: boolean;
+  /** Runs Propose, Approve and Execute (default runSigningStep). */
+  signRun?: typeof runSigningStep;
+  /** Settles an unclear send (default checkSend). */
+  checkSend?: typeof checkSend;
+  /** Stand-ins for tests, for runSigningStep and checkSend (the gate reads its manifest through readManifestText). */
+  signDeps?: SignRunDeps;
+  /** The folder of the env's saved unclear-send check (default: the lock's folder, .secrets/<env>/). */
+  unsureDir?: (env: string) => string;
+  /** When an unclear send is checked again (default CHECK_DELAYS_MS). */
+  checkDelaysMs?: readonly number[];
 }
 
 /**
@@ -253,6 +295,8 @@ export interface DeployController {
   start: (body: unknown, token: string | undefined) => ActionResult;
   /** Build (contract-prepare) or Check (contract-verify): the body names the env only. */
   startContract: (kind: ContractKind, body: unknown, token: string | undefined) => ActionResult;
+  /** Propose, Approve or Execute: the env, and the member (Propose, Approve) and proposal (Approve). */
+  startSigning: (kind: SignKind, body: unknown, token: string | undefined) => ActionResult;
   answer: (body: unknown, token: string | undefined) => ActionResult;
   stop: (body: unknown, token: string | undefined) => ActionResult;
   /** The console is stopping: a waiting question is answered "no", and the run stops before its next step. */
@@ -273,17 +317,39 @@ export function deployController(deps: ControllerDeps): DeployController {
   const alive = deps.alive ?? processAlive;
   const echo = deps.echo ?? ((l: string) => console.log(l));
   const owner: LockOwner = { pid, nonce: randomBytes(12).toString('base64url') };
-  const lockFile = (env: string) => join((deps.lockDir ?? ((e: string) => {
+  const envDir = deps.lockDir ?? ((e: string) => {
     const d = secretsDir(e);
     ensureSecretDir(d);
     return d;
-  }))(env), LOCK_FILE);
+  });
+  const lockFile = (env: string) => join(envDir(env), LOCK_FILE);
+  const unsureFile = (env: string) => join((deps.unsureDir ?? envDir)(env), UNSURE_FILE);
   let actionToken = random();
   let active: Run | null = null;
   /** The last run per env, kept for the page after it ends. */
   const last = new Map<string, Run>();
   let interrupted = false;
   let waiters: (() => void)[] = [];
+  /**
+   * Unclear sends being checked, by env: no signing step runs on that env until the check settles it. A saved check
+   * that can't be read (check null) keeps the env off until the file is removed by a person.
+   */
+  const unsure = new Map<string, { check: PendingCheck | null; timer: NodeJS.Timeout | null; inFlight: boolean; tries: number; absentLooks: number }>();
+
+  /** Saves the env's unclear send (written whole: a private temp file renamed over it). */
+  const saveUnsure = (env: string, check: PendingCheck) => {
+    const file = unsureFile(env);
+    const tmp = `${file}.${pid}.tmp`;
+    try {
+      rmSync(tmp, { force: true });
+      writeFileSync(tmp, `${JSON.stringify(check)}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, file);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      echo(`deploy console: could not save the unclear send's check (${(e as Error).message.slice(0, 200)}): it holds until this console stops`);
+    }
+  };
+  const dropUnsure = (env: string) => rmSync(unsureFile(env), { force: true });
 
   const view = (r: Run): RunStateView => ({
     id: r.id,
@@ -293,12 +359,15 @@ export function deployController(deps: ControllerDeps): DeployController {
     from: r.from,
     startedAt: r.startedAt,
     lines: r.lines.slice(-400),
-    question: r.question ? { id: r.question.id, code: r.question.code, env: r.question.env } : null,
+    question: r.question ? { id: r.question.id, code: r.question.code, env: r.question.env, sign: r.question.sign } : null,
     done: r.done,
     exit: r.exit,
     error: r.error,
     recordId: r.recorder?.id() ?? null,
     stoppable: !r.done && (isContractKind(r.kind) ? !r.stopping : r.question !== null),
+    input: r.input,
+    // While a signing step runs its send is not known yet; an unclear one reads 'unsure' until its check settles it.
+    send: r.done ? r.send : null,
   });
 
   /** Answers the waiting question (once). */
@@ -311,9 +380,11 @@ export function deployController(deps: ControllerDeps): DeployController {
   };
 
   /** Starts a run in the one slot, once nothing else runs (here, in a terminal, or in another console). */
-  function begin(kind: RunKind, env: string, from: string | null, expect: Run['expect']): ActionResult {
+  function begin(kind: RunKind, env: string, from: string | null, expect: Run['expect'], input: SignInput | null = null): ActionResult {
     if (interrupted) return refuse(409, 'the console is stopping');
-    if (active) return refuse(409, `${isContractKind(active.kind) ? 'a contract step' : 'a deploy'} runs already (${active.env})`);
+    if (active) return refuse(409, `${isContractKind(active.kind) || isSignKind(active.kind) ? 'a contract step' : 'a deploy'} runs already (${active.env})`);
+    // Signing is off while any step of this env, or a contract step of any env (they share the wasm), runs in a terminal.
+    if (isSignKind(kind) && (deps.runningElsewhere(env) || deps.envs().some((e) => deps.contractRunningElsewhere?.(e)))) return refuse(409, 'A step is running in a terminal.');
     if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
     // Build writes the one wasm path every env's steps read (contracts/hana-signer/target): a contract step running in a
     // terminal on any env refuses it; Check reads only its own env's record.
@@ -321,7 +392,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     if (contractBusy !== undefined) return refuse(409, `a contract step runs in a terminal now (${contractBusy})`);
     const file = lockFile(env);
     if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
-    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, expect, stopping: false, abort: null };
+    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, input, send: null, done: false, exit: null, error: null, recorder: null, expect, stopping: false, abort: null };
     active = r;
     last.set(env, r);
     actionToken = random();
@@ -330,7 +401,7 @@ export function deployController(deps: ControllerDeps): DeployController {
   }
 
   async function launch(r: Run, release: () => void): Promise<void> {
-    const command: RunCommand = isContractKind(r.kind) ? CONTRACT_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
+    const command: RunCommand = isContractKind(r.kind) ? CONTRACT_KIND_COMMAND[r.kind] : isSignKind(r.kind) ? SIGN_KIND_COMMAND[r.kind] : r.kind === 'deploy' ? 'deploy:all' : 'deploy:env';
     // The contract steps' records are events only, as from the terminal (scripts/contract-upgrade.ts).
     const rec = (deps.recorder ?? ((c: RunCommand) => createRecorder(c, isContractCommand(c) ? { folder: false } : {})))(command);
     r.recorder = rec;
@@ -340,26 +411,52 @@ export function deployController(deps: ControllerDeps): DeployController {
       for (const l of line.split('\n')) r.lines.push(redact(l).slice(0, LINE_MAX));
       if (r.lines.length > LINES_KEPT) r.lines.splice(0, r.lines.length - LINES_KEPT);
     };
-    const ask = (question: string): Promise<string> =>
+    /** A question for the page: its code (or null: the env name), and a signing step's plan. */
+    const pageQuestion = (question: string, code: string | null, sign: SignView | null): Promise<string> =>
       new Promise((resolve) => {
         if (interrupted) return resolve('');
-        const code = codeInQuestion(question);
-        // deploy:all's question always carries its plan's code; one without is not a question the page may answer.
-        if (r.kind === 'deploy' && code === null) {
-          log("deploy console: deploy:all asked a question without its plan's code, so the page can't answer it: the run stops, nothing changed.");
-          return resolve('');
-        }
         echo(`${question.trim()} (answer it in the deploy console's page)`);
         // No answer in time counts as none: the run stops, nothing changed (deploy:all's plan is too old by then anyway).
         const timer = setTimeout(() => settle(r, ''), deps.questionMs ?? PREPARE_MAX_AGE_MS);
-        r.question = { id: random(), code, env: r.env, resolve, timer };
+        r.question = { id: random(), code, env: r.env, sign, resolve, timer };
       });
+    const ask = (question: string): Promise<string> => {
+      const code = codeInQuestion(question);
+      // deploy:all's question always carries its plan's code; one without is not a question the page may answer.
+      if (r.kind === 'deploy' && code === null) {
+        log("deploy console: deploy:all asked a question without its plan's code, so the page can't answer it: the run stops, nothing changed.");
+        return Promise.resolve('');
+      }
+      return pageQuestion(question, code, null);
+    };
     const extra = deps.extra ?? {};
     const common = { ...extra, interactive: () => true, ask, log, onEvent: rec.onEvent, interrupted: () => interrupted || (extra.interrupted?.() ?? false) };
     const envRun = deps.envRun ?? pipedRun;
     let code = 1;
+    let check: PendingCheck | null = null;
     try {
-      if (isContractKind(r.kind)) {
+      if (isSignKind(r.kind)) {
+        // Loaded when a step runs, as Build and Check. The plan arrives before the question, and goes with it.
+        let plan: SignView | null = null;
+        const out = await (deps.signRun ?? (await import('./contract-run.ts')).runSigningStep)(
+          r.kind,
+          r.env,
+          r.input ?? {},
+          {
+            log,
+            onEvent: rec.onEvent,
+            onPlan: (v) => {
+              plan = v;
+            },
+            ask: (question, c) => (plan && plan.code === c ? pageQuestion(question, c, plan) : Promise.resolve('')),
+          },
+          deps.signDeps,
+        );
+        code = out.exit;
+        r.send = out.send;
+        check = out.check;
+        log(out.send === 'sent' ? 'Sent.' : out.send === 'not-sent' ? 'Not sent.' : NOT_SURE);
+      } else if (isContractKind(r.kind)) {
         // Loaded when a step runs: the console starts without the contract-upgrade library.
         code = await (deps.contractRun ?? (await import('./contract-run.ts')).runContractStep)(
           r.kind,
@@ -399,16 +496,91 @@ export function deployController(deps: ControllerDeps): DeployController {
       r.done = true;
       release();
       active = null;
+      if (check) {
+        saveUnsure(r.env, check);
+        watchUnsure(r.env, check, r);
+      }
+      // Execute went through: Check (contract:verify) runs by itself. Nothing else follows by itself.
+      const verify = r.kind === 'contract-execute' && code === 0 && r.send === 'sent' && !interrupted;
+      if (verify) log('Live: new code. Checking…');
       const w = waiters;
       waiters = [];
-      for (const f of w) f();
+      if (verify && begin('contract-verify', r.env, null, null).ok) waiters = w;
+      else for (const f of w) f();
+    }
+  }
+
+  /**
+   * Checks an unclear send: at once, then after each delay, until it is settled or the console stops. "Sent." at the
+   * first look that shows it; "Not sent." only after enough absent looks in a row, long enough after the send
+   * (settleLook).
+   */
+  function watchUnsure(env: string, check: PendingCheck, r: Run | null): void {
+    const delays = deps.checkDelaysMs ?? CHECK_DELAYS_MS;
+    const entry = { check, timer: null as NodeJS.Timeout | null, inFlight: false, tries: 0, absentLooks: 0 };
+    unsure.set(env, entry);
+    const once = async () => {
+      if (interrupted || entry.inFlight) return;
+      entry.inFlight = true;
+      let look: Look = 'unsure';
+      try {
+        look = await (deps.checkSend ?? (await import('./contract-run.ts')).checkSend)(check, deps.signDeps);
+      } catch {
+        look = 'unsure';
+      }
+      entry.inFlight = false;
+      entry.tries++;
+      const settled = settleLook(entry.absentLooks, look, now(), check.sentAtMs);
+      entry.absentLooks = settled.absentLooks;
+      const got: SendState = settled.verdict;
+      if (got !== 'unsure') {
+        const line = got === 'sent' ? 'Sent.' : 'Not sent.';
+        if (r) {
+          r.send = got;
+          r.lines.push(line);
+        }
+        echo(`deploy console: the unclear send on ${env} is settled: ${line}`);
+        dropUnsure(env);
+        unsure.delete(env);
+        return;
+      }
+      if (interrupted) return;
+      const wait = delays[Math.min(entry.tries - 1, delays.length - 1)] ?? 60_000;
+      entry.timer = setTimeout(() => void once(), wait);
+      entry.timer.unref?.();
+    };
+    void once();
+  }
+
+  // A console started with --sign takes up the checks a stopped one left (never read without --sign).
+  if (deps.sign === true) {
+    for (const env of deps.envs()) {
+      let raw: string;
+      try {
+        raw = readFileSync(unsureFile(env), 'utf8');
+      } catch {
+        continue;
+      }
+      let check: PendingCheck | null = null;
+      try {
+        check = parsePendingCheck(JSON.parse(raw), env);
+      } catch {
+        check = null;
+      }
+      if (check) {
+        echo(`deploy console: an unclear send on ${env} is still being checked (${check.hash ?? 'no hash'}): Propose, Approve and Execute wait for it.`);
+        watchUnsure(env, check, null);
+      } else {
+        unsure.set(env, { check: null, timer: null, inFlight: false, tries: 0, absentLooks: 0 });
+        echo(`deploy console: .secrets/${env}/${UNSURE_FILE} is not a check this console can read: Propose, Approve and Execute stay off on ${env}. See where things stand (corepack pnpm contract:prepare ${env}), then remove that file.`);
+      }
     }
   }
 
   return {
     state: (env) => {
       const r = active?.env === env ? active : (last.get(env) ?? null);
-      return { token: actionToken, run: r ? view(r) : null, busy: active?.env ?? null };
+      return { token: actionToken, run: r ? view(r) : null, busy: active?.env ?? null, sign: deps.sign === true, unsure: unsure.has(env) };
     },
 
     start: (body, token) => {
@@ -435,6 +607,39 @@ export function deployController(deps: ControllerDeps): DeployController {
       // The env is all it takes: no flag, step or member from the page.
       if (Object.keys(b).some((k) => k !== 'env')) return refuse(400, 'send the env only');
       return begin(kind, env, null, null);
+    },
+
+    startSigning: (kind, body, token) => {
+      if (!tokenMatches(token, actionToken)) return refuse(403, 'reload the page and try again');
+      if (!isSignKind(kind)) return refuse(400, 'unknown action');
+      // Off unless started with --sign: nothing below runs, so no key path is touched.
+      if (deps.sign !== true) return refuse(409, SIGN_OFF);
+      const b = obj(body);
+      const env = b.env;
+      if (typeof env !== 'string' || !deps.envs().includes(env)) return refuse(400, 'unknown env');
+      // The env, the member (Propose, Approve) and the proposal (Approve): nothing else from the page.
+      const fields = kind === 'contract-execute' ? ['env'] : kind === 'contract-propose' ? ['env', 'member'] : ['env', 'member', 'proposal'];
+      if (Object.keys(b).some((k) => !fields.includes(k)) || fields.some((k) => !(k in b))) return refuse(400, `send ${fields.join(', ')} only`);
+      const gate = signGate(env, deps.signDeps?.readManifestText);
+      if ('why' in gate) {
+        echo(`deploy console: ${SANDBOX_ONLY} ${gate.why}`);
+        return refuse(409, SANDBOX_ONLY);
+      }
+      const dirty = committedProblem(env, gate.text, deps.signDeps?.committedManifest);
+      if (dirty) return refuse(409, dirty);
+      const input: SignInput = {};
+      if (kind !== 'contract-execute') {
+        // A council member from the manifest: a key is never picked for the person, and nothing else is a member.
+        if (typeof b.member !== 'string' || !gate.m.council!.members.includes(b.member)) return refuse(400, 'unknown council member');
+        input.member = b.member;
+      }
+      if (kind === 'contract-approve') {
+        // The proposal's number, which the step checks on both providers to be exactly this build's call.
+        if (typeof b.proposal !== 'number' || !Number.isSafeInteger(b.proposal) || b.proposal < 0 || b.proposal >= 2 ** 31) return refuse(400, 'unknown proposal');
+        input.proposal = b.proposal;
+      }
+      if (unsure.has(env)) return refuse(409, NOT_SURE);
+      return begin(kind, env, null, null, input);
     },
 
     answer: (body, token) => {
@@ -473,6 +678,7 @@ export function deployController(deps: ControllerDeps): DeployController {
 
     interrupt: () => {
       interrupted = true;
+      for (const u of unsure.values()) if (u.timer) clearTimeout(u.timer);
       if (active) {
         settle(active, '');
         // The build is in its own process group: the terminal's Ctrl-C doesn't reach it.

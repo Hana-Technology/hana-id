@@ -137,7 +137,8 @@ export interface Ctx {
   lapAt?: number;
   /**
    * A pk_test_ app's request to an endpoint that reports its timings (`/v1/login`, `/v1/vault/shares`,
-   * `/v1/vault/unlock`): a success carries `timings` (see `done`). Never set for pk_live_ apps.
+   * `/v1/vault/unlock`, `/v1/app`, and `/v1/wallets/lookup`'s wallet answer): a success carries `timings` (see `done`).
+   * Never set for pk_live_ apps.
    */
   exposeTimings?: boolean;
   /** POST /v1/identity/token: the signing key's kid (logged; never the token, `sub` or `sid`). */

@@ -170,7 +170,7 @@ import { type IndependentViews, PathCheckError, type ViewRead, confirmPath, retr
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, type HeldAnswer, earlyStop, signedLookup, startEarlySignin } from './early-signin.ts';
 import { HELD_CANDIDATES_MAX, HeldLookup } from './early-held.ts';
-import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
+import { type EarlyLookupTiming, earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
@@ -771,6 +771,12 @@ export interface LoginSuccess {
    * held lookup (instant sign-in off, a retried answer, an RS256 passkey, a removal waiting: none).
    */
   earlyLeadMs?: number;
+  /**
+   * Core timings.ts LOGIN_TIMING_LOOKUP (pk_test_ apps only): the early check's lookup, its round trip and the API's
+   * own total and phases (`lookupTimings`); absent when the sign-in used no lookup, it never answered or it answered
+   * `{known: false}` (a "no" is never timed).
+   */
+  lookupTimings?: Record<string, number>;
 }
 
 /**
@@ -846,6 +852,19 @@ export function logoOf(env: Pick<HanaEnv, 'filesOrigin'>, appId: string, app: Pi
 
 /** The GET /v1/app phases (apps/api handlers.ts handleAppConfig) behind each appServer* detail. */
 export const APP_SERVER_GROUPS = { Gate: ['app', 'limits'], Settings: ['settings'], Chain: ['chain'] } as const;
+
+/**
+ * The POST /v1/wallets/lookup phases (apps/api fingerprints/lookup.ts) behind each lookupServer* detail: the vault gate's
+ * lap, the per-IP limit, the token's (or passkey proof's) check, the budgets' lap (5b's chain reads and the budgets),
+ * NEAR `get_identity` (`standing`), D1's wallet rows (both reads, when there are two) and the `wallet_lookups` insert.
+ */
+export const LOOKUP_SERVER_GROUPS = { Gate: ['app'], Limits: ['ipLimit'], Token: ['tokenCheck'], Budgets: ['budgets'], Chain: ['standing'], Reads: ['rowsRead'], Insert: ['record'] } as const;
+
+/** The lookup's timing details (core LOGIN_TIMING_LOOKUP) from its measure, or none. */
+export function lookupDetail(t: EarlyLookupTiming | null | undefined): Record<string, number> {
+  if (!t || !Number.isFinite(t.rttMs) || t.rttMs < 0) return {};
+  return { lookupRtt: t.rttMs, ...serverDetail('lookup', t.server, LOOKUP_SERVER_GROUPS) };
+}
 
 /** The /v1/login phases (apps/api handlers.ts `lap`, `lapRelay`) behind each loginServer* detail. */
 export const LOGIN_SERVER_GROUPS = { Gate: ['app', 'limits'], Checks: ['checks'], Relay: ['relay'], Broadcast: ['relayDispatch'], Wait: ['relayOutcome'] } as const;
@@ -2160,6 +2179,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // (core timings.ts LOGIN_TIMING_PASSKEY_ONLY). The vault's own check of the answer falls in `verify`.
         mark('passkey');
         signinMark(SIGNIN_MARKS.token);
+        this.answerReached(app);
         this.popupStages(relayed, timings, 'passkey');
         const shareOffered = this.emailShareOffered;
         let other: PasskeyOther;
@@ -2212,6 +2232,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       /** D1088: the answer reached the vault (the start of `verify`): the `early` timing counts from here. */
       const answerAt = lap;
       signinMark(SIGNIN_MARKS.token);
+      this.answerReached(app);
       this.popupStages(relayed, timings, 'google');
       if (switched) {
         timings.google = (timings.google ?? 0) + switched.attempt;
@@ -2494,9 +2515,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           this.check();
         }
         const earlyMs = this.earlyMs(instant, answerAt);
+        const lookupTimings = lookupDetail(instant?.lookupTiming);
         return {
           earlyWrite,
           ...(earlyMs !== null ? { earlyMs } : {}),
+          ...(Object.keys(lookupTimings).length > 0 ? { lookupTimings } : {}),
           prk,
           addresses,
           path,
@@ -2795,10 +2818,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         earlyWrite = null;
       }
       const earlyMs = this.earlyMs(instant, answerAt);
+      const lookupTimings = lookupDetail(instant?.lookupTiming);
       return {
         earlyWrite,
         ...(earlyMs !== null ? { earlyMs } : {}),
         ...(earlyLeadMs !== null ? { earlyLeadMs } : {}),
+        ...(Object.keys(lookupTimings).length > 0 ? { lookupTimings } : {}),
         prk,
         addresses,
         path,
@@ -2989,6 +3014,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     throw fail('wallet_check_failed', `${CARD_TEXT.stopped} ${CARD_TEXT.stoppedLine}`);
   }
 
+  /**
+   * Instant sign-in: the sign-in's answer (a token, or a passkey's answer) reached the vault. When this sign-in's own
+   * GET /v1/app lets the page have early addresses, the page's side starts the read its release checks (the display's
+   * `answerReached`), so that read runs beside the token check and the lookup rather than after them. Never throws.
+   */
+  private answerReached(app: AppConfig): void {
+    try {
+      if (earlySwitches(app).page) this.display?.answerReached();
+    } catch {
+      // Nothing of the sign-in depends on it.
+    }
+  }
+
   /** D1088: the `early` timing, from `answerAt` (the answer reaching the vault) to the release, or null when none. */
   private earlyMs(instant: EarlySignin | null, answerAt: number): number | null {
     const at = instant?.releasedAt ?? null;
@@ -3015,7 +3053,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const msg = { env: ctx.env.name, signer: ctx.env.signer, appId: ctx.config.appId, scopeId: ctx.config.scopeId, sessionPublicKey: Uint8Array.from(sessionKey.publicKey) };
       const sign = async (message: Bytes) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, sessionKey.keyPair.privateKey, message));
       return new HeldLookup(proofs, {
-        send: (token, signal) => signedLookup({ ctx: msg, token, session, sign, now: () => ctx.clock.now(), api: ctx.api }, signal),
+        send: (token, signal) => signedLookup({ ctx: msg, token, session, sign, now: () => ctx.clock.now(), api: ctx.api, perfNow: () => ctx.perfNow() }, signal),
         signal: this.abortCtl.signal,
         perfNow: () => ctx.perfNow(),
         ...(host.track ? { track: host.track } : {}),

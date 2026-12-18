@@ -4,6 +4,20 @@
 // public endpoints Hana pins (core networks.ts MAINNET_DEMO_BALANCE_ENDPOINTS), never the partner's RPC; only public
 // data goes out (the address), nothing comes back that the popup acts on except to show a number. Anything that fails,
 // times out or doesn't parse is "unknown": the popup then says so rather than guessing. It never blocks a request.
+//
+// Solana and Sui mainnet (the staff demo's sends) are read from the build's pinned mainnet providers for the window
+// (`solanaMainnetPreview`, `suiMainnetPreview`), never from anything the request or the page names. Each provider must
+// first prove it is on mainnet (Solana's genesis hash, Sui's chain identifier), and every provider given must answer
+// the same amounts, or the balance is unknown: one provider's word is never a number on its own when the build has two.
+//   Solana  getGenesisHash, then one getMultipleAccounts([the user, the user's USDC token account]): SOL lamports, plus
+//           the token account's amount when it exists, is a classic Token account of USDC's mint and is the user's
+//           (anything else naming another owner or mint is unknown, never zero). The build may name one provider for
+//           Solana mainnet in the staff demo only; then that one is read alone, as the window's test run does.
+//   Sui     LedgerService/GetServiceInfo, then StateService/GetBalance for SUI and for USDC: each answer must name the
+//           coin type asked, and its `balance` (address balance plus coins) is what is counted.
+import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_PROGRAM, SUI_CHAIN_IDENTIFIER_OF, isSolanaAddress, isSuiAddress, solanaTokenAccount } from '@hana-id/core';
+import { parseAccounts, parseTokenAccount, rpcResult } from '@hana-id/core/solana-preview';
+import { SUI_SERVICE_INFO_METHOD, type SuiGrpcTransport, grpcWebTransport, lenField, one, parseServiceInfo, readMessage, serviceInfoRequest } from '@hana-id/core/sui-preview';
 import { type DemoNetwork, MAINNET_DEMO, type MainnetDemoPriceBook, type UsdMicros, fixedMainnetDemoPrices, pricedDemoAsset, usdOf } from '@hana-id/core/mainnet-demo';
 
 export type DemoBalance = { readonly kind: 'known'; readonly usdMicros: UsdMicros } | { readonly kind: 'unknown' };
@@ -87,9 +101,116 @@ async function stellarBalance(fetchFn: BalanceFetch, account: string, prices: Ma
   return sum;
 }
 
-/** The wallet's priced balance on `network`, or unknown. Never throws. */
-export async function readDemoBalance(network: DemoNetwork, address: string, fetchFn: BalanceFetch, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), timeoutMs = DEMO_BALANCE_TIMEOUT_MS): Promise<DemoBalance> {
+/** The build's mainnet providers for Solana and Sui (the window's pinned ones); a chain left out reads as unknown. */
+export interface DemoBalanceProviders {
+  /** Solana mainnet JSON-RPC endpoints: two (both must agree), or one in the staff demo's one-provider build. */
+  readonly solana?: readonly string[];
+  /** Sui mainnet gRPC-web endpoints: exactly two, both must agree. */
+  readonly sui?: readonly string[];
+}
+
+/** Sui's coin type as a provider's GetBalance names it (the full 64-hex package address). */
+export const SUI_BALANCE_COIN_TYPE = `0x${'0'.repeat(63)}2::sui::SUI`;
+/** StateService/GetBalance (sui.rpc.v2): request { owner = 1, coin_type = 2 }, answer { balance = 1 { coin_type = 1, balance = 3 } }. */
+export const SUI_GET_BALANCE_METHOD = 'sui.rpc.v2.StateService/GetBalance';
+
+const SOLANA_USDC = Object.keys(MAINNET_DEMO.solana.tokens);
+const SUI_TOKENS = Object.keys(MAINNET_DEMO.sui.tokens);
+
+async function solanaCall(fetchFn: BalanceFetch, url: string, method: string, params: unknown[], signal: AbortSignal): Promise<unknown> {
+  const res = await fetchFn(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+    redirect: 'error',
+    signal,
+  });
+  if (!res.ok) throw new Error('rpc');
+  return rpcResult(await res.text(), 1);
+}
+
+/** One Solana provider's reading: [SOL lamports, then each listed token's amount]. Throws for anything off. */
+async function solanaAmounts(fetchFn: BalanceFetch, url: string, user: string, signal: AbortSignal): Promise<bigint[]> {
+  if ((await solanaCall(fetchFn, url, 'getGenesisHash', [], signal)) !== SOLANA_GENESIS_HASH_OF.mainnet) throw new Error('network');
+  const tokenAccounts = SOLANA_USDC.map((mint) => {
+    const a = solanaTokenAccount(user, mint);
+    if (a === null) throw new Error('token account');
+    return a;
+  });
+  const result = await solanaCall(fetchFn, url, 'getMultipleAccounts', [[user, ...tokenAccounts], { encoding: 'base64', commitment: 'confirmed' }], signal);
+  const [me, ...tokens] = parseAccounts(result, 1 + tokenAccounts.length).accounts;
+  const amounts = [me ? me.lamports : 0n];
+  tokens.forEach((t, i) => {
+    if (t === null) return void amounts.push(0n);
+    if (t.owner !== SOLANA_TOKEN_PROGRAM) throw new Error('not a token account');
+    const state = parseTokenAccount(Uint8Array.from(atob(t.data), (c) => c.charCodeAt(0)));
+    if (state.mint !== SOLANA_USDC[i] || state.owner !== user || state.native !== null) throw new Error('another mint or owner');
+    amounts.push(state.amount);
+  });
+  return amounts;
+}
+
+/** The same readings from every provider, or a throw. */
+function agreed(readings: readonly bigint[][]): bigint[] {
+  const [first, ...rest] = readings;
+  if (!first || rest.some((r) => r.length !== first.length || r.some((x, i) => x !== first[i]))) throw new Error('disagree');
+  return first;
+}
+
+async function solanaBalance(fetchFn: BalanceFetch, urls: readonly string[], user: string, prices: MainnetDemoPriceBook, signal: AbortSignal): Promise<UsdMicros> {
+  if (urls.length < 1 || urls.length > 2 || new Set(urls).size !== urls.length) throw new Error('providers');
+  const [lamports, ...tokens] = agreed(await Promise.all(urls.map((u) => solanaAmounts(fetchFn, u, user, signal))));
+  const s = MAINNET_DEMO.solana;
+  return SOLANA_USDC.reduce((sum, mint, i) => sum + usdOf(tokens[i]!, pricedDemoAsset(s.tokens[mint]!, prices)), usdOf(lamports!, pricedDemoAsset(s.native, prices)));
+}
+
+/** GetBalance's answer: the balance of `coinType` (the answer must name it). Throws for anything else. */
+function parseSuiBalance(b: Uint8Array, coinType: string): bigint {
+  const outer = readMessage(b, { 1: { kind: 'message' } });
+  const inner = one<Uint8Array>(outer, 1);
+  if (inner === undefined) throw new Error('no balance');
+  const m = readMessage(inner, { 1: { kind: 'string' }, 3: { kind: 'varint' } });
+  if (one<string>(m, 1) !== coinType) throw new Error('another coin type');
+  const amount = one<bigint>(m, 3);
+  if (amount === undefined) throw new Error('no balance');
+  return amount;
+}
+
+/** One Sui provider's reading: [SUI MIST, then each listed token's amount]. Throws for anything off. */
+async function suiAmounts(t: SuiGrpcTransport, owner: string, signal: AbortSignal): Promise<bigint[]> {
+  if (parseServiceInfo(await t.unary(SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal)).chainId !== SUI_CHAIN_IDENTIFIER_OF.mainnet) throw new Error('network');
+  const out: bigint[] = [];
+  for (const coinType of [SUI_BALANCE_COIN_TYPE, ...SUI_TOKENS]) {
+    const req = new Uint8Array([...lenField(1, owner), ...lenField(2, coinType)]);
+    out.push(parseSuiBalance(await t.unary(SUI_GET_BALANCE_METHOD, req, signal), coinType));
+  }
+  return out;
+}
+
+async function suiBalance(fetchFn: BalanceFetch, urls: readonly string[], owner: string, prices: MainnetDemoPriceBook, signal: AbortSignal): Promise<UsdMicros> {
+  if (urls.length !== 2 || new Set(urls).size !== 2) throw new Error('providers');
+  const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchFn(String(input), init ?? {})) as typeof fetch;
+  const [mist, ...tokens] = agreed(await Promise.all(urls.map((u) => suiAmounts(grpcWebTransport(u, f), owner, signal))));
+  const s = MAINNET_DEMO.sui;
+  return SUI_TOKENS.reduce((sum, type, i) => sum + usdOf(tokens[i]!, pricedDemoAsset(s.tokens[type]!, prices)), usdOf(mist!, pricedDemoAsset(s.native, prices)));
+}
+
+/** The wallet's priced balance on `network`, or unknown. Never throws. `providers`: Solana's and Sui's mainnet ones. */
+export async function readDemoBalance(network: DemoNetwork, address: string, fetchFn: BalanceFetch, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), timeoutMs = DEMO_BALANCE_TIMEOUT_MS, providers: DemoBalanceProviders = {}): Promise<DemoBalance> {
   try {
+    if (network.chain === 'solana') {
+      if (!isSolanaAddress(address) || !providers.solana) return UNKNOWN;
+      const urls = providers.solana;
+      return { kind: 'known', usdMicros: await withTimeout(timeoutMs, (signal) => solanaBalance(fetchFn, urls, address, prices, signal)) };
+    }
+    if (network.chain === 'sui') {
+      if (!isSuiAddress(address) || !providers.sui) return UNKNOWN;
+      const urls = providers.sui;
+      return { kind: 'known', usdMicros: await withTimeout(timeoutMs, (signal) => suiBalance(fetchFn, urls, address, prices, signal)) };
+    }
     if (network.chain === 'evm') {
       if (!EVM_ADDRESS.test(address)) return UNKNOWN;
       return { kind: 'known', usdMicros: await withTimeout(timeoutMs, (signal) => evmBalance(fetchFn, network.chainId, address, prices, signal)) };

@@ -26,6 +26,8 @@ import {
 import { IDENTITY_WALLET_DOMAIN, verifyWalletProof } from '@hana-id/core/identity';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { approvalSubject, signRequest } from '../../src/vault/signing.ts';
+import { Vault } from '../../src/vault/vault.ts';
+import { chainAddress } from '@hana-id/core/derivation';
 import { checkSuiNetwork, suiTestSendWired } from '../../src/vault/chain-network.ts';
 import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { APP_ID, Browser, ENV, type Google, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
@@ -341,7 +343,9 @@ describe('every gate of the M3 plan’s section 4, alone, refuses a Sui mainnet 
 });
 
 describe('the rules, alone (signing.ts, chain-network.ts)', () => {
-  const ME = `0x${'07'.repeat(32)}`;
+  /** A key whose Sui address is ME, so the signer's own sender check passes and only the network can refuse. */
+  const PRK = new Uint8Array(32).fill(1);
+  const ME = chainAddress(PRK, 'sui');
   const ADDRESSES = { stellar: 'G', evm: '0x', sui: ME };
   const request = (network: string) => ({ method: 'sui_signTransaction', params: { network, transaction: base64Encode(suiSend(ME, { coins: [GAS] })) } }) as never;
   const demo = { nowMs: NOW, prices: undefined as never };
@@ -376,10 +380,21 @@ describe('the rules, alone (signing.ts, chain-network.ts)', () => {
   it('the signer takes the approved subject’s network: a request swapped to testnet after a mainnet approval signs nothing', () => {
     const subject = approvalSubject(request('mainnet'), ADDRESSES, { rawSign: 'off', testApp: false, suiMainnet: true, mainnetDeferred: true });
     expect(subject.context).toEqual({ suiNetwork: 'mainnet' });
+    // The control: the approved request itself signs, with this key.
+    expect(signRequest(PRK, request('mainnet'), subject)).toMatchObject({ bytes: base64Encode(suiSend(ME, { coins: [GAS] })) });
     // The bytes are the same; only the network differs, and the signer refuses (signing.ts approvedSuiNetwork).
-    expect(() => signRequest(new Uint8Array(32).fill(1), request('testnet'), subject)).toThrow('The request could not be signed');
+    expect(() => signRequest(PRK, request('testnet'), subject)).toThrow('The request could not be signed');
     const testSubject = approvalSubject(request('testnet'), ADDRESSES, { rawSign: 'off', testApp: false });
-    expect(() => signRequest(new Uint8Array(32).fill(1), request('mainnet'), testSubject)).toThrow('The request could not be signed');
+    expect(() => signRequest(PRK, request('mainnet'), testSubject)).toThrow('The request could not be signed');
+  });
+
+  it('the vault’s rule needs a demo build even with a mainnet view, the flag and the tie all forged on', () => {
+    const v = new SuiGrpcView([SUI_MAINNET_GRPC, SUI_MAINNET_GRPC_FALLBACK], undefined, undefined, { network: 'mainnet' });
+    const proto = Vault.prototype as unknown as { suiMainnetRules: (this: unknown) => { suiMainnet?: true }; suiViews: () => unknown };
+    const as = (demoBuild: boolean, env: HanaEnv) => proto.suiMainnetRules.call({ demoBuild, env, suiViews: () => ({ testnet: null, mainnet: v }) });
+    expect(as(true, ON)).toEqual({ suiMainnet: true });
+    expect(as(false, ON)).toEqual({});
+    expect(as(true, { ...ON, suiMainnetSends: undefined } as HanaEnv)).toEqual({});
   });
 
   it('the test-send tie: wired only with a mainnet view that was not refused', () => {

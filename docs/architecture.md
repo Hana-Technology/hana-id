@@ -1840,8 +1840,13 @@ block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/REA
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
 run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
 `suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
-and no mainnet request reaches it: the port still takes only `testnet` (M3 opens mainnet). In such a build each
-testnet request is also asked of it (M2g, the test-send check, below).
+Since M3e the port takes `mainnet`, and a mainnet request reaches the view only under the staff demo: the env's
+`sui.mainnet.demoSends` flag (`HanaEnv.suiMainnetSends`), the test-send check wired (`suiTestSendWired`), a demo build
+and the staff switch (`vault.ts` `suiMainnetRules`, `signing.ts` `suiMainnetAllowed`; any other app or build gets
+`mainnet_not_allowed` before any popup). The subject's network is the one value the providers (with the signing rule
+run for it), the window and the signer see; a Sui send has no ask again before signing (a coin at its version and
+digest is a fixed fact). A mainnet send's network row reads "Sui mainnet". In such a build each testnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1920,7 +1925,7 @@ one shape with no coin object, a plain SUI send paid by the address balance's re
 mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
 with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path asks mainnet the same way
 ("Solana requests" above). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
-network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
+network "Sui (test network)" ("Sui mainnet" for a mainnet send, M3e), the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
@@ -2261,8 +2266,8 @@ and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET
 reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
 sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
-a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
-`assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
+a devnet or testnet request is valued by nothing. Since M3d (Solana) and M3e (Sui) the port takes `mainnet`, and the
+vault lets such a request reach this code only under the staff demo's rule.
 
 The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` or `mainnet`; required
 since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
@@ -2561,8 +2566,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    session on chain and single use, and stores a `mainnet_signature` row naming the session's user, shown to staff
    as "reported by the vault". Since M3b (hot-DB migration 0061) the API also takes a Solana or Sui report (`network`
    `mainnet`, `solana_tx` / `sui_tx`, the Sui proof's 97 bytes), only where the env has that chain's wallet switch on;
-   since M3d the vault sends a Solana one (its wallet proof made with the signature, by the same key), once the
-   switch-on sets `demoSends`; Sui's is M3e's.
+   since M3d the vault sends a Solana one and since M3e a Sui one (each wallet proof made with the signature, by the
+   same key; it shows the session controls the address and is not tied to the transaction), once the switch-on sets
+   `demoSends`.
 
 ### Revoke and logout
 

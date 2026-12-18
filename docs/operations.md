@@ -2789,7 +2789,7 @@ the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
 **Built 2026-12-17 (`feat/solsui-mainnet-m3b-event`); deployed nowhere yet.** `POST /v1/mainnet-demo/events` takes a
 Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with the demo on and only where the env's
 `solana` / `sui` wallet switch is on (off in every checked-in manifest). The vault's Solana mainnet sends
-are built (M3d) and send one; Sui's are M3e's; both stay off until the Tech Lead's switch-on sets the env's
+are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
 `demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
 seen working: a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked. Migration
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,

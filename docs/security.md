@@ -4696,8 +4696,8 @@ into one). Off,
   when exactly one vouched, passing only two `valid` and otherwise giving the strictest refusal of either round (a
   re-ask never softens a refusal; two refusals are never re-asked). The whole check has 20 s. As on testnet, it proves
   the coins exist on mainnet, not that they are unspent. It is built only in a demo build whose env has `sui.mainnet`,
-  the port still takes only `testnet` and `suiTransaction` still refuses a mainnet reservation or expiry, so no mainnet
-  request reaches it and the signer refuses a mainnet send. **The test-send check (M2g) closes the one-lying-provider
+  and since M3e a mainnet request reaches it only under the staff demo's rule ("Sui mainnet sends in the staff demo",
+  below). **The test-send check (M2g) closes the one-lying-provider
   gap in a demo build:** with that view built, every testnet request with a coin object is also asked of mainnet's
   pair, at the same time as testnet's providers, and refused before any popup if either mainnet provider holds any
   one of its coins at its id, version and digest, whoever owns it (4100 `sui_is_mainnet`), or if the pair can't answer
@@ -8118,7 +8118,7 @@ mainnet Solana or Sui signature yet. M2 builds the checks that M3 will rely on:
 
 **Solana mainnet sends in the staff demo (M3d, built, off until the Tech Lead's switch-on).** The port, the approval
 context's guard and `mainnetOfRequest` take Solana `mainnet` together (`solsui-mainnet-pins.test.ts` gates 2 and 5;
-Sui's stay shut until M3e). The vault signs one only when all hold, each enough alone to refuse before any popup or
+Sui's since M3e, below). The vault signs one only when all hold, each enough alone to refuse before any popup or
 provider: (1) the env's `solana.mainnet.demoSends` flag (`HanaEnv.solanaMainnetSends`; no manifest sets it, and it
 must not be set before the test-send check is deployed and seen working); (2) the test-send check wired for Solana
 (`solanaTestSendWired`: a mainnet view built and not refused at start-up); (3) the mainnet providers; (4) a demo build
@@ -8135,7 +8135,30 @@ proof of the Solana address is made in the same derivation as the signature (no 
 be a Solana message the vault signs (`SOLANA_MESSAGE_RESERVED_PREFIX`). Until M3g the window still labels a mainnet
 send's network as Solana's test network beside the demo's red banner, so M3g lands before the switch-on.
 
-What stayed off in M2, each gate enough on its own (M3d changed (2) and (5) for Solana, above): (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
+**Sui mainnet sends in the staff demo (M3e, built, off until the Tech Lead's switch-on).** The same design as Solana's:
+the port, the context guard and `mainnetOfRequest` take Sui `mainnet` together (gates 2 and 5, rewritten on purpose,
+with a test that the three agree for every name). The vault signs one only when all hold, each enough alone to refuse
+before any popup or provider: (1) the env's `sui.mainnet.demoSends` flag (`HanaEnv.suiMainnetSends`; Solana's flag
+does not open Sui; no manifest sets it); (2) the test-send check wired for Sui (`suiTestSendWired`: a mainnet view
+built and not refused at start-up); (3) the mainnet providers; (4) a demo build; (5) the staff switch, confirmed
+fresh. The rule is in `approvalSubject` for every app (`suiMainnetAllowed`, `mainnet_not_allowed`, before the bytes
+are read). One network value: the subject's context goes to `checkSuiNetwork` (which runs the signing rule for that
+network, so a refusal refuses and is never read as "no coins"), the window (the digest binds it) and the signer
+(`approvedSuiNetwork`); a request whose network changed after approval signs nothing. Both mainnet providers must
+prove mainnet by chain identifier and vouch for every coin; a send paid from the address balance alone (no coin
+object) is bound to mainnet offline by its reservation id, masked by mainnet's chain identifier, and both providers
+must still prove mainnet. Sui has no ask again before signing: a coin at its version and digest is a fixed fact, not a
+freshness one. A view refused at start-up fails closed for a mainnet request too (`api_unavailable`,
+`sui_mainnet_check_unavailable`). A mainnet USDC send needs the window's mainnet check (`suiMainnetPreview`), else
+`sui_token_check_off`; a coin type not in `MAINNET_DEMO.sui` (mainnet EURC included) is `mainnet_demo_unpriced`, never
+valued at zero. Another sender is refused by the signing rule (`sui_other_sender`) before the demo is asked. Never
+auto-approved (`sui_tx` is never an auto-approve kind). The report's wallet proof of the Sui address is made in the
+same derivation as the signature; it shows the session controls the address and is not tied to the transaction (a
+plain Ed25519 signature of the identity message; a Sui signature is only ever over an intent digest, and a personal
+message starting with the identity domain is refused, `sui_message_reserved`). The window's network row for a Sui
+mainnet send reads "Sui mainnet"; testnet's is unchanged.
+
+What stayed off in M2, each gate enough on its own (M3d changed (2) and (5) for Solana, M3e for Sui, above): (1) no manifest has a `solana.mainnet` or `sui.mainnet` block, and the
 schema allows one only in a testnet `local*` / `sandbox*` env; (2) the port takes only `devnet` and `testnet`
 (`isSolanaNetwork`, `isSuiNetwork` in `packages/core/src/approval.ts`; the request and approval-context validators in
 `protocol.ts` refuse anything else before the vault's signing code or the window's sources run); (3) the SDK version

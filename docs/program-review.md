@@ -63,8 +63,11 @@ connection's config (`config`), and the hub chain and hub asset manager the asse
 read from two providers and is derived again offline by `packages/core/test/sodax-solana-deposit.test.ts`; a token is
 listed on Solana only with its pinned vault (a test holds the reviewed listing and the demo's to that). Solana's row,
 its USDC vault member and its hub assets (SOL and Circle's USDC) went in with the reader in piece M6b; its upgrade
-records come in piece M6c (until then the watch's `WATCHED_SODAX_NETWORKS` and `WATCHED_SODAX_HUB_ASSETS` leave Solana
-and its two hub assets out, as they did Sui's until M5c) and its two entries (`sodax-solana-swap`,
+records came in piece M6c (the network keyed `solana`: its genesis hash, two providers of different operators,
+PublicNode and the Solana Foundation, which must both answer and agree, and a 300-slot gap limit; the three programs,
+the configs, the rate-limit state, the two vaults, the Squads multisig, and on Sonic the hub's words for relay id 1 and
+Solana's two hub assets; the record check holds the row and gate 1's pins, `SODAX_SOLANA_UPGRADE_PINS`, to the record
+and fails when they differ) and its two entries (`sodax-solana-swap`,
 `sodax-solana-bridge`) in piece M6d. Until then no
 entry is on Solana and no entry's `code` names a Solana record, not even its USDC member's hub asset: M6d adds Solana's
 records to every entry it is a destination of, every bridge entry included, so an entry signed before M6d merges drops
@@ -250,6 +253,19 @@ The record watches each of them:
   answer). When the check fails on a new Sui version, `scripts/sui-package-diff.ts` compares the two packages and
   prints the disassembly commands; docs/operations.md "When Sodax upgrades its Sui package" says which size of
   re-review follows.
+- Solana (piece M6c): each upgradeable program (`solana-program`): the program account must name its program-data
+  account, whose last-deploy slot, upgrade authority, size and code sha256 (every byte after the 45-byte head) are
+  compared; the asset manager's and the connection's heads and sizes are gate 1's pins too. The accounts the deposit
+  runs through (`solana-account`): the asset manager's config (whose hash is gate 1's pin, and which names the
+  rate-limit program and state, so those are taken from the config, never from Sodax's SDK), the connection's config,
+  the rate-limit state, the SOL and USDC vaults; each at the address its seeds give, its owner, size and every field
+  decoded; fields that move with every deposit (a counter, a balance) are named and left out. The Squads v4 multisig
+  (`solana-squads`): threshold, members and permissions, time lock, config authority, rent collector; its vault 0, every
+  program's upgrade authority, is derived again offline from the multisig, and every recorded authority must be a
+  recorded vault. Its transaction index is a notice, never a failure, as are the published interfaces (Anchor IDL
+  accounts). After an upgrade the old code is gone from the chain, so keep the reviewed code at each review:
+  `scripts/solana-program-keep.ts <program> --out <file>` writes it and prints its sha256; docs/operations.md "When
+  Sodax upgrades a Solana program".
 
 A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
 from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin

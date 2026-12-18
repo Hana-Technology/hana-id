@@ -10166,9 +10166,15 @@ a third: then at least two must answer and all that answer agree, "Three provide
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
 | Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); **every dynamic field of each shared object** (Config, State, rate limits' state), listed whole on each provider with `StateService/ListDynamicFields`, every page (50 a page, at most 20 pages), each field's kind, id, name (type and BCS bytes), value type and, for an object field, its child: compared with the record's `dynamicFields` (the Config has one, the executor; the State and the rate limits' state none, read 2026-12-18), so a field added (a second executor, say), removed or changed fails on that provider; the check fails when a provider leaves out a recorded field, or disagrees with the other, and when a listing fails on a later page, lists a field twice, repeats a page token or runs past 20 pages (a provider that stops early and agrees with the other on a list that matches the record can't be told apart; for the Config, emptied of its executor by both, the asset manager `AdminCap`'s `moveFails` is the backstop); the record check requires a listing on every shared object, in field id order, each value field at the id its name makes, every listed field's value read by a record of its own (a value field's record at its id under the same key, an object field's child) unless its entry says why not (`unread`), and every dynamic field recorded on its own in the listing; each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
+| Solana (piece M6c) | `solana-rpc.publicnode.com` (Allnodes PublicNode), `api.mainnet-beta.solana.com` (Solana Foundation), JSON-RPC at `finalized` | The three upgradeable programs (asset manager `AnCC…8qKH`, connection `GxS8…kUXB`, rate limit `Dv2e…mCPk`): each program account must name its program-data account (derived offline), and that account's last-deploy slot, upgrade authority, size and the sha256 of its code (every byte after the loader's 45-byte head) are compared (`solana-program`); the asset manager's and the connection's heads and sizes must also be gate 1's pins (`SODAX_SOLANA_UPGRADE_PINS`, a record problem when not); the accounts the deposit runs through, each at the address its seeds give (derived offline), its owner, size and every field decoded and compared (`solana-account`): the asset manager's config `5FnN…yBkL` (its whole sha256 is gate 1's pin: the owner, hub chain 146 and hub asset manager, the connection program, the rate-limit program and state it names, which must be recorded), the connection's config `4sjR…VYms` (its admin, relay id 1, the two validators and their threshold, 2 of 2; the message counter is left out), the rate-limit state `DhbJ…jeQ6` (named by the asset manager's config, not by Sodax's SDK: `paused`, the asset manager and connection, the hub admin, manager and signers, its `authority`), the SOL vault `FRNR…V4aY` and the USDC vault `28Mr…Bvhg` (mint, owner the config, no delegate, no close authority; the balance is left out); the Squads v4 multisig `c76N…STmE` (`solana-squads`: 2 of 3, its members and their permissions, time lock 0, no config authority, its creator (the create key) and rent collector), whose vault 0 `5eJY…h715` is every program's upgrade authority and every config's owner or admin, its address derived again offline from the multisig; the three published interfaces (Anchor IDL accounts) are watched for a NOTICE only |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`,
-`getLedgerEntries`, and Sui's `GetServiceInfo` and `GetObject`: nothing signs and nothing is sent. On Sui, each
+`getLedgerEntries`, Sui's `GetServiceInfo` and `GetObject`, and Solana's `getGenesisHash`, `getSlot`, `getBlockTime` and
+`getMultipleAccounts` (ten accounts a call, PublicNode's limit): nothing signs and nothing is sent. On Solana, each
+provider must be on Solana mainnet's genesis hash, its latest finalized slot's block at most 5 minutes old, the two
+heads at most 300 slots apart (about two minutes), and every answer at a slot no older than that provider's head
+(`minContextSlot`); an account out of shape (another discriminator, non-zero bytes after its fields, a size that
+isn't its data's) fails. On Sui, each
 provider must be on Sui mainnet's chain identifier, its latest checkpoint at most 5 minutes old and the two at most
 480 checkpoints apart (about two minutes); objects are read at their latest version, and an object version below the
 record's is a stale or replayed answer: it fails. A Sui answer out of shape (a field missing or unrecorded, an answer
@@ -10293,8 +10299,8 @@ there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1
 never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
 provider".
 
-**Three providers (D1188).** An EVM network may record a third provider (`providers` in the network's record; Stellar
-and Sui keep two, and the check refuses a third there as a record problem). Then at least two must answer, and every
+**Three providers (D1188).** An EVM network may record a third provider (`providers` in the network's record; Stellar,
+Sui and Solana keep two, and the check refuses a third there as a record problem). Then at least two must answer, and every
 provider that answers must agree with the others and with the record: each answer is compared with the record and with
 the first, the heads are compared across every provider that answered (gap and block hash), and the Safe's counter
 too. A provider that doesn't answer (the same list as for exit 2: a timeout, unreachable, an HTTP error or a refusal,
@@ -10430,6 +10436,48 @@ listing failing on a new executor; a person reads its transactions, records any 
 Config's `dynamicFields`), and accepts the new version in a reviewed PR. A lower version fails for every cap (above). The shared objects (Config,
 State, rate limits) and the dynamic fields move with deposits, deliveries or payouts: only a version below the record
 fails.
+
+### When Sodax upgrades a Solana program
+
+The watch tells a person: `FAIL reviewed-programs sodax-solana-asset-manager: lastDeploySlot is <slot> ...` (and
+`codeSha256`, `size`). Deposits on Solana are refused with no one acting when the asset manager or the connection
+changes: gate 1 holds their program-data heads and the config's hash (`SODAX_SOLANA_UPGRADE_PINS`), and a deposit
+whose reads don't match is not Sodax's reviewed program. The rate-limit program and the accounts are not in gate 1;
+for them the watch is the only signal. Then:
+
+1. Tell the Tech Lead. The reviewed calls on Solana stay off until a re-review is pinned and released.
+2. Keep the new code (read-only, both providers, never over an existing file):
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run solana-program-keep <program> --out /tmp/<program>-<slot>.so
+   ```
+
+   It prints the program-data address, the last-deploy slot, the upgrade authority, the size and the code's sha256,
+   and whether that is the record's; it exits 1 when the providers disagree, 2 when one didn't answer, and writes
+   nothing then. The old code is no longer on chain after an upgrade: compare it with the copy kept at the last
+   review (run the tool at every review and keep the file with the review evidence, outside the repository).
+3. Choose the size of the re-review (`docs/program-review.md`): compare the two builds, or the verified source if
+   Sodax publishes it, for the deposit path (`transfer`, the connection's `send_message`, the rate limit's check).
+4. The re-pin is a code release and a page deploy: core's Solana row and pins, the record's program, config and
+   multisig entries (with the new slot in `read`), in one reviewed PR with the note. Record the new Solana answers for
+   the tests once, by hand (read-only): `cd scripts && corepack pnpm exec tsx test/fixtures/capture-solana-programs.ts`;
+   the tests only replay them.
+
+**Watched on Solana, not compared: the multisig's transaction index.** It moves with every Squads proposal. When it
+has moved, when the two providers disagree on it, or when it couldn't be read, the check prints a `NOTICE` naming the
+multisig, the old and the new index, its `app.squads.so` page and the one-line edit (`transactionIndex: <n>` in the
+`sodax-solana-multisig` entry), as for the Safe's counter. The three published interfaces (Anchor IDL accounts, which
+a separate key can rewrite but which nothing reads) print a `NOTICE` too when they change or can't be read.
+
+**On Sonic, for Solana (piece M6c):** the hub's words for relay id 1 (`relayMode[1]`, `spokeAssetManager[1]`, which
+holds the asset manager's 32-byte program id, `assets[1][…]` for SOL and USDC, keyed by the token's 32-byte address,
+and `perChain[1]`, the same three validators, three of three) and Solana's two hub assets `0x0c09…f636` (SOL) and
+`0xc3f0…8a5e` (USDC), read 2026-12-18 at Sonic block 84,276,509 from two providers.
+
+**Not watched on Solana yet:** the per-token rate-limit accounts (each token's limit; the program and its state are
+watched), the token-account-fee account the deposit may name, and who holds the rate-limit state's `authority`
+(`4u62…GpU`, an ordinary account, not the multisig: what it can change is to be read with the review). No Solana record
+is in an entry's `code` until Sodax's Solana entries (piece M6d).
 
 ### When Sodax upgrades its Sui package
 

@@ -18,6 +18,8 @@ import { REVIEWED_PROGRAMS, SODAX_FEE_READING, type SodaxNetwork } from '@hana-i
 // The watch's tables: every Sodax network (Sui since piece M5c), and the hub assets whose hub words it records.
 import { WATCHED_SODAX_HUB_ASSETS as SODAX_HUB_ASSETS, WATCHED_SODAX_NETWORKS as SODAX_NETWORKS } from '../lib/reviewed-programs-check.ts';
 import { grpcWebResponse, suiReplay } from './sui-programs-fixture.ts';
+import { SOLANA_FIXTURE, solanaReplay, solanaTestRecord } from './solana-programs-fixture.ts';
+import { base58Decode } from '../lib/sui-bcs.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import { judgeCommand } from '../lib/deploy-env.ts';
@@ -98,10 +100,11 @@ const WALLET_CODE = '0x608060405261f4fff100';
 // The record's Sonic has three providers (the third, dRPC, a spare): the two-provider rule is tested on Sonic's first
 // two, the three-provider rule on all three ("three providers on a network" below).
 const SONIC_PROVIDERS = REVIEWED_PROGRAM_RECORD.networks.sonic.providers;
+// Solana's programs run stand-in code of their recorded sizes (solana-programs-fixture.ts): the copy names its hash.
 const RECORD: ReviewedProgramRecord<typeof REVIEWED_PROGRAM_RECORD.networks> = {
-  ...REVIEWED_PROGRAM_RECORD,
+  ...solanaTestRecord(REVIEWED_PROGRAM_RECORD),
   networks: { ...REVIEWED_PROGRAM_RECORD.networks, sonic: { ...REVIEWED_PROGRAM_RECORD.networks.sonic, providers: [SONIC_PROVIDERS[0], SONIC_PROVIDERS[1]] as never } },
-  programs: REVIEWED_PROGRAM_RECORD.programs.map((p) =>
+  programs: solanaTestRecord(REVIEWED_PROGRAM_RECORD).programs.map((p) =>
     p.kind === 'evm-proxy'
       ? { ...p, proxyCodeHash: codeHash(proxyCodeOf(p.proxyCodeHash), 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') }
       : p.kind === 'evm-safe'
@@ -145,6 +148,14 @@ const ALL_HOSTS = [...Object.values(EVM_HOSTS).flat(), XLM_A, XLM_B];
 const STELLAR_LEDGER = 66_005_064;
 const SUI_HOSTS = RECORD.networks.sui.providers.map((p) => host(p.url));
 const SUI_REPLAY = suiReplay(NOW_S);
+const SOLANA_HOSTS = RECORD.networks.solana.providers.map((p) => host(p.url));
+/** Solana (piece M6c): the recorded answers (solana-programs-fixture.ts; its own tests are in reviewed-programs-solana.test.ts). */
+const SOLANA_REPLAY = solanaReplay(NOW_S);
+// Every full check now reads Solana's three programs whole (about 1.6 MB as base64 per provider): the tests that run
+// dozens of checks take a second or two alone, more beside the other suites.
+vi.setConfig({ testTimeout: 30_000 });
+/** The Solana slot the check is recorded at: the lower of the two recorded providers' answers. */
+const SOLANA_SLOT = Math.min(...Object.values(SOLANA_FIXTURE.providers).map((p) => p.slot));
 /** The Sui checkpoint the check reads at: the lower of the two recorded providers'. */
 const SUI_CHECKPOINT = 357_165_550;
 /** Every reviewed entry, every swap entry, every bridge entry, as the check names them. */
@@ -319,6 +330,7 @@ function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefine
     if (init?.method !== 'POST') throw new Error('only POST');
     // Sui (piece M5c): the recorded answers, over gRPC-web (sui-programs-fixture.ts; its own tests are in
     // reviewed-programs-sui.test.ts).
+    if (SOLANA_HOSTS.includes(h)) return SOLANA_REPLAY.fetch(url, init);
     if (SUI_HOSTS.includes(h)) {
       const u = new URL(String(url));
       return grpcWebResponse(await SUI_REPLAY.transportOf(u.origin).unary(u.pathname.slice(1), (init.body as Uint8Array).subarray(5), new AbortController().signal));
@@ -371,7 +383,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     expect(r.affects).toEqual([]);
     // The Safe's counter and the Stellar instance's last change as recorded: no notice.
     expect(r.notices).toEqual([]);
-    expect(r.at).toEqual({ ...BLOCKS, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT });
+    expect(r.at).toEqual({ ...BLOCKS, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT, solana: SOLANA_SLOT });
     // Each program read from both providers.
     for (const p of proxies) for (const h of EVM_HOSTS[p.network]!) expect(r.lines.some((l) => l.includes(p.proxy) && l.includes(`via ${h} `))).toBe(true);
     for (const h of [XLM_A, XLM_B]) expect(r.lines.some((l) => l.includes(stellar.contract) && l.includes(`via ${h} `))).toBe(true);
@@ -570,7 +582,8 @@ describe('a difference from the record fails, on every provider that shows it', 
       const up = await failsWith((h) => upgrade(h, SONIC, a.proxy, NEW_IMPL), new RegExp(`${a.id}: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${a.implementation}`, 'u'), new RegExp(`${a.id}: implementationCodeHash is`, 'u'));
       // Only that token: the others, sharing its implementation, still pass.
       expect(up.failures.every((f) => f.startsWith(`reviewed-programs ${a.id}:`)), a.id).toBe(true);
-      expect(up.affects).toEqual([`${a.id} differs or wasn’t read: it carries ${readingsOn(a.id).join(', ')}`]);
+      // Solana's two carry no reading until Solana's entries name them (piece M6d).
+      expect(up.affects).toEqual([`${a.id} differs or wasn’t read: ${readingsOn(a.id).length > 0 ? `it carries ${readingsOn(a.id).join(', ')}` : 'no reviewed reading names it'}`]);
     }
     const a = HUB_ASSETS[0]!;
     const OTHER = '0x8888888888888888888888888888888888888888';
@@ -800,8 +813,12 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
       for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL);
     }
     for (const id of ['sodax-asset-manager-bnb', 'sodax-owner-safe-bnb', 'sodax-message-layer-bnb', 'sodax-message-validators-bnb', 'sodax-hub-asset-bnb-bnb', 'sodax-hub-asset-optimism-eth', 'sodax-hub-asset-polygon-pol', 'sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-ethereum-eth']) expect(readingsOn(id), id).toEqual(SWAP_IDS);
-    // Every record carries at least one reading: none is watched for nothing (Sui's, since its entries: piece M5d).
-    for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    // Every record carries at least one reading: none is watched for nothing (Sui's, since its entries: piece M5d). Solana's
+    // records and its two hub assets carry none until Solana's entries name them (piece M6d): until then a Solana
+    // failure switches no reading off, and nothing reads a Solana deposit.
+    const solanaOnly = (p: (typeof REVIEWED_PROGRAM_RECORD.programs)[number]) => p.kind.startsWith('solana-') || p.id.startsWith('sodax-hub-asset-solana-');
+    for (const p of REVIEWED_PROGRAM_RECORD.programs) if (!solanaOnly(p)) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter(solanaOnly)) expect(readingsOn(p.id), p.id).toEqual([]);
     // Sui's records are in Sui's own two entries and in every entry that may deliver on Sui: all of them.
     for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-'))) expect(readingsOn(p.id), p.id).toEqual(ALL);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
@@ -1531,7 +1548,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
     const w = world3();
     const r = await check3(w);
     expect(r.failures).toEqual([]);
-    expect(r.at).toEqual({ ...BLOCKS, testchain: BLOCKS.base, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT });
+    expect(r.at).toEqual({ ...BLOCKS, testchain: BLOCKS.base, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT, solana: SOLANA_SLOT });
     for (const h of [T_A, T_B]) expect(r.lines.some((l) => l.includes(testProxy.proxy) && l.includes(`on Testchain via ${h} `))).toBe(true);
     expect(r.lines.some((l) => l.includes(`singleton ${OTHER_SINGLETON}`) && l.includes('on Testchain'))).toBe(true);
     const order = ['on Sonic via', 'on Base via', 'on Testchain via', 'on Stellar via'].map((k) => r.lines.findIndex((l) => l.includes(k)));
@@ -1640,7 +1657,8 @@ describe('the record', () => {
       p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
     for (const p of R.programs) {
       // Sui's package is on the verified list (below); its objects, caps and multisig are no program a user calls.
-      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || inner(p)) continue;
+      // Solana's programs join the verified list with Solana's entries (piece M6d).
+      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
@@ -1722,7 +1740,9 @@ describe('the record', () => {
     for (const h of SODAX_HUB_ASSETS) {
       const net = SODAX_NETWORKS.find((n) => n.id === h.network)!;
       const relay = net.relayChainId;
-      const key = net.kind === 'evm' ? (h.spoke === 'native' ? ZERO_ADDRESS : h.spoke.toLowerCase()) : net.kind === 'sui' ? suiKey(h.spoke) : xdr(h.assetContract!);
+      // A Solana token's key is its mint's 32 bytes; SOL's is 32 zero bytes.
+      const solKey = (spoke: string) => `0x${spoke === 'native' ? '00'.repeat(32) : bytesToHex(base58Decode(spoke))}`;
+      const key = net.kind === 'evm' ? (h.spoke === 'native' ? ZERO_ADDRESS : h.spoke.toLowerCase()) : net.kind === 'sui' ? suiKey(h.spoke) : net.kind === 'solana' ? solKey(h.spoke) : xdr(h.assetContract!);
       const label = `assets[${relay}][${h.symbol}]`;
       expect(slot(ham, label), label).toBe(BigInt(bytesKey(key, map(relay, 4))));
       expect(value(ham, label), label).toBe(addrWord(h.hubAsset));
@@ -2295,11 +2315,15 @@ describe('a long run: each provider’s head is aged at the time it arrives', ()
     });
     const fetchFn = (async (url: string | URL, init?: RequestInit) => {
       const h = host(String(url));
+      if (SOLANA_HOSTS.includes(h)) return solFetch(url, init);
       if ([XLM_A, XLM_B].includes(h)) t = Math.max(t, T0 + STEP);
       else if (!SUI_HOSTS.includes(h)) t = Math.max(t, evmAt);
       return w.fetch(url, init);
     }) as typeof fetch;
     const replay = suiReplay(suiHeadAt);
+    // Solana is read last, with Sui's time.
+    const sol = solanaReplay(suiHeadAt);
+    const solFetch = (async (url: string | URL, init?: RequestInit) => sol.fetch(url, init)) as typeof fetch;
     const suiTransport = (url: string) => {
       const tr = replay.transportOf(url);
       return { ...tr, unary: (m: string, req: Uint8Array, sig: AbortSignal) => ((t = T0 + 2 * STEP), tr.unary(m, req, sig)) };

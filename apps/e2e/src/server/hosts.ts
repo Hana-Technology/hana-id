@@ -111,6 +111,9 @@ export interface PagesEnv {
   evmPreviewOrigins?: string;
   /** PASSKEYS on (/login's connect-src names the API, piece 6-2), when the env has a passkey domain. */
   passkeys?: boolean;
+  /** SOLANA_RPC_ORIGINS and SUI_GRAPHQL_ORIGINS (the vault page's connect-src), when the env has the chain's block. */
+  solanaRpcOrigins?: readonly string[];
+  suiGraphqlOrigins?: readonly string[];
 }
 
 // `passkeys`: E2E_ENV has a passkey domain (piece 6-3), so its /login may reach the login relay at the API, as a deploy
@@ -131,6 +134,8 @@ export function vaultHost(api: ApiModules, d1: D1Shim, pages: PagesEnv = E2E_PAG
     VAULT_ORIGIN: pages.vaultOrigin,
     ...(pages.emailIssuerUrl ? { EMAIL_ISSUER_URL: pages.emailIssuerUrl } : {}),
     ...(pages.evmSponsor ? { EVM_SPONSOR: pages.evmSponsor } : {}),
+    ...(pages.solanaRpcOrigins ? { SOLANA_RPC_ORIGINS: JSON.stringify(pages.solanaRpcOrigins) } : {}),
+    ...(pages.suiGraphqlOrigins ? { SUI_GRAPHQL_ORIGINS: JSON.stringify(pages.suiGraphqlOrigins) } : {}),
   };
   let n = 0;
   const env = {

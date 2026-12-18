@@ -76,13 +76,15 @@ describe('consoleManifest and consoleEnvs', () => {
 
 describe('parseArgs', () => {
   it.each([
-    [[], { env: null, port: null, help: false }],
-    [['sandbox-dev'], { env: 'sandbox-dev', port: null, help: false }],
-    [['sandbox-dev', '--port', '5000'], { env: 'sandbox-dev', port: 5000, help: false }],
-    [['--port=5001'], { env: null, port: 5001, help: false }],
-    [['-h'], { env: null, port: null, help: true }],
+    [[], { env: null, port: null, help: false, sign: false }],
+    [['sandbox-dev'], { env: 'sandbox-dev', port: null, help: false, sign: false }],
+    [['sandbox-dev', '--port', '5000'], { env: 'sandbox-dev', port: 5000, help: false, sign: false }],
+    [['--port=5001'], { env: null, port: 5001, help: false, sign: false }],
+    [['-h'], { env: null, port: null, help: true, sign: false }],
+    // Signing is on only when asked for by name.
+    [['sandbox-dev', '--sign'], { env: 'sandbox-dev', port: null, help: false, sign: true }],
   ])('%j', (argv, want) => expect(parseArgs(argv)).toEqual(want));
-  it.each([[['--port', '80']], [['--port', 'x']], [['--port']], [['--host', '0.0.0.0']], [['a', 'b']]])('refuses %j', (argv) => {
+  it.each([[['--port', '80']], [['--port', 'x']], [['--port']], [['--host', '0.0.0.0']], [['a', 'b']], [['--sign=yes']], [['--signing']], [['-s']]])('refuses %j', (argv) => {
     expect(parseArgs(argv)).toHaveProperty('error');
   });
 });

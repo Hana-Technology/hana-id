@@ -129,6 +129,15 @@ export function portsFrom(base: number) {
      * (tests/approval-reviewed-programs.spec.ts routes that origin here).
      */
     reviewedProgramsAuth: base + 45,
+    /**
+     * The Solana and Sui mainnet demo env (SOLSUI_ENV): E2E_ENV with the `solana` and `sui` blocks, their mainnet
+     * providers and both `demoSends` flags on (this test env only; no manifest sets them). Its vault, its auth pages and an
+     * API Worker with the two chains' wallets on, each served as if at E2E_ENV's own origin; a spec's browser context
+     * routes those origins here (tests/mainnet-demo-solsui.spec.ts), and every other spec keeps E2E_ENV's.
+     */
+    solsuiVault: base + 46,
+    solsuiAuth: base + 47,
+    solsuiApi: base + 48,
     evm: base + 50,
   });
 }

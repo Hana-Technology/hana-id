@@ -42,6 +42,12 @@ export type EarlyStage = 'wallet_found' | 'wallet_new';
 export interface EarlyPagePort {
   /** Whether every page layer is on right now (the port asked, the SDK is new enough, the app's setting is fresh and on). False on any doubt; never rejects. */
   allowed(): Promise<boolean>;
+  /**
+   * The sign-in's answer reached the vault (a release may follow within seconds): `allowed`'s read of the app's
+   * setting may start now, so it is answered, and fresh, by then. Changes no rule: `allowed` still judges freshness at
+   * the moment of sending. Never throws, never awaited; absent: nothing starts early.
+   */
+  prime?(): void;
   send(attempt: string, addresses: UnconfirmedPortAddresses): void;
   end(attempt: string, outcome: 'confirmed' | 'discard'): void;
 }
@@ -203,6 +209,19 @@ export class EarlyDisplay {
     /** Sends `loginProgress: wallet_found | wallet_new` (the vault: SDK 0.6.0 and later, this sign-in still current). */
     private readonly stage: (s: EarlyStage) => void = () => undefined,
   ) {}
+
+  /**
+   * The sign-in's answer (a Google token, a passkey's answer) reached the vault: the page's side may start reading
+   * what its release will check (`EarlyPagePort.prime`). Nothing once the display closed or nothing may be shown.
+   */
+  answerReached(): void {
+    if (!this.page || !this.open()) return;
+    try {
+      this.page.prime?.();
+    } catch {
+      // The release reads as before.
+    }
+  }
 
   /** D990: the window has left: nothing more is written to it. */
   windowGone(): void {

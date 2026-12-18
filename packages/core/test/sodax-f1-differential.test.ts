@@ -38,7 +38,7 @@ import { type ApprovalSummary, UNEXPLAINED_SUMMARY, type SummaryContext, summari
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { PROGRAM_SIGNER, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
-import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
+import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_SOLANA_PAYOUT_LISTING, sodaxListingOf } from '../src/sodax-hub-assets.ts';
 import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
 import { STELLAR_TESTNET_PASSPHRASE } from '../src/verified-contracts.ts';
@@ -105,7 +105,8 @@ const F1_HUB_ASSETS = SODAX_HUB_ASSETS.filter((h) => F1_NETWORKS.includes(h.netw
 const F1_LISTING = sodaxListingOf(F1_HUB_ASSETS);
 /** The records of every network pieces F2 and F4 added (Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
 // Also every network's asset manager settings and rate limit, watched since PR 509's security review (after F1).
-const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum)(-|$)|^sodax-(asset-manager-settings|rate-limit)-/u;
+// And Sui's, a destination of every entry since its own entries (piece M5d).
+const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum|sui)(-|$)|^sodax-(asset-manager-settings|rate-limit)-/u;
 const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => F1_NETWORKS.includes(e.network));
 
 const TEST_DATE = '2026-12-15';
@@ -233,11 +234,16 @@ const ETH_AM = '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' as Hex;
 describe('the tables are the same', () => {
   it('the hub-asset table and the reviewed listing, but for the network’s name becoming its id (the later networks’ rows aside)', () => {
     expect(F1_HUB_ASSETS).toStrictEqual(renamed(HUB_ASSETS_BEFORE));
-    expect(F1_LISTING).toStrictEqual(renamed(LISTING_BEFORE));
+    // Every listing built from the table pays out on Solana since piece M5d (a payout listing, the same for every table).
+    const { solana: f1Solana, ...f1Listing } = F1_LISTING;
+    expect(f1Solana).toBe(SODAX_SOLANA_PAYOUT_LISTING);
+    expect(f1Listing).toStrictEqual(renamed(LISTING_BEFORE));
     // The later networks' rows are the table's last, and their chains the listing's only other keys.
     expect(SODAX_HUB_ASSETS.slice(0, F1_HUB_ASSETS.length)).toStrictEqual(F1_HUB_ASSETS);
     expect(Object.keys(REVIEWED_SODAX_LISTING.evm).sort()).toEqual([...Object.keys(F1_LISTING.evm), '42161', '10', '137', '56', '43114', '1'].sort());
-    expect({ ...REVIEWED_SODAX_LISTING, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
+    // Sui (piece M5d) is the reviewed listing's only other key.
+    const { sui: _sui, ...reviewed } = REVIEWED_SODAX_LISTING;
+    expect({ ...reviewed, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
   });
 
   it('the entries: the same ids, programs, chains, functions, readings, sources, code and waits, in the same order (the later networks’ records aside)', () => {

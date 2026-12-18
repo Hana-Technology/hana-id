@@ -25,6 +25,7 @@
 //
 // Every parser is strict about what it reads and refuses the whole answer for one bad part (no partial trust); extra
 // fields the server may add (`requestId`, `timings`) are ignored. Nothing here logs anything.
+import type { ServerTimings } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, FINGERPRINT_SALT_BYTES, type FingerprintChain, isCanonicalFingerprintAddress, isFingerprintChain } from '@hana-id/core/wallet-fingerprint';
 
 export const EARLY_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
@@ -130,7 +131,17 @@ export interface EarlyLookupEntry {
   state: EarlyRecordState;
 }
 
-export type EarlyLookupAnswer = { known: false } | { known: true; path: string; generation: number; entries: EarlyLookupEntry[]; memberPinRule: boolean };
+/**
+ * A lookup's pk_test_ timings (core timings.ts LOGIN_TIMING_LOOKUP): its round trip on the vault's clock, and the API's
+ * own total and phases when the answer carried them (a pk_test_ app's wallet answer only; null otherwise). Numbers only.
+ */
+export interface EarlyLookupTiming {
+  readonly rttMs: number;
+  readonly server: ServerTimings | null;
+}
+
+/** The lookup's answer; `timing` is the vault's own measure of the request (`signedLookup`, a wallet answer only), never from the wire. */
+export type EarlyLookupAnswer = ({ known: false } | { known: true; path: string; generation: number; entries: EarlyLookupEntry[]; memberPinRule: boolean }) & { timing?: EarlyLookupTiming };
 
 const saltOf = (hex: string): Uint8Array => {
   const out = new Uint8Array(FINGERPRINT_SALT_BYTES);

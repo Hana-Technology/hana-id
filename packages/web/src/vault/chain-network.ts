@@ -3,7 +3,8 @@
 //
 // Since M3d the port takes Solana `mainnet` (core isSolanaNetwork); the vault lets such a request reach this check only
 // under the staff mainnet demo, in a build with the env's `demoSends` flag, the mainnet view and the test-send check
-// (signing.ts solanaMainnetAllowed; vault.ts solanaMainnetRules). Sui's port still takes testnet alone (M3e opens it).
+// (signing.ts solanaMainnetAllowed; vault.ts solanaMainnetRules). Since M3e the same for Sui `mainnet` (core
+// isSuiNetwork; signing.ts suiMainnetAllowed; vault.ts suiMainnetRules).
 // The mainnet views exist only in a demo build with the manifest's `solana.mainnet` / `sui.mainnet` (none has them).
 //
 // The test-send check (M2g): in a build with a mainnet view, a Solana devnet or Sui testnet request is also asked of
@@ -12,7 +13,7 @@
 // transaction): for Solana to a timing race (security.md "Solana, phase 1"), for Sui to a point in time. A build
 // whose manifest names mainnet's providers but whose view refused them at start-up (`mainnetRefused`) fails closed:
 // every test-network request that would be asked is refused as `<chain>_mainnet_check_unavailable`.
-import { ErrorCode, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
+import { ErrorCode, type SuiObjectRef, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, suiTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
@@ -208,6 +209,9 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   const mainnet = network === 'mainnet';
   if (!mainnet && network !== 'testnet') throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
   const view = mainnet ? views.mainnet : views.testnet;
+  // M3e: a mainnet request in a build whose mainnet view was refused at start-up fails closed as a testnet one does
+  // (the vault's Sui mainnet rule is never set then, so this is a second line, not the first).
+  if (mainnet && !view && views.mainnetRefused === true) throw new VaultError('api_unavailable', REQUEST_NOT_SIGNED, { reason: 'sui_mainnet_check_unavailable', chain: 'sui', network });
   if (!view) throw new VaultError(ErrorCode.unsupportedMethod, mainnet ? 'Sui mainnet is off in this Journear Passport environment' : 'Sui is off in this Journear Passport environment');
   const extra = mainnet ? { network } : {};
   // The coins only. A token send's own coins (Sui phase 3) are asked in the same query: with no gas coin at all (the
@@ -239,14 +243,24 @@ export async function checkSuiNetwork(views: SuiViews, txBytes: Uint8Array, owne
   // balance's reservation alone (a token send always names its token coins, and a plain send's empty payment is
   // refused): there is nothing to ask, and nothing to need, as the reservation's id is masked by testnet's chain
   // identifier, so the rule has bound it to testnet offline.
+  await withMainnetCheck(onNetwork, suiTestSend(views, [...coins, ...tokenCoins], network));
+}
+
+/** The test-send check of a Sui request (M2g): only a testnet request with a coin, in a build with mainnet's pair. */
+function suiTestSend(views: SuiViews, all: readonly SuiObjectRef[], network: SuiNetworkName): MainnetCheck | null {
+  if (network !== 'testnet' || all.length === 0) return null;
   const mainnetView = views.mainnet;
-  const asks = !mainnet && coins.length + tokenCoins.length > 0;
-  const test: MainnetCheck | null = !asks
-    ? null
-    : mainnetView
-      ? { chain: 'sui', unavailable: SuiRpcUnavailable, ask: async (signal) => ((await mainnetView.anyCoinOn([...coins, ...tokenCoins], signal)) === 'not_held' ? 'not_on_mainnet' : 'on_mainnet') }
-      : views.mainnetRefused === true
-        ? refusedAtStartUp('sui', SuiRpcUnavailable, () => new SuiRpcUnavailable('Sui mainnet: its providers were refused at start-up'))
-        : null;
-  await withMainnetCheck(onNetwork, test);
+  if (mainnetView) return { chain: 'sui', unavailable: SuiRpcUnavailable, ask: async (signal) => ((await mainnetView.anyCoinOn(all, signal)) === 'not_held' ? 'not_on_mainnet' : 'on_mainnet') };
+  return views.mainnetRefused === true ? refusedAtStartUp('sui', SuiRpcUnavailable, () => new SuiRpcUnavailable('Sui mainnet: its providers were refused at start-up')) : null;
+}
+
+/**
+ * M3e's tie to the test-send check (the M3 plan, section 1.6), Sui's twin of solanaTestSendWired: whether a testnet
+ * request with a coin in this build would be asked of Sui mainnet's view (checkSuiNetwork's anyCoinOn). The vault sets
+ * its Sui mainnet rule only when this is true, so mainnet sends can't be on in a build where a testnet send could pass
+ * for one unchecked.
+ */
+export function suiTestSendWired(views: SuiViews): boolean {
+  const anyCoin: SuiObjectRef = { objectId: `0x${'11'.repeat(32)}`, version: 1n, digest: '11111111111111111111111111111111' };
+  return views.mainnet !== null && views.mainnetRefused !== true && suiTestSend(views, [anyCoin], 'testnet') !== null;
 }

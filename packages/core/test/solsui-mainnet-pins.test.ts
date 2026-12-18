@@ -2,7 +2,8 @@
 // checks to ask for), but nothing can ask for, approve or sign a mainnet Solana or Sui transaction. Each gate the M2
 // plan's section 2 lists in core is pinned here by behaviour, so a later piece that opens one has to change this file
 // on purpose. The signers' rules are also pinned by their source lines: a tripwire, not a proof, beside the behaviour.
-// M3c changed gate 6 on purpose (the signers and rules take a required network); M3d gates 2 and 5, for Solana only.
+// M3c changed gate 6 on purpose (the signers and rules take a required network); M3d gates 2 and 5 for Solana, and
+// M3e the same two gates for Sui.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -60,39 +61,44 @@ describe('the mainnet identities core names', () => {
   });
 });
 
-describe('what M3d opens, and what stays shut (M2 plan, section 2; M3 plan, section 1.6)', () => {
-  // M3d changed gates 2 and 5 on purpose, for Solana only: the port, the approval context's guard and mainnetOfRequest
-  // take Solana `mainnet` together (one without the others would let a mainnet send through as a test one, or refuse
-  // it where the vault expects to value it). Sui's stay shut until M3e. The vault, not core, decides who may sign one.
-  it('gate 2: Solana’s port names are devnet and mainnet, exactly; Sui’s are still testnet only', () => {
+describe('what M3d and M3e open, and what stays shut (M2 plan, section 2; M3 plan, section 1.6)', () => {
+  // M3d changed gates 2 and 5 on purpose for Solana, M3e for Sui: the port, the approval context's guard and
+  // mainnetOfRequest take each chain's `mainnet` together (one without the others would let a mainnet send through as a
+  // test one, or refuse it where the vault expects to value it). The vault, not core, decides who may sign one.
+  it('gate 2: Solana’s port names are devnet and mainnet, exactly; Sui’s testnet and mainnet, exactly', () => {
     expect(isSolanaNetwork('devnet')).toBe(true);
     expect(isSolanaNetwork('mainnet')).toBe(true);
     expect(isSuiNetwork('testnet')).toBe(true);
+    expect(isSuiNetwork('mainnet')).toBe(true);
     for (const n of MAINNET_NAMES) {
       if (n !== 'mainnet') expect(isSolanaNetwork(n)).toBe(false);
-      if (n !== 'testnet') expect(isSuiNetwork(n)).toBe(false);
+      if (n !== 'testnet' && n !== 'mainnet') expect(isSuiNetwork(n)).toBe(false);
     }
     expect(isSuiNetwork('devnet')).toBe(false);
-    for (const v of ['toString', '__proto__', 'constructor', null, 1, ['mainnet'], { mainnet: true }]) expect(isSolanaNetwork(v)).toBe(false);
+    for (const v of ['toString', '__proto__', 'constructor', null, 1, ['mainnet'], { mainnet: true }]) {
+      expect(isSolanaNetwork(v)).toBe(false);
+      expect(isSuiNetwork(v)).toBe(false);
+    }
   });
 
-  it('gate 2: a port request naming Solana mainnet parses; any other spelling, and Sui mainnet, are refused as bad requests', () => {
+  it('gate 2: a port request naming Solana or Sui mainnet parses; any other spelling is refused as a bad request', () => {
     expect(port('solana_signTransaction', 'devnet')).not.toBeNull();
     expect(port('solana_signTransaction', 'mainnet')).not.toBeNull();
     expect(port('sui_signTransaction', 'testnet')).not.toBeNull();
+    expect(port('sui_signTransaction', 'mainnet')).not.toBeNull();
     for (const n of MAINNET_NAMES) {
       if (n !== 'mainnet') expect(port('solana_signTransaction', n)).toBeNull();
-      if (n !== 'testnet') expect(port('sui_signTransaction', n)).toBeNull();
+      if (n !== 'testnet' && n !== 'mainnet') expect(port('sui_signTransaction', n)).toBeNull();
     }
     expect(port('sui_signTransaction', 'devnet')).toBeNull();
   });
 
-  it('gate 2: an approval context naming Solana mainnet is taken, in the digest’s context and in the window’s message; Sui mainnet still refused', () => {
+  it('gate 2: an approval context naming Solana or Sui mainnet is taken, in the digest’s context and in the window’s message', () => {
     expect(approvalContextString('solana', { solanaNetwork: 'mainnet' })).toBe('solana:mainnet');
-    expect(() => approvalContextString('sui', { suiNetwork: 'mainnet' } as never)).toThrow();
+    expect(approvalContextString('sui', { suiNetwork: 'mainnet' })).toBe('sui:mainnet');
     for (const [method, chain, address, key, opened] of [
       ['solana_signTransaction', 'solana', SOLANA_USER, 'solanaNetwork', ['devnet', 'mainnet']],
-      ['sui_signTransaction', 'sui', SUI_USER, 'suiNetwork', ['testnet']],
+      ['sui_signTransaction', 'sui', SUI_USER, 'suiNetwork', ['testnet', 'mainnet']],
     ] as const) {
       for (const network of opened) {
         const req = port(method, network) as Extract<PortRequest, { method: typeof method }>;
@@ -106,20 +112,25 @@ describe('what M3d opens, and what stays shut (M2 plan, section 2; M3 plan, sect
     }
   });
 
-  it('gates 2 and 5 move together: for every name, the port, the context guard and mainnetOfRequest agree', () => {
-    for (const n of [...MAINNET_NAMES, 'devnet']) {
-      const req = port('solana_signTransaction', n);
-      const guard = isSolanaNetwork(n);
-      expect(req !== null).toBe(guard);
-      let context = true;
-      try {
-        approvalContextString('solana', { solanaNetwork: n } as never);
-      } catch {
-        context = false;
+  it('gates 2 and 5 move together: for every name, the port, the context guard and mainnetOfRequest agree (both chains)', () => {
+    for (const [method, chain, key, isNetwork] of [
+      ['solana_signTransaction', 'solana', 'solanaNetwork', isSolanaNetwork],
+      ['sui_signTransaction', 'sui', 'suiNetwork', isSuiNetwork],
+    ] as const) {
+      for (const n of [...MAINNET_NAMES, 'devnet']) {
+        const req = port(method, n);
+        const guard = isNetwork(n);
+        expect(req !== null).toBe(guard);
+        let context = true;
+        try {
+          approvalContextString(chain, { [key]: n } as never);
+        } catch {
+          context = false;
+        }
+        expect(context).toBe(guard);
+        // Only mainnet is mainnet's: a request the port takes is named mainnet's exactly when it says `mainnet`.
+        if (req) expect(mainnetOfRequest(req as never)).toEqual(n === 'mainnet' ? { chain, network: 'mainnet' } : null);
       }
-      expect(context).toBe(guard);
-      // Only mainnet is mainnet's: a request the port takes is named mainnet's exactly when it says `mainnet`.
-      if (req) expect(mainnetOfRequest(req as never)).toEqual(n === 'mainnet' ? { chain: 'solana', network: 'mainnet' } : null);
     }
   });
 
@@ -130,10 +141,12 @@ describe('what M3d opens, and what stays shut (M2 plan, section 2; M3 plan, sect
     expect(Object.keys(core).filter((k) => /MAINNET_SDK_MIN/u.test(k))).toEqual([]);
   });
 
-  it('gate 5: mainnetOfRequest names Solana mainnet (the demo’s route, M3d); devnet and Sui testnet are still null', () => {
+  it('gate 5: mainnetOfRequest names Solana mainnet (M3d) and Sui mainnet (M3e), the demo’s route; devnet and testnet are null', () => {
     expect(mainnetOfRequest(port('solana_signTransaction', 'devnet') as never)).toBeNull();
     expect(mainnetOfRequest(port('solana_signTransaction', 'mainnet') as never)).toEqual({ chain: 'solana', network: 'mainnet' });
     expect(mainnetOfRequest(port('sui_signTransaction', 'testnet') as never)).toBeNull();
+    expect(mainnetOfRequest(port('sui_signTransaction', 'mainnet') as never)).toEqual({ chain: 'sui', network: 'mainnet' });
+    expect(mainnetOfRequest(parsePortRequest({ v: 1, id: 'm', method: 'sui_signPersonalMessage', params: { message: base64Encode(new TextEncoder().encode('mainnet')) } }) as never)).toBeNull();
     // A message names no network: still null, whatever it says.
     expect(mainnetOfRequest(parsePortRequest({ v: 1, id: 'm', method: 'solana_signMessage', params: { message: base64Encode(new TextEncoder().encode('mainnet')) } }) as never)).toBeNull();
   });

@@ -134,7 +134,8 @@ export interface HanaEnv {
   /**
    * Sui mainnet (the env manifest's `sui.mainnet`): the two public mainnet gRPC-web providers, run by
    * different companies, the vault will ask about a transaction's coins (both must answer, and agree; never one). A
-   * build constant. Nothing reads it yet: the port still takes only `testnet`. Absent: no mainnet check, no fetch.
+   * build constant. A Sui mainnet request reaches its view only under the staff mainnet demo's rule (with
+   * `suiMainnetSends`). Absent: no mainnet check, no fetch.
    */
   readonly suiMainnet?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
   /**
@@ -157,6 +158,6 @@ export interface HanaEnv {
    * Absent (every manifest today): every Solana mainnet request is refused before any popup.
    */
   readonly solanaMainnetSends?: true;
-  /** As solanaMainnetSends, for `sui.mainnet.demoSends` (read by the vault from M3e on; until then nothing reads it). */
+  /** As solanaMainnetSends, for `sui.mainnet.demoSends` (M3e): the staff mainnet demo may sign Sui mainnet sends. */
   readonly suiMainnetSends?: true;
 }

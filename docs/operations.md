@@ -5457,7 +5457,8 @@ the environment is switched on (with the demo's app switched on too):
    the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
    lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
    from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
-   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). The lookup's own round trip
+   and the API's phases are `lookupRtt` and `lookupServer*` beside it (any sign-in; apps/smoke README "Timings"). In DevTools' **Network** track
    a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
    one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
    request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`

@@ -7693,8 +7693,8 @@ transaction preview: core engine") and the approval window's part (phase 2, "EVM
 window") are built, behind the manifest's `evm.preview` switch. Only sandbox-dev's manifest has it (D1076, decision
 D3 of 2026-12-15: on for sandbox-dev after phase 4), and it is live there since sandbox-dev's deploy of 2026-12-16
 (tag `sandbox-dev-2026-12-16`; the Tech Lead's provider probe passed on both chains on 2026-12-15: `operations.md`
-"EVM transaction preview"). Phase 5's double-check (D1096, below) reaches sandbox-dev's users only from its first page
-deploy after this branch merges. Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
+"EVM transaction preview"). Phase 5's double-check (D1096, below) is live there since sandbox-dev's deploy of 2026-12-17 (tag
+`sandbox-dev-2026-12-17`); its after-deploy browser check is not yet recorded. Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
 block anywhere else, and so do both generators that write it and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 **A chain without a checked Permit2 pin can't be switched on**: the pages' build (`gen-envs`), the auth Worker's
 config (`gen api`) and `deploy:env`/`deploy:all` refuse a block naming a chain with no keccak-256 in

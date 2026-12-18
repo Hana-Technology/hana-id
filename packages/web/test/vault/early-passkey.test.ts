@@ -158,7 +158,7 @@ function returning(o: { app?: Record<string, unknown> | null; state?: 'on_chain'
  */
 async function tab(
   b: Browser,
-  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false; config?: VaultConfig } = {},
+  o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; untilReleased?: true; hold?: false; config?: VaultConfig; fakePerf?: true } = {},
 ): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
@@ -176,6 +176,7 @@ async function tab(
     googleJwk: g.jwk,
     env: PK_ENV,
     ...(o.config ? { config: o.config } : {}),
+    ...(o.fakePerf ? { fakePerf: true } : {}),
     sdk: SDK,
     options: {
       earlyObserver: {
@@ -523,6 +524,36 @@ async function refused(app: Record<string, unknown> | null, setup: (r: Returning
 function sameShape(saw: string): string {
   return saw.replace(/"timings":\{[^}]*\}/gu, '"timings":{…}').replace(/"(id|attempt|requestId|supportId)":"[^"]*"/gu, '"$1":"…"');
 }
+
+describe('a passkey sign-in, the page asking: the settings read for the release, and the lookup’s timings', { retry: 0 }, () => {
+  it('the person took a while at the passkey sheet: the read starts with the answer, before the lookup; the release takes it with no read of its own; the lookup’s timings in the reply', async () => {
+    const r = returning();
+    const lookup = r.b.backend.overrides.get('/v1/wallets/lookup')!;
+    r.b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      const res = (await lookup(call)) as Response;
+      return json(200, { ...((await res.json()) as object), timings: { totalMs: 300, phases: { app: 9, ipLimit: 1, tokenCheck: 80, budgets: 90, standing: 100, rowsRead: 15, record: 8 } } });
+    });
+    const t = await tab(r.b, { untilReleased: true, fakePerf: true });
+    await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+    const { run, pending } = await start(t);
+    // The answer in hand is 6 s old (on the vault's monotonic clock) when the passkey's answer arrives: fresh, but less
+    // than EARLY_PRIME_LEFT_MS left.
+    t.browser.timers.perf += 6_000;
+    const from = r.b.backend.calls.length;
+    await relay(t, run, await answer(r.d, run));
+    const out = await pending;
+    await persisted(t);
+    expect(out.error).toBeUndefined();
+    const paths = r.b.backend.calls.slice(from).map((c) => c.path);
+    expect(paths.filter((p) => p === '/v1/app')).toHaveLength(1);
+    expect(paths.indexOf('/v1/app')).toBeLessThan(paths.indexOf('/v1/wallets/lookup'));
+    expect(t.events.filter((e) => e.event === 'unconfirmedAddresses')).toHaveLength(1);
+    const timings = timingsOf(out)!;
+    expect(isTimings(timings)).toBe(true);
+    expect(timings).toMatchObject({ lookupServer: 300, lookupServerGate: 9, lookupServerLimits: 1, lookupServerToken: 80, lookupServerBudgets: 90, lookupServerChain: 100, lookupServerReads: 15, lookupServerInsert: 8 });
+    expect(timings.lookupRtt).toBeGreaterThanOrEqual(0);
+  });
+});
 
 describe('D1152: the lookup leaves beside the vault’s own passkey check, held until that check passes', { retry: 0 }, () => {
   it('the lookup leaves before the check ends; the check passing hands the held answer to the early part as its own lookup (no second one); `earlyLead` shows the overlap', async () => {

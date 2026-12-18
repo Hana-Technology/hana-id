@@ -95,6 +95,7 @@ import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isPasskeyProofShape, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
+import { isTestApp } from '../origins.ts';
 import { cachedScopeForClient, warmLoginViews, warmScopeView } from '../views.ts';
 import { PASSKEY_PROVIDER, decodePasskeyProof, isPasskeyProofText, passkeyAud } from '@hana-id/core/passkey';
 import { hex, sha256 } from '../bytes.ts';
@@ -543,5 +544,8 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   lap(ctx, 'rows');
   if (entries.length === 0) return no(ctx, 'lookup_no_record');
   log({ event: 'wallet_lookup', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: 'lookup_known' });
+  // A pk_test_ app's wallet answer carries the request's own timings (handlers.ts `done`: durations only), as
+  // /v1/login's does. Only this answer: every "no" stays the same body, so its phases never tell which step said no.
+  ctx.exposeTimings = isTestApp(app);
   return done(ctx, 200, { known: true, path: standing.path, generation: FINGERPRINT_GENERATION, entries, memberPinRule: settings.memberPinRule });
 }

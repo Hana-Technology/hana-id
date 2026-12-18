@@ -739,6 +739,31 @@ describe('Propose, Approve and Execute from the console (the simulated chain, te
     expect(out.send).toBe('sent');
   });
 
+  it('Propose, Approve and Execute refuse Stop away from their question (only Build and Check stop at any time)', async () => {
+    for (const [kind, body] of [['contract-propose', { member: A }], ['contract-approve', { member: B, proposal: 0 }], ['contract-execute', {}]] as const) {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let reached = false;
+      // A stand-in step held before any question: the run is busy, nothing asked yet.
+      const step = (async () => {
+        reached = true;
+        await held;
+        return 1;
+      }) as never;
+      const { c } = controller({ signDeps: { propose: step, approve: step, execute: step } });
+      expect(press(c, kind, body)).toMatchObject({ ok: true });
+      await until(() => reached);
+      const r = c.state(ENV).run!;
+      expect(r).toMatchObject({ kind, done: false, question: null, stoppable: false });
+      expect(c.stop({ id: r.id }, r.token ?? undefined)).toMatchObject({ ok: false, status: 409, why: expect.stringMatching(/only at a question/u) });
+      expect(c.state(ENV).run!.lines.join('\n')).not.toContain('Stop pressed');
+      release();
+      await ended(c);
+      expect(c.state(ENV).run).toMatchObject({ kind, exit: 1 });
+      expect(chain.sent).toHaveLength(0);
+    }
+  });
+
   it('a stale or other-run code is refused, and a wrong typed code sends nothing', async () => {
     const { c } = controller();
     expect(press(c, 'contract-propose', { member: A })).toMatchObject({ ok: true });

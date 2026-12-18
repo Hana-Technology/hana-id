@@ -1,9 +1,10 @@
 // The port's `sodaxData` in the vault (the M6 plan, section 2.5): a Sodax deposit's details are refused beside anything
 // that isn't a call to Sodax's asset manager on mainnet (4100 solana_other_program, before any popup and before any
-// provider is asked), and nothing reads them yet: the vault passes no Sodax option to its rule or its signer, so a
-// Solana Sodax deposit is still refused, even with its details right, for the session's own wallets, and both Solana
-// entries forced live (a test list; the build's own stay waiting). The signer refuses any request carrying details
-// before the key is derived.
+// provider is asked). Without the vault's Sodax option (M6g: SubjectRules.sodaxSolana, set only in the staff demo's
+// build with every switch on; not set by these rules) nothing reads them: a Solana Sodax deposit is still refused,
+// even with its details right, for the session's own wallets, and both Solana entries forced live (a test list; the
+// build's own stay waiting). The signer refuses any request carrying details without that option before the key is
+// derived. The option's own path is solana-sodax-vault.test.ts and solana-sodax-signer.test.ts.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type PortRequest,

@@ -28,9 +28,10 @@ const SWAP = suiSubject(bytesOf('Sui SUI → Base USDC'));
 const opts = { listing: REVIEWED_SODAX_LISTING, nowMs };
 
 describe('hana:approve-takes', () => {
-  it('is exactly { own: 2 }', () => {
+  it('is exactly { own: 2 } or (M6g, a window that also takes a Solana deposit’s details) { own: 3 }', () => {
     expect(parseWindowMessage({ v: 1, t: 'hana:approve-takes', own: 2 }, ['hana:approve-takes'])).toEqual({ v: 1, t: 'hana:approve-takes', own: 2 });
-    for (const bad of [{ v: 1, t: 'hana:approve-takes' }, { v: 1, t: 'hana:approve-takes', own: 1 }, { v: 1, t: 'hana:approve-takes', own: 3 }, { v: 1, t: 'hana:approve-takes', own: '2' }, { v: 1, t: 'hana:approve-takes', own: 2, sui: true }]) {
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-takes', own: 3 }, ['hana:approve-takes'])).toEqual({ v: 1, t: 'hana:approve-takes', own: 3 });
+    for (const bad of [{ v: 1, t: 'hana:approve-takes' }, { v: 1, t: 'hana:approve-takes', own: 1 }, { v: 1, t: 'hana:approve-takes', own: 4 }, { v: 1, t: 'hana:approve-takes', own: '3' }, { v: 1, t: 'hana:approve-takes', own: '2' }, { v: 1, t: 'hana:approve-takes', own: 2.5 }, { v: 1, t: 'hana:approve-takes', own: 2, sui: true }]) {
       expect(parseWindowMessage(bad, ['hana:approve-takes'])).toBeNull();
     }
     // An older vault lists no such type: the message is dropped there, and its hello is read as today.

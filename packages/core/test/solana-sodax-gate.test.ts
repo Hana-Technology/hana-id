@@ -57,6 +57,11 @@ describe('the pins', () => {
     // The recordings asked exactly this.
     for (const r of RUNS.upgradeCheck) expect(r.request.params).toEqual(sodaxSolanaUpgradeParams());
   });
+  it('a minimum context slot (the provider’s finalized slot) is asked beside them, and only a safe non-negative integer', () => {
+    expect(sodaxSolanaUpgradeParams(482_964_384)).toEqual([[...sodaxSolanaUpgradeAccounts()], { commitment: 'confirmed', encoding: 'base64', dataSlice: { offset: 0, length: 219 }, minContextSlot: 482_964_384 }]);
+    expect(sodaxSolanaUpgradeParams(0)[1]).toMatchObject({ minContextSlot: 0 });
+    for (const bad of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, '68' as unknown as number]) expect(() => sodaxSolanaUpgradeParams(bad)).toThrow(TypeError);
+  });
 
   it('the program-data heads say kind 3, the slots and sizes the M6 plan read, and the Squads vault as upgrade authority', () => {
     const head = (hex: string) => {

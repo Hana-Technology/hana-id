@@ -163,7 +163,7 @@ import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
 import type { WalletProof } from '@hana-id/core/identity';
-import { type SuiViews, checkSolanaNetwork, checkSuiNetwork, readSuiWholeCoin, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
+import { type SuiViews, checkSodaxSolanaUpgrade, checkSolanaNetwork, checkSuiNetwork, readSuiWholeCoin, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
 import { SuiView } from './sui.ts';
 import { SuiGrpcView } from './sui-grpc.ts';
@@ -197,7 +197,21 @@ import {
 } from './record.ts';
 import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
-import { MAINNET_DEMO_REFUSALS, type SignRequest, type SigningAddresses, type SubjectRules, approvalSubject, demoRefusalFlash, signRequest, suiSodaxOptions, suiSodaxRules } from './signing.ts';
+import {
+  MAINNET_DEMO_REFUSALS,
+  type SignRequest,
+  type SigningAddresses,
+  type SolanaSodaxSigning,
+  type SubjectRules,
+  approvalSubject,
+  demoRefusalFlash,
+  requestSodaxData,
+  signRequest,
+  solanaSodaxDeposit,
+  solanaSodaxRules,
+  suiSodaxOptions,
+  suiSodaxRules,
+} from './signing.ts';
 import {
   SPONSOR_PREPARE_TIMEOUT_MS,
   SPONSOR_SEND_TIMEOUT_MS,
@@ -638,13 +652,17 @@ class ConsentRegisterTimeout extends Error {
   }
 }
 
+/** M6g: a Solana deposit that can't be shown in this window (no wide form or details): the words already used for Sui's. */
+const solanaReload = (): VaultError => new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'solana_reload', chain: 'solana' });
+
 /**
  * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
  * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
  */
-function notApproved(outcome: NotApproved | 'reload'): VaultError {
+function notApproved(outcome: NotApproved | 'reload', chain?: string): VaultError {
   // M5f: never shown (an older window, without the wide form a Sui deposit needs): a refusal, not the user's 4001.
-  if (outcome === 'reload') return new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
+  // M6g: a Solana deposit the same way (a window that didn't say it takes its details), in the same words.
+  if (outcome === 'reload') return chain === 'solana' ? solanaReload() : new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
   return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
 }
 
@@ -3533,6 +3551,7 @@ export class Vault {
         ...this.suiMainnetRules(),
         ...(deferMainnet ? { mainnetDeferred: true as const } : {}),
         ...this.suiSodaxRules(request, deferMainnet ? this.clock.now() : null),
+        ...this.solanaSodaxRules(request, deferMainnet ? this.clock.now() : null),
       });
       approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
       // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
@@ -3615,18 +3634,43 @@ export class Vault {
   }
 
   /**
+   * M6g: the staff demo's Sodax deposits from Solana (signing.ts SubjectRules.sodaxSolana) for a Solana mainnet request:
+   * only in a demo build whose env has `solana`, Solana mainnet's view (built, not refused), the build's Solana mainnet
+   * rule (solanaMainnetRules) and the window's mainnet check (`solanaMainnetPreview`), and only when `nowMs` is given
+   * (as suiSodaxRules). Otherwise nothing, and a Sodax deposit on Solana is refused as before.
+   */
+  private solanaSodaxRules(request: SignRequest, nowMs: number | null): { sodaxSolana?: { nowMs: number } } {
+    return solanaSodaxRules(
+      {
+        demoBuild: this.demoBuild,
+        solana: this.env.solana !== undefined,
+        solanaMainnetView: this.solanaMainnet !== null,
+        solanaMainnetRule: this.solanaMainnetRules().solanaMainnet === true,
+        solanaMainnetPreview: this.env.solanaMainnetPreview !== undefined,
+      },
+      request,
+      nowMs,
+    );
+  }
+
+  /**
    * M5f: what the approval window is told of the session's own addresses beside `subject` (approvals.ts
    * WindowOwnAddresses): today's `{evm, stellar}` reading for every window; the wide form only when the request needs
    * it (core sodaxOwnAddresses gives the Sui or Solana key only then); and, for a Sodax deposit from Sui (`suiDeposit`:
    * the vault's own network check read it as one), that it can't be shown without it. Never throws.
    */
-  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean, suiWholeCoin?: SodaxSuiWholeCoinAmount): WindowOwnAddresses {
+  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean, suiWholeCoin?: SodaxSuiWholeCoinAmount, solanaDeposit: SignRequest | null = null): WindowOwnAddresses {
     // M5g: a deposit of whole coins is read with the amount both providers gave for exactly its coins.
-    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now(), ...(suiWholeCoin ? { suiWholeCoin } : {}) };
+    // M6g: a Solana deposit with the request's details (the same bytes the rule read); its details go to the window
+    // only beside the wide form, and only to a window that said it takes them (approvals.ts).
+    const solanaData = solanaDeposit ? requestSodaxData(solanaDeposit) : undefined;
+    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now(), ...(suiWholeCoin ? { suiWholeCoin } : {}), ...(solanaData !== undefined ? { solanaSodaxData: solanaData } : {}) };
     const narrow = sodaxOwnAddresses(subject, { evm: signing.evm, stellar: signing.stellar }, options);
     const wideWallets = { evm: signing.evm, stellar: signing.stellar, ...(signing.sui !== undefined ? { sui: signing.sui } : {}), ...(signing.solana !== undefined ? { solana: signing.solana } : {}) };
     const read = signing.sui !== undefined || signing.solana !== undefined ? sodaxOwnAddresses(subject, wideWallets, options) : null;
-    return { narrow, wide: read && isWideOwnAddresses(read) ? read : null, needsTakes: suiDeposit, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
+    const wide = read && isWideOwnAddresses(read) ? read : null;
+    const sodaxData = solanaDeposit && solanaDeposit.method === 'solana_signTransaction' && wide !== null ? solanaDeposit.params.sodaxData : undefined;
+    return { narrow, wide, needsTakes: suiDeposit, ...(suiWholeCoin ? { suiWholeCoin } : {}), ...(sodaxData !== undefined ? { sodaxData } : {}) };
   }
 
   /** The Sui views the network check reads (chain-network.ts). */
@@ -5072,6 +5116,7 @@ export class Vault {
       ...this.solanaMainnetRules(),
       ...this.suiMainnetRules(),
       ...this.suiSodaxRules(request, mainnetDemo?.nowMs ?? null),
+      ...this.solanaSodaxRules(request, mainnetDemo?.nowMs ?? null),
     };
     // M5g: a Sodax deposit from Sui that hands over whole coins has no amount in its bytes. Under the demo's Sodax option
     // only, its coins' balances are read first, at the exact versions and digests the bytes name, from both mainnet
@@ -5112,6 +5157,14 @@ export class Vault {
     if (request.method === 'solana_signTransaction') {
       if (solanaNetwork === null) throw new Error('A Solana subject without its network');
       await checkSolanaNetwork(this.solanaViews(), subject.bytes, solanaNetwork);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
+    // M6g: a Sodax deposit from Solana (the staff demo only: solanaSodaxRules, read whole by approvalSubject) also needs
+    // gate 1 before any popup: Sodax's programs and config exactly as reviewed, on every mainnet provider
+    // (chain-network.ts checkSodaxSolanaUpgrade). Asked again just before the key is used, below.
+    const solanaDeposit = solanaSodaxDeposit(request, subject, rules, signingAddresses);
+    if (solanaDeposit) {
+      await checkSodaxSolanaUpgrade(this.solanaViews());
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
@@ -5200,7 +5253,10 @@ export class Vault {
     // M5f: beside that, the wide form (the session's Sui and Solana addresses where the SDK takes them), only for a
     // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
     // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
-    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin);
+    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
+    // M6g: a Solana deposit is shown only with the wide form and its details: without the wide form (the window's own
+    // reading couldn't bind the receivers) it is refused here, before any popup.
+    if (solanaDeposit && (ownAddresses.wide === null || ownAddresses.sodaxData === undefined)) throw solanaReload();
     // M5g: a whole coin's amount goes only beside the wide form. Without it the window couldn't read the deposit and would
     // wait until the timeout: refused here, before any popup, in the Tech Lead's words.
     if (suiSodax?.wholeCoin && ownAddresses.wide === null) throw new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
@@ -5210,7 +5266,7 @@ export class Vault {
     // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
     if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-    if (outcome !== 'approved') throw notApproved(outcome);
+    if (outcome !== 'approved') throw notApproved(outcome, subject.chain);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
     // A mainnet demo request (every chain's): the staff switch is confirmed again now, after the popup, which can stay
@@ -5230,6 +5286,19 @@ export class Vault {
       await recheckSolanaMainnet(this.solanaViews(), subject.bytes, solanaNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
+    // M6g: the demo's state read fresh after the popup (its time and prices are what the signer values the deposit
+    // with), then gate 1 again as the last wait before the key is used (a program upgraded while the popup was up signs
+    // nothing). The signer runs the demo's whole assessment again on the same bytes and details before deriving the key
+    // (signing.ts signRequest).
+    let solanaSodax: SolanaSodaxSigning | null = null;
+    if (solanaDeposit) {
+      const fresh = await this.freshMainnetDemo();
+      if (this.live() !== s) throw sessionEnded(s);
+      if (!fresh) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      await checkSodaxSolanaUpgrade(this.solanaViews());
+      if (this.live() !== s) throw sessionEnded(s);
+      solanaSodax = { receivers: solanaDeposit.receivers, nowMs: fresh.nowMs, prices: fresh.prices };
+    }
     // M3d: a Solana (M3e: or Sui) mainnet demo signature's wallet proof is made in the same derivation as the signature
     // (no stored proof for either): public bytes, kept here only for the report below, never logged or sent to the page.
     // It proves the session controls the address; it is not tied to this transaction.
@@ -5238,10 +5307,10 @@ export class Vault {
       demo && mainnetDemo && (solanaNetwork === 'mainnet' || suiNetwork === 'mainnet')
         ? { ctx: { signer: this.env.signer, appId: this.config.appId, sessionPublicKey: Uint8Array.from(s.sessionPk) }, take: (p: WalletProof) => void (signedProof = p) }
         : undefined;
-    const result = signRequest(s.prk, request, subject, demoProof, suiSodax);
+    const result = signRequest(s.prk, request, subject, demoProof, suiSodax, solanaSodax);
     this.countActivity(subject, 'approved');
     this.maybeTouch();
-    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof, suiSodax?.wholeCoin);
+    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof, suiSodax?.wholeCoin, solanaSodax ? requestSodaxData(request) : undefined);
     return result;
   }
 
@@ -5392,13 +5461,13 @@ export class Vault {
    * The mainnet demo's usage event (D428): what was signed, on which network, for how much, from which address; never
    * a key, a signature or the transaction's bytes. Best effort: a failure never touches the signature.
    */
-  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null, suiWholeCoin?: SodaxSuiWholeCoinAmount): void {
+  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null, suiWholeCoin?: SodaxSuiWholeCoinAmount, solanaSodaxData?: Uint8Array): void {
     // The mainnet demo covers Stellar, EVM, (M3d) Solana and (M3e) Sui (never NEAR, D726).
     const chain = subject.chain;
     if (chain !== 'stellar' && chain !== 'evm' && chain !== 'solana' && chain !== 'sui') return;
     // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
     // Sui address is read the same way here, so it is reported.
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin);
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin, solanaSodaxData);
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
     // Solana's (M3d) and Sui's (M3e) were made with the signature, by the same key, not stored with the session.

@@ -10677,7 +10677,21 @@ is in Solana's two entries and in every entry that delivers on Solana, so a Sola
 amount (M5g) go to each environment in the same deploy. M5g's vault sends a whole coin's amount to the window as
 `suiWholeCoin`, and an M5f window's validator refuses that unknown field, dropping the request (it would wait until the
 timeout). Shipping both at once means no window says `hana:approve-takes { own: 2 }` without also taking
-`suiWholeCoin`, so there is no `own: 3` version bump.
+`suiWholeCoin`, so there is no `own: 3` version bump for it.
+
+### Release note: M6g, then M6h (Sodax deposits from Solana)
+
+M6g's vault accepts `hana:approve-takes { own: 3 }` (a window that also takes a Solana deposit's details,
+`sodaxData`) and sends the details only to such a window. Today's window still says `own: 2`, so with M6g alone a
+Solana Sodax deposit ends `solana_reload` ("Reload this page and try again.") and is never shown; with every entry
+unsigned it is refused before any popup anyway. M6h's window says `own: 3`; it can ship with M6g or after it, never
+before it (an older vault ignores `own: 3`, so the window would get no details and show nothing it could approve).
+The staff demo's Solana deposits also need the env's `solana.mainnet` (the view), `solana.mainnet.demoSends` and the
+window's mainnet check (`solanaMainnetPreview`); without any one the vault reads a deposit as before (refused).
+Gate 1 asks every mainnet provider `getGenesisHash`, `getSlot` and `getBlockTime`, then one `getMultipleAccounts`
+(about 2 KiB, `minContextSlot` the provider's finalized slot; asked once more after 800 ms when the node that answers is
+behind it), before the popup and again before the key. Measured read-only on mainnet 2026-12-18: 50 of 50 checks
+passed (25 PublicNode alone, 25 with both providers), typically about 1 s.
 
 ### When Sodax upgrades its Sui package
 

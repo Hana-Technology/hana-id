@@ -45,8 +45,14 @@ function reviewed(ids: string[], waiting = false) {
       : e,
   );
 }
-function enable(ids: string[], waiting = false) {
-  const list = reviewed(ids, waiting);
+/**
+ * Forces `ids` live in a test list. Every fixture pays out on Base, so each Solana entry's Base end of the same reading
+ * is made live beside it (both ends of a route must be reviewed: sodax-entry.ts liveSolanaRoute), unless `ends` is
+ * false (the destination-entry tests).
+ */
+function enable(ids: string[], waiting = false, ends = true) {
+  const all = ends ? [...ids, ...ids.filter((id) => id.startsWith('sodax-solana-')).map((id) => id.replace('sodax-solana-', 'sodax-base-'))] : ids;
+  const list = reviewed(all, waiting);
   vi.spyOn(reviews, 'liveReviewedCalls').mockImplementation((chain, program) => gate(chain, program, list, notes));
 }
 afterEach(() => vi.restoreAllMocks());

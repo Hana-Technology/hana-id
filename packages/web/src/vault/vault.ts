@@ -961,11 +961,11 @@ export class Vault {
   private unconfirmedAsked = false;
   /**
    * Instant sign-in: the app's `earlyAddresses` as the newest-sent GET /v1/app said it (`on`: only `true` counts), with
-   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow). Answers apply in the order their
-   * reads were sent, so an older `true` never overwrites a newer `false`. Off until a read says otherwise; the page
-   * render doesn't count.
+   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow) and its send order (`seq`). Answers
+   * apply in the order their reads were sent (by `seq`, never by clock), so an older `true` never overwrites a newer
+   * `false`. Off until a read says otherwise; the page render doesn't count.
    */
-  private earlyRead: { on: boolean; at: number; sent: number } | null = null;
+  private earlyRead: { on: boolean; at: number; sent: number; seq: number } | null = null;
   /** When the last re-read for it was started (perfNow): a page that keeps asking can't make reads back to back. */
   private earlyReadTried = Number.NEGATIVE_INFINITY;
   /**
@@ -1057,9 +1057,9 @@ export class Vault {
   /** The newest-sent GET /v1/app answer that settled: its promise, and when it was sent (D990's re-read, `newPending`). */
   private appSettled: { p: Promise<AppConfig>; at: number; sent: number; seq: number } | null = null;
   /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
-  private earlyCloseRead: { on: boolean; sent: number } | null = null;
+  private earlyCloseRead: { on: boolean; seq: number } | null = null;
   /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
-  private lateMatchRead: { on: boolean; sent: number } | null = null;
+  private lateMatchRead: { on: boolean; seq: number } | null = null;
   /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
   private signinReRead: Promise<AppConfig> | null = null;
   /**
@@ -1069,15 +1069,15 @@ export class Vault {
   private logoUrl: string | null = null;
   /**
    * D896: the partner labels of the latest GET /v1/app answer, as the vault checked them (verifyDeliveredLabels), with
-   * when that read was sent (server-corrected `at`, and `sent` on perfNow); null until an answer. Used only while that
-   * read is younger than PARTNER_LABELS_FRESH_MS on both clocks (`labelsForWindow`).
+   * when that read was sent (server-corrected `at`, and `sent` on perfNow) and its send order (`seq`); null until an
+   * answer. Used only while that read is younger than PARTNER_LABELS_FRESH_MS on both clocks (`labelsForWindow`).
    */
-  private labels: { docs: VerifiedLabel[]; at: number; sent: number } | null = null;
+  private labels: { docs: VerifiedLabel[]; at: number; sent: number; seq: number } | null = null;
   /**
    * D912: the other apps that use this wallet, from the latest GET /v1/app answer that had them (other-apps.ts), with
-   * when that read was sent (perfNow); null until one did. An answer without them (a failed read) keeps what is known.
+   * that read's send order (`seq`); null until one did. An answer without them (a failed read) keeps what is known.
    */
-  private otherApps: { apps: OtherApps; sent: number } | null = null;
+  private otherApps: { apps: OtherApps; seq: number } | null = null;
   /**
    * D900: what the vault last read of a labelled NEAR contract's code, by account: the hash both providers agreed on, or
    * null (couldn't check), with when that read was sent (as `labels`). Used only while younger than NEAR_CODE_FRESH_MS.
@@ -1088,8 +1088,12 @@ export class Vault {
   /** Each GET /v1/app answer's round trip on this clock (pk_test_ login timings: `appRtt`). */
   private readonly appRtts = new WeakMap<AppConfig, number>();
   private declinedPolicyId: string | null = null;
-  /** The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at` and at `sent` on perfNow. */
-  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
+  /**
+   * The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at`
+   * and at `sent` on perfNow; `seq`, a GET /v1/app read's send order (none for a register), settles two reads sent in
+   * the same tick.
+   */
+  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number; seq?: number } | null = null;
   /** The consent id the GET /v1/app last sent asked about, or null. */
   private consentAsked: string | null = null;
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
@@ -1171,9 +1175,9 @@ export class Vault {
       // D1144: the approval counts waiting go now (keepalive), whether or not the page comes back.
       this.activityHidden();
     });
-    // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
+    // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `seq` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
-    if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };
+    if (kept) this.otherApps = { apps: kept.apps, seq: Number.NEGATIVE_INFINITY };
     this.constructedAt = this.perfNow();
   }
 
@@ -1568,11 +1572,11 @@ export class Vault {
       this.noteStatusMark(at, sent);
       this.statusFailures = 0;
       this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
-      this.applyServedLabels(app, at, sent);
-      this.applyServedOtherApps(app, at, sent);
+      this.applyServedLabels(app, at, sent, seq);
+      this.applyServedOtherApps(app, at, seq);
       this.applyServedPolicy(app, at, sent);
       this.applyServedRawSign(app, at);
-      this.applyServedConsent(app, consentId, at, sent);
+      this.applyServedConsent(app, consentId, at, sent, seq);
       if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
       // The staff switch from the newest-sent read only (by send order, never by clock: two reads can share a
       // millisecond): a slower, older reply never undoes a newer one. On a tie, "off" wins over "on". Freshness is the
@@ -1583,15 +1587,17 @@ export class Vault {
         this.mainnetDemoSent = seq;
       }
       this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+      // The switches below, and the saved answer, from the newest-sent read: by send order (`seq`), never by clock. Two
+      // reads sent in the same tick must not both count as the newest, or an older answer landing later would win.
       // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
       // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
-      if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
+      if (this.earlyRead === null || seq > this.earlyRead.seq) this.earlyRead = { on: earlySwitches(app).page, at, sent, seq };
       // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
-      if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+      if (this.earlyCloseRead === null || seq > this.earlyCloseRead.seq) this.earlyCloseRead = { on: earlyCloseOn(app), seq };
       // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
-      if (this.lateMatchRead === null || sent >= this.lateMatchRead.sent) this.lateMatchRead = { on: lateMatchOn(app), sent };
-      // By send order (`seq`), never by clock: two reads sent in the same tick must not both count as the newest, or
-      // the saved answer and the newest settled one could part for good (the sign-in's re-read would then stop).
+      if (this.lateMatchRead === null || seq > this.lateMatchRead.seq) this.lateMatchRead = { on: lateMatchOn(app), seq };
+      // The saved answer, likewise: otherwise it and the newest settled one could part for good (the sign-in's re-read
+      // would then stop).
       if (this.appSettled === null || seq > this.appSettled.seq) this.appSettled = { p, at, sent, seq };
       // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
       this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
@@ -1604,11 +1610,14 @@ export class Vault {
 
   // ---- the other apps that use this wallet (D912) ----
 
-  /** Keeps the other apps GET /v1/app (sent at `sent`) served; no answer, or a read sent before the one kept, changes nothing. */
-  private applyServedOtherApps(app: AppConfig, at: number, sent: number): void {
+  /**
+   * Keeps the other apps GET /v1/app (send order `seq`) served; no answer, or a read sent before the one kept (by send
+   * order, never by clock), changes nothing.
+   */
+  private applyServedOtherApps(app: AppConfig, at: number, seq: number): void {
     const apps = readServedOtherApps(app.otherApps);
-    if (!apps || (this.otherApps && this.otherApps.sent > sent)) return;
-    this.otherApps = { apps, sent };
+    if (!apps || (this.otherApps && this.otherApps.seq > seq)) return;
+    this.otherApps = { apps, seq };
     keepOtherApps(this.o.keptStore, this.config.appId, apps, at);
   }
 
@@ -1633,17 +1642,18 @@ export class Vault {
 
   /**
    * Keeps the partner labels GET /v1/app (sent at `at`) served, as the vault's own check passes them (a missing field,
-   * a switch off or a refused document is none). A read sent before the one already kept changes nothing.
+   * a switch off or a refused document is none). A read sent before the one already kept (by send order `seq`, never
+   * by clock) changes nothing.
    */
-  private applyServedLabels(app: AppConfig, at: number, sent: number): void {
-    if (this.labels && this.labels.sent > sent) return;
+  private applyServedLabels(app: AppConfig, at: number, sent: number, seq: number): void {
+    if (this.labels && this.labels.seq > seq) return;
     let docs: VerifiedLabel[];
     try {
       docs = verifyDeliveredLabels(app.partnerLabels, { network: this.env.network });
     } catch {
       docs = [];
     }
-    this.labels = { docs, at, sent };
+    this.labels = { docs, at, sent, seq };
   }
 
   /**
@@ -1767,12 +1777,14 @@ export class Vault {
    * the person check's limit) is recorded too and clears nothing and ends nothing: the consent stands, nothing is
    * auto-signed under it while the answer is `'idle'`, and each request is asked in the approval popup (`sign`).
    */
-  private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number): void {
+  private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number, seq: number): void {
     if (id === null) return;
     const status = app.consent;
     if (status !== 'active' && status !== 'idle' && status !== 'revoked' && status !== 'unknown') return;
-    if (this.consentRead?.id === id && this.consentRead.sent > sent) return;
-    this.consentRead = { id, status, at, sent };
+    const kept = this.consentRead;
+    // By clock, since a register's answer is ordered against these too; two reads sent in the same tick by send order.
+    if (kept?.id === id && (kept.sent > sent || (kept.sent === sent && kept.seq !== undefined && kept.seq > seq))) return;
+    this.consentRead = { id, status, at, sent, seq };
   }
 
   /**

@@ -159,7 +159,7 @@ function emptyBaseline(cur: ChainSnapshot): StoredSnapshot {
     governance: { ...cur.governance, pending_upgrade: null, pending_owner: null, pending_withdrawal: null, ...(cur.governance.pending_updater_keys ? { pending_updater_keys: [] } : {}) },
     keyChanges: [],
     owner: cur.owner,
-    signerCodeHash: cur.signerCodeHash,
+    signerCodeHash: cur.signerCodeHash ?? undefined,
     issuer: cur.issuer,
     email: { issuer: cur.email.issuer, selfIssued: cur.email.selfIssued },
     linkStats: cur.linkStats ? { thresholds: cur.linkStats.thresholds, pending_thresholds: null } : null,
@@ -289,7 +289,8 @@ export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now
   // New code on the signer, whatever led to it: a pending_upgrade proposed and executed between two runs (a dev env's
   // governance delay under 5 min) leaves state_version and pending_upgrade as they were, and so does a DeployContract
   // signed with a full-access key, which never makes one.
-  if (prev.signerCodeHash !== undefined && prev.signerCodeHash !== cur.signerCodeHash) out.critical.push({ field: 'code_hash', before: prev.signerCodeHash, after: cur.signerCodeHash });
+  // An unread hash (null) compares nothing: the next run that reads it compares with the stored one.
+  if (prev.signerCodeHash !== undefined && cur.signerCodeHash !== null && prev.signerCodeHash !== cur.signerCodeHash) out.critical.push({ field: 'code_hash', before: prev.signerCodeHash, after: cur.signerCodeHash });
   // A ChangePolicy, AddMember or RemoveMember on the council DAO (or new DAO code) changes who acts as the owner.
   if (prev.owner !== undefined) {
     for (const [field, pick] of CRITICAL_OWNER) {

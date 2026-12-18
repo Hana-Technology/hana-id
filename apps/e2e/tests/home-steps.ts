@@ -1,12 +1,24 @@
 // Steps the Hana Home specs share (home.spec.ts, home-export.spec.ts): the sign-in through the child, a routed
 // `GET /v1/home/apps`, and the screenshots of a screen at desktop and phone width, light and dark.
 import type { BrowserContext, Locator, Page } from '@playwright/test';
-import { API_URL, AUTH_ORIGIN } from '../src/stack.ts';
+import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID } from '../src/stack.ts';
 import { chooseAccount, expect } from './fixtures.ts';
 
 /** Where the screenshots go (Chromium only); unset, `shots` only checks the layout's width. */
 const SHOTS = process.env.HANA_SHOTS_DIR;
 export const HOME_APPS = `${API_URL}/v1/home/apps`;
+/**
+ * The auth origin's `localStorage` after a partner's Google sign-in in this browser: one entry, the sign-in-first
+ * marker for the shared Google client (`hana.signin-first.<client id>`, set by that sign-in's silent request), which
+ * holds a version and a time only. Nothing of a Home sign-in is kept there.
+ */
+export const MARKER_ONLY = [`hana.signin-first.${GOOGLE_CLIENT_ID}`];
+/**
+ * The auth origin's `localStorage` keys, the sign-in-first marker listed by its key only when it holds a version and a
+ * time and nothing else (`{"v":1,"at":<ms>}`); any other entry, or a marker holding more, with its value.
+ */
+export const LOCAL_KEYS = (): string[] =>
+  Object.entries(localStorage).map(([k, v]) => (k.startsWith('hana.signin-first.') && /^\{"v":1,"at":\d+\}$/u.test(v) ? k : `${k}=${v}`));
 
 const VARIANTS = [
   { name: 'desktop-light', width: 1280, height: 800, scheme: 'light' },

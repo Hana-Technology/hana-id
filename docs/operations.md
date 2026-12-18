@@ -930,7 +930,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -4909,18 +4909,20 @@ tag `sandbox-dev-2026-12-15`), switched off.
 
 To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
 
-## Sign-in first, email permission second (D1057; built, switched off everywhere)
+## Sign-in first, email permission second (D1057; switched on in the code 2026-12-18, not deployed yet)
 
 On a browser that has signed in here before, a Google sign-in asks Google for the sign-in first and the email
 permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). About 1.2 s off
 "wallet ready" for returning users, estimated from measured stages. The switch is a **code constant**, not a manifest
 field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`,
-`false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
-today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
+`true` since the switch-on branch (`feat/signin-first-on`, 2026-12-18; it takes effect in an env with that env's next
+page deploy, and every env's pages built from it have it on). With it off the auth pages neither read nor write the
+browser marker and every sign-in is today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
-second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
+second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off
+there until the next page deploy.
 
-### Before switching it on (the go-live steps, D1057 answer 4; step 1 done 2026-12-18)
+### Before switching it on (the go-live steps, D1057 answer 4; all four done 2026-12-18)
 
 All four, in this order, before the constant changes on a branch that real users' pages are built from:
 
@@ -4932,33 +4934,49 @@ All four, in this order, before the constant changes on a branch that real users
    `docs/context.md`. Any failure: stop, the constant stays off. **Done 2026-12-18:** every leg passed for all three
    accounts (`docs/context.md` "Sign-in first: legs B, C and D re-run").
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
-   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
+   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders"). **Done
+   2026-12-18:** an independent review, verdict safe to switch on; its findings (the four Home e2e tests, a lasting
+   Google error with no fallback, `token_has_pii` leaving the marker, the "signed in here before" shape, a wording
+   fix) are fixed or recorded on the switch-on branch (step 4).
 3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an
-   independent agent's re-read of the review is an extra check, not a person, and never confirms it).
-4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
-   (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
+   independent agent's re-read of the review is an extra check, not a person, and never confirms it). **Done
+   2026-12-18.**
+4. **The switch-on branch** (`feat/signin-first-on`, 2026-12-18: this step): one line,
+   `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
+   (`packages/web/test/auth/signin-first.test.ts` "ships off", now "ships on") changed to match, a `docs/verified` note and this
    section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
    the switch's line off or already on, so `local-e2e-signin-first` keeps building; but every other e2e spec's pages
    then run this order too, so run the whole e2e suite on that branch and adjust any spec that asserted token_first's
-   requests (`google.kinds`) on a browser's second Google sign-in. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
-   deploy:env <env>`); only the auth pages change.
+   requests (`google.kinds`) on a browser's second Google sign-in. Four Home tests also change: they checked that the
+   auth origin's `localStorage` is empty after a Home sign-in, and the marker a partner's Google sign-in set earlier
+   in the same browser is one entry (`apps/e2e/tests/home-export.spec.ts` "a wallet made by a partner login…", "D893,
+   D895: the browser's Back…", "D895, D901: leaving “Move wallet”…", and `apps/e2e/tests/home.spec.ts` "lists the app
+   the user signed in to…"): they now check that the marker (a version and a time only) is the only entry. The same
+   branch adds the review's fixes: any failed answer to the silent email request outside Google needing the user
+   puts the browser back on today's order for a day, Google's own `access_denied` there counts as Google needing the
+   user, and `token_has_pii` on the first leg clears the marker. Then `pnpm verify --full` and the usual deploy of the
+   env's page Workers (`pnpm deploy:env <env>`); only the auth pages change.
 
 ### After switching it on: measure (sandbox-dev, by a person)
 
 Four Google sign-ins of the same linked account on the demo, with its diagnostics JSON: the first on a fresh browser
-profile (token_first; it sets the marker), then three more (sign-in first). Compare token arrival (`hana-signin:token`
+profile (token_first; it sets the marker), then three more (sign-in first). Then one pair in Safari (a fresh profile
+or private window: one token_first sign-in, then one sign-in first), to see that Safari's storage keeps the marker
+between them and the order switches there too. Compare token arrival (`hana-signin:token`
 in the vault frame), the window's close and wallet ready against today's (`architecture.md` "Sign-in speed in the
 browser"). **Which order ran:** a pk_test_ app's `timings` have `firstLoad` and `firstPrep` only under token_first; a
 sign-in-first sign-in has neither, and the callback page runs twice with no tokeninfo marks. The marker is visible in
 DevTools > Application > Local storage on the auth origin: `hana.signin-first.<client id>` = `{"v":1,"at":…}`
-(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time).
+(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time: 30 days after Google needed the
+user, one day after any other failed answer).
 
 ### Switching it off again
 
 Set the constant back to `false` (a reviewed one-line change) and deploy the page Workers. Markers left in browsers
 are then never read; nothing needs clearing. A single browser can be put back on today's order by deleting its
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
-silent email request (a transient Google error leaves the marker as it is).
+silent email request or a first-leg token is stopped by the claim allow-list, and for a day after any other failed
+answer to that request.
 
 ## The shorter automatic-approvals window (D1058; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
@@ -10185,11 +10203,13 @@ Ethereum, 24 ledgers on Stellar: about two minutes on most, about 12 seconds on 
 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
-from must be within the same gap. A call a provider refuses (a JSON-RPC error) or answers with HTTP 429 or 5xx is
-asked once more of the same provider with the same parameters (the same block), and the second answer is judged as
-the first; a second refusal fails. A timeout, an unreachable provider, another HTTP status or a malformed, empty or
-oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum endpoint refuse one
-`eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was changed.)
+from must be within the same gap. A call that times out (10 s), can't reach the provider, is refused (a JSON-RPC
+error) or gets HTTP 429 or 5xx is asked once more of the same provider with the same parameters (the same block),
+after a 2 s pause, and the second answer is judged as the first; a second failure fails. Another HTTP status or a
+malformed, empty or oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum
+endpoint refuse one `eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was
+changed. On 2026-12-18 `rpc.soniclabs.com` timed out from one network for a while, and every Sonic program failed
+"only 1 of the 2 providers answered".)
 
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
 `packages/core/src/sodax-networks.ts`: `base`, `stellar`, `arbitrum`, `optimism`, `polygon`, `bnb`, `avalanche`,
@@ -10280,12 +10300,28 @@ What to do with one:
 adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
 output with the deploy's notes.
 
-**It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
+**Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
+but exit 0.
+
+| Exit | Last line | When | What to do |
+|---|---|---|---|
+| 0 | `OK: …` | every value matches the record on both providers | nothing |
+| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+
+On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
+there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1. The sorting is by the error's type,
+never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
+provider".
+
+**It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
-or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
+or on another fork, or the record's providers of that network) says which case it is in, `<program> wasn’t checked:
+a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
+read`, and names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
 D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
@@ -10304,9 +10340,12 @@ and both owner Safes; so every record carries at least one reading.
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
-3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
-   provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
-   own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
+3. **A provider down** (exit 2, `UNAVAILABLE`, the provider named): the check couldn't run, and nothing read
+   differs: don't switch the reviewed calls off for this alone. Run it again later (an hour, then the next day). If a
+   provider stays down, tell the Tech Lead: replacing it in the record with another operator's public endpoint is a
+   reviewed change in its own PR. A provider on another chain, stuck, behind or answering empty is exit 1, not this
+   case: its last line says to switch the reviewed calls off, so do as item 1 says (switch them off, tell the Tech
+   Lead), then run the check again. Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
@@ -11367,8 +11406,9 @@ This table only says what each kind means:
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
 | `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| `code_hash_unread` | The signer's code hash (`view_account`) failed while its views read: every protective step still ran on the views, but new code wasn't checked this run. The stored hash is kept, so the next run that reads the hash compares with it (`governance_change`, `code_hash`, if the code changed meanwhile). Raised at the first such run, like `passkey_config_unavailable`; resolved by the next run that reads the hash. Persisting while other reads work: the RPC is failing (or refusing) that one read | [`governance-change`](playbooks.md#governance-change) |
 | info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
-| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
+| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one, or no run since it was first stored read the hash): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,
@@ -14151,6 +14191,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
   before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
   are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
+  **Dependabot alerts #68, #71 and #53, 2026-12-18** (branch `chore/deps-ws-zod-semver`): all three are dev or test
+  only (`pnpm -r why <pkg> --prod` finds no ws or semver, and only zod 4.6.7, already patched), so `pnpm deps:audit`
+  never listed them. `pnpm-workspace.yaml` now has `overrides` scoped to the vulnerable ranges: `ws@>=8.0.0 <8.23.0`
+  to `^8.23.0` (#68, GHSA-37g9-w4hg-h9qr; ws 8.21.0 came in through miniflare, wrangler, the Cloudflare Vitest pool,
+  @solana/web3.js and the e2e wallet kit; now 8.23.1) and `semver@>=7.0.0 <7.8.6` to `^7.8.6` (#71,
+  GHSA-rfgr-cjwv-66j6; 7.7.1 to 7.7.3 came in through the e2e wallet kit's freighter-api, reown and Ledger packages;
+  now 7.8.6). ws 7.5.14 (WalletConnect, jayson) is already outside the advisory. zod (#53, GHSA-mrhx-c7xc-m3w5,
+  `< 4.6.6`) stays open: the flagged copies are zod 3.22.4 and 3.25.76, pulled only into `apps/e2e` by Stellar Wallets
+  Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
+  those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
+  `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

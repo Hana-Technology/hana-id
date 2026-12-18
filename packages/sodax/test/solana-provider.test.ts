@@ -10,7 +10,7 @@ import { TOKEN_2022_PROGRAM_ID, NATIVE_MINT, getAssociatedTokenAddressSync } fro
 import { ComputeBudgetProgram, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import base58 from 'bs58';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { SOLANA_CONFIRM_POLL_MS, SOLANA_CONFIRM_TIMEOUT_MS, type SodaxSolanaProvider, createSodaxSolanaProvider } from '../src/solana.ts';
+import { SODAX_DEPOSIT_NOT_ON_DEVNET, SOLANA_CONFIRM_POLL_MS, SOLANA_CONFIRM_TIMEOUT_MS, type SodaxSolanaProvider, createSodaxSolanaProvider } from '../src/solana.ts';
 import { SOLANA_RPC_TIMEOUT_MS } from '../src/solana-provider.ts';
 import { FakeNetwork, flush, rejection } from './helpers.ts';
 import {
@@ -148,7 +148,7 @@ describe('the provider', () => {
     expect(provider.chainType).toBe('SOLANA');
     expect(Object.isFrozen(provider)).toBe(true);
     expect(Object.keys(provider).sort()).toEqual(
-      ['buildV0Txn', 'chainType', 'dispose', 'getAssociatedTokenAddress', 'getBalance', 'getTokenAccountBalance', 'getWalletAddress', 'getWalletBase58PublicKey', 'sendTransaction', 'signAndSendTransaction', 'waitForConfirmation'].sort(),
+      ['buildV0Txn', 'chainType', 'dispose', 'getAssociatedTokenAddress', 'getBalance', 'getTokenAccountBalance', 'getWalletAddress', 'getWalletBase58PublicKey', 'sendTransaction', 'signAndSendSodaxDeposit', 'signAndSendTransaction', 'waitForConfirmation'].sort(),
     );
     expect([SOLANA_CONFIRM_POLL_MS, SOLANA_CONFIRM_TIMEOUT_MS, SOLANA_RPC_TIMEOUT_MS]).toEqual([2_000, 60_000, 20_000]);
   });
@@ -270,15 +270,19 @@ describe('buildV0Txn: what is refused before the network and the window', () => 
     const e = await refusal(provider.buildV0Txn(ixs().map(raw)));
     expect(e.code).toBe(4100);
     expect(e.data).toEqual({ reason, chain: 'solana' });
-    expect(e.message).toBe(SOLANA_TRANSACTION_REFUSALS[reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
+    // A deposit to Sodax's asset manager (this provider is devnet's): the rule's reason, in words that say deposits are mainnet's only.
+    const deposit = _name === 'a Sodax native deposit' || _name === 'a Sodax token deposit';
+    expect(e.message).toBe(deposit ? SODAX_DEPOSIT_NOT_ON_DEVNET : SOLANA_TRANSACTION_REFUSALS[reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
     expect(net.calls).toEqual([]);
     expect(hana.prepareApproval).not.toHaveBeenCalled();
     expect(vault.calls).toEqual([]);
   });
 
-  it('Sodax’s calls are refused in the existing words', async () => {
+  it('a Sodax deposit on devnet is refused in words that say deposits are mainnet’s only; a message to the hub in the existing words', async () => {
     const e = await refusal(setup().provider.buildV0Txn(sodaxDepositIxs().map(raw)));
-    expect(e.message).toBe('Journear signs only a plain SOL or token send on Solana for now');
+    expect(e.message).toBe(SODAX_DEPOSIT_NOT_ON_DEVNET);
+    const m = await refusal(setup().provider.buildV0Txn(sodaxSendMessageIxs().map(raw)));
+    expect(m.message).toBe('Journear signs only a plain SOL or token send on Solana for now');
   });
 
   it('the early refusal is the vault’s for the same transaction (rule drift)', async () => {

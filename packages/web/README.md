@@ -148,6 +148,8 @@ await hana.near.signMessage({ message, recipient, nonce });                     
 hana.solana.address;                                     // base58, or null
 const tx = hana.solana.tokenSend({ mint, to, amount: 2_500_000n, decimals: 6, recentBlockhash }); // builds it, sends nothing
 const { signature, signedTransaction } = await hana.solana.signTransaction({ network: 'devnet', transaction: tx });
+// optional `sodaxData` ('0x' and lowercase hex, at most 8 KiB): a Sodax deposit's details (the staff mainnet demo only;
+// refused beside anything else). @hana-id/sodax/solana's signAndSendSodaxDeposit passes it for you.
 
 // Sui (0.9.0, off for now): a plain SUI send or a token send on Sui testnet
 hana.sui.address;                                        // 0x and 64 hex, or null

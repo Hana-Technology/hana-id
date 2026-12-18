@@ -168,8 +168,11 @@ export interface UpgradeDeps {
   log?: (line: string) => void;
   now?: () => number;
   rpc?: (url: string) => UpgradeRpc;
-  /** Builds the wasm and returns its path (default: deploy-contract's cargo-near build). */
-  build?: (log: (line: string) => void) => string;
+  /**
+   * Builds the wasm and returns its path (default: deploy-contract's cargo-near build). The deploy console's resolves
+   * later (cargoBuildWasmAsync), so its page keeps answering during the build.
+   */
+  build?: (log: (line: string) => void) => string | Promise<string>;
   readWasm?: (path: string) => Buffer;
   /** contracts/hana-signer/src/governance.rs's text (for STATE_VERSION). */
   readStateVersionSource?: () => string;
@@ -584,7 +587,7 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
   log('── build (contracts/hana-signer)');
   let wasmPath: string;
   try {
-    wasmPath = (deps.build ?? cargoBuildWasm)(log);
+    wasmPath = await (deps.build ?? cargoBuildWasm)(log);
   } catch (e) {
     return fail([`the build failed: ${(e as Error).message}`]);
   }

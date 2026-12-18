@@ -204,7 +204,26 @@ export function renderRun(r, o = {}) {
 
 // ---- The Deploy button ----
 
-const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks' };
+const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks', 'contract-prepare': 'Building', 'contract-verify': 'Checking' };
+/** Build and Check: the contract's runs in the same slot. */
+const CONTRACT_KIND = { 'contract-prepare': 'Build', 'contract-verify': 'Check' };
+
+/** Why a contract step ended badly: its last REFUSED or FAILED line, or its error. */
+function stepReason(r) {
+  const line = [...r.lines].reverse().find((l) => /^(REFUSED|FAILED): /u.test(l));
+  return line ? line.replace(/^(REFUSED|FAILED): /u, '') : r.error ?? '';
+}
+
+/** How a run of this console ended, in one line. */
+function endedLine(r) {
+  const c = CONTRACT_KIND[r.kind];
+  if (c) {
+    if (r.exit === 0) return `<p class="sub">${c === 'Check' ? 'Check passed.' : 'Built.'}</p>`;
+    const why = stepReason(r);
+    return `<p class="sub">${c} failed${why ? `: ${esc(why)}` : '.'}</p>`;
+  }
+  return `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>`;
+}
 
 /**
  * The Deploy box: the buttons, or the run the console runs now (its question and its text), or the last one's end.
@@ -228,16 +247,17 @@ export function renderDeploy(d, o = {}) {
           <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
         </div>`
       : '';
-    return `<div class="row"><div><div class="big">${title}</div><div class="sub">${esc(when(r.startedAt))} · from this page</div></div>${statusBadge('running')}</div>${err}${ask}${lines(true)}`;
+    const stop = !q && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">${title}</div><div class="sub">${esc(when(r.startedAt))} · from this page</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
   }
-  const busy = d.busy ? `<p class="muted">The console is deploying ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
   const off = busy || o.sending ? ' disabled' : '';
   const buttons = `<div class="actions">
       <button type="button" class="jp-btn jp-btn-primary" data-act="start" data-kind="deploy"${off}>Deploy</button>
       ${d.next?.resume ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="resume" data-from="${esc(d.next.resume)}"${off}>Resume from ${esc(d.next.resume)}</button>` : ''}
       ${d.next?.checks ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="checks"${off}>Run the checks again</button>` : ''}
     </div>`;
-  const ended = r ? `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>` : '';
+  const ended = r ? endedLine(r) : '';
   return `${busy}${err}${buttons}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
@@ -270,10 +290,25 @@ export function upgradeLegs(c, chainNow) {
 }
 
 /**
+ * Build and Check (contract:prepare, contract:verify): runs of the console's one slot, shown in the Deploy box.
+ * @param {any} c the contract view
+ * @param {{off: boolean, elsewhere?: boolean}|null|undefined} a null: the console has no buttons
+ */
+function contractButtons(c, a) {
+  if (!a) return '';
+  const checkFirst = c.build?.from === 'executed';
+  const btn = (step, label, primary) => `<button type="button" class="jp-btn ${primary ? 'jp-btn-primary' : 'jp-btn-secondary'}" data-act="contract" data-step="${step}"${a.off ? ' disabled' : ''}>${label}</button>`;
+  const note = a.elsewhere ? '<p class="muted">A step is running in a terminal.</p>' : '';
+  return `${note}<div class="actions">${btn('build', 'Build', !checkFirst)}${btn('check', 'Check', checkFirst)}</div>
+    <p class="muted">Build: <code>contract:prepare</code>. Check: <code>contract:verify</code>. No keys; output under Deploy.</p>`;
+}
+
+/**
  * @param {any} c the contract view
  * @param {number} chainNow the chain's time now (ms): its block time plus the time since
+ * @param {{actions?: {off: boolean, elsewhere?: boolean}|null}} [o] the Build and Check buttons (none: status only)
  */
-export function renderContract(c, chainNow) {
+export function renderContract(c, chainNow, o = {}) {
   if (!c) return '<p class="muted">Reading…</p>';
   if (c.error) return `<div class="jp-alert jp-alert-danger">${esc(c.error)}</div>`;
   if (c.problem) return `<p class="muted">${esc(c.problem)}</p>`;
@@ -315,7 +350,7 @@ export function renderContract(c, chainNow) {
     : '';
   return `
     <div class="row"><div><div class="big">${big}</div><div class="sub">${liveLine}</div></div>${pill}</div>
-    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${props}${source}
+    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${contractButtons(c, o.actions)}${props}${source}
     <p class="muted">Council: ${esc(c.members.join(', '))} (${esc(c.dao ?? '')}). One vote per person.</p>`;
 }
 

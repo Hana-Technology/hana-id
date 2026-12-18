@@ -371,6 +371,17 @@ describe('contract:prepare', () => {
     expect(built).toBe(false);
   });
 
+  it('a build that resolves later (the deploy console\'s) is awaited; one that rejects fails as a throw does', async () => {
+    const later = await prepare({ deps: { build: async () => { await new Promise((r) => setTimeout(r, 5)); built = true; return wasmPath; } } });
+    expect(later.code).toBe(0);
+    expect(record().wasm.codeHash).toBe(hash);
+    rmSync(recordFile(ENV, roots.secretsRoot));
+    const rejected = await prepare({ deps: { build: () => Promise.reject(new Error('Wasm build failed (exit null)')) } });
+    expect(rejected.code).toBe(1);
+    expect(rejected.out).toContain('FAILED: the build failed: Wasm build failed (exit null)');
+    expect(() => readFileSync(recordFile(ENV, roots.secretsRoot))).toThrow();
+  });
+
   it('fails without a record when the build fails, dirties the tree, or makes a wasm that must not go on chain', async () => {
     const failing = await prepare({ deps: { build: () => { throw new Error('cargo-near 0.21.0 is installed'); } } });
     expect(failing.code).toBe(1);

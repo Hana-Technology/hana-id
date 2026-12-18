@@ -1,7 +1,8 @@
 // The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
 // Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
 // script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
-// Deploy box's: a JSON POST with the console's token (start) or the run's (answer, stop), read from /api/deploy.
+// Deploy box's and the contract's Build and Check: a JSON POST with the console's token (start, build, check) or the
+// run's (answer, stop), read from /api/deploy.
 import { answerFits, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
@@ -43,10 +44,17 @@ function paintContract() {
   const chainNow = c && c.blockMs ? c.blockMs + (Date.now() - state.contractAt) : Date.now();
   // Keep open <details> open across the countdown's repaint.
   const open = [...$('contract').querySelectorAll('details')].map((d) => d.open);
-  $('contract').innerHTML = renderContract(c, chainNow);
+  $('contract').innerHTML = renderContract(c, chainNow, { actions: contractActions() });
   [...$('contract').querySelectorAll('details')].forEach((d, i) => {
     if (open[i] !== undefined) d.open = open[i];
   });
+}
+
+/** Build and Check: offered once the deploy state is read; off while anything runs or a request is out. */
+function contractActions() {
+  const d = state.deploy;
+  if (!d || d.error || !d.token) return null;
+  return { off: state.sending || Boolean(d.busy) || Boolean(d.elsewhere) || Boolean(d.contractElsewhere), elsewhere: Boolean(d.contractElsewhere) };
 }
 
 /** Repaints a section without closing what the person opened. */
@@ -102,6 +110,7 @@ function paintDeploy() {
   fitAnswer();
   const lines = $('deploy-lines');
   if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
+  paintContract();
 }
 /** The Deploy box's button is on only when the answer typed fits the question. */
 function fitAnswer() {
@@ -131,6 +140,7 @@ async function act(fn) {
   void loadRuns();
 }
 const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
+const startContract = (b) => act(() => post(`/api/contract/${b.dataset.step === 'check' ? 'check' : 'build'}`, state.deploy?.token, { env: state.env }));
 const answer = () => {
   const r = state.deploy?.run;
   const input = $('confirm-input');
@@ -178,6 +188,7 @@ document.addEventListener('click', (ev) => {
   } else if (act === 'wrangler') void readWrangler();
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
   else if (act === 'start') void startRun(b);
+  else if (act === 'contract') void startContract(b);
   else if (act === 'confirm') void answer();
   else if (act === 'stop-run') void stopRun();
 });

@@ -215,17 +215,27 @@ export function deployRunning(env: string, o: { root?: string; alive?: (pid: num
   return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
-/** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
+/** Whether a contract step is recorded as running on the env (from this machine's run records). */
+const anyContractRunning = (runs: { upgrades: readonly { running: boolean }[] }): boolean => runs.upgrades.some((u) => u.running);
+
+/** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env. */
+export function contractRunning(env: string, o: { root?: string; alive?: (pid: number) => boolean } = {}): boolean {
+  return anyContractRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
+}
+
+/** The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
 export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
   return {
     state: (env) => {
       const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere: !s.busy && anyContractRunning(runs), next: nextActions(runs.latest) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
+    build: (body, token) => controller.startContract('contract-prepare', body, token),
+    check: (body, token) => controller.startContract('contract-verify', body, token),
   };
 }
 

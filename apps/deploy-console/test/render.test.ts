@@ -128,6 +128,23 @@ describe('renderContract', () => {
     noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: true, why: `${EVIL}\n${EVIL}`, needsCargo: true, at: EVIL } }), BLOCK));
     expect(renderContract({ error: EVIL }, BLOCK)).toContain('&lt;img');
   });
+  it('Build and Check: offered with the console\'s buttons only, off while anything runs; Check first after an Execute', () => {
+    expect(renderContract(contract(), BLOCK)).not.toContain('data-act="contract"');
+    expect(renderContract(contract(), BLOCK, { actions: null })).not.toContain('data-act="contract"');
+    const on = renderContract(contract(), BLOCK, { actions: { off: false } });
+    expect(on).toContain('<button type="button" class="jp-btn jp-btn-primary" data-act="contract" data-step="build">Build</button>');
+    expect(on).toContain('<button type="button" class="jp-btn jp-btn-secondary" data-act="contract" data-step="check">Check</button>');
+    expect(on).toContain('No keys');
+    const off = renderContract(contract(), BLOCK, { actions: { off: true } });
+    expect(off).toContain('data-step="build" disabled>Build');
+    expect(off).toContain('data-step="check" disabled>Check');
+    const executed = renderContract(contract({ build: { codeHash: 'x', from: 'executed' } }), BLOCK, { actions: { off: false } });
+    expect(executed).toContain('jp-btn-primary" data-act="contract" data-step="check"');
+    expect(executed).toContain('jp-btn-secondary" data-act="contract" data-step="build"');
+    expect(renderContract(contract(), BLOCK, { actions: { off: true, elsewhere: true } })).toContain('A step is running in a terminal.');
+    // Not offered when the env has no contract to read.
+    expect(renderContract(contract({ problem: 'not a council env' }), BLOCK, { actions: { off: false } })).not.toContain('data-act="contract"');
+  });
 });
 
 describe('renderHistory', () => {
@@ -275,7 +292,7 @@ describe('renderDeploy', () => {
   it('busy here or in a terminal: the buttons are off and it says why', () => {
     expect(renderDeploy(state({ elsewhere: true }))).toContain('A deploy is running in a terminal.');
     expect(renderDeploy(state({ elsewhere: true }))).toContain('data-kind="deploy" disabled>');
-    expect(renderDeploy(state({ busy: 'sandbox-x' }))).toContain('The console is deploying sandbox-x.');
+    expect(renderDeploy(state({ busy: 'sandbox-x' }))).toContain('The console is busy on sandbox-x.');
   });
 
   it("a run's question: the code and the env name, the button off until the answer fits, and Stop", () => {

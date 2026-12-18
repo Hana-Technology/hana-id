@@ -5873,7 +5873,8 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
 
 ### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, read by piece C's reviewed calls)
 
-The vault sends `ownAddresses: { evm, stellar }` on `hana:approve-request` beside a request its own reading takes as a
+The vault sends `ownAddresses: { evm, stellar }` (since M5f, to a window that posted `hana:approve-takes`, the wide
+form with the user's Sui or Solana address where the request needs it) on `hana:approve-request` beside a request its own reading takes as a
 Sodax swap or bridge to the user's own wallets (`docs/architecture.md` "The user's own addresses for the Sodax
 rows"). The reviewed program calls (piece C, below) use them to prove, from the window's own decoding, that a swap
 pays the user; only with their switch on and an entry signed does anything on screen read them.
@@ -6000,14 +6001,29 @@ call, so it rests on gates that all fail closed:
   whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
   that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
   listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
-- **Sodax deposits from Sui (M5e, D1169).** The vault and window still omit the opt-in setting. Without it,
+- **Sodax deposits from Sui (M5e, M5f, D1169).** Since M5f the vault passes the opt-in setting only under the staff
+  demo's rules (`suiSodaxRules`: a demo build with `sui`, Sui mainnet's view and the Sui mainnet rule; the staff switch
+  confirmed fresh in `sign()`, or the decision deferred there by the early check), with the session's own wallets as
+  receivers, never `'shown'`. A live app, a production build, an env without `sui.mainnet` or its `demoSends` flag,
+  and a switched-off app are refused `mainnet_not_allowed` before any provider is asked. `checkSuiNetwork` reads the
+  deposit with the same setting and asks both mainnet providers for every coin it spends beside the gas coins (one
+  disagreeing: `sui_coin_unknown`; one down: `sui_rpc_unavailable`, both before any popup); only the setting that check
+  returns reaches the signer, so nothing signs a deposit without the two-provider check. A Move call into another
+  package that is given Sodax's pinned Config or connection State is `sui_sodax_changed` (D1169 point 2: refused until
+  the new version is reviewed and pinned; never re-targeted). The window reads a deposit only for a demo request in a
+  dev testnet build with `sui` and `sui.mainnet`, with the recipient shown; its card needs the vault's wide
+  `ownAddresses`, which go only to a window that posted `hana:approve-takes { own: 2 }` right before its hello, and only
+  beside a request that needs them. A window that didn't is never sent a Sui deposit (`sui_reload`); every other request
+  goes to it exactly as before. Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
+  with a test list making the entries live), `approvals-takes.test.ts`, `packages/web/test/auth/approve-sui-sodax.test.ts`,
+  `packages/core/test/own-addresses-wide.test.ts`. Without the setting,
   `suiTransaction`, the approval decoder and `signSuiTransfer` refuse these Move calls as before. With it, only
   mainnet can yield a swap or USDC bridge. The normal sender, gas, reservation and expiry checks still apply.
   The demo reads the transaction again using its priced listing, clock and session wallets. The deposit and the
   entire SUI gas budget count toward $9.99. A stale fixed price on either blocks signing, and a swap needs at
   least 80% of the deposit value back when both prices are live. The source entry for that exact reading must
-  pass `liveReviewedCalls` on the pinned chain and package. Both entries wait on M5f (the vault and window
-  part) as well as their review, so neither can go live before it. An unsigned or waiting entry gives
+  pass `liveReviewedCalls` on the pinned chain and package. Both entries still wait on M5f in the build as well as
+  their review: the Tech Lead lifts that wait when signing. An unsigned or waiting entry gives
   `mainnet_demo_unknown_call`. A bridge review cannot enable swaps. A deposit with no hub calls has no entry.
   The signer independently checks the bytes against the key's address, rejects display-only `'shown'` receivers
   and checks the live entry again. Provider checks and valuation remain the vault's job. Both entries are unsigned.
@@ -6030,11 +6046,11 @@ call, so it rests on gates that all fail closed:
   M5d changes in the reviewed reading (`packages/core/test/reviewed-programs-sui.test.ts`): Sui is a destination of
   every entry (so every entry's upgrade records name Sui's, and the record holds the hub's words for relay id 21, a
   guard failing the check without them), and a swap paying out on Sui or Solana whose receiver can't be bound to the
-  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. Today the
-  window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so every payout
-  there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
-  explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
-  one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
+  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. A window that
+  doesn't take the wide `ownAddresses` is never given a Sui or Solana address, so every payout there, the user's own or
+  an attacker's, shows the generic red "Journear can't check what this does" (not explainable, no card;
+  `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Since M5f the vault sends one to a window that
+  takes it, beside a payout on Sui or Solana it reads as the user's own; then a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
   user's own Sui address, and Solana, with no entry, never has a card.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env

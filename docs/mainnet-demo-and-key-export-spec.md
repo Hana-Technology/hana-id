@@ -172,7 +172,11 @@ made by the same key in the same derivation as the signature, not a stored one.
 Sui. The exact source reading must have a signed review with no outstanding hold. Both entries are unsigned,
 both wait on M5f and the swap also waits on S1. The demo counts the full deposit and the entire SUI gas budget toward $9.99,
 applies the same price expiry and live 80% swap floor, and checks the destination against the session's wallets.
-The signer refuses display-only receivers. The vault and window do not enable this shape yet (M5f). Deposits
+The signer refuses display-only receivers. Since M5f the vault enables this shape only in the staff demo (a demo
+build with Sui and Sui mainnet's view, the staff switch on): both mainnet providers must vouch for the deposit's coins
+before the popup, a deposit through another package given Sodax's Config or State is refused ("Sodax changed this
+program since Journear checked it."), and a window that never said it takes the user's Sui address is refused
+("Reload this page and try again."). The window shows the demo banner and, with the entry live, the reviewed card. Deposits
 of whole coins await matching balances at their exact versions from two providers (M5g). The rule and test-app
 note stay unchanged pending the first signed entry.
 

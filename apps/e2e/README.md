@@ -343,6 +343,21 @@ table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock
 CoinGecko down for them: a day before the table's end the fixed table values and signs, a day after it every request is
 refused (`mainnet_demo_prices_stale`).
 
+Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts`. Its env, `SOLSUI_ENV`
+(`src/stack.ts`), is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers (Solana's one, Sui's pair), the
+window's mainnet test run and balance on the same providers, and both `demoSends` flags on: this test env only. Its
+vault and auth pages, and an API Worker with the Solana and Sui wallets on (the API records a chain's mainnet signature
+only then), run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, over the same D1 and chain;
+`routeSolSui` (`src/browser-routes.ts`) sends those origins there in the test's browser context. The providers are
+`https://*.e2e-solsui*.test` names answered by `SolSuiWorld` (`src/solsui-providers.ts`): Solana JSON-RPC (genesis,
+blockhash, accounts, a plain send's simulation) and Sui gRPC-web (service info, coins, balance; the test run's
+simulation answers UNAVAILABLE). The SDK's Solana and Sui clients send devnet and testnet only, so the partner page posts
+these requests on its port to the vault as raw requests (`portRequest`, `partner/app.ts`). Covered: one send per chain
+approved through the popup ("Solana mainnet" / "Sui mainnet", the red banner, the balance line), signed once, one
+`mainnet_signature` row (`GET /__e2e/user-events`); over the $9.99 cap refused before any popup; the staff switch
+(`POST /__e2e/mainnet-demo`) turned off while the popup is open refused after Approve, nothing signed, no row. That case
+waits out the vault's 10 s freshness in real time (the vault's clock follows the API's answers).
+
 Clocks (`src/clock-offset.ts`): `HANA_E2E_FAKE_DATE=<ISO date>` runs the whole suite as if on that date, the stack
 (`src/server/stack-clock.ts`), the Google stub and the browsers alike (with `HANA_E2E_NO_REUSE=1`, or after stopping a
 running stack: global setup refuses a stack on another clock). `pinClock(page, google, atMs)` moves one test's clock

@@ -92,6 +92,10 @@
 //                                     address, a salt, a path or a sub)
 //   GET  /__e2e/activity?appId=<id>   [{day, chain, kind, outcome, n}]: the browser-counted approvals the Worker's own
 //                                     POST /v1/vault/activity added for that app (migration 0057, D1144)
+//   GET  /__e2e/user-events?appId=<id>  [{kind, chain, network, address, usdMicros, userId}]: the app's `user_events` rows
+//                                     (the mainnet demo's signatures and key exports), oldest first
+//   POST /__e2e/mainnet-demo          {appId, on}: the app's staff switch for the mainnet demo (`apps.mainnet_demo`) set
+//                                     straight in D1 → {changed}
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -1032,7 +1036,8 @@ export class MockApi {
       }
     }
     if (p === '/__e2e/mainnet-demo' && req.method === 'POST') {
-      // Staff's switch (`apps.mainnet_demo`), as the admin portal sets it: on or off for one app.
+      // Staff's switch (`apps.mainnet_demo`) on or off for one app, written straight to D1: the admin portal's change
+      // record (who, when, why) is bypassed; only the stack's tests can call this.
       const { appId, on } = (await req.json()) as { appId?: unknown; on?: unknown };
       if (typeof appId !== 'string' || typeof on !== 'boolean') return json(400, { error: 'bad_request' });
       return json(200, { changed: Number(this.d1.db.prepare('UPDATE apps SET mainnet_demo = ? WHERE id = ?').run(on ? 1 : 0, appId).changes) });

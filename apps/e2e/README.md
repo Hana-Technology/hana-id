@@ -352,7 +352,7 @@ only then), run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API
 `https://*.e2e-solsui*.test` names answered by `SolSuiWorld` (`src/solsui-providers.ts`): Solana JSON-RPC (genesis,
 blockhash, accounts, a plain send's simulation) and Sui gRPC-web (service info, coins, balance; the test run's
 simulation answers UNAVAILABLE). The SDK's Solana and Sui clients send devnet and testnet only, so the partner page posts
-these requests on its port to the vault as raw requests (`portRequest`, `partner/app.ts`). Covered: one send per chain
+these requests on its port to the vault as raw requests (`portRequest`, `partner/app.ts`; only on a page opened with `rawPort=1`, `openPartner`'s `rawPort`). `test/no-stack-hooks.test.ts` fails if `apps/api/src` or `packages/web/src` names `/__e2e/` or `HANA_E2E` or imports apps/e2e. Covered: one send per chain
 approved through the popup ("Solana mainnet" / "Sui mainnet", the red banner, the balance line), signed once, one
 `mainnet_signature` row (`GET /__e2e/user-events`); over the $9.99 cap refused before any popup; the staff switch
 (`POST /__e2e/mainnet-demo`) turned off while the popup is open refused after Approve, nothing signed, no row. That case

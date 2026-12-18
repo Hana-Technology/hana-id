@@ -14,6 +14,7 @@ import { base58 } from '@scure/base';
 import type { Page } from '@playwright/test';
 import { base64Decode, base64Encode, suiAddress, suiTransactionSigningDigest } from '@hana-id/core';
 import { coin, suiSend } from '../../../packages/web/test/sui-bytes.ts';
+import { POLICY_FRESH_MS as VAULT_POLICY_FRESH_MS } from '../../../packages/web/src/vault/vault.ts';
 import { routeSolSui } from '../src/browser-routes.ts';
 import { SolSuiWorld } from '../src/solsui-providers.ts';
 import { API_URL, SOLSUI_PROVIDERS as P } from '../src/stack.ts';
@@ -24,8 +25,8 @@ import { type App, approve, clickLauncher, errorOf, expect, launcher, login, new
 test.describe.configure({ retries: 0 });
 
 const BANNER = 'Real money, test system: you could lose it.';
-/** The vault's POLICY_FRESH_MS (packages/web/src/vault/vault.ts), and half a second more. */
-const POLICY_FRESH_MS = 10_500;
+/** The vault's POLICY_FRESH_MS (how old its last read of the staff switch may be), and half a second more. */
+const SWITCH_STALE_MS = VAULT_POLICY_FRESH_MS + 500;
 const OVER_CAP = 'Refused: over Journear’s $9.99 mainnet demo limit per transaction';
 
 interface Signed {
@@ -41,7 +42,7 @@ async function demoSession(page: Page, o: { solLamports?: bigint; suiMist?: bigi
   await routeSolSui(page.context());
   await world.install(page.context());
   const app = await newApp({ mainnetDemo: true });
-  await openPartner(page, app);
+  await openPartner(page, app, { rawPort: true });
   await login(page);
   const { solana, sui } = (await page.evaluate(() => (window as unknown as { e2e: { addresses: () => unknown } }).e2e.addresses())) as { solana?: string; sui?: string };
   if (!solana || !sui) throw new Error(`no Solana or Sui address: ${JSON.stringify({ solana, sui })}`);
@@ -166,7 +167,7 @@ for (const chain of ['solana', 'sui'] as const) {
     await setStaffSwitch(s.appId, false);
     // The vault reads the switch again after Approve once its last answer is POLICY_FRESH_MS (10 s) old. Real time: the
     // vault's clock follows the API's answers, so a page clock moved on would not make that answer older.
-    await popup.waitForTimeout(POLICY_FRESH_MS);
+    await popup.waitForTimeout(SWITCH_STALE_MS);
     await approve(popup);
     expect(await errorOf(page, 'off')).toMatchObject({ code: 4100, reason: 'mainnet_not_allowed' });
     expect(await userEvents(s.appId)).toEqual([]);

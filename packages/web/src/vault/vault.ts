@@ -193,7 +193,7 @@ import {
 } from './record.ts';
 import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
-import { MAINNET_DEMO_REFUSALS, type SignRequest, type SigningAddresses, type SubjectRules, approvalSubject, demoRefusalFlash, signRequest, suiSodaxOptions } from './signing.ts';
+import { MAINNET_DEMO_REFUSALS, type SignRequest, type SigningAddresses, type SubjectRules, approvalSubject, demoRefusalFlash, signRequest, suiSodaxOptions, suiSodaxRules } from './signing.ts';
 import {
   SPONSOR_PREPARE_TIMEOUT_MS,
   SPONSOR_SEND_TIMEOUT_MS,
@@ -3531,9 +3531,7 @@ export class Vault {
    * on Sui is refused as before (`sui_move_call`). Whether it is then signed is the demo's: a live, signed entry and the cap.
    */
   private suiSodaxRules(request: SignRequest, nowMs: number | null): { sodaxSui?: { nowMs: number } } {
-    if (nowMs === null || request.method !== 'sui_signTransaction' || request.params.network !== 'mainnet') return {};
-    if (!this.demoBuild || !this.env.sui || this.suiMainnet === null || this.suiMainnetRules().suiMainnet !== true) return {};
-    return { sodaxSui: { nowMs } };
+    return suiSodaxRules({ demoBuild: this.demoBuild, sui: this.env.sui !== undefined, suiMainnetView: this.suiMainnet !== null, suiMainnetRule: this.suiMainnetRules().suiMainnet === true }, request, nowMs);
   }
 
   /**

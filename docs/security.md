@@ -6014,8 +6014,24 @@ call, so it rests on gates that all fail closed:
   dev testnet build with `sui` and `sui.mainnet`, with the recipient shown; its card needs the vault's wide
   `ownAddresses`, which go only to a window that posted `hana:approve-takes { own: 2 }` right before its hello, and only
   beside a request that needs them. A window that didn't is never sent a Sui deposit (`sui_reload`); every other request
-  goes to it exactly as before. Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
-  with a test list making the entries live), `approvals-takes.test.ts`, `packages/web/test/auth/approve-sui-sodax.test.ts`,
+  goes to it exactly as before. A deposit the reader reads but can't accept (a payout to another wallet, a hub wallet
+  that isn't the user's, an unlisted asset) is refused before any provider or popup with the demo's own reason and
+  words (`mainnet_demo_wrong_destination`, `mainnet_demo_unpriced`, `mainnet_demo_unknown_call`), as the demo's
+  assessment maps the reading. A Sui Sodax deposit has no window-side check that holds Approve and no test run: its
+  amount, asset, hub wallet and receivers are bound offline from the signed bytes (by the vault, the window's own
+  reading and the signer), and its coins by the vault's two-provider check before the popup.
+  **Accepted gap (an upgrade that keeps the old package callable).** The offline rules can refuse only a call into a
+  package other than the pinned one. If Sodax publishes a new version but leaves `Config.version` at 7, a deposit
+  built against the old, pinned package still passes every check here and still runs on chain. The control is the
+  upgrade watch (M5c, `check-reviewed-programs`, docs/operations.md "Sodax upgrade watch": before each deploy and daily while an entry is live): it fails on
+  the package's `UpgradeCap` version, the Config's fields (`latest_package_id`, `version`, `hub_asset_manager`,
+  `hub_nid`, `owner`), the connection State's fields (validators and threshold), the rate limits' state and each
+  recorded dynamic field (the executor, each token's limit), and then a release pulls the entry (docs/operations.md
+  "When Sodax upgrades its Sui package"). The watch does not list a shared object's dynamic fields: a new one (a second
+  executor, say) is seen only because adding it moves the asset manager's `AdminCap`, which fails the check
+  (`moveFails`); a new dynamic field on the connection State is not seen directly (its `AdminCap` moving is only a notice). Not built here: a listing of each shared object's dynamic fields is a follow-up.
+  Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
+  with a test list making the entries live), `approvals-takes.test.ts`, `sui-sodax-gates.test.ts` (each gate on its own), `packages/web/test/auth/approve-sui-sodax.test.ts`,
   `packages/core/test/own-addresses-wide.test.ts`. Without the setting,
   `suiTransaction`, the approval decoder and `signSuiTransfer` refuse these Move calls as before. With it, only
   mainnet can yield a swap or USDC bridge. The normal sender, gas, reservation and expiry checks still apply.

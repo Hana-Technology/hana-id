@@ -648,6 +648,7 @@ export class Approvals {
     this.waiting = false;
     this.confirmsTold = false;
     this.takes = false;
+    this.takesFrom = null;
     if (this.closedPoll !== null) {
       this.d.timers.clearTimeout(this.closedPoll);
       this.closedPoll = null;

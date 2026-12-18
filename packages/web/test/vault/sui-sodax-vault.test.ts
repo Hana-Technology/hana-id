@@ -73,11 +73,12 @@ function replaceAll(bytes: Uint8Array, from: Uint8Array, to: Uint8Array): Uint8A
   return out;
 }
 /** A fixture deposit re-pointed at this session: its sender, its payout (EVM) and its hub wallet; the same length. */
-function depositFor(s: S, name: string): Uint8Array<ArrayBuffer> {
+function depositFor(s: S, name: string, o: { payout?: 'own' | 'fixture'; hub?: 'own' | 'fixture' } = {}): Uint8Array<ArrayBuffer> {
   let b: Uint8Array<ArrayBuffer> = base64Decode(BUILT.transactions.find((t) => t.name === name)!.transactionData);
   b = replaceAll(b, parseSuiAddress(BUILT.user), parseSuiAddress(s.sui));
-  b = replaceAll(b, hex(BUILT.evmUser), hex(s.evm));
-  b = replaceAll(b, hex(BUILT.hubWallet), hex(sodaxHubWalletOf('sui', s.sui)));
+  // `fixture` keeps the fixture's own value: another user's EVM wallet, or another user's hub wallet.
+  if (o.payout !== 'fixture') b = replaceAll(b, hex(BUILT.evmUser), hex(s.evm));
+  if (o.hub !== 'fixture') b = replaceAll(b, hex(BUILT.hubWallet), hex(sodaxHubWalletOf('sui', s.sui)));
   return b;
 }
 /** Every coin the deposit names (gas and token), held by `owner` on `providers` at its version and digest. */
@@ -170,6 +171,23 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
     holds(s, bytes);
     const reply = await s.t.request('sui_signTransaction', params(bytes));
     expect(reply.error).toMatchObject({ code: 4100, message: 'Sodax changed this program since Journear checked it.', data: { reason: 'sui_sodax_changed', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  it.each([
+    ['a payout to another wallet (the bridge)', BRIDGE, { payout: 'fixture' }],
+    ['a payout to another wallet (the swap)', SWAP, { payout: 'fixture' }],
+    ['a foreign hub wallet (the bridge)', BRIDGE, { hub: 'fixture' }],
+    ['a foreign hub wallet (the swap)', SWAP, { hub: 'fixture' }],
+  ] as const)('H %s: refused as the demo maps it (mainnet_demo_wrong_destination), before any provider or popup', async (_name, name, o) => {
+    live('sodax-sui-swap', 'sodax-sui-bridge');
+    const s = await session();
+    const bytes = depositFor(s, name, o);
+    holds(s, bytes);
+    const reply = await s.t.request('sui_signTransaction', params(bytes));
+    // The demo's own words for a wrong destination, as a Base deposit gets them (no new wording).
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: expect.stringMatching(/^This sends funds somewhere other than your own wallet \(.+\), so the mainnet demo won’t sign it$/u), data: { reason: 'mainnet_demo_wrong_destination', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });

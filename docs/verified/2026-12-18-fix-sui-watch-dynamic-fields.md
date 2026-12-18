@@ -1,0 +1,4 @@
+# Verified on 2026-12-18: `fix/sui-watch-dynamic-fields`
+
+- `docs/operations.md`: "Sodax upgrade watch" against `scripts/lib/reviewed-programs-check.ts` and `scripts/lib/sui-program-read.ts`: the Sui row and the deploy-check table name `ListDynamicFields` and the listing of every dynamic field of the Config, State and rate limits' state (50 a page, at most 20 pages, added, removed or changed fails, the two listings must agree, a provider stopping early fails); the cap paragraph says why the connection's AdminCap stays a notice; the re-pin step names `--dynamic-fields-only` (not merged, not deployed)
+- `docs/security.md`: the upgrade watch line names the shared objects' listings and why only the asset manager's AdminCap fails on use, against the same code and the record's `dynamicFields` (Config 1, State 0, rate limits' state 0, read 2026-12-18 on both providers) (not merged, not deployed)

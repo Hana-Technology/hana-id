@@ -1488,21 +1488,25 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
   `git tag -a sdk-v<x> <commit> -m "SDK <x>…"` (the message names the deploy tag and the COOP pass) and
   `git push --no-follow-tags origin refs/tags/sdk-v<x>:refs/tags/sdk-v<x>`: fixed argv arrays, never `--force` (a tag
   of that name on origin is refused, never moved), `--no-follow-tags` (with `push.followTags=true` another local
-  annotated tag would ride along), `GIT_TERMINAL_PROMPT=0` and, unless you set `GIT_SSH_COMMAND`, `ssh -o
-  BatchMode=yes` (a push that needs a login or a passphrase fails instead of waiting; the same for the deploy tag), with
+  annotated tag would ride along), `GIT_TERMINAL_PROMPT=0`, no askpass helper (`GIT_ASKPASS` and `SSH_ASKPASS`
+  empty, `SSH_ASKPASS_REQUIRE=never`) and ssh in batch mode (`ssh -o BatchMode=yes`, or the repository's
+  `core.sshCommand` with `-o BatchMode=yes` appended; a `GIT_SSH_COMMAND` you set is kept): a push that needs a login
+  or a passphrase fails instead of waiting, the same for the deploy tag. After the push, origin's tags are read back
+  at the checked push URL: if `sdk-v<x>` isn't there on the commit, the run fails loudly ("Pushed, but …"). With
   your own git login, which the console never reads. A failed push removes the local tag it just made (so the next try
   isn't refused by it) and shows git's last lines. Result: "Pushed sdk-v0.9.0 on 3ab7bed." or "Not pushed: <why>".
   Stop, at the question or before, is a "no": nothing is tagged. A re-tag or a moved tag is never done from the page.
 - **Build tarballs** builds the version `origin/develop`'s packages say from its tag. It refuses without `sdk-v<x>`
   here ("No `sdk-v0.9.0` here. Tag it first.") or on origin at the same commit (read at the checked push URL; "… is
-  not on origin. Push it first."), and a tag whose commit is neither on `origin/develop` nor named by one of the env's
-  deploy tags. The folder `~/Documents/hana-id-releases/sdk-<x>/` must be absent or empty, or one this console built
+  not on origin. Push it first."), a tag whose commit is not on `origin/develop` or that none of the env's deploy tags
+  names, and an `origin/develop` here that isn't origin's (as the tag does). The folder `~/Documents/hana-id-releases/sdk-<x>/` must be absent or empty, or one this console built
   from the tag as it is now: the four tarballs, `SHA256SUMS` and `PROVENANCE.json` (`{format:
   "hana-id/sdk-tarballs/v1", version, tag, commit, tagObject, files: [{name, size, sha256}], builtAt}`), every sum
   right and the tag, its commit and its object id unchanged. A folder without `PROVENANCE.json` is refused ("A folder
   exists, not built by this console …: move it away", its sums not shown), as is one with other files or a re-made
   tag. For a folder built here, the build runs again into the temporary folder and its sums are compared: the same
-  sums leave the folder as it is ("Built already. A rebuild from the tag gives the same sums."); other sums are
+  sums, compared with the folder as it is after the build (a folder that changed meanwhile is refused), leave it as
+  it is ("Built already. A rebuild from the tag gives the same sums."); other sums are
   refused loudly with both lists shown, the folder unchanged (pnpm's packing is expected to be byte-for-byte
   repeatable; if it ever isn't, move the folder away and build again). Otherwise, in a **temporary worktree** (`git worktree add --detach <tmp>/wt <the tag's
   commit>` under the system temp folder; your checkout is never switched): `corepack pnpm install --frozen-lockfile`
@@ -1519,8 +1523,12 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
   `HOME`, so npm and git still read your own config files there (`~/.npmrc` included), as in a terminal.
   The temporary worktree is removed afterwards whatever happened (`git worktree remove --force`, the folder deleted,
   `git worktree prune`), so a failure or Stop leaves nothing there and nothing in the release folder. The box shows
-  the folder (with **Copy**) and each file's name, size and SHA-256; when idle it shows the folder's files if they
-  match their sums. Sending them to a partner and npm publishing stay outside.
+  the folder (with **Copy**) and each file's name, size and SHA-256. When idle it shows a folder whose files match
+  their sums and whose `PROVENANCE.json` names the tag as it is now, as "Folder says: built from `sdk-v<x>` (…) on
+  <time>. Not confirmed here yet" until a build or rebuild in this console's session gave those sums (then "Tarballs
+  built from …"): the provenance file travels with the tarballs and anyone could write one. Sending them to a partner
+  and npm publishing stay outside. **Send `SHA256SUMS` (or its sums) to the partner by a second channel** (another
+  message or tool than the tarballs): sums that travel with the files only catch damage, not a swap.
 
 Tests: `apps/deploy-console/test/release.test.ts` (against a temporary repository with a bare origin: each refusal:
 origin/develop past the deploy tag or behind origin, the last deploy record failed, missing or without its tag, no,
@@ -13979,7 +13987,8 @@ mkdir -p /tmp/hana-sdk && for p in core web react sodax; do
 done                                                  # hana-id-{core,web,react,sodax}-<version>.tgz
 ```
 
-Send the four files with their SHA-256 as a `SHA256SUMS` file (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
+Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
+with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 

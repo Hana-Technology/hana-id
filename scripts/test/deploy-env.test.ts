@@ -5,7 +5,7 @@
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
 // --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1748,8 +1748,25 @@ describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; print
   });
 
   it("git writes never prompt: GIT_TERMINAL_PROMPT=0 and ssh in batch mode, unless GIT_SSH_COMMAND is the person's", () => {
-    expect(gitWriteEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' });
-    expect(gitWriteEnv({ GIT_SSH_COMMAND: 'ssh -i k', GIT_TERMINAL_PROMPT: '1' })).toEqual({ GIT_SSH_COMMAND: 'ssh -i k', GIT_TERMINAL_PROMPT: '0' });
+    const quiet = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never' };
+    expect(gitWriteEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', ...quiet, GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' });
+    expect(gitWriteEnv({ GIT_SSH_COMMAND: 'ssh -i k', GIT_TERMINAL_PROMPT: '1', GIT_ASKPASS: '/bin/helper' })).toEqual({ GIT_SSH_COMMAND: 'ssh -i k', ...quiet });
+    // core.sshCommand: kept, in batch mode.
+    expect(gitWriteEnv({}, 'ssh -i ~/.ssh/deploy')).toEqual({ ...quiet, GIT_SSH_COMMAND: 'ssh -i ~/.ssh/deploy -o BatchMode=yes' });
+    expect(gitWriteEnv({ GIT_SSH_COMMAND: 'mine' }, 'ssh -i x')).toMatchObject({ GIT_SSH_COMMAND: 'mine' });
+  });
+
+  it.skipIf(process.env.GIT_SSH_COMMAND !== undefined)('gitWriteIn reads core.sshCommand from the repository and keeps it, in batch mode (a real git)', () => {
+    const dir = testTempDir('sshcmd-');
+    const work = join(dir, 'work');
+    spawnSync('git', ['init', '-q', work]);
+    const bin = join(dir, 'fake-ssh.sh');
+    // A stand-in ssh that notes its arguments and fails: git runs it for an ssh URL.
+    writeFileSync(bin, `#!/bin/sh\necho "$@" > ${join(dir, 'args.txt')}\nexit 1\n`, { mode: 0o755 });
+    spawnSync('git', ['config', 'core.sshCommand', bin], { cwd: work });
+    const r = gitWriteIn(work)(['ls-remote', 'git@example.invalid:x/y.git']);
+    expect(r.status).not.toBe(0);
+    expect(readFileSync(join(dir, 'args.txt'), 'utf8')).toMatch(/^-o BatchMode=yes /u);
   });
 
   const today = localDay(T0);

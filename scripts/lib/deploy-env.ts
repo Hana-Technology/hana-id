@@ -1543,19 +1543,27 @@ export const localDay = (ms: number): string => {
 export type GitWrite = (args: string[]) => { status: number; output: string };
 
 /**
- * The real one: no shell, never a prompt (GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless GIT_SSH_COMMAND is set:
- * a push that needs a login or a passphrase fails instead of waiting).
+ * The real one: no shell, never a prompt (gitWriteEnv: a push that needs a login or a passphrase fails instead of
+ * waiting).
  */
 export function gitWriteIn(cwd: string): GitWrite {
   return (args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitWriteEnv(process.env), timeout: 120_000 });
+    const cfg = spawnSync('git', ['config', '--get', 'core.sshCommand'], { cwd, encoding: 'utf8', timeout: 10_000 });
+    const sshCommand = cfg.status === 0 ? cfg.stdout.trim() || null : null;
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitWriteEnv(process.env, sshCommand), timeout: 120_000 });
     return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `${r.error.message}\n` : ''}` };
   };
 }
 
-/** The environment of a git write: the caller's, with no terminal prompt and ssh in batch mode (unless GIT_SSH_COMMAND is set). */
-export function gitWriteEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' };
+/**
+ * The environment of a git write: the caller's, with no terminal prompt, no askpass helper (GIT_ASKPASS and
+ * SSH_ASKPASS empty, SSH_ASKPASS_REQUIRE=never), and ssh in batch mode: `ssh -o BatchMode=yes`, or the repository's
+ * `core.sshCommand` with `-o BatchMode=yes` appended (GIT_SSH_COMMAND would override it otherwise). A GIT_SSH_COMMAND
+ * the person set is kept as it is.
+ */
+export function gitWriteEnv(base: NodeJS.ProcessEnv, sshCommand: string | null = null): NodeJS.ProcessEnv {
+  const ssh = base.GIT_SSH_COMMAND ?? (sshCommand ? `${sshCommand} -o BatchMode=yes` : 'ssh -o BatchMode=yes');
+  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GIT_SSH_COMMAND: ssh };
 }
 
 /**

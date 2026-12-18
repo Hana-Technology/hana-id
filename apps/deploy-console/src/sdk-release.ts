@@ -89,6 +89,10 @@ const showAt = (git: GitRun, commit: string) => (path: string): string | null =>
 };
 
 /** The remote's develop (`git ls-remote <push URL> refs/heads/develop`), or null; 'unreadable' when it can't be read. */
+// The URL is already the push URL after git's rewrites (pushurl, pushInsteadOf, insteadOf). `git ls-remote <url>`
+// applies `insteadOf` to it once more; a config where one rewritten URL matches another `insteadOf` would read a
+// third place. The push itself goes through `origin` with the same rewrites, and the check after it (runSdkTag) reads
+// the tag back from this same URL, so a read elsewhere fails loudly rather than passing.
 function remoteDevelop(write: GitWrite, url: string): string | null | 'unreadable' {
   const r = write(['ls-remote', url, 'refs/heads/develop']);
   if (r.status !== 0) return 'unreadable';
@@ -109,6 +113,8 @@ export interface SdkTagPlan {
   coopPassedAt: string;
   /** What the person types (or the env name): bound to the tag, the commit and the deploy tag. */
   code: string;
+  /** origin's checked push URL (checkedPushUrl): where origin is read, before and after the push. */
+  pushUrl: string;
 }
 
 export interface SdkDeps {
@@ -173,7 +179,7 @@ export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan 
   }
   if (refusals.length) return { refusals };
   const p = { env, tag, commit: tag0.commit, deployTag: tag0.name };
-  return { plan: { ...p, version: v.version, coopPassedAt: passedAt, code: sdkTagCode(p) } };
+  return { plan: { ...p, version: v.version, coopPassedAt: passedAt, code: sdkTagCode(p), pushUrl: 'url' in push ? push.url : '' } };
 }
 
 /** The annotated tag's message. */
@@ -261,6 +267,16 @@ export async function runSdkTag(env: string, ctx: SdkRunContext, deps: SdkDeps =
     for (const l of pushed.output.replace(/(\/\/)[^/@\s]+@/gu, '$1').split('\n').map((x) => x.trim()).filter(Boolean).slice(-10)) ctx.log(`    ${l}`);
     ev.emit({ type: 'tag', tag: plan.tag, pushed: false, why: 'the push to origin failed' });
     return end('failed', { tag: plan.tag, commit: plan.commit, why: `git push failed (exit ${pushed.status})` });
+  }
+  // origin is read back at the checked URL: the tag must be there, on the commit.
+  const back = remoteTags(write, plan.pushUrl);
+  const there = back?.get(plan.tag) ?? null;
+  if (there !== plan.commit) {
+    const why = back === null ? "origin's tags can't be read after the push" : there === null ? `origin has no ${plan.tag} after the push` : `origin's ${plan.tag} is on ${short(there)}, not ${short(plan.commit)}`;
+    pushing('fail', why);
+    ctx.log(`FAILED: git said the push worked, but ${why}. Check origin's tags by hand (git ls-remote --tags origin) before anything uses ${plan.tag}.`);
+    ev.emit({ type: 'tag', tag: plan.tag, pushed: false, why });
+    return end('failed', { tag: plan.tag, commit: plan.commit, why: `Pushed, but ${why}.` });
   }
   pushing('pass');
   ev.emit({ type: 'tag', tag: plan.tag, pushed: true });
@@ -374,7 +390,8 @@ export function folderState(folder: string, version: string, expect?: TagNow): F
   } catch {
     return { state: 'other', why: `${join(folder, PROVENANCE_FILE)} is not JSON: move the folder away`, foreign: false };
   }
-  if (!p || p.format !== PROVENANCE_FORMAT || p.version !== version || !Array.isArray(p.files) || !sameSums(p.files, files)) return { state: 'other', why: `${PROVENANCE_FILE} doesn't name these files and sums: move the folder away`, foreign: false };
+  const entryOk = (e: unknown): boolean => !!e && typeof e === 'object' && typeof (e as TarballFile).name === 'string' && typeof (e as TarballFile).sha256 === 'string' && typeof (e as TarballFile).size === 'number';
+  if (!p || typeof p !== 'object' || p.format !== PROVENANCE_FORMAT || p.version !== version || !Array.isArray(p.files) || !p.files.every(entryOk) || typeof p.tag !== 'string' || typeof p.commit !== 'string' || typeof p.tagObject !== 'string' || !sameSums(p.files, files)) return { state: 'other', why: `${PROVENANCE_FILE} doesn't name these files and sums: move the folder away`, foreign: false };
   if (expect && (p.tag !== expect.tag || p.commit !== expect.commit || p.tagObject !== expect.tagObject)) return { state: 'other', why: `The folder was built from ${String(p.tag)} at ${String(p.commit).slice(0, 7)} (tag object ${String(p.tagObject).slice(0, 7)}), not ${expect.tag} as it is now (${short(expect.commit)}, ${short(expect.tagObject)}): move it away`, foreign: false };
   return { state: 'built', files, provenance: p };
 }
@@ -446,11 +463,14 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
   const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
   const tagObject = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
   if (!commit || !HEX.test(commit) || !tagObject || !HEX.test(tagObject)) return fail(`no ${tag}`, `No \`${tag}\` here. Tag it first.`);
-  // Only a released commit: develop's (or before it), or one an env was deployed from.
+  // Only a released commit: on develop (or before it), and one this env was deployed from.
   const onDevelop = git(['merge-base', '--is-ancestor', commit, develop]).status === 0;
-  if (!onDevelop && !deployTags(git, env, 30).some((t) => t.commit === commit)) return fail('not a released commit', `\`${tag}\` is on ${short(commit)}, which is not on origin/develop and no ${env} deploy tag names. Check the tag first.`);
+  const deployed = deployTags(git, env, 30).some((t) => t.commit === commit);
+  if (!onDevelop || !deployed) return fail('not a released commit', `\`${tag}\` is on ${short(commit)}, which ${!onDevelop ? 'is not on origin/develop' : `no ${env} deploy tag names`}. Check the tag first.`);
   const push = checkedPushUrl(git, deps.pushUrls);
   if ('problem' in push) return fail('push URL', `${push.problem}.`);
+  const theirs = remoteDevelop(write, push.url);
+  if (theirs !== develop) return fail('origin/develop', theirs === 'unreadable' ? "origin can't be read (git ls-remote)." : `origin/develop here (${short(develop)}) is not origin's develop (${theirs ? short(theirs) : 'none'}). Run git fetch origin.`);
   const remote = remoteTags(write, push.url);
   if (remote === null || remote.get(tag) !== commit) return fail(`${tag} not on origin`, remote === null ? "origin's tags can't be read (git ls-remote --tags)." : remote.has(tag) ? `\`${tag}\` on origin is on another commit than here. Check the tags first.` : `\`${tag}\` is not on origin. Push it first.`);
   const atTag = readSdkVersion(showAt(git, commit));
@@ -512,17 +532,24 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
     const files = names.map((n) => fileInfo(out, n));
     // A folder built here before: the rebuild must give the same sums, or nothing is trusted.
     if (there.state === 'built') {
-      if (sameSums(files, there.files)) {
+      // The folder as it is now (it may have changed while the build ran), not as it was before.
+      const fresh = folderState(folder, v.version, now);
+      if (fresh.state !== 'built') {
+        written('fail', 'the folder changed');
+        return refuse(`${folder} changed while it ran${fresh.state === 'other' ? ` (${fresh.why})` : ''}. Nothing was changed.`, folder);
+      }
+      if (sameSums(files, fresh.files)) {
         written('pass');
+        confirmed.set(folder, confirmKey(fresh.files, now));
         ctx.log(`Built already: ${folder}. A rebuild from ${tag} gives the same sums.`);
-        return end('built', { folder, files: there.files, already: true });
+        return end('built', { folder, files: fresh.files, already: true });
       }
       written('fail', 'the sums differ');
       ctx.log(`REFUSED: A rebuild from ${tag} gives other sums than ${folder}. Nothing was changed. The folder's:`);
-      for (const f of there.files) ctx.log(`  ${f.sha256}  ${f.name}`);
+      for (const f of fresh.files) ctx.log(`  ${f.sha256}  ${f.name}`);
       ctx.log('The rebuild\'s:');
       for (const f of files) ctx.log(`  ${f.sha256}  ${f.name}`);
-      return end('refused', { folder, files, existing: there.files, why: `A rebuild from ${tag} gives other sums than the folder's. Move the folder away and build again.` });
+      return end('refused', { folder, files, existing: fresh.files, why: `A rebuild from ${tag} gives other sums than the folder's. Move the folder away and build again.` });
     }
     // A staging folder beside the release folder, checked, then renamed into place: never a half-filled folder.
     mkdirSync(releases, { recursive: true, mode: 0o755 });
@@ -554,6 +581,7 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
       return refuse(`${folder} appeared while it ran (${(e as NodeJS.ErrnoException).code ?? 'rename failed'}). Nothing was put there.`, folder);
     }
     staging = null;
+    confirmed.set(folder, confirmKey(check.files, now));
     written('pass');
     ctx.log(`Built: ${folder}`);
     for (const f of check.files) ctx.log(`  ${f.sha256}  ${f.name}`);
@@ -593,9 +621,16 @@ export interface SdkView {
   folder: string | null;
   /** The release folder's tarballs, when this console built them from the tag as it is now; else none. */
   files: TarballFile[];
-  /** What they were built from. */
-  builtFrom: { tag: string; commit: string } | null;
+  /**
+   * What the folder's PROVENANCE.json says it was built from; `confirmed` once a build or rebuild in this console's
+   * session gave these sums from the tag as it is now (until then it is only what the folder says).
+   */
+  builtFrom: { tag: string; commit: string; builtAt: string; confirmed: boolean } | null;
 }
+
+/** The folders whose sums a build in this console's session gave, from the tag as it was (folder → confirmKey). */
+const confirmed = new Map<string, string>();
+const confirmKey = (files: readonly TarballFile[], t: TagNow): string => JSON.stringify([t.tag, t.commit, t.tagObject, sumsText(files)]);
 
 /** The page's view of the SDK: the deployed commit's version, and the release folder when this console built it from the tag. */
 export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }): SdkView {
@@ -619,10 +654,11 @@ export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }):
     })]);
     if (viewCache?.key !== key) {
       const s = commit && tagObject ? folderState(folder, v.version, { tag, commit, tagObject }) : null;
-      viewCache = { key, files: s?.state === 'built' ? s.files : [], builtFrom: s?.state === 'built' ? { tag, commit: commit! } : null };
+      viewCache = { key, files: s?.state === 'built' ? s.files : [], builtFrom: s?.state === 'built' ? { tag, commit: commit!, builtAt: String(s.provenance.builtAt), confirmed: false } : null };
     }
     files = viewCache.files;
-    builtFrom = viewCache.builtFrom;
+    const t = commit && tagObject ? { tag, commit, tagObject } : null;
+    builtFrom = viewCache.builtFrom && t ? { ...viewCache.builtFrom, confirmed: confirmed.get(folder) === confirmKey(files, t) } : null;
   } catch {
     files = [];
   }

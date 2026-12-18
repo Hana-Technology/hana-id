@@ -380,7 +380,14 @@ export function renderRelease(d, o = {}) {
   const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
   const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
   // The tarballs already in the release folder (shown when the last run here didn't just show them).
-  const built = sdk && sdk.files && sdk.files.length && sdk.builtFrom && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `<p class="sub">Tarballs built from <code>${esc(sdk.builtFrom.tag)}</code> (<code>${esc(short(sdk.builtFrom.commit, 7))}</code>):</p>${tarballTable(sdk.folder, sdk.files)}` : '';
+  // What the folder says it was built from; only a build or rebuild here confirms it.
+  const bf = sdk && sdk.builtFrom;
+  const builtLine = bf
+    ? bf.confirmed
+      ? `<p class="sub">Tarballs built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>):</p>`
+      : `<p class="sub">Folder says: built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>) on ${esc(when(bf.builtAt))}. Not confirmed here yet: Build tarballs rebuilds and compares.</p>`
+    : '';
+  const built = sdk && sdk.files && sdk.files.length && bf && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `${builtLine}${tarballTable(sdk.folder, sdk.files)}` : '';
   return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>

@@ -657,6 +657,18 @@ describe('the SDK tag: every check before it', () => {
     });
   }
 
+  it("refuses when the deploy tag's time can't be read (an empty or garbage creatordate)", () => {
+    for (const bad of ['', 'garbage']) {
+      const f = sdkFixture();
+      const git: GitRun = (args) => {
+        const r = f.git(args);
+        return args[0] === 'for-each-ref' ? { ...r, stdout: r.stdout.replace(/\x1f\d{4}-\d\d-\d\dT[^\x1f]*\x1f/u, `\x1f${bad}\x1f`) } : r;
+      };
+      const why = refusals(sdkTagPlan(ENV, planDeps(f, { git }))).join('\n');
+      expect(why, JSON.stringify(bad)).toMatch(/^Run the COOP check first: the last pass .* is from before the deploy tag sandbox-dev-2026-12-18\.$/mu);
+    }
+  });
+
   it('refuses when the qualifying deploy ran with --skip-verify-check', () => {
     expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ skipVerify: true })))).join('\n')).toContain('ran with --skip-verify-check');
   });
@@ -829,6 +841,27 @@ describe('the SDK tag in the one slot', () => {
     expect(sh(f.work, 'tag', '-l', 'sdk-v*')).toBe('');
   }, 20_000);
 
+  it("fails loudly when origin doesn't show the tag on the commit after a push git called good", async () => {
+    const f = sdkFixture();
+    let pushed = false;
+    const write: GitWrite = (args) => {
+      if (args[0] === 'push') pushed = true;
+      // After the push, origin's tag list comes back without the tag.
+      if (pushed && args[0] === 'ls-remote' && args[1] === '--tags') return { status: 0, output: '' };
+      return f.write(args);
+    };
+    const h = sdkHarness(f, { write });
+    h.start('sdk-tag');
+    const r = await h.question();
+    h.c.answer({ id: r.id, question: r.question!.id, code: r.question!.code, answer: ENV }, r.token!);
+    await h.c.idle();
+    const done = h.c.state(ENV).run!;
+    expect(done).toMatchObject({ exit: 1, result: { outcome: 'failed', why: 'Pushed, but origin has no sdk-v0.9.0 after the push.' } });
+    expect(done.lines.join('\n')).toContain('FAILED: git said the push worked, but origin has no sdk-v0.9.0 after the push.');
+    // The read after the push went to the checked URL too.
+    expect(h.writes.filter((w) => w[0] === 'ls-remote').at(-1)).toEqual(['ls-remote', '--tags', f.bare]);
+  }, 20_000);
+
   it('a refused push leaves no tag here, so the next try is not blocked', async () => {
     const f = sdkFixture();
     writeFileSync(join(f.bare, 'hooks', 'pre-receive'), '#!/bin/sh\necho "refused by the test" >&2\nexit 1\n', { mode: 0o755 });
@@ -950,7 +983,7 @@ describe('the SDK tarballs', () => {
     expect(sh(f.work, 'rev-parse', 'HEAD')).toBe(head);
     expect(sh(f.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('next');
     // The page's view: the deployed commit's version, and the folder as built from the tag.
-    expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') })).toMatchObject({ version: '0.9.0', folder, files: res.files, builtFrom: { tag: 'sdk-v0.9.0', commit: f.commit } });
+    expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') })).toMatchObject({ version: '0.9.0', folder, files: res.files, builtFrom: { tag: 'sdk-v0.9.0', commit: f.commit, confirmed: true } });
     // Again: rebuilt from the tag and compared; the same sums leave the folder as it is.
     const before = readFileSync(join(folder, PROVENANCE_FILE), 'utf8');
     h.start('sdk-tarballs');
@@ -1009,6 +1042,73 @@ describe('the SDK tarballs', () => {
     expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') }).files).toEqual([]);
   }, 20_000);
 
+  it('the page says what the folder claims until a rebuild here confirms it', async () => {
+    const { f, h, folder } = setup();
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    const view = (releases = join(f.dir, 'releases')) => sdkView({ env: ENV, git: f.git, releasesDir: releases });
+    expect(view().builtFrom).toMatchObject({ confirmed: true });
+    // The same folder copied elsewhere: what it says, unconfirmed.
+    const other = join(f.dir, 'elsewhere');
+    mkdirSync(other);
+    spawnSync('cp', ['-Rp', folder, join(other, 'sdk-0.9.0')]);
+    const v = view(other);
+    expect(v.builtFrom).toMatchObject({ tag: 'sdk-v0.9.0', commit: f.commit, confirmed: false });
+    const html = renderRelease({ token: 't', run: null, coopPass: null, sdk: v });
+    expect(html).toContain('Folder says: built from <code>sdk-v0.9.0</code>');
+    expect(html).toContain('Not confirmed here yet');
+    expect(renderRelease({ token: 't', run: null, coopPass: null, sdk: view() })).toContain('Tarballs built from <code>sdk-v0.9.0</code>');
+  }, 20_000);
+
+  it('compares the rebuild with the folder as it is after the build, not before', async () => {
+    const { f, h, folder } = setup();
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    // During the rebuild something adds a file to the folder.
+    writeFileSync(join(f.dir, 'squat.txt'), folder);
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining('changed while it ran') });
+  }, 20_000);
+
+  it('refuses a tag on develop that no deploy tag of the env names, and a develop behind origin', async () => {
+    const { f, h } = setup({ tagged: false });
+    writeFileSync(join(f.work, 'later.txt'), 'x');
+    sh(f.work, 'add', '-A');
+    sh(f.work, 'commit', '-q', '-m', 'later');
+    sh(f.work, 'push', '-q', 'origin', 'develop');
+    sh(f.work, 'fetch', '-q', 'origin');
+    sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0');
+    sh(f.work, 'push', '-q', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0');
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining('which no sandbox-dev deploy tag names') });
+    // Tagged as deployed, but origin's develop moved on.
+    const g = taggedFixture();
+    const other = join(g.dir, 'other');
+    sh(g.dir, 'clone', '-q', '-b', 'develop', g.bare, other);
+    sh(other, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'elsewhere');
+    sh(other, 'push', '-q', 'origin', 'develop');
+    const h2 = sdkHarness(g, { tarballs: { pnpm: [process.execPath, fakePnpm(g.dir)], releasesDir: join(g.dir, 'releases'), tmpRoot: g.dir } });
+    h2.start('sdk-tarballs');
+    await h2.c.idle();
+    expect(h2.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining("is not origin's develop") });
+  }, 30_000);
+
+  it('a PROVENANCE.json with malformed entries is refused cleanly, not thrown', () => {
+    const dir = join(tempDir(), 'sdk-0.9.0');
+    mkdirSync(dir);
+    const files = names.map((n) => {
+      writeFileSync(join(dir, n), n);
+      return fileInfoOf(dir, n);
+    });
+    writeFileSync(join(dir, SUMS_FILE), sumsText(files));
+    for (const bad of [{ files: [null, 1, 'x', {}] }, { files: files.map((x) => ({ ...x, sha256: 5 })) }, { files: files.map((x) => ({ ...x, name: { toString: 1 } })) }, { files: 'nope' }, null, []]) {
+      writeFileSync(join(dir, PROVENANCE_FILE), JSON.stringify(bad === null || Array.isArray(bad) ? bad : { format: 'hana-id/sdk-tarballs/v1', version: '0.9.0', tag: 'sdk-v0.9.0', commit: 'a', tagObject: 'b', ...bad }));
+      expect(folderState(dir, '0.9.0'), JSON.stringify(bad)).toMatchObject({ state: 'other', why: expect.stringContaining("doesn't name these files and sums") });
+    }
+  });
+
   it('refuses a tag on a commit that is not on origin/develop and no deploy tag names', async () => {
     const { f, h } = setup({ tagged: false });
     sh(f.work, 'switch', '-q', '-c', 'next');
@@ -1017,7 +1117,7 @@ describe('the SDK tarballs', () => {
     sh(f.work, 'push', '-q', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0');
     h.start('sdk-tarballs');
     await h.c.idle();
-    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining('which is not on origin/develop and no sandbox-dev deploy tag names') });
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining('which is not on origin/develop. Check the tag first.') });
   }, 20_000);
 
   it('a folder that appears while it builds is left alone: nothing half-filled, no staging folder left', async () => {
@@ -1118,7 +1218,7 @@ describe('the page: the SDK tag and tarballs', () => {
     expect(built).toContain(`<code class="sum">${'e'.repeat(64)}</code>`);
     expect(built).toContain('121 KB');
     // Tarballs already in the folder show when idle.
-    expect(renderRelease(state({ sdk: { version: '0.9.0', problem: null, folder: '/r/sdk-0.9.0', files: [file], builtFrom: { tag: 'sdk-v0.9.0', commit: HEADC } } }))).toContain('Tarballs built from <code>sdk-v0.9.0</code> (<code>aaaaaaa</code>):');
+    expect(renderRelease(state({ sdk: { version: '0.9.0', problem: null, folder: '/r/sdk-0.9.0', files: [file], builtFrom: { tag: 'sdk-v0.9.0', commit: HEADC, builtAt: '2026-12-18T03:00:00.000Z', confirmed: true } } }))).toContain('Tarballs built from <code>sdk-v0.9.0</code> (<code>aaaaaaa</code>):');
     expect(renderRelease(state({ sdk: { version: '0.9.0', problem: null, folder: '/r/sdk-0.9.0', files: [file], builtFrom: null } }))).not.toContain('Tarballs built');
     // Sums that differ: both lists.
     const both = renderRelease(state({ run: run({ kind: 'sdk-tarballs', exit: 1, result: { step: 'sdk-tarballs', outcome: 'refused', folder: '/r/sdk-0.9.0', files: [{ ...file, sha256: 'f'.repeat(64) }], existing: [file], already: false, why: 'A rebuild from sdk-v0.9.0 gives other sums than the folder&apos;s.' } }) }));

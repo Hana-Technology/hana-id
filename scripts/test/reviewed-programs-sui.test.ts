@@ -4,8 +4,8 @@
 // answer. A missing or unreadable answer is never "unchanged". Plus the record's own Sui rules, offline.
 import { describe, expect, it } from 'vitest';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, type SodaxSuiNetwork } from '@hana-id/core/decode';
-import { GrpcStatusError, lenField, varintField } from '@hana-id/core/sui-preview';
-import { ProviderDownError, checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
+import { GrpcStatusError, grpcWebTransport, lenField, varintField } from '@hana-id/core/sui-preview';
+import { PROGRAM_RETRY_PAUSE_MS, ProviderDownError, checkSuiPrograms, readingsOn, recordNetworkProblems, suiRecordProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord, type SuiDynamicFieldRecord, type SuiMultisigRecord, type SuiObjectRecord, type SuiPackageRecord, type SuiUpgradeCapRecord } from '../lib/reviewed-programs-record.ts';
 import {
   SUI_DYNAMIC_FIELD_MAX_PAGES,
@@ -24,7 +24,7 @@ import {
   suiMultisigAddress,
   suiStringKey,
 } from '../lib/sui-program-read.ts';
-import { SUI_FIXTURE, type SuiTweak, askedOf, encodeDynamicFieldsPage, encodeHead, encodeJson, encodeObject, listingAskedOf, recordedHead, recordedListing, recordedObject, suiReplay } from './sui-programs-fixture.ts';
+import { SUI_FIXTURE, type SuiTweak, askedOf, grpcWebResponse, encodeDynamicFieldsPage, encodeHead, encodeJson, encodeObject, listingAskedOf, recordedHead, recordedListing, recordedObject, suiReplay } from './sui-programs-fixture.ts';
 
 const R = REVIEWED_PROGRAM_RECORD;
 const [MYSTEN, SUISCAN] = R.networks.sui.providers.map((p) => new URL(p.url).origin) as [string, string];
@@ -47,9 +47,12 @@ const NEW_PACKAGE = `0x${'ab'.repeat(32)}`;
 const STRING_TYPE_ID = '0x0000000000000000000000000000000000000000000000000000000000000001::string::String';
 const OTHER = `0x${'cd'.repeat(32)}`;
 
+/** The pauses before a second ask, as asked (instant). */
 const run = (tweak?: SuiTweak, record: ReviewedProgramRecord = R) => {
   const replay = suiReplay(NOW_S, tweak);
-  return checkSuiPrograms({ suiTransport: replay.transportOf, now: NOW, record }).then((r) => ({ ...r, seen: replay.seen }));
+  const pauses: number[] = [];
+  const pause = async (ms: number) => void pauses.push(ms);
+  return checkSuiPrograms({ suiTransport: replay.transportOf, now: NOW, record, pause }).then((r) => ({ ...r, seen: replay.seen, pauses }));
 };
 /** A tweak that answers GetObject about `id` with the recorded answer changed by `f`, on `origins` (both by default). */
 const objectTweak =
@@ -472,8 +475,10 @@ describe('every token limit is recorded (security review of PR 562)', () => {
       ['moveFails: a use of the cap', [objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n }), [SUISCAN]), strict], /it was used since the record/u],
       ['another SuiReadError (thrown)', [objectTweak(CAP.cap, () => new SuiReadError('GetObject: out of shape'), [SUISCAN])], /: GetObject: out of shape$/u],
       ['another SuiReadError (a head out of shape)', [(o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? lenField(1, R.networks.sui.chainIdentifier) : undefined)], new RegExp(`^reviewed-programs Sui: ${HOST(SUISCAN)}: `, 'u')],
-      ['a gRPC status 14 (UNAVAILABLE)', [objectTweak(CAP.cap, () => new GrpcStatusError(14, 'unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
-      ['a gRPC status 8 (RESOURCE_EXHAUSTED)', [objectTweak(CAP.cap, () => new GrpcStatusError(8, 'slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
+      ['a gRPC status 5 (NOT_FOUND)', [objectTweak(CAP.cap, () => new GrpcStatusError(5, 'not found'), [SUISCAN])], /: gRPC status 5: not found$/u],
+      ['a gRPC status 13 (INTERNAL)', [objectTweak(CAP.cap, () => new GrpcStatusError(13, 'internal'), [SUISCAN])], /: gRPC status 13: internal$/u],
+      ['an Error that only says "gRPC status 14"', [objectTweak(CAP.cap, () => new Error('gRPC status 14: unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
+      ['a SuiReadError that only says "gRPC status 8"', [objectTweak(CAP.cap, () => new SuiReadError('gRPC status 8: slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
     ];
     for (const [what, args, want] of cases) {
       const r = await run(...args);
@@ -481,6 +486,114 @@ describe('every token limit is recorded (security review of PR 562)', () => {
       expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
       expect(r.down, what).toEqual([]);
     }
+  });
+});
+
+describe('a Sui call answered with gRPC status 8 or 14 is a provider down: asked once more, then the check couldn’t run (exit 2)', () => {
+  /** Answers every call about `id` on `origin` with `status` the first `times` times it is asked; counts the asks. */
+  const busy = (id: string, origin: string, status: number, times = Infinity) => {
+    let asked = 0;
+    const tweak: SuiTweak = (o, m, request) => {
+      if (m !== SUI_GET_OBJECT || o !== origin || askedOf(request).id !== id) return undefined;
+      asked += 1;
+      return asked <= times ? new GrpcStatusError(status, `status ${status}`) : undefined;
+    };
+    return { tweak, asked: () => asked };
+  };
+
+  for (const status of [8, 14]) {
+    it(`status ${status} twice on one provider: unavailable (exit 2), that provider named, never "ok"`, async () => {
+      const b = busy(CAP.cap, SUISCAN, status);
+      const r = await run(b.tweak);
+      expect(b.asked()).toBe(2);
+      expect(r.pauses).toEqual([PROGRAM_RETRY_PAUSE_MS]);
+      expect(r.failures).toContain(`reviewed-programs ${CAP.id}: ${HOST(SUISCAN)}: gRPC status ${status}: status ${status}`);
+      expect(r.verdict).toBe('unavailable');
+      expect(r.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+      expect(r.at).toEqual({});
+    });
+  }
+
+  it('the retry: status 14 (or 8) once, then the recorded answer, is a full pass after one 2 s pause', async () => {
+    for (const status of [8, 14]) {
+      const b = busy(CAP.cap, SUISCAN, status, 1);
+      const r = await run(b.tweak);
+      expect(b.asked(), String(status)).toBe(2);
+      expect(r.pauses).toEqual([PROGRAM_RETRY_PAUSE_MS]);
+      expect(r.failures, String(status)).toEqual([]);
+      expect(r.verdict).toBe('ok');
+      expect(r.at).toEqual({ sui: R.read.at.sui });
+    }
+  });
+
+  it('a head (GetServiceInfo) and a listing page answered 14 twice are down too', async () => {
+    const head = await run((o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? new GrpcStatusError(14, 'unavailable') : undefined));
+    expect(head.verdict).toBe('unavailable');
+    expect(head.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    const list = await run((o, m) => (m === SUI_LIST_DYNAMIC_FIELDS && o === SUISCAN ? new GrpcStatusError(8, 'slow down') : undefined));
+    expect(list.verdict).toBe('unavailable');
+    expect(list.pauses.length).toBeGreaterThan(0);
+  });
+
+  it('any other status is not asked again and stays failed (exit 1); 14 then another status is failed too', async () => {
+    for (const status of [5, 13, 3, 9, 11]) {
+      const b = busy(CAP.cap, SUISCAN, status);
+      const r = await run(b.tweak);
+      expect(b.asked(), String(status)).toBe(1);
+      expect(r.pauses).toEqual([]);
+      expect(r.verdict, String(status)).toBe('failed');
+      expect(r.down).toEqual([]);
+    }
+    let asked = 0;
+    const r = await run((o, m, request) => {
+      if (m !== SUI_GET_OBJECT || o !== SUISCAN || askedOf(request).id !== CAP.cap) return undefined;
+      asked += 1;
+      return new GrpcStatusError(asked === 1 ? 14 : 13, 'x');
+    });
+    expect(asked).toBe(2);
+    expect(r.verdict).toBe('failed');
+    expect(r.down).toEqual([]);
+  });
+
+  it('the two-provider rule holds: one provider down never lets the other pass alone; with a difference on the other it is failed', async () => {
+    const r = await run(busy(CAP.cap, SUISCAN, 14).tweak);
+    expect(r.verdict).not.toBe('ok');
+    expect(r.failures.length).toBeGreaterThan(0);
+    const changed = await run((o, m, request) => {
+      if (m !== SUI_GET_OBJECT || askedOf(request).id !== CAP.cap) return undefined;
+      if (o === SUISCAN) return new GrpcStatusError(14, 'unavailable');
+      const c = recordedObject(o, CAP.cap);
+      return encodeObject({ ...c, version: c.version + 1n, json: { ...c.json, version: '12' } });
+    });
+    expect(changed.verdict).toBe('failed');
+    expect(changed.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    const both = await run((o, m) => (m === SUI_SERVICE_INFO ? new GrpcStatusError(8, 'slow down') : undefined));
+    expect(both.verdict).toBe('unavailable');
+    expect(both.down).toEqual([`${HOST(MYSTEN)} (Sui)`, `${HOST(SUISCAN)} (Sui)`]);
+  });
+
+  it('only the call’s own status counts: a gRPC-web answer’s trailer or header status 14 is down; a valid answer is read', async () => {
+    const replay = suiReplay(NOW_S);
+    let trailerAsks = 0;
+    const stub: typeof fetch = async (input, init) => {
+      const u = new URL(String(input));
+      const method = u.pathname.slice(1);
+      const request = (init!.body as Uint8Array).subarray(5);
+      if (u.origin === SUISCAN && method === SUI_GET_OBJECT && askedOf(request).id === CAP.cap) {
+        trailerAsks += 1;
+        // Trailers-only: no data frame, the status in the HTTP headers.
+        return new Response(new Uint8Array(0), { status: 200, headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '14', 'grpc-message': 'unavailable' } });
+      }
+      return grpcWebResponse(await replay.transportOf(u.origin).unary(method, request, new AbortController().signal));
+    };
+    const pauses: number[] = [];
+    const r = await checkSuiPrograms({ suiTransport: (url) => grpcWebTransport(url, stub), now: NOW, pause: async (ms) => void pauses.push(ms) });
+    expect(trailerAsks).toBe(2);
+    expect(pauses).toEqual([PROGRAM_RETRY_PAUSE_MS]);
+    expect(r.verdict).toBe('unavailable');
+    expect(r.down).toEqual([`${HOST(SUISCAN)} (Sui)`]);
+    const ok = await checkSuiPrograms({ suiTransport: (url) => grpcWebTransport(url, async (input, init) => grpcWebResponse(await replay.transportOf(new URL(String(input)).origin).unary(new URL(String(input)).pathname.slice(1), (init!.body as Uint8Array).subarray(5), new AbortController().signal))), now: NOW, pause: async () => undefined });
+    expect(ok.verdict).toBe('ok');
   });
 });
 

@@ -592,7 +592,10 @@ describe('ConsoleRpc: users for partners', () => {
     const text = JSON.stringify(list);
     // Never the internal id (D346), a sub, an identity key or an email.
     expect(text).not.toContain(a.internalId);
-    expect(text).not.toContain('hu_');
+    expect(text).not.toContain(b.internalId);
+    // Any internal id: "hu_" and 26 Crockford base32 digits, standing alone. Not a bare "hu_": a User ID (base64url,
+    // which has "_") holds one by chance now and then.
+    expect(text).not.toMatch(/(?<![\w-])hu_[0-9a-z]{26}(?![\w-])/u);
     expect(text).not.toContain(a.sub);
     expect(text).not.toContain(ikSync(a.app.scope, 'google', a.sub));
     expect(text).not.toContain('@');

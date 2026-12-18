@@ -514,6 +514,9 @@ describe('its caps (a session inflating counts)', () => {
 });
 
 describe('nothing personal', () => {
+  /** An EVM address or a longer hex value (a hash, a Sui address): "0x" and 40 or more hex digits. */
+  const HEX_ADDRESS = /0x[0-9a-fA-F]{40}/u;
+
   it('a row has the app, its org, the day, the chain, the kind, the outcome and a count: no session, share, user, address or web address; nor does the request log', async () => {
     const { app, near } = await vaultSetup();
     const spk = spentSession(near, app.scope, { sub: 'person-1' });
@@ -522,9 +525,13 @@ describe('nothing personal', () => {
     const b = reportBody(app, spk);
     expect((await report(app, b)).status).toBe(200);
     const stored = JSON.stringify(await rowsOf(app.id));
-    for (const s of [Buffer.from(spk).toString('hex'), JSON.stringify(spk), 'person-1', ORIGIN, '0x', '@']) expect(stored).not.toContain(s);
+    for (const s of [Buffer.from(spk).toString('hex'), JSON.stringify(spk), 'person-1', ORIGIN, '@']) expect(stored).not.toContain(s);
+    // No address or hash: "0x" and at least 40 hex digits (EVM addresses, 32-byte hashes, Sui addresses). Not a bare
+    // "0x": the generated app id (base36) holds one by chance now and then.
+    expect(stored).not.toMatch(HEX_ADDRESS);
     const logged = lines.join('\n');
     expect(logged).toContain(app.id);
     for (const s of [Buffer.from(spk).toString('hex'), JSON.stringify(spk), JSON.stringify(b.nonce), 'person-1', 'evm_tx']) expect(logged).not.toContain(s);
+    expect(logged).not.toMatch(HEX_ADDRESS);
   });
 });

@@ -1281,8 +1281,9 @@ as the section says.
 **After `deploy:env` passes** (its check of every piece included) it makes the deploy tag and pushes it (D1051; before,
 it printed the commands): `git tag -a <env>-<yyyy-mm-dd> <commit>`, or the day's next free `…b`, `…c` (an existing tag
 is never moved), with a message drafted from git: the pull requests merged since the env's last deploy tag and their
-titles, and the D numbers they name; then `git push origin refs/tags/<tag>:refs/tags/<tag>`, never `--force`, never
-waiting at a login prompt, with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
+titles, and the D numbers they name; then `git push --no-follow-tags origin refs/tags/<tag>:refs/tags/<tag>`, never
+`--force`, never another local tag along (`--no-follow-tags`, even with `push.followTags=true`), never waiting at a
+login prompt (`GIT_TERMINAL_PROMPT=0`; ssh in batch mode unless you set `GIT_SSH_COMMAND`), with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
 name taken there is skipped, so a push is not refused over it with a stray tag left here; origin unreadable makes no
 tag (said loudly). A commit already tagged, here or on origin, gets no new tag. When the tag or its push
 fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
@@ -1343,8 +1344,9 @@ It shows, per testnet env, with a verdict first and details one click away:
   build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
   Another person's steps are on their machine:
   a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
-- **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
-  (the shared record, D1051), newest first.
+- **Release**: the **COOP check** button, its run, its result and the last pass noted for a commit (below).
+- **History**: this machine's run records (each contract upgrade as one row with its legs, each COOP check as "COOP
+  check") and the env's deploy tags (the shared record, D1051), newest first.
 
 It has no deploy logic of its own: every read is the function the commands use (the one write above is wrangler's
 own, the same as `deploy-check --d1`'s), the Deploy button runs `deploy:all`'s own functions, and Build and Check run
@@ -1450,6 +1452,136 @@ crashed run goes on from, each refusal, the database steps), `test/deploy.test.t
 input, redaction, and the real `deployAll` with stand-ins for git and wrangler: a whole deploy, a strict stop, the
 rollout pre-check and the custom-domain refusal), and `scripts/test/deploy-all.test.ts` (`strictWorkers`, and the
 terminal path unchanged).
+
+**The COOP check** (the Tech Lead's 2026-12-18 choice of the release steps that move into the console; phase 3's
+first). The **Release** box's **COOP check** runs the COOP canary ([Before each release](#before-each-release-the-coop-canary))
+on the env, as a run of the console's one slot: `POST /api/release/coop` with the body `{"env": "<env>"}` and nothing
+else (any other key is refused), the env from the console's list, behind the same guards and action token as the
+deploy's start, the same lock file and one-run rule (no COOP check while a deploy runs here or in a terminal, and no
+deploy while it runs). `apps/deploy-console/src/release.ts`:
+
+- It runs `node <scripts' tsx>/cli.mjs coop-canary.ts <env>` in `scripts/` (a tsx resolved outside this checkout is
+  refused): an argv array (no shell), stdin closed, in a process group of its own, at most **5 minutes**. Its
+  environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `PLAYWRIGHT_BROWSERS_PATH` (when
+  set) and `HANA_COOP_DEADLINE_MS`: never `NODE_OPTIONS` or the console's other variables. `HANA_COOP_DEADLINE_MS`
+  (5 min 30 s) is the canary's own deadline: past it the canary prints `INCONCLUSIVE: the canary's own deadline …`
+  and exits 2, so it ends even if the console was killed without a chance to stop it (unset in a terminal: no
+  deadline). At the limit, or on **Stop** (offered the whole time), or when
+  the console stops, the whole group gets SIGTERM, then SIGKILL 5 s later; whatever is left of the group when the
+  canary exits is killed too. It doesn't go through `pnpm --filter … run`: that reports any failure as exit 1, and the
+  verdict needs the canary's own code.
+- Its output goes to the box line by line (terminal colour codes removed, each line redacted, escaped on the page) and
+  to the run's `run.log` (redacted). The result line, by exit code: **0** "COOP check passed.", **1** "COOP check found
+  a problem. Don't release.", **2** "COOP check couldn't finish. Run it again."; then the console's own: the time
+  limit "COOP check took over 5 minutes: stopped." (124), Stop "COOP check stopped." (130), and a canary that didn't
+  start or ended any other way "COOP check didn't run." (3). Only 0 passes. What a finding means is the canary's table
+  above.
+- The run has a record like the others (`.secrets/<env>/runs/<id>-coop-canary-….jsonl` and its folder: its start
+  with HEAD, one step, its end with the verdict: pass, fail for 1, 2 and the limit, stopped, error), shown in History,
+  never as the env's last deploy (it changes nothing on the env, so it gives no Resume and no checks).
+- **The noted pass**: after exit 0 only, and only when the checkout was clean (`git status --porcelain` empty) before
+  and after and HEAD and its tree didn't change while it ran, it writes `.secrets/<env>/coop-passed.json` (0600, no
+  secret): `{format: "hana-id/coop-passed/v1", env, commit, tree, passedAt, run}`, the way `contract:verify` writes
+  `contract-verified.json`. Only this code writes it. Otherwise the result line says why it wasn't noted ("Not noted:
+  the checkout has changes", "Not noted: HEAD moved while it ran"). **Any check that ends without a noted pass** (a
+  finding, inconclusive, the time limit, a canary that didn't run, a pass not noted) **removes the file** (one unlink)
+  and says "The earlier pass is removed.": the canary checks Google's pages, which change, so an earlier pass on the
+  same commit doesn't outlive a later finding. Only Stop keeps it. **A pass counts for 24 hours**
+  (`COOP_PASS_MAX_AGE_MS`): the box shows "Last pass: `<commit>` · <time> · <age> ago", or "expired" once it is older
+  (or dated in the future). The SDK tag (below) requires a pass for the commit it tags, at most 24 hours old,
+  its `passedAt` a valid time not in the future (`coopPassProblem`: "Run the COOP check first.").
+- What stays outside: installing the browsers (`playwright install`, once per machine; without them the canary exits
+  2), and `--headers-only` (use the terminal).
+
+Tests: `apps/deploy-console/test/release.test.ts` (exit 0, 1 and 2 shown and recorded right, the output cleaned and
+redacted, the time limit and Stop killing a grandchild that ignores SIGTERM, the pass file only on 0 and only on a
+clean HEAD with HEAD and tree unmoved, a later non-pass removing it, its 24-hour age and a future time refused, the
+minimal environment, the one-slot rule, the strict body, the page, and a deploy staying the latest behind 100 newer
+COOP checks), `test/server.test.ts` (the path's guards), and `scripts/test/coop-canary.test.ts` (the deadline).
+
+**The SDK tag and tarballs from the console** (phase 3, piece P4b; D1180 point 5: only after the deploy's checks and a
+COOP check pass). Two more buttons in the **Release** box, each a run of the console's one slot like the COOP check
+(`POST /api/release/sdk-tag` and `POST /api/release/tarballs`, the body `{"env": "<env>"}` and nothing else, the same
+guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk-tarballs` runs, in History only).
+`apps/deploy-console/src/sdk-release.ts`:
+
+- **Tag sdk-v`<x>`** (the label names the version the four packages say in this checkout; off, with the reason, when
+  they differ). It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
+  - **the deployed commit** ("Not on the deployed commit: …"): `origin/develop` here equals origin's develop
+    (`git ls-remote origin refs/heads/develop`; otherwise "Run git fetch origin."), the env's newest deploy tag is on
+    that commit, and the env's newest `deploy:all`/`deploy:env` record here passed on it with its deploy tag (a run
+    that checked every piece: one without its tag event "did not check every piece"). Run the checks again to make one.
+    A deploy that ran with `--skip-verify-check` is refused;
+  - **a COOP pass** for that commit (`coopPassProblem`: at most 24 hours old, not in the future), made after that deploy
+    tag ("Run the COOP check first." / "Run the COOP check first: …");
+  - **one version**: the four packages' `package.json` versions and `VERSION` constants **at that commit** (`git show`)
+    are the same plain `x.y.z` (`readSdkVersion`, `scripts/lib/sdk-version.ts`; "The four packages' versions differ:
+    …");
+  - **no `sdk-v<x>`** here (`git rev-parse refs/tags/…`) or on origin (`git ls-remote --tags origin`):
+    "`sdk-v0.9.0` exists already.";
+  - **a clean checkout** ("The checkout has changes. Commit or stash them first.");
+  - **origin pushes to GitHub**: `git remote get-url --push --all origin` (which expands `pushurl`, `insteadOf` and
+    `pushInsteadOf`) gives one URL, `https://github.com/Hana-Technology/hana-id(.git)`, `git@github.com:…` or
+    `ssh://git@github.com/…`; anything else, or more than one, is refused (a password in it is not shown). The reads
+    of origin above (`ls-remote` of develop and the tags) go to that checked URL, not to the remote's fetch URL.
+
+  Then the box asks: "Pushes `sdk-v0.9.0` on `3ab7bed`. Type `sdk-v0.9.0-4be210` or `sandbox-dev` to push." The code
+  is `sdk-v<x>-` and 6 hex of a SHA-256 of the env, the tag, the commit and the deploy tag; the answer is sent with the
+  code the page saw (another code is refused, as for a deploy), and it waits at most 30 minutes. **Push** runs every
+  check again; a refusal or a changed code ("The plan changed. Read it again.") stops it with nothing tagged. Then
+  `git tag -a sdk-v<x> <commit> -m "SDK <x>…"` (the message names the deploy tag and the COOP pass) and
+  `git push --no-follow-tags origin refs/tags/sdk-v<x>:refs/tags/sdk-v<x>`: fixed argv arrays, never `--force` (a tag
+  of that name on origin is refused, never moved), `--no-follow-tags` (with `push.followTags=true` another local
+  annotated tag would ride along), `GIT_TERMINAL_PROMPT=0`, no askpass helper (`GIT_ASKPASS` and `SSH_ASKPASS`
+  empty, `SSH_ASKPASS_REQUIRE=never`) and ssh in batch mode (`ssh -o BatchMode=yes`, or the repository's
+  `core.sshCommand` with `-o BatchMode=yes` appended; a `GIT_SSH_COMMAND` you set is kept): a push that needs a login
+  or a passphrase fails instead of waiting, the same for the deploy tag. After the push, origin's tags are read back
+  at the checked push URL: if `sdk-v<x>` isn't there on the commit, the run fails loudly ("Pushed, but …"). With
+  your own git login, which the console never reads. A failed push removes the local tag it just made (so the next try
+  isn't refused by it) and shows git's last lines. Result: "Pushed sdk-v0.9.0 on 3ab7bed." or "Not pushed: <why>".
+  Stop, at the question or before, is a "no": nothing is tagged. A re-tag or a moved tag is never done from the page.
+- **Build tarballs** builds the version `origin/develop`'s packages say from its tag. It refuses without `sdk-v<x>`
+  here ("No `sdk-v0.9.0` here. Tag it first.") or on origin at the same commit (read at the checked push URL; "… is
+  not on origin. Push it first."), a tag whose commit is not on `origin/develop` or that none of the env's deploy tags
+  names, and an `origin/develop` here that isn't origin's (as the tag does). The folder `~/Documents/hana-id-releases/sdk-<x>/` must be absent or empty, or one this console built
+  from the tag as it is now: the four tarballs, `SHA256SUMS` and `PROVENANCE.json` (`{format:
+  "hana-id/sdk-tarballs/v1", version, tag, commit, tagObject, files: [{name, size, sha256}], builtAt}`), every sum
+  right and the tag, its commit and its object id unchanged. A folder without `PROVENANCE.json` is refused ("A folder
+  exists, not built by this console …: move it away", its sums not shown), as is one with other files or a re-made
+  tag. For a folder built here, the build runs again into the temporary folder and its sums are compared: the same
+  sums, compared with the folder as it is after the build (a folder that changed meanwhile is refused), leave it as
+  it is ("Built already. A rebuild from the tag gives the same sums."); other sums are
+  refused loudly with both lists shown, the folder unchanged (pnpm's packing is expected to be byte-for-byte
+  repeatable; if it ever isn't, move the folder away and build again). Otherwise, in a **temporary worktree** (`git worktree add --detach <tmp>/wt <the tag's
+  commit>` under the system temp folder; your checkout is never switched): `corepack pnpm install --frozen-lockfile`
+  (10 min), `corepack pnpm run pack:check` (15 min), then `corepack pnpm pack --pack-destination <tmp>/out` in each of
+  `packages/core`, `web`, `react`, `sodax` (5 min each; `prepack` builds each from the tag's code, as in a terminal).
+  Each is an argv (no shell), stdin closed, in its own process group, killed with its group at its limit or on Stop
+  (SIGTERM, then SIGKILL 5 s later), with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
+  `COREPACK_HOME`, `PNPM_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, the proxy variables and
+  `NODE_EXTRA_CA_CERTS` from the console's environment (never `NODE_OPTIONS` or a token). Exactly the four
+  `hana-id-{core,web,react,sodax}-<x>.tgz` must come out; they are copied with `SHA256SUMS` (`<sha256>  <file>`, what
+  `shasum -a 256` writes) and `PROVENANCE.json` into a staging folder beside the release folder
+  (`.sdk-<x>-staging-…`), checked there, then renamed into place: a folder that appeared meanwhile with anything in
+  it makes the rename fail ("… appeared while it ran"), and no half-filled folder is ever left. The steps get your
+  `HOME`, so npm and git still read your own config files there (`~/.npmrc` included), as in a terminal.
+  The temporary worktree is removed afterwards whatever happened (`git worktree remove --force`, the folder deleted,
+  `git worktree prune`), so a failure or Stop leaves nothing there and nothing in the release folder. The box shows
+  the folder (with **Copy**) and each file's name, size and SHA-256. When idle it shows a folder whose files match
+  their sums and whose `PROVENANCE.json` names the tag as it is now, as "Folder says: built from `sdk-v<x>` (…) on
+  <time>. Not confirmed here yet" until a build or rebuild in this console's session gave those sums (then "Tarballs
+  built from …"): the provenance file travels with the tarballs and anyone could write one. Sending them to a partner
+  and npm publishing stay outside. **Send `SHA256SUMS` (or its sums) to the partner by a second channel** (another
+  message or tool than the tarballs): sums that travel with the files only catch damage, not a swap.
+
+Tests: `apps/deploy-console/test/release.test.ts` (against a temporary repository with a bare origin: each refusal:
+origin/develop past the deploy tag or behind origin, the last deploy record failed, missing or without its tag, no,
+expired, other-commit or pre-deploy COOP pass, the tag here or only on origin, a dirty checkout, mixed versions or a
+`VERSION` constant that differs, a push URL elsewhere including `pushInsteadOf`; the push argv and no `--force`; the
+code; a wrong answer, Stop and a check failing after the answer tagging nothing; a refused push leaving no local tag;
+the tarballs and `SHA256SUMS` from the tag with a stand-in pnpm, the person's checkout unmoved; "Built already"; the
+temporary worktree removed after a failure, a time limit and Stop; the steps' environment; the strict body and the
+slot; the page), `test/server.test.ts` (the paths' guards), and `scripts/test/run-record.test.ts` (the run kinds).
 
 **Build and Check from the console** (phase 3, piece P1; the Tech Lead's 2026-12-18 choice). Under the Contract
 section, two buttons that use no key and send nothing:
@@ -1558,6 +1690,38 @@ blocking Try again until the check reads both providers, the check's verdicts, t
 the gate checked even when the file changes after it), `test/server.test.ts` (the three paths
 guarded) and `test/render.test.ts`.
 
+**The Release panel** (phase 3, piece P5; read only; held PRs from a label, D1187). At the top of the Release box,
+refreshed every minute with the builds (the server keeps a read for 30 s). It shows:
+
+- when this checkout last fetched (FETCH_HEAD's time). The console never fetches: `git fetch` first for fresh numbers;
+- how many commits `origin/next` is ahead of `origin/develop`;
+- the **held** PRs: the open PRs with the GitHub label `hold` (up to 100 read, 10 listed, the rest counted), titles
+  cleaned and escaped. **To hold a PR out of a release, add the `hold` label on GitHub; remove it to release it.** No
+  commit needed;
+- the newest release branch (`origin/release/<YYYY-MM-DD>`, a real date; any other name is ignored), its PR's number
+  and state (open, merged or closed), whether it can merge, and its head. Only a PR from a branch of this repository
+  counts: a fork's PR from a branch of the same name is skipped (the repository is public). A PR whose base isn't
+  `develop` shows "not into develop" and no full-check line. When GitHub's head differs from the fetched branch's
+  commit, the panel says so (fetch, or check the PR);
+- whether `verify --full` is recorded as passed for `origin/next`'s tree and for the release PR head's tree (the
+  stamp `deploy:env` reads, `<git common dir>/hana-verify/`): "passed", "passed, with N skipped, N passed only on a
+  retry, N failed in an earlier run" (the counts are the real ones; each list under Details shows at most 5, as `deploy:env` prints them), "too old", "dated in
+  the future", "no full check yet", or "commit not fetched here".
+
+How: git runs only reads (`rev-parse`, `rev-list --count`, `for-each-ref`); `gh` runs three fixed argvs, no shell,
+host and repository pinned with `--repo github.com/Hana-Technology/hana-id`, no prompts, 20 s each:
+`gh pr list --label hold --state open --json number,title --limit 100`, `gh pr list --head <release branch> --state
+all --json number,headRefName,isCrossRepository,headRepositoryOwner --limit 100` (the number is the newest PR whose
+head is exactly that branch, not cross-repository, owner `Hana-Technology`), and `gh pr view <n> --json
+state,headRefOid,baseRefName,mergeable` (its exit code is honoured). `gh` is not run at all while `GH_HOST`,
+`GH_REPO`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` is set: the panel names it ("Unset it"; unset it in the
+shell that starts the console, then start it again). A `gh` failure shows one fixed line, never `gh`'s own output. It
+writes nothing and has no Merge button (D1180 point 4): merging stays on GitHub. Its route, `GET /api/release`, is
+refused for HEAD (it runs `gh`) and is not an action. Code: `apps/deploy-console/src/release-panel.ts`; tests:
+`test/release-panel.test.ts` (the env refusals, the fixed argvs, the release branch and PR number parse with hostile
+names and forks, a base other than develop, a head mismatch, old, future and mixed stamps, escaping, nothing written;
+`gh` and git are stubs) and `test/server.test.ts` (the route).
+
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command, and
@@ -1611,7 +1775,8 @@ origin), and it matters only on a machine shared with people or programs you don
 your own. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
 D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
-either). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
+either). Outside `.secrets/` it reads the `verify --full` stamps and, for the Release panel, GitHub through `gh` (reads
+only, above). The Deploy box sends only its three actions (above); hosting it or another button needs a new decision
 (D1086, D1094).
 
 **The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
@@ -1626,7 +1791,9 @@ command prints, asks and sends exactly the same (tested byte for byte, `scripts/
 `contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
 migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
 runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
-contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
+contract steps, and the console's COOP checks (`coop-canary`). A day of prepares never removes a deploy, and a day of
+deploys never removes the last upgrade's steps. The console reads every kept run of every group (`RUNS_READ`, 124),
+so a day of COOP checks hides no deploy.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -1786,7 +1953,7 @@ the same way.
 | before the pages (a read; also with `--only pages` or `--from pages`, skipped when the pages aren't deployed) | `OPTIONS {apiUrl}/v1/login-relay` from the vault's origin, as a browser asks before a sign-in (D984) | the live API answers anything but 204 with `x-hana-relay-id` in `access-control-allow-headers` (an API from before D984 answers 404), after three tries over about 30 s for a network error or a 404: the pages of this checkout would break every sign-in against it, so they aren't deployed; with the API deployed in this run, wait a minute and resume with `--from pages`, otherwise deploy the API from this checkout first (`--only api,pages`) |
 | deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console, console-auth, admin, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
 | checks | `deploy-check <env> --d1`, `--only watchdog --d1`, `--only near-reviewed` | one fails or prints a `FAIL:` line |
-| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
+| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push --no-follow-tags origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
 command's output is shown as it runs and kept, one log per step, in the run's folder
@@ -10314,10 +10481,12 @@ but exit 0.
 |---|---|---|---|
 | 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
 | 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
-| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error, a JSON-RPC refusal, or on Sui a gRPC status 8 (RESOURCE_EXHAUSTED, a rate limit) or 14 (UNAVAILABLE), each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
 On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
-there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1. The sorting is by the error's type,
+there), or a call answered with gRPC status 8 (RESOURCE_EXHAUSTED) or 14 (UNAVAILABLE) as its own status twice (asked
+once more after a 2 s pause, within the call's 10 s); any other gRPC status (5 NOT_FOUND, 13 INTERNAL, …) or an
+answer out of shape is exit 1, and so is a value inside an answer that only looks like a status. The sorting is by the error's type,
 never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
 provider".
 
@@ -14084,6 +14253,11 @@ corepack pnpm --filter @hana-id/scripts run coop-canary <env> --headers-only   #
 corepack pnpm --filter @hana-id/e2e exec playwright install chromium firefox webkit
 ```
 
+`pnpm --filter … run` reports any failure as exit 1, so in a terminal a 2 (inconclusive) shows as 1: read the last
+lines (`FINDING:` or `COULD NOT CHECK:` / `INCONCLUSIVE`). The deploy console's **COOP check** (its Release box; "Simpler
+deploy", "The COOP check") runs the canary's script directly, so it gets the real code, shows the
+result, and notes a pass on a clean checkout's commit in `.secrets/<env>/coop-passed.json`.
+
 What it checks, signed out, on exactly the requests the product sends (the builders in
 `packages/web/src/auth/google.ts`, with the env's first `sharedGoogleClientIds` entry and `authOrigin` +
 `/login/callback`): token_first's first request, D273's interactive retry (with a `login_hint`) and the silent
@@ -14152,7 +14326,9 @@ functions; and runs `scripts/pack-smoke/run.mjs` in Node. A renamed heading fail
 before any pack. A sample may use only
 one-line `import { … } from '…';` imports, and may use what an earlier sample declared. `--keep` leaves the temp dir.
 
-**Tarballs for a partner (today).**
+**Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
+(the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
+`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag:
 
 ```sh
 corepack pnpm run pack:check                         # must pass
@@ -14161,7 +14337,8 @@ mkdir -p /tmp/hana-sdk && for p in core web react sodax; do
 done                                                  # hana-id-{core,web,react,sodax}-<version>.tgz
 ```
 
-Send the four files with their SHA-256 as a `SHA256SUMS` file (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
+Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
+with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
@@ -14182,12 +14359,22 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
    first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
    `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
-   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Say what changed for partners in the PR. Merge it
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). One is
+   `0.10.0`, not yet released: `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices`
+   check takes the whole six-asset book); cut 0.10.0 only from a commit with that check, as an older SDK drops the
+   whole book. Since this source carries that check, `sdk-version` refuses any version below 0.10.0
+   (`UNRELEASED_SDK_MINIMUMS` in `scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`): a release
+   from it can't ship the six-asset check as 0.9.x, where Journear Passport would only ever send it four prices.
+   The same rule as the vault's (`sdkAtLeast`): a pre-release such as `0.10.0-rc.1` is below 0.10.0 and is refused
+   too. Take the constant out of that list in the 0.10.0 bump PR itself (the one that runs `sdk-version 0.10.0`), not
+   after tagging. Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
-   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`).
-3. Tarballs: as above, from the tag. Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
+   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
+   the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
+   deploy's checks and a COOP check passed on it.
+3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
    with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
    the listing, then run again without dry run.
 

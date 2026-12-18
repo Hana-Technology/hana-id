@@ -136,3 +136,12 @@ export function registerStandardWallet(wallet: StandardWallet, target: StandardW
     }
   };
 }
+
+/**
+ * Whether a wallet entry for `network` lists the account: always on a test network; on mainnet only for Journear's
+ * staff mainnet demo (`hana.mainnetDemo` non-null once `hana.mainnetDemoKnown`). Advisory only, so a page outside the
+ * demo shows no mainnet account: the vault stays the gate and refuses every other app's mainnet request.
+ */
+export function listsMainnetAccount(hana: { readonly mainnetDemo?: unknown; readonly mainnetDemoKnown?: boolean }, network: string): boolean {
+  return network !== 'mainnet' || (hana.mainnetDemoKnown === true && hana.mainnetDemo != null);
+}

@@ -5,7 +5,10 @@
 // Run before each release (docs/operations.md "Before each release: the COOP canary"). Holds no secret; prints no
 // cookie, query value or fragment. See lib/coop-canary.ts.
 import { run } from './lib/cli.ts';
-import { COOP_CANARY_USAGE, coopCanary } from './lib/coop-canary.ts';
+import { COOP_CANARY_USAGE, COOP_DEADLINE_VAR, armDeadline, coopCanary } from './lib/coop-canary.ts';
+
+// The deploy console's deadline (unset in a terminal): the canary ends by itself even if the console was killed.
+armDeadline(process.env[COOP_DEADLINE_VAR], { exit: (code) => process.exit(code), log: (line) => console.log(line) });
 
 run(async () => {
   process.exitCode = await coopCanary(process.argv.slice(2), { log: (line) => console.log(line) });

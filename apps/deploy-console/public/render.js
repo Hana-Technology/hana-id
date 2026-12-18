@@ -254,7 +254,8 @@ function endedLine(r, d) {
 export function renderDeploy(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
   if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
-  const r = d.run;
+  // The COOP check shows in the Release box; here it only makes the console busy.
+  const r = d.run && !isReleaseKind(d.run.kind) ? d.run : null;
   const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>${r.done ? 'Output of the last run here' : 'Output'}</summary><pre class="log" id="deploy-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
@@ -285,6 +286,138 @@ export function renderDeploy(d, o = {}) {
   return `${busy}${err}${buttons}${lost}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
+}
+
+// ---- Release: the COOP check, the SDK tag, the tarballs ----
+
+/** The release steps' run kinds (src/release.ts RELEASE_KINDS). */
+const RELEASE_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
+const isReleaseKind = (k) => RELEASE_KINDS.includes(k);
+
+/** The COOP check's result line by its exit code (src/release.ts COOP_RESULT, COOP_EXIT): the canary's 0, 1, 2, then the console's. */
+export const COOP_RESULT = {
+  0: 'COOP check passed.',
+  1: "COOP check found a problem. Don't release.",
+  2: "COOP check couldn't finish. Run it again.",
+  124: 'COOP check took over 5 minutes: stopped.',
+  130: 'COOP check stopped.',
+};
+export const coopResult = (exit) => COOP_RESULT[exit] ?? "COOP check didn't run.";
+/** The same by the run's outcome (src/release.ts COOP_EXIT's keys). */
+const OUTCOME_EXIT = { pass: 0, finding: 1, inconclusive: 2, failed: 3, timeout: 124, stopped: 130 };
+const COOP_ALERT = { 0: 'success', 1: 'danger' };
+/** Why a pass was not noted (src/release.ts NOT_NOTED). */
+const NOT_NOTED = {
+  dirty: 'Not noted: the checkout has changes. Commit or stash, then run it again.',
+  moved: 'Not noted: HEAD moved while it ran. Run it again.',
+  write: 'Not noted: coop-passed.json could not be written.',
+};
+
+/** A COOP check's result line, from its structured result (else its exit code). */
+export function coopResultLine(r) {
+  const res = r.result;
+  if (!res) return { exit: r.exit, text: coopResult(r.exit) };
+  const exit = OUTCOME_EXIT[res.outcome] ?? r.exit;
+  const extra = res.noted ? `Noted for ${short(res.noted, 12)}.` : res.notNoted ? (NOT_NOTED[res.notNoted] ?? '') : '';
+  return { exit, text: [coopResult(exit), extra, res.cleared ? 'The earlier pass is removed.' : ''].filter(Boolean).join(' ') };
+}
+
+/** A size in bytes, as a person reads it. */
+const size = (n) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+
+/** The tarballs and their sums (src/sdk-release.ts TarballFile), with the folder they are in. */
+function tarballTable(folder, files) {
+  if (!folder || !files || !files.length) return '';
+  const rows = files.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td>${esc(size(f.size))}</td><td><code class="sum">${esc(f.sha256)}</code></td></tr>`).join('');
+  return `<p class="sub">Folder: <code>${esc(folder)}</code> <button type="button" class="jp-btn jp-btn-secondary" data-act="copy" data-text="${esc(folder)}">Copy</button></p>
+    <table class="tarballs"><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** The SDK tag's result line (src/sdk-release.ts SdkTagResult). */
+export function sdkTagLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not pushed.' };
+  if (res.outcome === 'pushed') return { kind: 'success', text: `Pushed ${res.tag} on ${short(res.commit ?? '', 7)}.` };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Not pushed. Nothing was tagged.' };
+  return { kind: 'danger', text: `Not pushed: ${res.why ?? 'see the output'}` };
+}
+
+/** The tarballs' result line (src/sdk-release.ts TarballResult). */
+export function tarballLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not built.' };
+  if (res.outcome === 'built') return { kind: 'success', text: res.already ? 'Built already. A rebuild from the tag gives the same sums.' : 'Built. SHA256SUMS checked.' };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Stopped. Nothing was written to the folder.' };
+  return { kind: 'danger', text: `Not built: ${res.why ?? 'see the output'}` };
+}
+
+const RUNNING_TITLE = { 'coop-canary': 'COOP check…', 'sdk-tag': 'Tagging…', 'sdk-tarballs': 'Building tarballs…' };
+const RUNNING_SUB = { 'coop-canary': 'up to 5 min', 'sdk-tag': 'asks before it pushes', 'sdk-tarballs': 'a few minutes' };
+
+/**
+ * The Release box: the COOP check, the SDK tag and the tarballs; a run while it runs (the tag's question, Stop, its
+ * output), its result, the last COOP pass noted for a commit, and the tarballs already built.
+ * @param {any} d the deploy state (/api/deploy)
+ * @param {{error?: string, sending?: boolean, now?: number}} [o]
+ */
+export function renderRelease(d, o = {}) {
+  if (!d) return '<p class="muted">Reading…</p>';
+  if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
+  const r = d.run && isReleaseKind(d.run.kind) ? d.run : null;
+  const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
+  const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>Output</summary><pre class="log" id="release-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
+  if (r && !r.done) {
+    const q = r.question;
+    const ask = q && q.push
+      ? `<div class="jp-alert jp-alert-warning confirm">
+          <p>Pushes <code>${esc(q.push.tag)}</code> on <code title="${esc(q.push.commit)}">${esc(short(q.push.commit, 7))}</code>. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
+          <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
+          <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Push</button>
+          <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+        </div>`
+      : '';
+    const stop = !ask && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">${RUNNING_TITLE[r.kind]}</div><div class="sub">${esc(when(r.startedAt))} · ${RUNNING_SUB[r.kind]}</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
+  }
+  const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const off = busy || o.sending ? ' disabled' : '';
+  let result = '';
+  if (r && r.kind === 'coop-canary') {
+    const line = coopResultLine(r);
+    result = `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tag') {
+    const line = sdkTagLine(r.result);
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tarballs') {
+    const line = tarballLine(r.result);
+    const res = r.result;
+    // Sums that differ: the folder's and the rebuild's, both shown.
+    const both = res?.existing ? `<p class="sub">In the folder:</p>${tarballTable(res.folder, res.existing)}<p class="sub">From the rebuild:</p>${tarballTable(res.folder, res.files)}` : '';
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>${res?.outcome === 'built' ? tarballTable(res.folder, res.files) : both}`;
+  }
+  const p = d.coopPass;
+  const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
+  const expired = p && (p.expired || !(age >= 0) || age > (p.maxAgeMs ?? 86_400_000));
+  const pass = p
+    ? `<p class="sub">Last pass: <code title="${esc(p.commit)}">${esc(short(p.commit))}</code> · ${esc(when(p.passedAt))}${expired ? ` · ${badge('warning', 'expired')} (over 24 h: run it again)` : ` · ${esc(duration(age))} ago`}</p>`
+    : '<p class="sub">No COOP pass yet.</p>';
+  const sdk = d.sdk ?? null;
+  const tagLabel = sdk && sdk.version ? `Tag sdk-v${esc(sdk.version)}` : 'Tag SDK';
+  const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
+  const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
+  // The tarballs already in the release folder (shown when the last run here didn't just show them).
+  // What the folder says it was built from; only a build or rebuild here confirms it.
+  const bf = sdk && sdk.builtFrom;
+  const builtLine = bf
+    ? bf.confirmed
+      ? `<p class="sub">Tarballs built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>):</p>`
+      : `<p class="sub">Folder says: built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>) on ${esc(when(bf.builtAt))}. Not confirmed here yet: Build tarballs rebuilds and compares.</p>`
+    : '';
+  const built = sdk && sdk.files && sdk.files.length && bf && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `${builtLine}${tarballTable(sdk.folder, sdk.files)}` : '';
+  return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>
+    ${result}${pass}${sdkNote}${built}
+    <p class="muted">Run the COOP check before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>
+    <p class="muted">The SDK tag goes on the deployed develop commit, after the deploy's checks and a COOP check pass. The tarballs are built from the tag.</p>${lines(false)}`;
 }
 
 /**
@@ -457,6 +590,9 @@ export function renderContract(c, chainNow, o = {}) {
 
 // ---- History ----
 
+/** Commands shown by another name in the history. */
+const COMMAND_NAMES = { 'coop-canary': 'COOP check', 'sdk-tag': 'SDK tag', 'sdk-tarballs': 'SDK tarballs' };
+
 /** @param {any} r runs view */
 export function renderHistory(r) {
   if (!r) return '<p class="muted">Reading…</p>';
@@ -473,7 +609,7 @@ export function renderHistory(r) {
       }
       const t = h.tag;
       const run = h.run;
-      const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      const what = [run ? esc(COMMAND_NAMES[run.command] ?? run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       const resumed = run?.resumedBy ? ` <span class="muted">resumed by the run of ${esc(when(run.resumedBy.at))}</span>` : '';
       const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}${resumed}` : badge('success', 'Tagged');
       return `<tr><td>${esc(when(h.at))}</td><td>${what}</td><td>${status}</td><td class="num">${run ? esc(duration(run.durationMs)) : ''}</td></tr>`;
@@ -482,4 +618,63 @@ export function renderHistory(r) {
   return `<div class="jp-table-wrap"><table class="jp-table"><tbody>${rows}</tbody></table></div>
     ${r.unreadable ? `<p class="muted">${esc(r.unreadable)} record(s) could not be read.</p>` : ''}
     <p class="muted">Runs and contract steps from this machine (.secrets/&lt;env&gt;/runs/); tags from git.</p>`;
+}
+
+const PR_STATE = { OPEN: ['info', 'open'], MERGED: ['success', 'merged'], CLOSED: ['neutral', 'closed'] };
+const PR_MERGEABLE = { MERGEABLE: 'can merge', CONFLICTING: 'has conflicts', UNKNOWN: 'merge state unknown' };
+const count = (l) => (Array.isArray(l) ? l.length : 0);
+/** The real count when the server sent one (the list is cut), else the list's length. */
+const real = (n, l) => (Number.isInteger(n) && n >= count(l) ? n : count(l));
+/** What a pass carries besides the pass, as deploy:env lists it: skipped steps, retried tests, earlier failures. */
+function stampExtras(s) {
+  const parts = [];
+  if (real(s.skippedCount, s.skipped)) parts.push(`${real(s.skippedCount, s.skipped)} skipped`);
+  if (real(s.flakyCount, s.flaky)) parts.push(`${real(s.flakyCount, s.flaky)} passed only on a retry`);
+  if (real(s.earlierFailuresCount, s.earlierFailures)) parts.push(`${real(s.earlierFailuresCount, s.earlierFailures)} failed in an earlier run`);
+  if (!parts.length) return { text: '', details: '' };
+  const items = [...(s.skipped ?? []).map((x) => `Skipped: ${x}`), ...(s.flaky ?? []).map((x) => `Retry: ${x}`), ...(s.earlierFailures ?? []).map((x) => `Earlier failure: ${x}`)];
+  return { text: `, with ${parts.join(', ')}`, details: `<details><summary>Details</summary><ul class="held">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` };
+}
+/** A recorded full check: passed (and what it carries), too old, dated ahead, or none. */
+const stampLine = (s) => {
+  if (!s) return 'Full check: commit not fetched here.';
+  if (s.status === 'none') return 'No full check yet.';
+  if (s.status === 'future') return `Full check dated in the future${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}: run it again.`;
+  if (s.status === 'old') return 'Full check too old: run it again.';
+  const x = stampExtras(s);
+  return `Full check passed${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}${esc(x.text)}.${x.details}`;
+};
+
+/**
+ * The Release panel (read only): next against develop, the held PRs, the release PR and the full checks.
+ * @param {any} p the /api/release answer
+ */
+export function renderReleasePanel(p) {
+  if (!p) return '<p class="muted">Reading…</p>';
+  if (p.error) return `<div class="jp-alert jp-alert-danger">${esc(p.error)}</div>`;
+  const n = p.next ?? {};
+  const ahead = Number.isSafeInteger(n.ahead) ? n.ahead : null;
+  const nextLine =
+    ahead === null ? 'next or develop not fetched here.' : ahead === 0 ? 'next has nothing new for develop.' : `next is ${esc(ahead)} commit${ahead === 1 ? '' : 's'} ahead of develop.`;
+  const fetched = p.fetchedAt ? `<p class="sub">Last fetched ${esc(when(p.fetchedAt))}. The console doesn't fetch.</p>` : '<p class="sub">Never fetched here.</p>';
+  const nextStamp = n.commit ? `<div class="sub">next <code title="${esc(n.commit)}">${esc(short(n.commit, 7))}</code>: ${stampLine(n.stamp)}</div>` : '';
+  const h = p.held ?? {};
+  const held = h.error
+    ? `<p class="sub">Held: ${esc(h.error)}</p>`
+    : Array.isArray(h.prs) && h.prs.length
+      ? `<p class="sub">Held (not in the release):</p><ul class="held">${h.prs.map((x) => `<li>#${esc(x.number)} ${esc(x.title)}</li>`).join('')}</ul>${Number(h.more) > 0 ? `<p class="sub">and ${esc(Number(h.more))} more</p>` : ''}`
+      : '<p class="sub">Held: none.</p>';
+  const r = p.release;
+  let rel = '<p class="sub">No release branch.</p>';
+  if (r) {
+    const pr = r.pr;
+    if (pr) {
+      const base = pr.intoDevelop ? `Into <code>${esc(pr.base)}</code>` : `${badge('warning', 'not into develop')} (base <code>${esc(pr.base)}</code>)`;
+      const mismatch = r.headMatches === false ? `<p class="jp-alert jp-alert-warning">GitHub's head <code>${esc(short(pr.head, 7))}</code> differs from the fetched branch${r.local ? ` (<code>${esc(short(r.local, 7))}</code>)` : ''}. Fetch, or check the PR.</p>` : '';
+      const check = pr.intoDevelop ? `: ${stampLine(r.stamp)}` : '';
+      rel = `<p>Release PR #${esc(pr.number)} <code>${esc(r.branch)}</code> ${badge(...(PR_STATE[pr.state] ?? ['neutral', pr.state]))}</p>
+        <div class="sub">${base}${pr.state === 'OPEN' ? ` · ${esc(PR_MERGEABLE[pr.mergeable] ?? PR_MERGEABLE.UNKNOWN)}` : ''} · head <code title="${esc(pr.head)}">${esc(short(pr.head, 7))}</code>${check}</div>${mismatch}`;
+    } else rel = `<p><code>${esc(r.branch)}</code></p><p class="sub">${esc(r.error ?? 'No PR for this branch.')}</p>`;
+  }
+  return `<p>${nextLine}</p>${fetched}${nextStamp}${rel}${held}<p class="muted">To hold a PR out of a release, add the <code>hold</code> label on GitHub. Read only: merge on GitHub.</p>`;
 }

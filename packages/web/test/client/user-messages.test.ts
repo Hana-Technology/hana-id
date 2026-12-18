@@ -92,6 +92,17 @@ describe('userMessage (D861)', () => {
     expect(userMessageFor('login_cancelled', undefined)).toBe('The sign-in was cancelled. Nothing was changed.');
   });
 
+  // D1185 point 2: Solana and Sui mainnet outside the staff demo read the chain's own line, for every app.
+  it('mainnet_not_allowed on Solana or Sui mainnet: the chain’s line, not the test-app one', () => {
+    expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' })).toBe('Journear doesn’t sign on Solana mainnet yet.');
+    expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' })).toBe('Journear doesn’t sign on Sui mainnet yet.');
+    expect(new HanaError(4100, 'x', { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' }).userMessage).toBe('Journear doesn’t sign on Sui mainnet yet.');
+    // Other chains, another code or no network: unchanged.
+    expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'near', network: 'mainnet' })).toMatch(/^This app is a test version/u);
+    expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'solana' })).toMatch(/^This app is a test version/u);
+    expect(userMessageFor(4001, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' })).not.toMatch(/Solana/u);
+  });
+
   it('a known reason picks a closer sentence; an unknown one, or one of another shape, keeps the code’s', () => {
     expect(userMessageFor(4001, undefined)).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
     expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 8453 })).toBe('This app is a test version, so Journear Passport lets it use only test networks. Nothing was signed.');

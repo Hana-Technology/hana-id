@@ -13,8 +13,9 @@ import {
   SUI_PROOF_BYTES,
   SUI_SDK_MIN,
   SUI_TESTNET_CHAIN_IDENTIFIER,
-  TEST_APP_NETWORK_RULE,
+  SUI_MAINNET_OFF,
   base64Decode,
+  buildSuiTokenSend,
   base64Encode,
   classifySuiMessage,
   identityMessage,
@@ -65,11 +66,11 @@ interface S {
   t: Tab;
   sui: string;
 }
-async function session(o: { env?: HanaEnv; demo?: boolean; key?: string } = {}): Promise<S> {
+async function session(o: { env?: HanaEnv; demo?: boolean; key?: string; sdk?: string } = {}): Promise<S> {
   const browser = new Browser();
   browser.backend.serverNow = () => NOW;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SUI_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW, ...(o.key ? { publishableKey: o.key } : {}) }) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: o.sdk ?? SUI_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW, ...(o.key ? { publishableKey: o.key } : {}) }) });
   tabs.push(t);
   const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
@@ -185,7 +186,7 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
   it.each([
     ['switched off', (t: Tab) => {
       t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };
-    }, { code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } }],
+    }, { code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } }],
     ['unconfirmable', (t: Tab) => {
       t.browser.backend.overrides.set('/v1/app', async () => new Response('{"error":"down","code":"config_unavailable"}', { status: 503 }));
     }, { code: 'api_unavailable', data: { reason: 'mainnet_demo_unconfirmed' } }],
@@ -344,7 +345,7 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
 describe('every gate of the M3 plan’s section 4, alone, refuses a Sui mainnet request before any popup or provider', () => {
   const refusedFirst = async (s: S) => {
     const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
     expect(s.t.browser.backend.suiCalls).toEqual([]);
@@ -390,6 +391,61 @@ describe('every gate of the M3 plan’s section 4, alone, refuses a Sui mainnet 
     const s = await session({ demo: false });
     expect(view(s.t)).toBeInstanceOf(SuiGrpcView);
     await refusedFirst(s);
+  });
+});
+
+// M4: the SDK (from 0.10.0) and `@hana-id/sodax/sui` send `network: 'mainnet'` as the page asks, for any app. The SDK
+// is never the gate: a page on the newest SDK gets exactly what the port gave before, refused here for every app
+// outside the staff demo, and the demo's own path unchanged.
+describe('a page on SDK 0.10.0 asking for Sui mainnet: the SDK version opens nothing', () => {
+  const SDK = '0.10.0';
+  const refused = async (s: S) => {
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  };
+
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY }],
+    ['a test app with the staff switch off', { demo: false }],
+    ['a test app in a build without the `demoSends` flag', { env: { ...ON, suiMainnetSends: undefined } as HanaEnv }],
+    ['a test app in a build with no mainnet providers', { env: { ...ON, suiMainnet: undefined } as HanaEnv }],
+    ['a test app in a production build, every flag forged on', { env: Object.freeze({ ...ON, devEnv: false }) }],
+  ])('%s: refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    await refused(await session({ ...o, sdk: SDK }));
+  });
+
+  // D1184: the SDK's own mainnet token send (hana.sui.tokenSend with network 'mainnet', the gas-coin form) is refused
+  // the same way for every app outside the demo.
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY, env: ON_TOKENS }],
+    ['a test app with the staff switch off', { demo: false, env: ON_TOKENS }],
+  ])('%s: the SDK’s mainnet USDC send is refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    const s = await session({ ...o, sdk: SDK });
+    const built = buildSuiTokenSend({ from: s.sui, coinType: MAINNET_USDC, to: `0x${'09'.repeat(32)}`, amount: 1_000_000n, coins: [TOKEN], gasPrice: 1000n, gasBudget: 5_000_000n, gasPayment: [GAS], epoch: null }, 'mainnet');
+    if (!built.ok) throw new Error(built.reason);
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(built.transaction) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'sui' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  // D1185 point 2: the refusal's words name the chain, for a live app above all (the test-app line would be wrong).
+  it('a live app’s refusal reads “Journear doesn’t sign on Sui mainnet yet.”', async () => {
+    const s = await session({ key: LIVE_KEY, sdk: SDK });
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
+    expect(reply.error?.message).toBe('Journear doesn’t sign on Sui mainnet yet.');
+    expect(SUI_MAINNET_OFF).toBe('Journear doesn’t sign on Sui mainnet yet.');
+  });
+
+  it('the staff demo, everything on: the same popup and signature as before', async () => {
+    const s = await session({ sdk: SDK });
+    const bytes = plain(s);
+    const { m, reply } = await approved(s, { network: 'mainnet', transaction: base64Encode(bytes) });
+    expect(m).toMatchObject({ kind: 'sui_tx', context: { suiNetwork: 'mainnet' }, testApp: true, mainnetDemo: true });
+    expect(verifies((reply.result as { signature: string }).signature, bytes, s.sui)).toBe(true);
   });
 });
 

@@ -2027,6 +2027,24 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
     expect(noProgram).toBe(1);
   });
 
+  it('a Sui provider answering gRPC status 8 or 14, through the real transport: asked once more, then unavailable (exit 2)', async () => {
+    for (const status of ['8', '14']) {
+      const w = world();
+      const inner = w.fetch;
+      let asks = 0;
+      const fetchFn = ((url: string | URL, init?: RequestInit) => {
+        if (host(String(url)) !== SUI_HOSTS[1]) return inner(url, init);
+        asks += 1;
+        return Promise.resolve(new Response(new Uint8Array(0), { headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': status, 'grpc-message': 'busy' } }));
+      }) as typeof fetch;
+      const lines: string[] = [];
+      const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: fetchFn, now: NOW, record: RECORD, pause: instant, log: (l) => lines.push(l), loadManifest: () => env, lastPass: passStore() });
+      expect(asks, status).toBe(2);
+      expect(code, `${status}\n${lines.join('\n')}`).toBe(2);
+      expect(lines.at(-1), status).toMatch(/^UNAVAILABLE: /u);
+    }
+  });
+
   it('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered', async () => {
     const rpcOk = (result: unknown) => Response.json({ jsonrpc: '2.0', id: 1, result });
     const onCode = (answer: () => Response) => (h: Record<string, HostStub>) => (h[SONIC_B]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation ? answer() : undefined));
@@ -2061,7 +2079,7 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
             }),
           ),
       ],
-      ['Sui: a gRPC status (14, UNAVAILABLE) through the real transport', () => checkReviewedPrograms({ fetch: suiAnswer(() => new Response(new Uint8Array(0), { headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '14', 'grpc-message': 'unavailable' } })), now: NOW, record: RECORD, pause: instant })],
+      ['Sui: a gRPC status (13, INTERNAL) through the real transport', () => checkReviewedPrograms({ fetch: suiAnswer(() => new Response(new Uint8Array(0), { headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '13', 'grpc-message': 'internal' } })), now: NOW, record: RECORD, pause: instant })],
       ['Sui: a gRPC-web answer out of shape through the real transport', () => checkReviewedPrograms({ fetch: suiAnswer(() => new Response('<html>', { headers: { 'content-type': 'text/html' } })), now: NOW, record: RECORD, pause: instant })],
       ['a record problem (the same provider twice)', () => checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [sonicA!, sonicA!] } } } })],
     ];
@@ -2076,7 +2094,7 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
       'Stellar: no ledger entry': /getLedgerEntries .*: an empty answer \(no entry\)$/u,
       'Stellar: the latest ledgers too far apart': /^reviewed-programs Stellar: the providers' latest ledgers are 100 apart .*one is behind$/u,
       'Stellar: the answers’ ledgers too far apart': /: the providers answered from ledgers 100 apart .*one is behind$/u,
-      'Sui: a gRPC status (14, UNAVAILABLE) through the real transport': /^reviewed-programs Sui: rpc-mainnet\.suiscan\.xyz: gRPC status 14: unavailable$/u,
+      'Sui: a gRPC status (13, INTERNAL) through the real transport': /^reviewed-programs Sui: rpc-mainnet\.suiscan\.xyz: gRPC status 13: internal$/u,
       'Sui: a gRPC-web answer out of shape through the real transport': /^reviewed-programs Sui: rpc-mainnet\.suiscan\.xyz: grpc-web: content-type text\/html$/u,
       'a record problem (the same provider twice)': /^reviewed-programs: the record must name two providers of Sonic/u,
     };

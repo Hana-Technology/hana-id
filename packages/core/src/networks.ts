@@ -171,6 +171,18 @@ export const isTestNearNetwork = (network: string): boolean => network === 'test
 /** The user-facing explanation (vault errors, the partner client's errors, the approval popup). */
 export const TEST_APP_NETWORK_RULE = 'Test apps (pk_test_ keys) can sign only for test networks: Journear Passport refuses Stellar mainnet, NEAR mainnet and EVM chains outside its testnet list';
 
+/**
+ * The refusal of a Solana or Sui mainnet request outside Journear's staff mainnet demo (`mainnet_not_allowed`), for
+ * every app: a live app's request is refused there too, so the test-app line would be wrong for it.
+ */
+export const SOLANA_MAINNET_OFF = 'Journear doesn’t sign on Solana mainnet yet.';
+export const SUI_MAINNET_OFF = 'Journear doesn’t sign on Sui mainnet yet.';
+
+/** The words of a `mainnet_not_allowed` refusal for `chain`: Solana's and Sui's own lines, else the test-app rule. */
+export function mainnetNotAllowedLine(chain: string): string {
+  return chain === 'solana' ? SOLANA_MAINNET_OFF : chain === 'sui' ? SUI_MAINNET_OFF : TEST_APP_NETWORK_RULE;
+}
+
 /** Why a test app's raw request is refused (a raw digest names no network, so it could be a mainnet transaction). */
 export const TEST_APP_RAW_RULE = 'Test apps (pk_test_ keys) can’t use raw signing: a raw digest can be a mainnet transaction';
 

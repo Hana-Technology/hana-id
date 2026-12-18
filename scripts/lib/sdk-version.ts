@@ -2,6 +2,8 @@
 // its source (web's is sent to the vault as `sdk` in `hana:hello`). docs/operations.md "Releasing the SDK packages".
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sdkAtLeast } from '@hana-id/core';
+import { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN } from '@hana-id/core/demo-config';
 import { SDK_PACKAGES } from './pack-check.ts';
 
 /** Plain semver, with an optional prerelease (`0.2.0`, `1.0.0-rc.1`); no build metadata, no leading `v`. */
@@ -9,6 +11,24 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/u;
 
 export function checkVersion(version: string): void {
   if (!SEMVER.test(version)) throw new Error(`${JSON.stringify(version)} is not a version (x.y.z or x.y.z-pre)`);
+}
+
+/**
+ * The SDK minimums this source already carries the SDK side of, though no release has shipped it yet: a version set
+ * from this source must be at least each, or the release would hold code the vault never uses for it (an SDK below
+ * MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN is sent the four-asset price view, so its six-asset check would never see SOL or
+ * SUI). Move a constant out of this list once a release at or above it is tagged.
+ */
+export const UNRELEASED_SDK_MINIMUMS: Readonly<Record<string, string>> = Object.freeze({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN });
+
+/**
+ * Throws when `version` is below one of UNRELEASED_SDK_MINIMUMS, by the vault's own rule (`sdkAtLeast`): a pre-release
+ * of the minimum (`0.10.0-rc.1`) is below it, as the vault sends it the older view.
+ */
+export function checkSdkMinimums(version: string, minimums: Readonly<Record<string, string>> = UNRELEASED_SDK_MINIMUMS): void {
+  for (const [name, min] of Object.entries(minimums)) {
+    if (!sdkAtLeast(version, min)) throw new Error(`${version} is below ${name} (${min}): this source carries that SDK side, so release it as ${min} or later`);
+  }
 }
 
 /** package.json text with its top-level `"version"` set; the rest of the file is kept byte for byte. */
@@ -28,6 +48,7 @@ export function withVersionConstant(text: string, version: string): string {
 /** Sets the version everywhere under `root`; returns the files written. */
 export function setSdkVersion(root: string, version: string): string[] {
   checkVersion(version);
+  checkSdkMinimums(version);
   const written: string[] = [];
   for (const pkg of SDK_PACKAGES) {
     for (const [file, edit] of [
@@ -44,4 +65,35 @@ export function setSdkVersion(root: string, version: string): string[] {
     }
   }
   return written;
+}
+
+/** A release version: plain x.y.z (what an `sdk-v<x.y.z>` tag names; no prerelease). */
+export const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+
+/**
+ * The one version the four SDK packages say, read through `read` (a path under the repository root, its text or null):
+ * each package.json's `name` and `version`, and its `VERSION` constant. All must agree and be x.y.z; otherwise why not.
+ */
+export function readSdkVersion(read: (path: string) => string | null): { version: string } | { problem: string } {
+  const seen: string[] = [];
+  for (const pkg of SDK_PACKAGES) {
+    const text = read(join(pkg.dir, 'package.json'));
+    let json: { name?: unknown; version?: unknown } | null = null;
+    try {
+      json = text === null ? null : (JSON.parse(text) as { name?: unknown; version?: unknown });
+    } catch {
+      json = null;
+    }
+    if (!json || typeof json !== 'object') return { problem: `${pkg.dir}/package.json can't be read` };
+    if (json.name !== pkg.name) return { problem: `${pkg.dir}/package.json is not ${pkg.name}` };
+    if (typeof json.version !== 'string') return { problem: `${pkg.name} has no version` };
+    seen.push(`${pkg.name} ${json.version}`);
+    const src = read(join(pkg.dir, pkg.versionFile));
+    const constant = src === null ? null : (/^export const VERSION = '([^']*)';$/mu.exec(src)?.[1] ?? null);
+    if (constant !== json.version) return { problem: `${pkg.name}'s VERSION (${constant ?? 'none'}) is not its package.json's ${json.version}` };
+  }
+  const versions = [...new Set(seen.map((s) => s.split(' ')[1]!))];
+  if (versions.length !== 1) return { problem: `The four packages' versions differ: ${seen.join(', ')}` };
+  if (!RELEASE_VERSION.test(versions[0]!)) return { problem: `${versions[0]} is not a release version (x.y.z)` };
+  return { version: versions[0]! };
 }

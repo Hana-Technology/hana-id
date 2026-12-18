@@ -12,7 +12,7 @@ for (const file of process.argv.slice(2)) {
   globalThis.window = new EventTarget();
   await import(`${pathToFileURL(file).href}?run=${Date.now()}`);
   const { SODAX_SUI_CHAINS, createSodaxSuiProvider, registerSodaxSuiWallet } = globalThis.__hanaSodaxSui;
-  assert.deepEqual({ ...SODAX_SUI_CHAINS }, { testnet: 'sui:testnet' });
+  assert.deepEqual({ ...SODAX_SUI_CHAINS }, { testnet: 'sui:testnet', mainnet: 'sui:mainnet' });
   let signed = 0;
   const hana = {
     sui: { address: SUI, publicKey: new Uint8Array(32), signTransaction: async () => (signed += 1) },

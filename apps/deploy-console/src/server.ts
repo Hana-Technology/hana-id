@@ -10,12 +10,12 @@
 //     The server logs no request, so the token is nowhere else;
 //   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
 //     method but GET and HEAD gets 405, except a POST to the actions (ACTION_PATHS: the deploy's start, answer and
-//     stop, the contract's Build and Check, and its Propose, Approve and Execute, which sign only in a console started
-//     with --sign);
+//     stop, the release steps (COOP check, SDK tag, tarballs), the contract's Build and Check, and its Propose, Approve
+//     and Execute, which sign only in a console started with --sign);
 //   - a POST must also name this origin (Origin, required) and, when the browser says, come from it (Sec-Fetch-Site
 //     same-origin), be JSON (application/json, which a form or another site's simple request can't send), at most 4 KiB,
 //     and carry a token in x-deploy-console-token that only this origin's page can read: the console's action token to
-//     start (a new one after each start; Build and Check are starts), the run's own token to answer or stop. The deploy layer (./deploy.ts) checks
+//     start (a new one after each start; a release step, Build and Check are starts), the run's own token to answer or stop. The deploy layer (./deploy.ts) checks
 //     the tokens, that the answer is to the question waiting and its plan's code, one run at a time, and the env from
 //     the fixed list; the page's input never reaches a shell (every command is an argv array);
 //   - a strict CSP (scripts, styles and fonts from this origin only; no inline script; no frames), nosniff, no
@@ -52,10 +52,12 @@ export interface ConsoleData {
   contract: (env: string) => Promise<unknown>;
   runs: (env: string) => Promise<unknown>;
   log: (env: string, run: string, log: string) => Promise<string[]>;
+  /** The Release panel (read only; not per env). It runs gh, so a GET only. */
+  release?: () => Promise<unknown>;
 }
 
-/** The actions: the only POSTs, each with a JSON body and a token. Build and Check are runs of the deploy's one slot. */
-export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute'] as const;
+/** The actions: the only POSTs, each with a JSON body and a token. The release steps, Build and Check, and the signing steps are runs of the deploy's one slot. */
+export const ACTION_PATHS = ['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop', '/api/release/sdk-tag', '/api/release/tarballs', '/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute'] as const;
 type ActionPath = (typeof ACTION_PATHS)[number];
 /** The header carrying an action's token. */
 export const TOKEN_HEADER = 'x-deploy-console-token';
@@ -68,6 +70,12 @@ export interface ConsoleActions {
   start: (body: unknown, token: string | undefined) => ActionResult;
   answer: (body: unknown, token: string | undefined) => ActionResult;
   stop: (body: unknown, token: string | undefined) => ActionResult;
+  /** The COOP check in the one slot (the action token, like start). */
+  coop: (body: unknown, token: string | undefined) => ActionResult;
+  /** The SDK tag in the one slot (the action token, like start; it asks before it pushes). */
+  sdkTag: (body: unknown, token: string | undefined) => ActionResult;
+  /** The SDK tarballs in the one slot (the action token, like start). */
+  tarballs: (body: unknown, token: string | undefined) => ActionResult;
   /** contract:prepare in the one slot (the action token, like start). */
   build: (body: unknown, token: string | undefined) => ActionResult;
   /** contract:verify in the one slot (the action token, like start). */
@@ -83,6 +91,9 @@ const ACTION_OF: Readonly<Record<ActionPath, keyof Omit<ConsoleActions, 'state'>
   '/api/deploy/start': 'start',
   '/api/deploy/answer': 'answer',
   '/api/deploy/stop': 'stop',
+  '/api/release/coop': 'coop',
+  '/api/release/sdk-tag': 'sdkTag',
+  '/api/release/tarballs': 'tarballs',
   '/api/contract/build': 'build',
   '/api/contract/check': 'check',
   '/api/contract/propose': 'propose',
@@ -264,6 +275,17 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
     if (!url.pathname.startsWith('/api/')) return send(res, 404, 'text/plain; charset=utf-8', 'not found\n', {}, head);
 
     if (url.pathname === '/api/envs') return json(res, 200, { envs: o.data.envs() }, head);
+    if (url.pathname === '/api/release') {
+      const read = o.data.release;
+      if (!read) return json(res, 404, { error: 'not found' }, head);
+      // It runs gh: only on a GET, the page's own read, never on a HEAD.
+      if (head) return send(res, 405, 'text/plain; charset=utf-8', '', { allow: 'GET' }, true);
+      try {
+        return json(res, 200, await read(), head);
+      } catch (e) {
+        return json(res, 500, { error: redact((e as Error).message ?? 'failed').slice(0, 300) }, head);
+      }
+    }
     const env = url.searchParams.get('env') ?? '';
     if (!o.data.envs().includes(env)) return json(res, 400, { error: 'unknown env' }, head);
     try {

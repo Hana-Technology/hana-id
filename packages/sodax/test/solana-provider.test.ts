@@ -157,7 +157,8 @@ describe('the provider', () => {
     [[null, { network: 'devnet', rpcUrl: RPC }], 'createSodaxSolanaProvider takes the Journear Passport client (createHana)'],
     [[{ solana: {} }, { network: 'devnet', rpcUrl: RPC }], 'createSodaxSolanaProvider takes the Journear Passport client (createHana)'],
     [['hana', null], 'createSodaxSolanaProvider takes { network, rpcUrl }'],
-    [['hana', { network: 'mainnet', rpcUrl: RPC }], "network must be 'devnet'"],
+    [['hana', { network: 'mainnet-beta', rpcUrl: RPC }], "network must be 'devnet' or 'mainnet'"],
+    [['hana', { network: 'testnet', rpcUrl: RPC }], "network must be 'devnet' or 'mainnet'"],
     [['hana', { network: 'devnet' }], /rpcUrl/u],
     [['hana', { network: 'devnet', rpcUrl: 'ftp://x.test' }], /rpcUrl/u],
     [['hana', { network: 'devnet', rpcUrl: 'http://rpc.example' }], /rpcUrl/u],
@@ -480,6 +481,38 @@ describe('buildV0Txn: checked again after every await', { retry: 0 }, () => {
       expect(e.code, change).toBe(change === 'dispose' ? 4900 : 4100);
       expect(hana.tickets[0]!.cancel).toHaveBeenCalled();
     }
+  });
+});
+
+// M4: a mainnet provider, for Journear's staff mainnet demo. Its rpcUrl must be a mainnet node; the provider passes
+// mainnet on and the vault decides (mainnet_not_allowed for every app outside the demo).
+describe('a mainnet provider', () => {
+  const unsigned = () => v0([transfer()]).serialize();
+  const params = (bytes: Uint8Array) => ({ from: SOLANA, to: RECIPIENT.toBase58(), value: 1n, data: base64Encode(bytes) });
+  const mainnet = (hana = new ProviderHana()) => ({ hana, vault: hana.vault, provider: createSodaxSolanaProvider(hana.client as never, { network: 'mainnet', rpcUrl: RPC }) });
+
+  it('a devnet rpcUrl: refused before the vault (rpcUrl is not a Solana mainnet node)', async () => {
+    const { provider, vault } = mainnet();
+    const e = await refusal(provider.signAndSendTransaction(params(unsigned())));
+    expect([e.code, e.message]).toEqual([-32603, 'rpcUrl is not a Solana mainnet node']);
+    expect(vault.calls).toEqual([]);
+  });
+
+  it('a mainnet rpcUrl: asks the vault for mainnet and passes its mainnet_not_allowed through, nothing broadcast', async () => {
+    rpc({ getGenesisHash: MAINNET_GENESIS });
+    const { provider, vault } = mainnet();
+    const e = await refusal(provider.signAndSendTransaction(params(unsigned())));
+    expect([e.code, (e.data as { reason: string }).reason]).toEqual([4100, 'mainnet_not_allowed']);
+    expect(vault.seen('solana_signTransaction').map((c) => c.params.network)).toEqual(['mainnet']);
+    expect(net.rpcCalls(RPC, 'sendTransaction')).toEqual([]);
+  });
+
+  it('in the staff demo (the vault allows it): signed for mainnet and broadcast', async () => {
+    rpc({ getGenesisHash: MAINNET_GENESIS });
+    const { provider, vault } = mainnet();
+    vault.mainnetAllowed = true;
+    const id = await provider.signAndSendTransaction(params(unsigned()));
+    expect(solanaSignedBy(base64Decode((net.rpcCalls(RPC, 'sendTransaction')[0]!.params as [string])[0]), decodeSolanaTransaction(unsigned()).messageBytes, SOLANA)).toBe(id);
   });
 });
 

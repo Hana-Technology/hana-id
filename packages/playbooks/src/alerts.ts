@@ -334,7 +334,7 @@ const governanceChange: Playbook = {
       title: 'New code on the signer',
       who: 'the Tech Lead',
       detail:
-        "`code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow unexpected-owner-action.",
+        "`code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow unexpected-owner-action. With `details.views: \"unread\"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again.",
       commands: [c.ownerProposals, c.governanceStatus],
     },
     {

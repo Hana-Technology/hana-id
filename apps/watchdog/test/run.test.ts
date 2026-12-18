@@ -830,6 +830,7 @@ describe('governance diff (step 6): alert only', () => {
   it('pages once on new code that breaks a view: the hash is read apart from the views', async () => {
     const w = await initialized();
     const before = w.chain.codeHash;
+    const prevStored = (await w.store.getMeta<Record<string, unknown>>('snapshot'))!;
     w.chain.codeHash = 'Broken1111111111111111111111111111111111111111';
     w.chain.failViews = true; // e.g. get_governance errors on the new code
     await w.run();
@@ -841,11 +842,38 @@ describe('governance diff (step 6): alert only', () => {
     expect(channelsOf(w, 'governance_change')).toEqual(['email', 'pager', 'slack']);
     // Only the hash was written back: no page again while the views keep failing, nor once they read again.
     const stored = (await w.store.getMeta<Record<string, unknown>>('snapshot'))!;
-    expect(stored.signerCodeHash).toBe('Broken1111111111111111111111111111111111111111');
+    expect(stored).toEqual({ ...prevStored, signerCodeHash: 'Broken1111111111111111111111111111111111111111' });
     await w.run();
     w.chain.failViews = false;
     await w.run();
     expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
+  });
+
+  it('pages, once the views read again, a governance change made while they failed', async () => {
+    const w = await initialized();
+    w.chain.codeHash = 'Broken1111111111111111111111111111111111111111';
+    w.chain.failViews = true;
+    await w.run(); // pages code_hash only
+    // While the views failed: the new code's migrate moved state_version and a new upgrade was proposed.
+    const before = w.chain.governance.state_version;
+    w.chain.governance.state_version = before + 1;
+    w.chain.governance.pending_upgrade = { code_hash: 'Next1111', proposed_at_ms: T0, executable_at_ms: T0 + HOUR };
+    await w.run();
+    w.chain.failViews = false;
+    await w.run();
+    const changes = (await alertsOf(w.store, 'governance_change')).map((g) => (g.details.changes as { field: string }[]).map((c) => c.field));
+    expect(changes.sort()).toEqual([['code_hash'], ['state_version', 'pending_upgrade']].sort());
+  });
+
+  it('on a wrong-network RPC, ignores a changed code hash while the views fail', async () => {
+    const w = await initialized();
+    const prevStored = await w.store.getMeta<Record<string, unknown>>('snapshot');
+    w.chain.chain = 'mainnet';
+    w.chain.failViews = true;
+    w.chain.codeHash = 'Other11111111111111111111111111111111111111111';
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    expect(await w.store.getMeta<Record<string, unknown>>('snapshot')).toEqual(prevStored);
   });
 
   it('raises nothing for the code hash when the views fail on unchanged code, or the hash itself is unread', async () => {

@@ -451,7 +451,7 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    ```
 
-5. **New code on the signer** (who: the Tech Lead). `code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow [unexpected-owner-action](#unexpected-owner-action).
+5. **New code on the signer** (who: the Tech Lead). `code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow [unexpected-owner-action](#unexpected-owner-action). With `details.views: "unread"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals

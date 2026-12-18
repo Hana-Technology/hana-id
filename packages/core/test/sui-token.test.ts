@@ -377,10 +377,14 @@ describe('the refusals of table 1.5, each with its own reason', () => {
   });
 
   it('every reason has its words, one line, no value in it; phase 1’s three reworded for two shapes', () => {
+    // The two Sodax deposit lines are the Tech Lead's approved sentences, full stops included.
+    const sodax = new Set(['sui_sodax_changed', 'sui_reload']);
     for (const [r, words] of Object.entries(SUI_TRANSACTION_REFUSALS)) {
-      expect(words, r).toMatch(/^[A-Z][^\n]+[^.]$/u);
+      expect(words, r).toMatch(sodax.has(r) ? /^[A-Z][^\n]+\.$/u : /^[A-Z][^\n]+[^.]$/u);
       expect(words, r).not.toMatch(/0x|\d{3}/u);
     }
+    expect(SUI_TRANSACTION_REFUSALS.sui_sodax_changed).toBe('Sodax changed this program since Journear checked it.');
+    expect(SUI_TRANSACTION_REFUSALS.sui_reload).toBe('Reload this page and try again.');
     expect(SUI_REFUSALS.sui_move_call).toBe('Journear signs only a plain SUI or token send on Sui for now: this calls another Move function');
     expect(SUI_REFUSALS.sui_not_a_send).toBe('Journear signs only a plain SUI or token send on Sui for now');
     expect(SUI_REFUSALS.sui_other_inputs).toBe('Journear signs only a plain SUI or token send on Sui for now: this uses other objects or inputs');

@@ -260,8 +260,10 @@ export function withSecondRequest(googleTs: string): string {
 
 // ---- sign-in first, email permission second, switched on (D1057) ----
 //
-// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING, off as it ships), not an
-// env field, so every other spec's pages run today's token_first. SIGNIN_FIRST_ENV is E2E_ENV under another name: its
+// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING), not an env field; it is
+// on as it ships, so every spec's pages run this order on a browser's second Google sign-in (the specs check
+// `google.kinds` from a fresh browser context, whose first sign-in is token_first). SIGNIN_FIRST_ENV is E2E_ENV under
+// another name, kept so the switch can go off again in one line: its
 // auth pages are built from a copy of @hana-id/web's source with that one constant on (src/build.ts
 // `buildSigninFirstPages`) and served on PORTS.signinFirstAuth as if at AUTH_ORIGIN, as the second_request env's are; a
 // spec routes AUTH_ORIGIN there in its own browser context (`SIGNIN_FIRST_UPSTREAM`, src/browser-routes.ts
@@ -271,7 +273,7 @@ export const SIGNIN_FIRST_ENV_NAME = 'local-e2e-signin-first';
 /** Where the sign-in-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const SIGNIN_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.signinFirstAuth}`;
 export const SIGNIN_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIGNIN_FIRST_ENV_NAME });
-/** The switch's line in packages/web/src/auth/signin-first.ts, off as it ships (D1057), and switched on. */
+/** The switch's line in packages/web/src/auth/signin-first.ts, off, and switched on (as it ships). */
 export const SIGNIN_FIRST_OFF = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;';
 export const SIGNIN_FIRST_ON = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = true;';
 

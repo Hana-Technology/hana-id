@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // Sign-in first, email permission second (D1057, auth/signin-first.ts), popup side: the returning-browser marker
-// (strict reading, 30-day life, per Google client, "not before" after a failure, storage that throws), the switch
-// (off as shipped: nothing read or written), /login's choice per sign-in, and /login/callback's two legs in the
-// swapped order (the openid ID token relayed with `access: 'follow'`, then the silent email request: its token to slot
-// 1, or "not given" with no screen when Google needs the user), the cancel's way back (D341), the claim allow-list, and
-// token_first's silent success setting the marker.
+// (strict reading, 30-day life, per Google client, "not before" after a failure, a day's pause after any other
+// answer, storage that throws), the switch (on as shipped; off: nothing read or written), /login's choice per sign-in,
+// and /login/callback's two legs in the swapped order (the openid ID token relayed with `access: 'follow'`, then the
+// silent email request: its token to slot 1, or "not given" with no screen when Google needs the user or refuses), the
+// cancel's way back (D341), the claim allow-list (which clears the marker), and token_first's silent success setting
+// the marker.
 import { type RelayCiphertext, decryptRelayPayload, followSlot, relayIdFor, sessionNonce } from '@hana-id/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
@@ -13,7 +14,7 @@ import { storeEmailContext } from '../../src/auth/email-storage.ts';
 import { GOOGLE_AUTH_URL, type GoogleEmailFlow, loginGoogleRequest } from '../../src/auth/google.ts';
 import { startLoginPage } from '../../src/auth/login-page.ts';
 import { type FollowEntry, LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
-import { MARKER_LIFE_MS, MARKER_PREFIX, NOT_BEFORE_MS, SIGNIN_FIRST_FOR_RETURNING, clearReturning, isReturning, markReturning, markerStorage } from '../../src/auth/signin-first.ts';
+import { MARKER_LIFE_MS, MARKER_PREFIX, NOT_BEFORE_MS, PAUSE_MS, SIGNIN_FIRST_FOR_RETURNING, clearReturning, isReturning, markReturning, markerStorage, pauseReturning } from '../../src/auth/signin-first.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { CLIENT_ID, ENV, FakeWindow, PARTNER, PK, asWindow, pageText, remoteWindow, resetDom, vaultAcks } from './helpers.ts';
 
@@ -82,8 +83,8 @@ const query = (url: string) => {
 };
 
 describe('the switch', () => {
-  it('ships off: every sign-in is today’s token_first until the go-live steps (D1057 answer 4)', () => {
-    expect(SIGNIN_FIRST_FOR_RETURNING).toBe(false);
+  it('ships on: the go-live steps are done (D1057 answer 4); a returning browser signs in first', () => {
+    expect(SIGNIN_FIRST_FOR_RETURNING).toBe(true);
   });
 });
 
@@ -128,6 +129,35 @@ describe('the returning-browser marker', () => {
     s.setItem(MARKER_PREFIX + CLIENT_ID, JSON.stringify({ v: 1, nb: NOW + 365 * DAY }));
     markReturning(s, CLIENT_ID, NOW);
     expect(isReturning(s, CLIENT_ID, NOW)).toBe(true);
+  });
+
+  it('paused for a day after any other failed answer: today’s order until then, then a success sets it again', () => {
+    expect(PAUSE_MS).toBe(DAY);
+    const s = memoryStorage();
+    markReturning(s, CLIENT_ID, NOW);
+    pauseReturning(s, CLIENT_ID, NOW);
+    expect(markerOf(s)).toEqual({ v: 1, nb: NOW + DAY });
+    expect(isReturning(s, CLIENT_ID, NOW)).toBe(false);
+    // token_first's silent ID request answers within the day: still today's order.
+    markReturning(s, CLIENT_ID, NOW + DAY - 1);
+    expect(markerOf(s)).toEqual({ v: 1, nb: NOW + DAY });
+    expect(isReturning(s, CLIENT_ID, NOW + DAY - 1)).toBe(false);
+    // From the day's end, the next success sets it.
+    markReturning(s, CLIENT_ID, NOW + DAY);
+    expect(isReturning(s, CLIENT_ID, NOW + DAY)).toBe(true);
+    // A 30-day "not before" in force (another tab's) is kept, not shortened.
+    clearReturning(s, CLIENT_ID, NOW);
+    pauseReturning(s, CLIENT_ID, NOW + DAY);
+    expect(markerOf(s)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS });
+    // One that ends sooner, or a malformed one too far ahead, is replaced by the day's.
+    pauseReturning(s, CLIENT_ID, NOW + NOT_BEFORE_MS - 1);
+    expect(markerOf(s)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS - 1 + DAY });
+    s.setItem(MARKER_PREFIX + CLIENT_ID, JSON.stringify({ v: 1, nb: NOW + 365 * DAY }));
+    pauseReturning(s, CLIENT_ID, NOW);
+    expect(markerOf(s)).toEqual({ v: 1, nb: NOW + DAY });
+    // Holds a version and a time only, and never throws.
+    expect(() => pauseReturning(throwing(), CLIENT_ID, NOW)).not.toThrow();
+    expect(() => pauseReturning(null, CLIENT_ID, NOW)).not.toThrow();
   });
 
   it.each<[string, unknown]>([
@@ -437,18 +467,28 @@ describe('/login/callback, the swapped order’s first leg', () => {
     noExplainer();
   });
 
-  it('a token with a claim outside the allow-list is never relayed, and Google is asked nothing more', async () => {
+  it('a token with a claim outside the allow-list is never relayed, Google is asked nothing more, and the marker is cleared (the next sign-ins are today’s order)', async () => {
     for (const claim of [{ email: 'someone@gmail.com' }, { email_verified: true }, { hd: 'corp.example' }]) {
       resetDom();
       const token = jwt({ iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: SUBJECT, nonce: NONCE, ...claim });
       const s = swapped((st) => `#id_token=${token}&state=${st}`);
       const a = api();
-      expect(await run(s.win, a, marked())).toBe('stopped');
+      const markers = marked();
+      expect(await run(s.win, a, markers)).toBe('stopped');
       expect(a.writeRelay).toHaveBeenCalledTimes(1);
       expect(await decrypt(s.relayKey, s.state, a)).toEqual({ error: 'token_has_pii', claim: Object.keys(claim)[0] });
       expect(JSON.stringify(a.writeRelay.mock.calls)).not.toContain(token);
       expect(s.win.location.assigned).toEqual([]);
+      expect(markerOf(markers)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS });
+      expect(isReturning(markers, CLIENT_ID, NOW + DAY)).toBe(false);
     }
+    // With the switch off, an entry from a build with it on stops the same way and the marker is never touched.
+    resetDom();
+    const token = jwt({ iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: SUBJECT, nonce: NONCE, email: 'someone@gmail.com' });
+    const s = swapped((st) => `#id_token=${token}&state=${st}`);
+    const markers = marked();
+    expect(await run(s.win, api(), markers, false)).toBe('stopped');
+    expect(markers.calls).toEqual([]);
   });
 
   it('a cancel on Google’s chooser goes back to the login’s choices (D341): nothing relayed, the keys parked for the email page', async () => {
@@ -485,7 +525,7 @@ describe('/login/callback, the swapped order’s silent email request', () => {
     noExplainer();
   });
 
-  it.each(SILENT)('Google needs the user (%s): no screen; slot 1 says “not given”, the marker is cleared, the window goes on to the follow-up mode', async (error) => {
+  it.each([...SILENT, 'access_denied'])('Google needs the user or refuses (%s): no screen; slot 1 says “not given”, the marker is cleared, the window goes on to the follow-up mode', async (error) => {
     for (const record of [false, true]) {
       resetDom();
       const s = await toAccessLeg((slot1) => `#error=${error}&state=${slot1}`, record ? { record: true } : {});
@@ -501,21 +541,35 @@ describe('/login/callback, the swapped order’s silent email request', () => {
     }
   });
 
-  it('any other answer (a transient server_error, a malformed one) is relayed as it is and leaves the marker alone: no 30-day “not before” for one bad answer', async () => {
-    for (const error of ['server_error', 'temporarily_unavailable', 'unknown_error']) {
+  it('any other answer (server_error, temporarily_unavailable, invalid_request, a malformed one) is relayed as it is and pauses the marker for a day: not 30 days for one bad answer, not on every sign-in for a lasting one', async () => {
+    for (const error of ['server_error', 'temporarily_unavailable', 'invalid_request', 'unknown_error']) {
       resetDom();
       const s = await toAccessLeg((slot1) => `#error=${error}&state=${slot1}`);
       expect(await run(s.win, s.a, s.markers), error).toBe('relayed');
       expect(await decrypt(s.relayKey, s.slot1, s.a)).toEqual({ error });
-      expect(markerOf(s.markers), error).toEqual({ v: 1, at: NOW - DAY });
-      expect(s.markers.calls.filter((c) => c.startsWith('set')), error).toEqual([]);
+      expect(markerOf(s.markers), error).toEqual({ v: 1, nb: NOW + PAUSE_MS });
+      // The next sign-in within the day is today's order; the one after it signs in first again once a silent
+      // request has answered.
+      expect(isReturning(s.markers, CLIENT_ID, NOW + 1), error).toBe(false);
+      markReturning(s.markers, CLIENT_ID, NOW + PAUSE_MS);
+      expect(isReturning(s.markers, CLIENT_ID, NOW + PAUSE_MS), error).toBe(true);
       noExplainer(error);
     }
     resetDom();
     const t = await toAccessLeg((slot1) => `#id_token=${GTOKEN}&state=${slot1}`);
     expect(await run(t.win, t.a, t.markers)).toBe('relayed');
     expect(await decrypt(t.relayKey, t.slot1, t.a)).toEqual({ error: 'invalid_response' });
-    expect(markerOf(t.markers)).toEqual({ v: 1, at: NOW - DAY });
+    expect(markerOf(t.markers)).toEqual({ v: 1, nb: NOW + PAUSE_MS });
+    // With the switch off, an entry from a build with it on never touches the marker.
+    resetDom();
+    const s = swapped((st) => `#id_token=${GTOKEN}&state=${st}`);
+    const a = api();
+    const markers = marked();
+    expect(await run(s.win, a, markers, false)).toBe('relayed');
+    s.win.location.hash = `#error=server_error&state=${s.slot1}`;
+    expect(await run(s.win, a, markers, false)).toBe('relayed');
+    expect(await decrypt(s.relayKey, s.slot1, a)).toEqual({ error: 'server_error' });
+    expect(markers.calls).toEqual([]);
   });
 
   it('storage that throws: the sign-in goes on as if the marker were gone', async () => {

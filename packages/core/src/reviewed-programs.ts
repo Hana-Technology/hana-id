@@ -116,11 +116,13 @@ export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.fre
 // (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
- * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data.
+ * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data;
+ * M5e, a deposit signed on Sui read as a Sodax deposit (the decoded request's Sodax variant on Sui and its signing
+ * rule, piece M5e): until it exists Sui's entries can't be signed, whatever their review.
  */
-export type ReviewedCallWait = 'S1' | 'S5';
+export type ReviewedCallWait = 'S1' | 'S5' | 'M5e';
 /** The questions a network's entries wait on, besides S1 for every swap. */
-const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const) });
+const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const), sui: Object.freeze(['M5e'] as const) });
 
 export interface ReviewedProgramCall {
   /** `sodax-{network}-{reading}`: one entry per source network and reading. */
@@ -537,14 +539,17 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   const reading = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: own ? { wallets: own } : 'shown', nowMs: options.nowMs, fees: 'read' });
   const anyEntry = entries[0] as ReviewedProgramCall;
   if (reading.kind === 'unread' && reading.reason === 'wrong_destination') {
-    // The receiver is canonical (the reader checked its form before its owner), and a network the listing has but the
-    // user's addresses can't receive on (Sui or Solana, with no address of the user's there) reads as a swap to a chain
-    // it doesn't list: read it again with the receiver only shown, to tell the two apart and to show the receiver whole.
+    // The receiver is canonical (the reader checked its form before its owner). Only a swap reads as "a swap to a chain
+    // the demo doesn't list" (a bridge to a network the receivers can't receive on is `unknown_call`, so null below):
+    // for a swap to a network the listing has but the user's addresses can't receive on (Sui or Solana, with no
+    // address of the user's there), read it again with the receiver only shown, to tell the two apart; and for a
+    // receiver that isn't the user's, to show it whole.
     const shown = reading.why === UNCHECKED_CHAIN_WHY || reading.why === NOT_YOURS_WHY ? readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: 'shown', nowMs: options.nowMs, fees: 'read' }) : null;
     if (reading.why === UNCHECKED_CHAIN_WHY) {
-      // A payout on a network the reviewed listing has (Sui, Solana) whose receiver can't be bound to the user: no card
-      // and no red line, today's window (a card needs the destination's entry and the user's own address there).
-      if (shown && (shown.kind === 'swap' || shown.kind === 'bridge')) return null;
+      // A swap paying out on a network the reviewed listing has (Sui, Solana) whose receiver can't be bound to the user:
+      // no card and no red line from here, today's window (a card needs the destination's entry and the user's own
+      // address there). Only a swap gets here: `shown` is never a bridge.
+      if (shown && shown.kind === 'swap') return null;
       return { kind: 'red', entry: anyEntry, line: 'unchecked_chain' };
     }
     if (reading.why === NOT_YOURS_WHY) {

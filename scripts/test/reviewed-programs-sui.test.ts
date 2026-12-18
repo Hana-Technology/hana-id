@@ -351,6 +351,36 @@ describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 
     expect(recordNetworkProblems(R)).toEqual([]);
   });
 
+  it('spokeAssetManager[21] is held to the text the recorded Config derives: a re-pointed, cut or extra word fails', () => {
+    const settingsId = 'sodax-hub-asset-manager-settings';
+    const tweak = (f: (w: { label: string; slot: string; value: string }) => { label: string; slot: string; value: string } | null): ReviewedProgramRecord => ({
+      ...R,
+      programs: R.programs.map((p) => (p.kind === 'evm-storage' && p.id === settingsId ? { ...p, words: p.words.flatMap((w) => { const x = f(w); return x ? [x] : []; }) } : p)),
+    });
+    const fails = (r: ReviewedProgramRecord) => recordNetworkProblems(r).filter((x) => x.includes('spokeAssetManager[21]'));
+    expect(fails(R)).toEqual([]);
+    // Another package in the text (the current one instead of the type origin): data 0 and data 1 change.
+    const other = Buffer.from(`${ROW.assetManager.package}::asset_manager::${ROW.config.objectId}`, 'utf8').toString('hex');
+    const repointed = tweak((w) => {
+      const m = /^spokeAssetManager\[21\] data (\d)$/u.exec(w.label);
+      return m ? { ...w, value: `0x${other.slice(Number(m[1]) * 64, Number(m[1]) * 64 + 64).padEnd(64, '0')}` } : w;
+    });
+    // The package is 66 of the text's bytes: data 0, 1 and 2 change.
+    expect(fails(repointed)).toEqual(
+      [0, 1, 2].map((d) => `reviewed-programs ${settingsId}: spokeAssetManager[21]: spokeAssetManager[21] data ${d} isn't recorded as the text 0xa17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922::asset_manager::${ROW.config.objectId} (149 bytes) at its own slot`),
+    );
+    // Another length, a word at another slot, a missing word, an extra word.
+    expect(fails(tweak((w) => (w.label === 'spokeAssetManager[21]' ? { ...w, value: `0x${(301).toString(16).padStart(64, '0')}` } : w)))).toHaveLength(1);
+    expect(fails(tweak((w) => (w.label === 'spokeAssetManager[21] data 4' ? { ...w, slot: `0x${(BigInt(w.slot) + 1n).toString(16)}` } : w)))).toHaveLength(1);
+    expect(fails(tweak((w) => (w.label === 'spokeAssetManager[21] data 2' ? null : w)))).toHaveLength(1);
+    expect(fails(tweak((w) => w)).length).toBe(0);
+    const withExtra: ReviewedProgramRecord = { ...R, programs: R.programs.map((p) => (p.kind === 'evm-storage' && p.id === settingsId ? { ...p, words: [...p.words, { label: 'spokeAssetManager[21] data 5', slot: '0x1', value: `0x${'0'.repeat(64)}` }] } : p)) };
+    expect(fails(withExtra)).toEqual([`reviewed-programs ${settingsId}: spokeAssetManager[21]: data words past the text's end are recorded (spokeAssetManager[21] data 5)`]);
+    // A Config whose type's package isn't its publisher's: nothing to derive from.
+    const badConfig: ReviewedProgramRecord = { ...R, programs: R.programs.map((p) => (p.kind === 'sui-object' && p.object === ROW.config.objectId ? { ...p, type: `${ROW.assetManager.package}::asset_manager::Config` } : p)) };
+    expect(fails(badConfig).some((x) => x.includes('no recorded Config of Sui'))).toBe(true);
+  });
+
   it('with no Sui entry and no record of Sui named, nothing is asked of the hub for Sui', () => {
     expect(recordNetworkProblems(withoutSuiHub, undefined, undefined, [entry('base', ['sodax-asset-manager-base'])])).toEqual([]);
   });

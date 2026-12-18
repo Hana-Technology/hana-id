@@ -15,7 +15,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Program | package `0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72`, version 11, immutable |
 | Function | `asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)` |
 | Reading | `bridge`: Circle's USDC on Sui (`0xdba34672…00e7::usdc::USDC`, 6 decimals) to another sodaUSDC vault member whose own bridge entry is live |
-| Waits on | nothing |
+| Waits on | M5e (a deposit signed on Sui read as a Sodax deposit) |
 | Upgrade-watch records (`code`) | every Sui record (`sodax-sui-*`), the hub's records, `sodax-usdc-vault`, every member's USDC hub asset, every member network's spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |
@@ -56,5 +56,6 @@ about 16:30 UTC, when it was a payout member; `sodax-networks.ts`) **[NOT CHECKE
 
 ## 3. Gaps
 
-- As the swap's (no Move source; one small real deposit owed before signing).
+- As the swap's (no Move source; one small real deposit owed before signing; the open question whether the Config's
+  version gate stops old package versions from being called, swap draft item 5).
 - The vault's reserve of each destination's USDC hub asset was not read by this draft.

@@ -9,6 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
+import { summarizeApproval } from '../src/decode/summary.ts';
+import { parseSolanaAddress, parseSuiAddress } from '../src/addresses.ts';
 import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
 import {
   type ProgramReview,
@@ -71,8 +73,11 @@ describe('Sui’s two entries (piece M5d), unsigned', () => {
       expect(isLiveReviewedCall(e)).toBe(false);
       expect(Object.isFrozen(e) && Object.isFrozen(e.chain) && Object.isFrozen(e.code)).toBe(true);
     }
-    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1']);
-    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual([]);
+    // Both wait on piece M5e (nothing signed on Sui is read as a Sodax deposit yet), the swap on S1 too: neither can be
+    // signed early. Signed, each is still absent.
+    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1', 'M5e']);
+    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual(['M5e']);
+    for (const e of sui) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(false);
     expect(liveReviewedCalls(SUI_CHAIN, SUI_PACKAGE)).toEqual([]);
   });
 
@@ -185,6 +190,31 @@ describe('the `wrong_destination` handling (piece M5d), with Base’s entries li
   it('nothing live: every one of these reads as today', () => {
     for (const c of [...SDK_FIXTURES.solsuiSwaps, ...SDK_FIXTURES.solsuiBridges]) {
       for (const own of [WALLETS, WITH_ALL, null]) expect(read(subjectOf(c), own, REVIEWED_PROGRAMS), c.name).toBeNull();
+    }
+  });
+});
+
+describe('the window’s summary of a payout on Sui or Solana to an attacker’s address (piece M5d)', () => {
+  // Today the window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so
+  // every payout there, the user's own or an attacker's, shows the generic red: never explainable, never a card.
+  const hex = (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}` as `0x${string}`;
+  const ATTACKER_SUI = hex(parseSuiAddress(OTHER_SUI));
+  const ATTACKER_SOLANA = hex(parseSolanaAddress(OTHER_SOLANA));
+  const cases = [
+    ['Base → Sui, an attacker’s Sui address', evmSubject(baseSwapWith(TO_SUI_SWAP, (i) => ({ ...i, dstAddress: ATTACKER_SUI })))],
+    ['Base → Solana, an attacker’s Solana address', evmSubject(baseSwapWith(TO_SOLANA_SWAP, (i) => ({ ...i, dstAddress: ATTACKER_SOLANA })))],
+    ['Base → Sui, the user’s own Sui address', subjectOf(TO_SUI_SWAP)],
+    ['Base → Solana, the user’s own Solana address', subjectOf(TO_SOLANA_SWAP)],
+  ] as const;
+
+  it.each(cases)('%s: not explainable, red, with WALLETS and with no own addresses, whatever is live', (_name, s) => {
+    for (const list of [BASE_ONLY, BASE_AND_SUI, EVERY]) {
+      for (const own of [WALLETS, null]) {
+        const sum = summarizeApproval(decodeApprovalRequest(s), { address: s.address, nowMs: NOW, reviewedPrograms: { own, list, notes: TEST_NOTES } });
+        expect(sum.explainable).toBe(false);
+        expect(sum.warnings[0]?.level).toBe('danger');
+        expect(sum.warnings[0]?.code).toBe('cannot_explain');
+      }
     }
   });
 });

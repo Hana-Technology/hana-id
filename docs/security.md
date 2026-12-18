@@ -6018,10 +6018,13 @@ call, so it rests on gates that all fail closed:
   two reviewed entries since piece M5d, unsigned, so nothing new reads as a card and nothing new can be signed. What
   M5d changes in the reviewed reading (`packages/core/test/reviewed-programs-sui.test.ts`): Sui is a destination of
   every entry (so every entry's upgrade records name Sui's, and the record holds the hub's words for relay id 21, a
-  guard failing the check without them), and a payout on Sui or Solana whose receiver can't be bound to the user (no
-  address of the user's there) reads as today's window instead of red `unchecked_chain`: it never shows a card, and a
-  receiver that is known not to be the user's (another address on Sui or Solana) is still red `someone_else`. A card
-  on Sui needs both ends' entries live and the user's own Sui address; Solana has no entry, so never a card.
+  guard failing the check without them), and a swap paying out on Sui or Solana whose receiver can't be bound to the
+  user (no address of the user's there) is no reviewed reading (null) instead of red `unchecked_chain`. Today the
+  window is never given a Sui or Solana address (`ownAddresses` is `{evm, stellar}` until piece M5f), so every payout
+  there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
+  explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
+  one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
+  user's own Sui address, and Solana, with no entry, never has a card.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

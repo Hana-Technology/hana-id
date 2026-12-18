@@ -16,7 +16,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Function | `asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)` |
 | Shared objects | `Config` `0xcb734633…8b61` (initial shared version 515,353,333), connection `State` `0x3ee76d13…69bf` (515,353,329), both `&mut` |
 | Reading | `swap`, delivers on any other network whose own swap entry is live (`destinationCovered`) |
-| Waits on | S1 (what happens to a swap that expires unfilled) |
+| Waits on | S1 (what happens to a swap that expires unfilled), M5e (a deposit signed on Sui read as a Sodax deposit) |
 | Upgrade-watch records (`code`) | every Sui record (`sodax-sui-*`), `sodax-intents`, the hub's records, every network's hub assets and spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |
@@ -44,7 +44,14 @@ Journear's own reader (`packages/core/src/sodax-deposit.ts` `readSodaxSuiDeposit
    the connection's and the rate limits' caps all sit with `0x06b9841e…6c79`; its fourth key ("maven" and zero bytes)
    is not a valid Ed25519 point **[record]**. `Config.owner` (`0xfa6a…f962`, a single key) is read by no function of
    version 11 **[M5 plan read]**: to confirm.
-5. **Not a signing rule yet.** Nothing signed on Sui is read by the reviewed reading or the demo until pieces M5e and
+5. **Open question (the security review of PR 575): does the Config's version gate stop old package versions from
+   being called?** `transfer` aborts unless `Config.version` is 7, and `Config.version` is 7 while the package is
+   version 11 **[M5 plan read]**, so any earlier package whose `transfer` also checks 7 may still be callable against
+   the same Config. The reader pins one package id, so an old version's deposit is `not_sodax` and never signed; what
+   it matters for is M5e (the signing rule and the M5 plan's question 2) and whether an attacker-built transaction to
+   an old version could move a user's deposit differently. To read: each earlier version's `enforce_version` constant
+   and `transfer`, from their bytecode. **[NOT CHECKED]**
+6. **Not a signing rule yet.** Nothing signed on Sui is read by the reviewed reading or the demo until pieces M5e and
    M5f; signing this entry today changes only what other networks' swaps to Sui show (a card, with the user's own Sui
    address, when this entry is live too).
 

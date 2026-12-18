@@ -1118,6 +1118,37 @@ export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETW
 /** The hub assets whose hub words the record holds: every one of the table. */
 export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS;
 
+/**
+ * Sui's `spokeAssetManager[relay]` on the hub: a long Solidity `bytes` holding the UTF-8 text
+ * "{the Config's type origin}::asset_manager::{the Config's id}" (as @sodax/types names the asset manager). The text is
+ * derived from the record's own Config (its type's package, which must equal its `publisher.package`), never from the
+ * word itself, and the length word (2 × length + 1) and every data word (at keccak256(slot) + i) are held to it, slot
+ * and value, so a word re-pointed to another package or Config, or one missing, fails.
+ */
+function suiSpokeWordProblems(record: ReviewedProgramRecord, settings: EvmStorageRecord, relay: number, n: SodaxSuiNetwork): string[] {
+  const where = `${TAG} ${settings.id}: spokeAssetManager[${relay}]`;
+  const config = record.programs.find((p): p is SuiObjectRecord => p.kind === 'sui-object' && p.network === n.id && p.object === n.config.objectId);
+  const origin = config?.type.split('::')[0];
+  const publisher = (config?.fields as { publisher?: { package?: unknown } } | undefined)?.publisher?.package;
+  if (!config || !origin || !/^0x[0-9a-f]{64}$/u.test(origin) || publisher !== origin.slice(2)) return [`${where}: no recorded Config of ${n.name} ${n.config.objectId} whose type's package is its publisher's, to derive the word from`];
+  const text = Array.from(new TextEncoder().encode(`${origin}::asset_manager::${n.config.objectId}`), (b) => b.toString(16).padStart(2, '0')).join('');
+  const length = text.length / 2;
+  const base = mappingSlot(`0x${relay.toString(16)}`, 3);
+  const dataAt = BigInt(`0x${bytesToHex(keccak_256(hexToBytes(base.slice(2))))}`);
+  const want = [
+    { label: `spokeAssetManager[${relay}]`, slot: BigInt(base), value: `0x${(length * 2 + 1).toString(16).padStart(64, '0')}` },
+    ...Array.from({ length: Math.ceil(length / 32) }, (_, i) => ({ label: `spokeAssetManager[${relay}] data ${i}`, slot: dataAt + BigInt(i), value: `0x${text.slice(i * 64, i * 64 + 64).padEnd(64, '0')}` })),
+  ];
+  const problems: string[] = [];
+  for (const w of want) {
+    const got = settings.words.find((x) => x.label === w.label);
+    if (!got || BigInt(got.slot) !== w.slot || got.value.toLowerCase() !== w.value) problems.push(`${where}: ${w.label} isn't recorded as the text ${origin}::asset_manager::${n.config.objectId} (${length} bytes) at its own slot`);
+  }
+  const extra = settings.words.filter((x) => x.label.startsWith(`spokeAssetManager[${relay}] data `) && !want.some((w) => w.label === x.label));
+  if (extra.length > 0) problems.push(`${where}: data words past the text's end are recorded (${extra.map((x) => x.label).join(', ')})`);
+  return problems;
+}
+
 export function recordNetworkProblems(
   record: ReviewedProgramRecord,
   networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS,
@@ -1181,6 +1212,7 @@ export function recordNetworkProblems(
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
       if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.assetManager}`);
+      else if (n.kind === 'sui') problems.push(...suiSpokeWordProblems(record, settings, relay, n));
       for (const h of assetsOf(n)) {
         if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
           problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);

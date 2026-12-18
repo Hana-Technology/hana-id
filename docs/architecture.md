@@ -2534,10 +2534,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
    caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
    `readSodaxDeposit` still reads a Sui request as `not_sodax`. Since piece M5d Sui has its two reviewed entries
-   (`sodax-sui-swap`, `sodax-sui-bridge`, unsigned; `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
+   (`sodax-sui-swap`, `sodax-sui-bridge`, unsigned, both waiting on piece M5e; `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
-   a destination and Solana as a payout network. In the reviewed reading a payout on Sui or Solana the user's own
-   addresses can't receive on is today's window (null), no longer red `unchecked_chain`; a card on Sui needs Sui's
+   a destination and Solana as a payout network. In the reviewed reading a swap paying out on Sui or Solana the user's
+   own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
+   the generic red (no Sui or Solana address reaches it until piece M5f); a card on Sui needs Sui's
    entry of the reading live and the user's own Sui address; Solana never has a card. The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
    `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
    multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers

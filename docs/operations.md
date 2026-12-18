@@ -930,7 +930,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits and admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits and admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -10120,11 +10120,13 @@ Ethereum, 24 ledgers on Stellar: about two minutes on most, about 12 seconds on 
 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
-from must be within the same gap. A call a provider refuses (a JSON-RPC error) or answers with HTTP 429 or 5xx is
-asked once more of the same provider with the same parameters (the same block), and the second answer is judged as
-the first; a second refusal fails. A timeout, an unreachable provider, another HTTP status or a malformed, empty or
-oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum endpoint refuse one
-`eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was changed.)
+from must be within the same gap. A call that times out (10 s), can't reach the provider, is refused (a JSON-RPC
+error) or gets HTTP 429 or 5xx is asked once more of the same provider with the same parameters (the same block),
+after a 2 s pause, and the second answer is judged as the first; a second failure fails. Another HTTP status or a
+malformed, empty or oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum
+endpoint refuse one `eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was
+changed. On 2026-12-18 `rpc.soniclabs.com` timed out from one network for a while, and every Sonic program failed
+"only 1 of the 2 providers answered".)
 
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
 `packages/core/src/sodax-networks.ts`: `base`, `stellar`, `arbitrum`, `optimism`, `polygon`, `bnb`, `avalanche`,
@@ -10215,12 +10217,26 @@ What to do with one:
 adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
 output with the deploy's notes.
 
-**It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
+**Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
+but exit 0.
+
+| Exit | Last line | When | What to do |
+|---|---|---|---|
+| 0 | `OK: …` | every value matches the record on both providers | nothing |
+| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+
+On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
+there). Anything not in that list counts as exit 1: an unknown failure is never read as "just a provider".
+
+**It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
-or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
+or on another fork, or the record's providers of that network) says which case it is in, `<program> wasn’t checked:
+a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
+read`, and names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
 D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
@@ -10239,9 +10255,11 @@ and both owner Safes; so every record carries at least one reading.
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
-3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
-   provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
-   own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
+3. **A provider down** (exit 2, `UNAVAILABLE`, the provider named; or exit 1 when it is on another chain, stuck,
+   behind, or answering empty): the check has not run, and nothing says a program changed: don't switch the
+   reviewed calls off for this alone. Run it again later (an hour, then the next day). If a provider stays broken,
+   tell the Tech Lead: replacing it in the record with another operator's public endpoint is a reviewed change in its
+   own PR. Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a

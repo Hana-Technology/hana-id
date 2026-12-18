@@ -16,14 +16,17 @@ import { REVIEWED_PROGRAMS, SODAX_FEE_READING, type SodaxNetwork } from '@hana-i
 // The watch's tables: every Sodax network (Sui since piece M5c), and the hub assets whose hub words it records.
 import { WATCHED_SODAX_HUB_ASSETS as SODAX_HUB_ASSETS, WATCHED_SODAX_NETWORKS as SODAX_NETWORKS } from '../lib/reviewed-programs-check.ts';
 import { grpcWebResponse, suiReplay } from './sui-programs-fixture.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
+import { judgeCommand } from '../lib/deploy-env.ts';
 import {
   EIP1967_ADMIN_SLOT,
   EIP1967_BEACON_SLOT,
   EIP1967_IMPLEMENTATION_SLOT,
   MAX_HEAD_AGE_S,
   OZ_OWNABLE_SLOT,
+  PROGRAMS_EXIT,
+  PROGRAM_RETRY_PAUSE_MS,
   SAFE_FALLBACK_HANDLER_SLOT,
   SAFE_GUARD_SLOT,
   SAFE_NONCE_SLOT,
@@ -54,6 +57,8 @@ import {
 
 const env = loadEnv('sandbox-dev');
 const NOW = () => new Date('2026-12-15T12:00:00.000Z');
+/** The retry's pause, instant: the tests make no real wait. */
+const instant = async (_ms: number): Promise<void> => undefined;
 const NOW_S = Math.floor(NOW().getTime() / 1000);
 const SENTINEL = '0x0000000000000000000000000000000000000001';
 const ZERO_WORD = `0x${'0'.repeat(64)}`;
@@ -98,6 +103,10 @@ const BASE_AM = proxies.find((p) => p.id === 'sodax-asset-manager-base')!;
 const ARB_AM = proxies.find((p) => p.id === 'sodax-asset-manager-arbitrum')!;
 
 const host = (url: string) => new URL(url).host;
+/** What fetch throws when AbortSignal.timeout fires. */
+const timeOut = (): never => {
+  throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+};
 const [SONIC_A, SONIC_B] = RECORD.networks.sonic.providers.map((p) => host(p.url)) as [string, string];
 const [BASE_A, BASE_B] = RECORD.networks.base.providers.map((p) => host(p.url)) as [string, string];
 const [XLM_A, XLM_B] = RECORD.networks.stellar.providers.map((p) => host(p.url)) as [string, string];
@@ -328,7 +337,7 @@ function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefine
   return { fetch: fetchFn, seen, hosts };
 }
 
-const check = (w: ReturnType<typeof world>) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record: RECORD });
+const check = (w: ReturnType<typeof world>) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, pause: instant, record: RECORD });
 
 describe('checkReviewedPrograms: the record on both providers', () => {
   it('passes when both providers of every network answer the record, reading only, every EVM read at the lower block', async () => {
@@ -355,7 +364,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
 
   it('the CLI prints the checks and exits 0; it needs exactly one env', async () => {
     const lines: string[] = [];
-    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world().fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world().fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD });
     expect(code).toBe(0);
     expect(lines[0]).toBe("sandbox-dev: Sodax's programs are on mainnet; the record is the same for every env");
     expect(lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers");
@@ -371,7 +380,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     const r = await check(world(tweak));
     for (const re of want) expect(r.failures.some((f) => re.test(f)), `${re} in\n${r.failures.join('\n')}`).toBe(true);
     const lines: string[] = [];
-    expect(await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD })).toBe(1);
+    expect(await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD })).toBe(1);
     expect(lines.at(-1)).toMatch(/^FAILED: .*Sodax upgrade watch.*switch the reviewed calls off/u);
     return r;
   };
@@ -651,7 +660,9 @@ describe('a difference from the record fails, on every provider that shows it', 
     const err = await check(world((h) => (h[SONIC_A]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === HUB_WALLET.implementation ? Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'missing trie node' } }) : undefined))));
     expect(err.failures).toContain(`reviewed-programs sodax-hub-wallet: ${SONIC_A} eth_getCode: refused (error -32000)`);
     expect(err.failures).toContain('reviewed-programs sodax-hub-wallet: only 1 of the 2 providers answered: the check needs both');
-    expect(err.affects).toEqual([`sodax-hub-wallet differs or wasn’t read: ${ALL_FOUR}`]);
+    // Refused twice, nothing else wrong: the check couldn't run, it found no difference.
+    expect(err.affects).toEqual([`sodax-hub-wallet wasn’t checked: a provider didn’t answer: ${ALL_FOUR}`]);
+    expect(err.verdict).toBe('unavailable');
   });
 });
 
@@ -779,7 +790,7 @@ describe('the two providers must agree', () => {
     // Piece D: the intents contract carries both swap entries and the partner fee row: the check names them.
     expect(r.affects).toEqual([`sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
     const lines: string[] = [];
-    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD });
     expect(lines).toContain(`  affected: sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`);
     expect(r.failures.some((f) => new RegExp(`sodax-intents: the two providers disagree \\(implementationCodeHash: 0x[0-9a-f]{64} on ${SONIC_A}, 0x[0-9a-f]{64} on ${SONIC_B}\\)`, 'u').test(f))).toBe(true);
     expect(r.failures.some((f) => f.includes(`implementationCodeHash is`) && f.includes(`on ${SONIC_B}`))).toBe(true);
@@ -791,7 +802,7 @@ describe('the two providers must agree', () => {
     expect(r.failures.some((f) => /sodax-asset-manager-stellar: the two providers disagree \(wasmHash/u.test(f))).toBe(true);
   });
 
-  it('a refusal or an HTTP 429 or 5xx is asked once more of the same provider; a second one, a timeout or a bad answer is not (PR 509: PublicNode Ethereum refused one eth_getCode once)', async () => {
+  it('a refusal, an HTTP 429 or 5xx, a timeout or an unreachable provider is asked once more of the same provider after a pause; a second one or a bad answer is not (PR 509: PublicNode Ethereum refused one eth_getCode once)', async () => {
     const [ethA] = EVM_HOSTS.ethereum!;
     const rl = RECORD.programs.find((p): p is EvmProxyRecord => p.id === 'sodax-rate-limit-ethereum')!;
     const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === rl.proxy;
@@ -814,15 +825,46 @@ describe('the two providers must agree', () => {
     const r = await check(twice);
     expect(r.failures).toContain(`reviewed-programs ${rl.id}: ${ethA} eth_getCode: refused (error -32603)`);
     expect(twice.seen.filter((x) => x.host === ethA && isTarget(x.method, x.params))).toHaveLength(2);
-    // A malformed or empty answer, or a provider that can't be reached, is not asked again.
+    // A malformed or empty answer, or another HTTP status, is not asked again.
     for (const [what, answer] of [['empty', () => Response.json({ jsonrpc: '2.0', id: 1, result: '0x' })], ['not JSON', () => new Response('<html>')], ['HTTP 404', () => new Response('no', { status: 404 })]] as const) {
       const bad = world((h) => (h[ethA]!.raw = (m, p) => (isTarget(m, p) ? answer() : undefined)));
       expect((await check(bad)).failures.length, what).toBeGreaterThan(0);
       expect(bad.seen.filter((x) => x.host === ethA && isTarget(x.method, x.params)), what).toHaveLength(1);
     }
+    // Unreachable: asked twice, then no more.
     const down = world((h) => (h[ethA]!.down = true));
     await check(down);
-    expect(down.seen.filter((x) => x.host === ethA && x.method === 'eth_chainId')).toHaveLength(1);
+    expect(down.seen.filter((x) => x.host === ethA && x.method === 'eth_chainId')).toHaveLength(2);
+  });
+
+  it('a timeout, then an answer: asked again at the same block after a 2 s pause, and the check passes', async () => {
+    const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation;
+    let n = 0;
+    const w = world((h) => (h[SONIC_A]!.raw = (m, p) => (isTarget(m, p) && n++ === 0 ? timeOut() : undefined)));
+    const pauses: number[] = [];
+    const r = await checkReviewedPrograms({ fetch: w.fetch, now: NOW, record: RECORD, pause: async (ms) => void pauses.push(ms) });
+    expect(r.failures).toEqual([]);
+    expect(r.verdict).toBe('ok');
+    expect(pauses).toEqual([PROGRAM_RETRY_PAUSE_MS]);
+    expect(PROGRAM_RETRY_PAUSE_MS).toBe(2_000);
+    const asked = w.seen.filter((x) => x.host === SONIC_A && isTarget(x.method, x.params));
+    expect(asked).toHaveLength(2);
+    expect(asked[0]!.params).toEqual(asked[1]!.params);
+    // The same for a head read that times out once.
+    let k = 0;
+    const head = world((h) => (h[SONIC_A]!.raw = (m) => (m === 'eth_chainId' && k++ === 0 ? timeOut() : undefined)));
+    expect((await check(head)).verdict).toBe('ok');
+  });
+
+  it('a timeout twice: the provider is down, the check couldn’t run (unavailable), never "differs"', async () => {
+    const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation;
+    const w = world((h) => (h[SONIC_A]!.raw = (m, p) => (isTarget(m, p) ? timeOut() : undefined)));
+    const r = await check(w);
+    expect(w.seen.filter((x) => x.host === SONIC_A && isTarget(x.method, x.params))).toHaveLength(2);
+    expect(r.failures).toEqual([`reviewed-programs sodax-intents: ${SONIC_A} eth_getCode: timed out`, 'reviewed-programs sodax-intents: only 1 of the 2 providers answered: the check needs both']);
+    expect(r.verdict).toBe('unavailable');
+    expect(r.down).toEqual([`${SONIC_A} (Sonic)`]);
+    expect(r.affects).toEqual([`sodax-intents wasn’t checked: a provider didn’t answer: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
   });
 
   it('a provider down, refusing, on another chain or network: the check needs both', async () => {
@@ -862,7 +904,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
   const run = async (tweak: (h: Record<string, HostStub>) => void) => {
     const r = await check(world(tweak));
     const lines: string[] = [];
-    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD });
     return { r, lines, code };
   };
 
@@ -966,7 +1008,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(fork.notices).toEqual([expect.stringContaining(AFFECTED)]);
     // The record's Sonic providers not two independent ones: a network failure too.
     const [a] = RECORD.networks.sonic.providers;
-    const twin = await checkReviewedPrograms({ fetch: world((h) => nonceOn(h, SONIC, SONIC_SAFE, SONIC_SAFE.nonce + 1)).fetch, now: NOW, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [a!, a!] } } } });
+    const twin = await checkReviewedPrograms({ fetch: world((h) => nonceOn(h, SONIC, SONIC_SAFE, SONIC_SAFE.nonce + 1)).fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [a!, a!] } } } });
     expect(twin.notices).toEqual([expect.stringContaining(AFFECTED)]);
     // Stellar's two answers from ledgers too far apart (a failure found after the instance was read).
     const gap = RECORD.networks.stellar.maxHeightGap;
@@ -1084,7 +1126,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
 
   it('a record with no real counter fails (no notice forever): a Safe without a nonce, Stellar without a last change or settings', async () => {
     const noNonce: ReviewedProgramRecord = { ...RECORD, programs: RECORD.programs.map((p) => (p.id === SONIC_SAFE.id ? ({ ...p, nonce: undefined } as never) : p)) };
-    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: noNonce });
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: noNonce });
     expect(r.failures).toEqual([`reviewed-programs sodax-owner-safe-sonic: the record's nonce is missing, not a transaction count: record the Safe's slot 5 (\`safe('sonic', { nonce: <n> })\`)`]);
     expect(r.notices).toEqual([]);
     expect(r.affects.map((a) => a.split(' ')[0])).toEqual([SONIC_SAFE.id]);
@@ -1220,7 +1262,7 @@ describe('a provider stuck on old state, or behind the other, fails', () => {
     expect(r.affects).toContain(FEE_AFFECTED);
     for (const p of RECORD.programs) expect(r.affects.some((a) => a.startsWith(`${p.id} `))).toBe(p.network === 'sonic');
     const lines: string[] = [];
-    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.evm!.fork = 'other')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.evm!.fork = 'other')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD });
     expect(lines).toContain(`  affected: ${FEE_AFFECTED}`);
   });
 
@@ -1238,7 +1280,7 @@ describe('a provider stuck on old state, or behind the other, fails', () => {
 
   it("the record's Sonic providers not two independent https ones: the fee row is named", async () => {
     const [a] = RECORD.networks.sonic.providers;
-    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [a!, a!] } } } });
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [a!, a!] } } } });
     expect(r.failures).toContain('reviewed-programs: the record must name two providers of Sonic, on different hosts and run by different operators');
     expect(r.affects).toContain(FEE_AFFECTED);
   });
@@ -1413,7 +1455,7 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
   });
 
   it('a shape problem fails the check and its program is affected', async () => {
-    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: withPrograms((p) => (p.id === 'sodax-owner-safe-base' && p.kind === 'evm-safe' ? { ...p, address: '0x00000000000000000000000000000000000005af' } : p)) });
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: withPrograms((p) => (p.id === 'sodax-owner-safe-base' && p.kind === 'evm-safe' ? { ...p, address: '0x00000000000000000000000000000000000005af' } : p)) });
     expect(r.failures).toContain('reviewed-programs sodax-owner-safe-base: 0x00000000000000000000000000000000000005af owns no recorded proxy on "base"');
     expect(r.affects.some((a) => a.startsWith('sodax-owner-safe-base '))).toBe(true);
     expect(r.affects.some((a) => a.startsWith('sodax-asset-manager-base '))).toBe(true);
@@ -1421,7 +1463,7 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
 
   it('a wrongly keyed spoke fails the whole check, and its programs are affected', async () => {
     const { base, stellar: xlm, sonic } = RECORD.networks;
-    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });
     expect(r.failures).toContain('reviewed-programs BNB Chain: keyed "base" on chain 56, but Sodax\'s "base" is Base on chain 8453');
     for (const p of RECORD.programs.filter((x) => x.network === 'base')) expect(r.affects.some((a) => a.startsWith(`${p.id} `))).toBe(true);
   });
@@ -1458,7 +1500,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
   // Sodax's network table with Testchain in it, as a table with a third network would be.
   const TABLE3: readonly (typeof SODAX_NETWORKS)[number][] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
   const TESTCHAIN_PROGRAMS = ['sodax-asset-manager-testchain', 'sodax-asset-manager-settings-testchain', 'sodax-rate-limit-testchain', 'sodax-message-layer-testchain', 'sodax-message-validators-testchain', 'sodax-owner-safe-testchain'];
-  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly (typeof SODAX_NETWORKS)[number][] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
+  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly (typeof SODAX_NETWORKS)[number][] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, pause: instant, record, networks });
 
   it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
     const w = world3();
@@ -1754,6 +1796,7 @@ describe("deploy-check's reviewed-programs group", () => {
     env: {},
     localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
     programRecord: RECORD,
+    programPause: instant,
     now: NOW,
     wrangler: () => {
       throw new Error('no wrangler for a chain read');
@@ -1796,5 +1839,140 @@ describe("deploy-check's reviewed-programs group", () => {
     const lines: string[] = [];
     expect(await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], deps(w.fetch, lines))).toBe(1);
     expect(lines.some((l) => l.startsWith('FAIL: reviewed-programs sodax-intents: implementation is 0x5555'))).toBe(true);
+  });
+});
+
+// 2026-12-18: rpc.soniclabs.com timed out from one network, every Sonic program failed "only 1 of the 2 providers
+// answered", and the last line said to switch the reviewed calls off. A provider not answering is "the check couldn't
+// run" (exit 2), never "a program changed" (exit 1); both block.
+describe('a provider that doesn’t answer: the check couldn’t run (exit 2), still blocking', () => {
+  const SONIC_PROGRAMS = RECORD.programs.filter((p) => p.network === 'sonic');
+  const main = async (w: ReturnType<typeof world>) => {
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: w.fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: RECORD });
+    return { code, lines };
+  };
+  const UNAVAILABLE = (down: string) => `UNAVAILABLE: the check couldn’t run: no answer from ${down}. Nothing read differs. Run it again later; deploys stay blocked until it passes (docs/operations.md "Sodax upgrade watch")`;
+
+  it('Sonic’s first provider timing out (today’s case): exit 2, the line names it, every Sonic program “wasn’t checked”, no switch-off', async () => {
+    const w = world((h) => (h[SONIC_A]!.raw = () => timeOut()));
+    const { code, lines } = await main(w);
+    expect(SONIC_A).toBe('rpc.soniclabs.com');
+    expect(code).toBe(2);
+    expect(code).toBe(PROGRAMS_EXIT.unavailable);
+    expect(lines.at(-1)!.replace(/; \d+ notices? above for a person to read \(not failures\)$/u, '')).toBe(UNAVAILABLE('rpc.soniclabs.com (Sonic)'));
+    expect(lines.join('\n')).not.toMatch(/switch the reviewed calls off/u);
+    expect(lines).toContain(`FAIL reviewed-programs Sonic: ${SONIC_A} eth_chainId: timed out`);
+    const affected = lines.filter((l) => l.startsWith('  affected: '));
+    expect(affected).toHaveLength(SONIC_PROGRAMS.length);
+    for (const p of SONIC_PROGRAMS) expect(affected.some((l) => l.startsWith(`  affected: ${p.id} wasn’t checked: a provider didn’t answer: `)), p.id).toBe(true);
+    // Asked twice (the retry), at the head read, then not again: no program read on it.
+    expect(w.seen.filter((x) => x.host === SONIC_A).map((x) => x.method)).toEqual(['eth_chainId', 'eth_chainId']);
+  });
+
+  it('both Stellar providers unreachable: exit 2 naming both', async () => {
+    const { code, lines } = await main(world((h) => {
+      h[XLM_A]!.down = true;
+      h[XLM_B]!.down = true;
+    }));
+    expect(code).toBe(2);
+    expect(lines.at(-1)!.replace(/; \d+ notices? above for a person to read \(not failures\)$/u, '')).toBe(UNAVAILABLE(`${XLM_A} (Stellar), ${XLM_B} (Stellar)`));
+  });
+
+  it('an HTTP 503 twice, or a refusal twice: unavailable too', async () => {
+    for (const answer of [() => new Response('busy', { status: 503 }), () => Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal error' } })]) {
+      const { code, lines } = await main(world((h) => (h[BASE_B]!.raw = answer)));
+      expect(code).toBe(2);
+      expect(lines.at(-1)!.replace(/; \d+ notices? above for a person to read \(not failures\)$/u, '')).toBe(UNAVAILABLE(`${BASE_B} (Base)`));
+    }
+  });
+
+  it('a Sui provider unreachable or timing out: unavailable', async () => {
+    for (const fail of [() => Promise.reject(new TypeError('fetch failed')), null] as const) {
+      const w = world();
+      const inner = w.fetch;
+      const fetchFn = ((url: string | URL, init?: RequestInit) => {
+        if (host(String(url)) !== SUI_HOSTS[0]) return inner(url, init);
+        if (fail) return fail();
+        // No answer: wait for the abort of the call's time limit.
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+      }) as typeof fetch;
+      if (!fail) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const run = checkReviewedPrograms({ fetch: fetchFn, now: NOW, record: RECORD, pause: instant });
+        if (!fail) await vi.runAllTimersAsync();
+        const r = await run;
+        expect(r.verdict, fail ? 'unreachable' : 'timeout').toBe('unavailable');
+        expect(r.down).toEqual([`${SUI_HOSTS[0]} (Sui)`]);
+        expect(r.failures[0]).toBe(`reviewed-programs Sui: ${SUI_HOSTS[0]}: ${fail ? 'unreachable' : `no answer in ${10_000} ms`}`);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('a real difference while a provider is down: exit 1 and the switch-off line; the affected lines tell the two apart', async () => {
+    const NEW = '0x5555555555555555555555555555555555555555';
+    const w = world((h) => {
+      h[SONIC_A]!.raw = () => timeOut();
+      // Base's asset manager upgraded, on both Base providers.
+      for (const x of [BASE_A, BASE_B]) {
+        h[x]!.evm!.storage.get(BASE_AM.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(NEW));
+        h[x]!.evm!.code.set(NEW, '0x6080604055');
+      }
+    });
+    const { code, lines } = await main(w);
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: .*Sodax upgrade watch.*\(switch the reviewed calls off\)(?:;|$)/u);
+    expect(lines.some((l) => l.startsWith(`  affected: ${BASE_AM.id} differs or wasn’t read: `))).toBe(true);
+    expect(lines.some((l) => l.startsWith(`  affected: ${INTENTS.id} wasn’t checked: a provider didn’t answer: `))).toBe(true);
+    const r = await check(w);
+    expect(r.verdict).toBe('failed');
+    expect(r.down).toEqual([`${SONIC_A} (Sonic)`]);
+  });
+
+  it('the providers disagreeing, a provider on another chain, or one answering empty: exit 1, not 2', async () => {
+    const disagree = await main(world((h) => (h[XLM_B]!.stellar!.wasm = 'cd'.repeat(32))));
+    expect(disagree.code).toBe(1);
+    expect(disagree.lines.at(-1)).toMatch(/switch the reviewed calls off/u);
+    expect(disagree.lines.some((l) => l.includes('the two providers disagree'))).toBe(true);
+    expect((await main(world((h) => (h[BASE_A]!.evm!.chainId = 84532)))).code).toBe(1);
+    const empty = await main(world((h) => (h[SONIC_B]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation ? Response.json({ jsonrpc: '2.0', id: 1, result: '0x' }) : undefined))));
+    expect(empty.code).toBe(1);
+    // A record problem with a provider down: still 1.
+    const lines: string[] = [];
+    const noProgram = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.down = true)).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, chainId: 1 } } } });
+    expect(noProgram).toBe(1);
+  });
+
+  describe('every caller blocks on 2', () => {
+    it('check-reviewed-programs.ts passes the exit code through unchanged', () => {
+      const src = readFileSync(new URL('../check-reviewed-programs.ts', import.meta.url), 'utf8');
+      expect(src).toMatch(/^\s*process\.exitCode = await checkReviewedProgramsMain\(process\.argv\.slice\(2\)\);$/mu);
+      expect(src.match(/process\.exitCode/gu)).toHaveLength(1);
+    });
+
+    it('deploy-check --only reviewed-programs: fails (exit 1) with the "couldn’t run" line, never OK', async () => {
+      const lines: string[] = [];
+      const code = await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], {
+        fetch: world((h) => (h[SONIC_A]!.raw = () => timeOut())).fetch,
+        loadManifest: () => env,
+        log: (l) => lines.push(l),
+        env: {},
+        localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
+        programRecord: RECORD,
+        programPause: instant,
+        now: NOW,
+      });
+      expect(code).not.toBe(0);
+      expect(lines).toContain(`  reviewed-programs  ${UNAVAILABLE('rpc.soniclabs.com (Sonic)')}`);
+      expect(lines).toContain(`FAIL: reviewed-programs Sonic: ${SONIC_A} eth_chainId: timed out`);
+      expect(lines.some((l) => l.startsWith('OK'))).toBe(false);
+    });
+
+    it('deploy:env, deploy:all and the deploy console (their step judge, judgeCommand): exit 2 is a failure', () => {
+      for (const kind of ['check', 'deploy', 'gen'] as const) expect(judgeCommand({ code: 2, output: UNAVAILABLE('x (Sonic)') }, kind), kind).toEqual({ ok: false, why: 'exit 2' });
+      expect(PROGRAMS_EXIT).toEqual({ ok: 0, failed: 1, unavailable: 2 });
+    });
   });
 });

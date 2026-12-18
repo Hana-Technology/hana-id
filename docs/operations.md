@@ -2120,6 +2120,31 @@ file it signs with (by its path only), asks you to type the env name, reads the 
 sends **one** transaction. There is no `--yes`: without a terminal (an assistant's shell, a pipe) a step refuses before
 it reads anything. `--dry-run` does every check and shows the plan, asks nothing and sends nothing (no terminal needed).
 
+**The transaction's plan and its code** (deploy console phase 3, 2026-12-18; D1182). Each step that signs works out,
+beside the lines it prints, a plan of the one transaction (`TxPlan`, `scripts/lib/tx-plan.ts`): the signer account, the
+public key of the key file it will load, the receiver, and each action's method, arguments as JSON, gas and deposit;
+for `execute_upgrade` the wasm by its code hash, not its bytes. The public key is the key file's `public_key` field:
+only `councilPublicKey` and `legacyCredentialPublicKey` open the file at plan time, and they return public fields only;
+the secret key is parsed only inside the send. The public key is part of the plan, so it is in the typed code and the full comparison, and a different key is
+refused at send. On chain, any full-access key of the member account would have the same effect, so the binding that
+matters is the signer account, the receiver and the actions. Before the question the step refuses unless that key
+is a full-access key of the signer on chain (`view_access_key_list`), and a key file whose `account_id` names another
+account is refused (the name is printed only when it is a NEAR account name). The send builds its transaction from that
+plan, so what is shown is what is sent. The plan's code is `<env>-<6 hex>` (as `deploy:all`'s code) of a SHA-256 of
+only those fields and a random value of the run (`txCode`): no balance or other line that moves between readings, and
+a code typed for an earlier run of the same step is refused. After your answer the chain is read and judged again, and
+the transaction is compared in full with the one shown at the question (all its fields, not only the 6-hex code); if
+it differs (the bond changed, the key file was replaced), the step refuses, "The plan changed. Read it again.", before
+any key is loaded. The send is given that same frozen plan. The key it then loads must be the plan's public key, and
+execute's wasm must still hash to the plan's, else the same refusal; a key that can't be loaded is refused too ("could
+not load the key"). Either way nothing is sent, and the step says so. The CLI is unchanged: it asks for the env name,
+as before, and prints no code. The deploy console will ask for the code instead (the lib's `confirmWith: 'code'`).
+Then propose also refuses a council bond other than `contracts/sputnik/policy.json`'s (the CLI shows the bond and goes
+on, as before). `onPlan` gives the console a frozen copy of the plan, the code and the key file's path, never a key: a
+hook can't change what is signed (one that tries stops the step, nothing sent). Planned for the console's signing buttons (P3): the console runs
+the judge only on a person's action, in a console started with `--sign`, never on a page refresh, and ties each answer
+to its run token and question id.
+
 **Only sandbox envs owned by their council** (`sandbox*`, testnet, `ownerKind: "sputnik"`). Any other env is refused:
 outside dev envs new code is only a published reproducible build (D86, D457), which these commands don't make; use
 "Upgrading the governance contract" below with `--wasm`. A manifest that isn't testnet is refused before anything else,
@@ -2163,7 +2188,8 @@ is picked for you. Proposing is not an approval. It prints the proposal's number
 **One run casts one vote, as one member**: there is no way to approve as two members in one run (no `--approve-with`;
 a flag given twice is refused). The second approval is the same command, run by a different person with their own
 `--member`. Before it asks, it shows the proposal (who proposed it, who approved so far) and checks that the code hash
-it proposes is the one in this checkout's record. On sandbox-dev that is the same machine, record and wasm the proposer
+it proposes is the one in this checkout's record. It reads the proposal on two providers, the env's `rpc` and
+`rpcFallback`, and refuses unless both say testnet and show the same proposal (proposer, description, call, time). On sandbox-dev that is the same machine, record and wasm the proposer
 used, so it checks that the proposal is the one `contract:propose` made, **not** that a second person looked at the code
 independently. An approver on another machine builds a different hash (the build isn't reproducible: see "Four eyes"),
 is refused, and would fall back to `admin owner:vote`, which checks no code at all. It also refuses while another
@@ -2218,6 +2244,10 @@ env whose live code was never noted (sandbox-dev's v7 upgrade predates the recor
 | the relayer's keychain key missing | | | ✓ |
 | the wasm changed while the question waited (read and hashed again just before sending) | | | ✓ |
 | a wrong or empty answer to the question; a state that changed while it waited | ✓ | ✓ | ✓ |
+| the transaction changed while the question waited (its code differs), or the key loaded isn't the plan's key | ✓ | ✓ | ✓ |
+| a key file that names no `public_key`, or whose `account_id` is another account; a key that isn't a full-access key of the signer on chain | ✓ | ✓ | ✓ |
+| asked for the code (the console): a council bond other than `contracts/sputnik/policy.json`'s | ✓ | | |
+| the second provider (`rpcFallback`) shows another proposal, can't be read, isn't testnet, or the manifest has none | | ✓ | |
 
 **A busy RPC no longer refuses a step (reads retry, sends never).** Every NEAR read the scripts make
 (`scripts/lib/near.ts`: the JSON-RPC methods `status`, `block`, `query`, and `tx` as a status read by hash, never with
@@ -2252,10 +2282,11 @@ the fallback. What the tool does **not** give, plainly:
   On one machine that is the proposer's own build; on another machine the build isn't reproducible, so the hash differs
   and the approval is refused (that approver could still vote with `admin owner:vote`, which checks no code). Real
   four eyes on the code across machines needs `cargo near build reproducible-wasm` (D86, D457); this doesn't add it.
-- **One RPC is trusted for the proposal.** `contract:approve` reads the proposal from the env's `rpc` only. The vote it
-  sends is `act_proposal(id, VoteApprove, memo)`: the pinned Sputnik (3.31, `7764926c`, `sputnikdao2/src/proposals.rs`)
-  takes no proposal-kind argument, so the vote isn't tied on chain to the content that was checked. A proposal's content
-  can't change after it is added and ids aren't reused, so the risk is an RPC that lies about it, not the DAO.
+- **The vote isn't tied on chain to the proposal it checked.** The vote it sends is `act_proposal(id, VoteApprove,
+  memo)`: the pinned Sputnik (3.31, `7764926c`, `sputnikdao2/src/proposals.rs`) takes no proposal-kind argument
+  (checked again 2026-12-18). A proposal's content can't change after it is added and ids aren't reused, so the risk is
+  a provider that lies about it: since 2026-12-18 `contract:approve` reads it on `rpc` and `rpcFallback` and refuses
+  unless they agree, so it takes both lying the same way.
 - **The terminal check stops accidents, not people.** It reads `process.stdin.isTTY`; a pseudo-terminal wrapper passes.
   It keeps a script or an assistant's shell from signing by mistake; it doesn't prove a person typed the answer.
 
@@ -4826,7 +4857,7 @@ today's token_first, in every env. It changes the auth pages only: no Worker var
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
 second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
 
-### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
+### Before switching it on (the go-live steps, D1057 answer 4; step 1 done 2026-12-18)
 
 All four, in this order, before the constant changes on a branch that real users' pages are built from:
 
@@ -4835,7 +4866,8 @@ All four, in this order, before the constant changes on a branch that real users
    account. B is this order exactly; C must still give `tokenHasPiiLockout: false` (a plain openid sign-in of an
    account that granted `email` carries no `email` claim: if it ever does, every swapped sign-in stops with
    `token_has_pii`); D must still answer silently (`silentAccessToken: true`). Record the summary in
-   `docs/context.md`. Any failure: stop, the constant stays off.
+   `docs/context.md`. Any failure: stop, the constant stays off. **Done 2026-12-18:** every leg passed for all three
+   accounts (`docs/context.md` "Sign-in first: legs B, C and D re-run").
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
    failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
 3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an
@@ -10310,11 +10342,16 @@ it, the Config's `latest_package_id`). Then:
 id, which the shared object's listing doesn't reach. Their ids are compared and their sizes move with every deposit or
 delivery. That is accepted: only the pinned package's code writes them, and a new package fails the check first.
 
+**On Sonic, for Sui (piece M5d):** the hub's words for relay id 21 (`relayMode[21]`, `spokeAssetManager[21]`, which
+holds the UTF-8 text `0xa17a…f922::asset_manager::0xcb73…8b61`, `assets[21][…]` for SUI and USDC, keyed by the full
+coin type's UTF-8 text, and `perChain[21]`, the same three validators, three of three) and Sui's two hub assets are
+recorded like every other network's (`spokeAssetManager[21]`'s length and five data words are held, slot and value, to
+the text derived from the recorded Config: its type's package, which must be its publisher's, and its id), read 2026-12-18 at Sonic block 84,264,068 from both providers. A guard keeps
+them: once any reviewed entry is on Sui or names a Sui record (every entry since Sui's two), the record check fails
+without them. Every Sui record carries every entry: Sui's own two, and every other, which may deliver on Sui.
+
 **Not watched on Sui yet:** the code of the connection and rate-limit packages the
-reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched), and the hub's words
-for relay id 21 on Sonic (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`):
-they need a Sonic read. A guard makes them due: once any reviewed entry is on Sui or names a Sui record (piece M5d),
-the record check fails until they are recorded.
+reviewed package links to (immutable, pinned by the linkage table; their UpgradeCaps are watched).
 
 **Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
 it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D; on the hub asset manager, the
@@ -11227,7 +11264,7 @@ This table only says what each kind means:
 | `unverifiable_key_change` | A pending change the owner proposed for an issuer other than Google and email (the watchdog has neither a JWKS nor pins for it; one the updater proposed is a `forged_key_change`) | [`unverifiable-key-change`](playbooks.md#unverifiable-key-change) |
 | `signer_policy_mismatch`; warning `signer_policy_transition` | The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) differs from the pins. Critical and **paused** when the chain's policy is weaker (a lower `required`, a signer the pins don't list, active email keys with no signer policy, an overlap with the previous policy longer than the contract's 10 min + 5 min, D191); critical, no pause, for an email issuer nobody pinned or a pre-v3 one. Warning, no pause, for what a planned change passes through: a pinned signer not in the policy yet, the `set_issuer("email")` → `mark_self_issued("email")` gap, a higher `required` on chain, a normal overlap | [`signer-policy-mismatch`](playbooks.md#signer-policy-mismatch) |
 | `unrecorded_wallets` | `get_config().unrecorded_wallets` is true on an env that isn't a dev env (D139): links are refused until the owner calls `accept_unrecorded_wallets`; it must never show on mainnet. Alert only | [`unrecorded-wallets`](playbooks.md#unrecorded-wallets) |
-| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). From contract v7 the passkey removal wait (`retire_delay_ms`, and a decrease waiting in `pending_retire_delay`: a shorter wait lets a stolen backup remove a user's passkey sooner), and from v6 the passkey addresses (`passkey_origins` dropped or changed at once, `pending_passkey_origins` an addition waiting `governance_delay_ms`). The upgrade alone raises only `state_version` for these; a change made since, also before the watchdog build that watches them was deployed, pages at its first run. Also `pending_updater_keys` (normally empty). A change that takes force and is undone between two runs is invisible only where `governance_delay_ms` is under 5 min (dev envs). Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
+| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, a signer code hash that differs from the last run's (`code_hash`, its `view_account`, read apart from the views: also an upgrade whose `pending_upgrade` came and went between two runs, a `DeployContract` signed with sandbox-dev's full-access key, which makes none, and new code that breaks a view, then with `details.views: "unread"`, paged once; not code swapped and swapped back between two runs, nor a change an RPC that keeps answering the old hash hides; a run that can't read the hash compares nothing), `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). From contract v7 the passkey removal wait (`retire_delay_ms`, and a decrease waiting in `pending_retire_delay`: a shorter wait lets a stolen backup remove a user's passkey sooner), and from v6 the passkey addresses (`passkey_origins` dropped or changed at once, `pending_passkey_origins` an addition waiting `governance_delay_ms`). The upgrade alone raises only `state_version` for these; a change made since, also before the watchdog build that watches them was deployed, pages at its first run. Also `pending_updater_keys` (normally empty). A change that takes force and is undone between two runs is invisible only where `governance_delay_ms` is under 5 min (dev envs); there an upgrade's pending phase can also fall between two runs, so the first page is the new code (`code_hash`), not `pending_upgrade`. Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
 | `automatic_action` | The watchdog acted again for an incident it already alerted (e.g. paused again after an unpause, or deleted an updater key added while a forged key is still active) | [`watchdog-acted-again`](playbooks.md#watchdog-acted-again) |
 | `protective_action_failed` | A cancel, pause or updater-key deletion the watchdog sent failed, or a forged change it tried to cancel was executed first (or it couldn't tell) | [`protective-action-failed`](playbooks.md#protective-action-failed) |
 | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` | The watchdog can't act: its account isn't a contract watchdog, its key is missing or bad, or its RPC is on another chain; until fixed nothing cancels forged keys. `pins_invalid`: `EMAIL_PINS` is unreadable, so every email key counts as unpinned (cancelled, paused on; their alerts say `pins_unreadable`); `pins_invalid:identity`: `IDENTITY_PINS` is unreadable, so every published identity key pages as unpinned; `pins_invalid:identity_no_iss`: `IDENTITY_PINS` without `IDENTITY_ISS`, so the identity check can't run (it then resolves nothing) | [`watchdog-cannot-act`](playbooks.md#watchdog-cannot-act) |
@@ -11246,6 +11283,7 @@ This table only says what each kind means:
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
 | `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
 | info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
+| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,
@@ -12852,7 +12890,10 @@ manifest's `signer`, `RPC` = the manifest's `rpc`, `MEMBER` = the approving coun
    The summary prints the code hash. Built on the machine the PR was built on it is
    `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (626,599 bytes); another machine can get another hash (cargo
    registry paths), in which case check the summary's hash against a second build on the same machine. The watchdog
-   reports the pending upgrade (`governance_change`): expected, acknowledge it.
+   reports the pending upgrade (`governance_change`, `pending_upgrade`) only when a run falls inside the delay: on a
+   dev env whose `governance_delay_ms` is under its 5-min period (sandbox-dev) the pending phase can come and go
+   between two runs. Either way the run after step 4 sees a code hash that differs from the last run's
+   (`governance_change`, `code_hash`, with `state_version` when the layout changes): expected, acknowledge it.
 4. **Wait `governance_delay_ms`** (60 s on sandbox-dev; the last approval prints the time), then **execute**:
    ```sh
    corepack pnpm contract:execute $ENV                                                   # execute_upgrade: deploy + migrate, one receipt

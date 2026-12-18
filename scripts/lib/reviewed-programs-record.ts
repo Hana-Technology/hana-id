@@ -723,6 +723,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'relayMode[4]', slot: '0x9321edea6e3be4df59a344b401fab4f888b556fda1f954244cff9204bad624b8', value: ZERO_WORD },
         { label: 'relayMode[6]', slot: '0x13acf3fc7bed94759963f076d5d3443d88732026bffc8253bdf4a6e65f21ecc5', value: ZERO_WORD },
         { label: 'relayMode[2]', slot: '0x6add646517a5b0f6793cd5891b7937d28a5b2981a5d88ebc7cd776088fea9041', value: ZERO_WORD },
+        // Sui (relay 21; piece M5d): read 2026-12-18 at Sonic block 84,264,068 from both providers, agreeing.
+        { label: 'relayMode[21]', slot: '0xb29f796e1978e2043677a1f0396c8f9106e30db6bae4734a9de4f7fffa6f3fb8', value: ZERO_WORD },
         // Short bytes (20): the data and its length (2 × 20) in one word.
         { label: 'spokeAssetManager[30]', slot: '0x6117fee2f1274e1b392d2c3fe842478040a980d896757f38cbfe2ceebfa9f55f', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         // Long bytes (40, the Stellar asset manager's ScVal XDR): 2 × 40 + 1 in the slot, the data at keccak256(slot).
@@ -735,6 +737,14 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'spokeAssetManager[4]', slot: '0x83ec6a1f0257b830b5e016457c9cf1435391bf56cc98f369a58a54fe93772465', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         { label: 'spokeAssetManager[6]', slot: '0xc69056f16cbaa3c616b828e333ab7d3a32310765507f8f58359e99ebb7a885f3', value: '0x5bdd1e1c5173f4c912cc919742fb94a55ecfaf86000000000000000000000028' },
         { label: 'spokeAssetManager[2]', slot: '0xc3a24b0501bd2c13a7e57f2db4369ec4c223447539fc0724a9d55ac4a06ebd4d', value: '0x39e77f86c1b1f3fbab362a82b49d2e86c09659b4000000000000000000000028' },
+        // Sui: 149 bytes (a long `bytes`: 2 × 149 + 1 = 299), the UTF-8 text "0xa17a…f922::asset_manager::0xcb73…8b61": the
+        // package where the asset manager's types were first published (the delivery's target type) and the `Config`.
+        { label: 'spokeAssetManager[21]', slot: '0x94f2575c7592b1dfd5a8846a17482da7b0e38fb10c93880d74916c5f16792464', value: numberWord(299) },
+        { label: 'spokeAssetManager[21] data 0', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8c', value: '0x3078613137613430393136346431363736646237316234313161623530383133' },
+        { label: 'spokeAssetManager[21] data 1', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8d', value: '0x6261326337646435343764326466353338633639393034393536366631666639' },
+        { label: 'spokeAssetManager[21] data 2', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8e', value: '0x32323a3a61737365745f6d616e616765723a3a30786362373334363333393334' },
+        { label: 'spokeAssetManager[21] data 3', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8f', value: '0x3062376638646561343066636166623730373231646332666366613765383632' },
+        { label: 'spokeAssetManager[21] data 4', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f90', value: '0x3661383966643935346434366331663932386236310000000000000000000000' },
         // What a deposit of each token mints on the hub (`overrideToken` re-points it).
         { label: 'assets[30][ETH]', slot: '0xc17aa066ad4087c6bd0a5a817dd9425f941370a971b89568f7daf6a4c0c1fe0e', value: addressWord('0x70178089842be7f8e4726b33f0d1569db8021faa') },
         { label: 'assets[30][USDC]', slot: '0xa8ee91b8b5881cdf7126af1e463c8d20576b1fd1596dc122af68f50b3c4e0297', value: addressWord('0x72e852545b024ddcbc5b70c1bcbdaa025164259c') },
@@ -753,6 +763,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'assets[6][USDC]', slot: '0xce74f1e4927e033feb8c05215cccb826d5bc2f6ea263991ad51da34c1c4dc75c', value: addressWord('0x41abf4b1559ff709ef8150079bcb26db1fffd117') },
         { label: 'assets[2][ETH]', slot: '0xfca27dc9c61fa5048bd825119b4168d3d9e6c81a34f72d793e19eb85ffa240e1', value: addressWord('0xaeafa26e43f46cd83efe89b1e57c858eb5685a24') },
         { label: 'assets[2][USDC]', slot: '0x8fb78f519ae24273324f6ba94f7edecb3923c61208d1c5d73af9d12ba3f98a5e', value: addressWord('0x46bd0ce9b2b455ac4377cd142ecb8b719715197d') },
+        // Sui's keys are the UTF-8 coin type with "0x" and the full 64-character address, as the deposit's `token` is.
+        { label: 'assets[21][SUI]', slot: '0xa83ac3c0cd15c90759365aa7503b401938ec715cf6ea03cc130e38f91fdb1258', value: addressWord('0x4676b2a551b25c04e235553c1c81019337384673') },
+        { label: 'assets[21][USDC]', slot: '0xf50e363011b577ceda3c207ff37a376430b2d940cff425ad233b8726dd01c576', value: addressWord('0x5635369c8a29a081d26c2e9e28012fca548ba0cb') },
       ],
     },
     proxy({
@@ -818,6 +831,12 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'perChain[2] validators[1]', slot: '0xce69ad09c79cd38934b567412ffa82bf024fcb938a8b7ec112fb038de5047bb3', value: addressWord(VALIDATOR_B) },
         { label: 'perChain[2] validators[2]', slot: '0xce69ad09c79cd38934b567412ffa82bf024fcb938a8b7ec112fb038de5047bb4', value: addressWord(VALIDATOR_C) },
         { label: 'perChain[2] threshold', slot: '0x89832631fb3c3307a103ba2c84ab569c64d6182a18893dcd163f0f1c2090733b', value: numberWord(3) },
+        // Sui (relay 21; piece M5d), read 2026-12-18 at Sonic block 84,264,068 from both providers: the same three, three of three.
+        { label: 'perChain[21] validators length', slot: '0xdcae836ed36bf3d20474cfcca00229d5b3b00239a2a956d8ca4bf29e25a7143c', value: numberWord(3) },
+        { label: 'perChain[21] validators[0]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68ea', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[21] validators[1]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68eb', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[21] validators[2]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68ec', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[21] threshold', slot: '0xdcae836ed36bf3d20474cfcca00229d5b3b00239a2a956d8ca4bf29e25a7143d', value: numberWord(3) },
       ],
     },
     proxy({
@@ -849,6 +868,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     hubAsset({ id: 'sodax-hub-asset-avalanche-usdc', name: 'Sodax hub asset: Avalanche USDC', proxy: '0x41abf4b1559ff709ef8150079bcb26db1fffd117', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-ethereum-eth', name: 'Sodax hub asset: Ethereum ETH', proxy: '0xaeafa26e43f46cd83efe89b1e57c858eb5685a24', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-ethereum-usdc', name: 'Sodax hub asset: Ethereum USDC', proxy: '0x46bd0ce9b2b455ac4377cd142ecb8b719715197d', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
+    // Sui's two (piece M5d; read 2026-12-18 at Sonic block 84,264,068, both providers): the same implementation and the
+    // hub assets' usual proxy build.
+    hubAsset({ id: 'sodax-hub-asset-sui-sui', name: 'Sodax hub asset: Sui SUI', proxy: '0x4676b2a551b25c04e235553c1c81019337384673', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-sui-usdc', name: 'Sodax hub asset: Sui USDC', proxy: '0x5635369c8a29a081d26c2e9e28012fca548ba0cb', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     // Its nonce read 2026-12-16T19:58Z at Sonic block 84,201,745, both providers agreeing (D1140).
     safe('sonic', { nonce: 449 }),
     proxy({

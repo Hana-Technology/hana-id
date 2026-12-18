@@ -289,10 +289,11 @@ const governanceChange: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.",
+    "An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, new code on the signer, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.",
   signals: [
     'Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).',
-    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.',
+    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`, `code_hash`.',
+    "`code_hash`: the signer's code hash differs from the last run's. Normally the run after an executed upgrade; on a dev env whose `governance_delay_ms` is under 5 min it can be the first sign of the upgrade (its `pending_upgrade` came and went between two runs). With no council upgrade at all it was a `DeployContract` signed with the signer's full-access key (sandbox-dev only). `details.views: \"unread\"`: the hash was read but the views failed (new code that broke one), so nothing else was diffed this run. Not seen: code swapped and swapped back between two runs, or an RPC that keeps answering the old hash.",
     'Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.',
   ],
   impact: [
@@ -328,6 +329,13 @@ const governanceChange: Playbook = {
       detail:
         "`passkey_config_unavailable`: read `get_passkey_config` yourself (`governance:status`, or a view call) and check the addresses against the council's proposals while the watchdog can't. `read_failed` that persists: the RPC (`rpc_failing` follows). `malformed` or `missing`: an upgrade changed the view, so match `pending_upgrade` / `state_version` with a council proposal (unexpected-owner-action if none) and update the watchdog for the new view.",
       commands: [c.governanceStatus, c.ownerProposals],
+    },
+    {
+      title: 'New code on the signer',
+      who: 'the Tech Lead',
+      detail:
+        "`code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow unexpected-owner-action. With `details.views: \"unread\"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again.",
+      commands: [c.ownerProposals, c.governanceStatus],
     },
     {
       title: 'A removed Google kid Google still publishes',
@@ -765,6 +773,31 @@ const configMatured: Playbook = {
   followUps: [],
   refs: ['docs/contract-interface.md#delays', 'D86'],
   related: ['unexpected-owner-action'],
+};
+
+const codeHashBaseline: Playbook = {
+  id: 'code-hash-baseline',
+  title: "The signer's code hash recorded as a baseline (info)",
+  kind: 'alert',
+  alertKinds: ['code_hash_baseline'],
+  severity: 'info',
+  status: 'live',
+  summary: "The watchdog's last stored snapshot had no signer code hash, so this run's hash became the baseline without a comparison.",
+  signals: ['Info `code_hash_baseline` with `details.code_hash`.'],
+  impact: ['Expected once, at the first run of the watchdog build that reads the code hash. Code deployed before that run is not compared: it is taken as the starting point.'],
+  steps: [
+    {
+      title: 'Check the baseline is the code the council deployed',
+      who: 'the Tech Lead',
+      detail:
+        "Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow governance-change's \"New code on the signer\".",
+      commands: [c.governanceStatus, c.watchdogStatus],
+    },
+  ],
+  verify: ['Later runs raise no `code_hash_baseline`; a later code change pages `governance_change` (`code_hash`).'],
+  followUps: [],
+  refs: ['docs/operations.md#watchdog-alerts-runbook'],
+  related: ['governance-change', 'watchdog-compromised'],
 };
 
 const watchdogFirstRun: Playbook = {
@@ -1272,6 +1305,7 @@ export const ALERT_PLAYBOOKS: readonly Playbook[] = [
   confirmFailed,
   keyChangeLifecycle,
   configMatured,
+  codeHashBaseline,
   watchdogFirstRun,
   relayerOutOfFunds,
   signerPolicyMismatch,

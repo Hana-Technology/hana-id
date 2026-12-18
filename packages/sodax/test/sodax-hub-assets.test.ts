@@ -4,7 +4,7 @@
 // Sodax lists on that network, its hub asset is the one Sodax gives it, and its decimals are Sodax's too; each sodaUSDC
 // vault member is Sodax's USDC on its network. A @sodax/types upgrade that moves any of these fails this test, so the
 // tables are re-reviewed before they ship (docs/program-review.md "When").
-import { SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS, SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_PAYOUT_MEMBERS } from '@hana-id/core/decode';
+import { SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS } from '@hana-id/core/decode';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
 import { ChainKeys, relayConfig, spokeChainConfig } from '@sodax/types';
 import { describe, expect, it } from 'vitest';
@@ -25,6 +25,7 @@ const SODAX_KEYS: Readonly<Record<string, string>> = {
   avalanche: ChainKeys.AVALANCHE_MAINNET,
   ethereum: ChainKeys.ETHEREUM_MAINNET,
   sui: ChainKeys.SUI_MAINNET,
+  solana: ChainKeys.SOLANA_MAINNET,
 };
 const keyOf = (network: string): string => {
   const key = Object.hasOwn(SODAX_KEYS, network) ? SODAX_KEYS[network] : undefined;
@@ -44,6 +45,11 @@ describe('the Sodax network table vs @sodax/types', () => {
       expect(config.addresses.assetManager.split('::').slice(1)).toEqual(['asset_manager', n.config.objectId]);
       expect(config.addresses.assetManager.split('::')[0]).not.toBe(n.assetManager.package);
       expect(config.addresses.connection!.split('::').slice(1)).toEqual(['connectionv3', n.connection.objectId]);
+    } else if (n.kind === 'solana') {
+      // Solana (piece M6b): the two programs a deposit names. Its rate-limit id there is an older, closed program: no
+      // deposit names it, and the reader doesn't take it from here.
+      expect(config.addresses.assetManager).toBe(n.assetManager.program);
+      expect(config.addresses.connection).toBe(n.connection.program);
     } else expect(config.addresses.assetManager).toBe(n.assetManager);
     if (n.kind === 'evm') expect(config.chain.chainId).toBe(n.chainId);
     expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[key]).toBe(BigInt(n.relayChainId));
@@ -61,18 +67,9 @@ describe('the Sodax network table vs @sodax/types', () => {
     expect(net.messageLayer ?? '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed').toBe(connection);
   });
 
-  // Stage A1: Solana and Sui (a spoke network since piece M5b, but still payout only for the demo), the mainnet demo's
-  // swaps and bridge to them.
+  // Stage A1: Solana and Sui (spoke networks since pieces M6b and M5b, but still payout only for the demo), the mainnet
+  // demo's swaps and bridge to them.
   const PAYOUT_KEYS = { solana: ChainKeys.SOLANA_MAINNET, sui: ChainKeys.SUI_MAINNET } as const;
-  it.each(SODAX_PAYOUT_NETWORKS.map((n) => [n.id, n] as const))('%s (payout only): its relay id', (_id, n) => {
-    expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[PAYOUT_KEYS[n.id]]).toBe(BigInt(n.relayChainId));
-  });
-
-  it.each(SODAX_USDC_VAULT_PAYOUT_MEMBERS.map((m) => [m.network, m] as const))('the sodaUSDC vault member on %s (payout only) is Sodax’s USDC there', (_n, m) => {
-    const usdc = tokensOf(PAYOUT_KEYS[m.network]).find((t) => t.symbol === 'USDC');
-    expect(usdc?.hubAsset.toLowerCase()).toBe(m.hubAsset.toLowerCase());
-    expect(usdc?.decimals).toBe(m.decimals);
-  });
 
   it.each([
     ['solana', MAINNET_DEMO.solana],
@@ -99,11 +96,13 @@ describe('the Sodax network table vs @sodax/types', () => {
 describe('the Sodax hub-asset table vs @sodax/types', () => {
   it.each(SODAX_HUB_ASSETS.map((h) => [`${h.symbol} on ${h.network}`, h] as const))('%s', (_n, h) => {
     const listed = tokensOf(keyOf(h.network));
-    // Sodax names a Stellar token by its asset contract, an EVM coin by the zero address, SUI by its long coin type.
+    // Sodax names a Stellar token by its asset contract, an EVM coin by the zero address, SUI by its long coin type, SOL
+    // by the System program's id.
     const kind = SODAX_NETWORKS.find((n) => n.id === h.network)?.kind;
-    const native = kind === 'sui' ? `0x${'0'.repeat(63)}2::sui::SUI` : '0x0000000000000000000000000000000000000000';
+    const native = kind === 'sui' ? `0x${'0'.repeat(63)}2::sui::SUI` : kind === 'solana' ? '11111111111111111111111111111111' : '0x0000000000000000000000000000000000000000';
     const id = kind === 'stellar' ? h.assetContract : h.spoke === 'native' ? native : h.spoke;
-    const t = listed.find((x) => x.address.toLowerCase() === id?.toLowerCase());
+    // A Solana mint is base58, where case matters: compared exactly.
+    const t = listed.find((x) => (kind === 'solana' ? x.address === id : x.address.toLowerCase() === id?.toLowerCase()));
     expect(t, String(id)).toBeDefined();
     expect(t!.symbol).toBe(h.symbol);
     expect(t!.decimals).toBe(h.decimals);

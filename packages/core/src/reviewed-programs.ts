@@ -156,6 +156,15 @@ export interface ReviewedProgramCall {
 }
 
 const networkOf = (id: SodaxNetworkId): SodaxNetwork => sodaxNetworkById(id) as SodaxNetwork;
+/**
+ * Solana became a Sodax network in piece M6b (its deposit reader), with no entry, no records and no place in any
+ * entry's destinations: those come with piece M6d (its entries, `ContractChain` and records) after piece M6c (the
+ * upgrade watch's Solana records). Until then an entry on Solana is a build that doesn't load, and no entry's records
+ * name Solana's (not its USDC vault member's either: codeOf), so no entry changes here.
+ */
+const noSolanaEntry = (): never => {
+  throw new Error('Sodax entries: Solana has none yet (piece M6d)');
+};
 
 /** A network's chain as the verified list keys it. */
 const chainOfNetwork = (id: SodaxNetworkId): ContractChain => {
@@ -167,12 +176,14 @@ const chainOfNetwork = (id: SodaxNetworkId): ContractChain => {
       return Object.freeze({ kind: 'stellar', networkPassphrase: n.networkPassphrase });
     case 'sui':
       return Object.freeze({ kind: 'sui', chainIdentifier: n.chainIdentifier });
+    case 'solana':
+      return noSolanaEntry();
   }
 };
 /** The program a deposit on the network goes to: its asset manager (on Sui, the one reviewed package). */
 const programOf = (id: SodaxNetworkId): string => {
   const n = networkOf(id);
-  return n.kind === 'sui' ? n.assetManager.package : n.assetManager;
+  return n.kind === 'sui' ? n.assetManager.package : n.kind === 'solana' ? noSolanaEntry() : n.assetManager;
 };
 const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
 const SODAX_SDK = 'https://unpkg.com/@sodax/sdk@2.2.0/dist';
@@ -217,6 +228,8 @@ const depositFunction = (id: SodaxNetworkId): string => {
       return STELLAR_DEPOSIT;
     case 'sui':
       return SUI_DEPOSIT;
+    case 'solana':
+      return noSolanaEntry();
   }
 };
 /**
@@ -274,6 +287,8 @@ const spokeCode = (id: SodaxNetworkId): readonly string[] => {
       return [`sodax-asset-manager-${id}`];
     case 'sui':
       return SUI_SPOKE_CODE;
+    case 'solana':
+      return noSolanaEntry();
   }
 };
 /** A hub asset token's record: `sodax-hub-asset-{network}-{symbol}`. */
@@ -282,16 +297,17 @@ const hubAssetsOn = (id: SodaxNetworkId): readonly string[] => SODAX_HUB_ASSETS.
 /**
  * The networks a reading from `from` may deliver to, in the table's order: for a swap every other network the
  * hub-asset table has a token on (the reviewed listing's), for the bridge every other network with a vault member.
- * Payout-only networks (Solana) have no entries, so no card ever delivers there and no record of theirs is needed.
+ * Solana is left out until its entries and records exist (piece M6d): no card delivers there until then.
  */
 const destinationsOf = (from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly SodaxNetworkId[] =>
-  SODAX_NETWORKS.filter((n) => n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)))
+  SODAX_NETWORKS.filter((n) => n.kind !== 'solana' && n.id !== from && (reading === 'swap' ? SODAX_HUB_ASSETS.some((h) => h.network === n.id) : SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)))
     .map((n) => n.id);
 /** An entry's upgrade-watch records: its own network's, the hub's, what it may spend or pay out, and each destination's. */
 function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] {
   const to = destinationsOf(from, reading);
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
-  const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
+  // Solana's member is left out until its records exist (piece M6c) and Solana is an entry's destination (piece M6d).
+  const members = SODAX_USDC_VAULT_MEMBERS.filter((m) => networkOf(m.network).kind !== 'solana').map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
   return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5 too. */

@@ -32,7 +32,7 @@ import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
 import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
-import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS, SODAX_SOLANA_PAYOUT_LISTING } from '../src/sodax-hub-assets.ts';
+import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
 import { readSodaxDeposit } from '../src/sodax-deposit.ts';
 import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
@@ -136,8 +136,9 @@ describe('the entries as the build pins them', () => {
       ['sodax-sui-swap', 'sui', 'swap'],
       ['sodax-sui-bridge', 'sui', 'bridge'],
     ]);
-    // A bridge entry exactly for each network with a sodaUSDC vault member (Sui's since piece M5d).
-    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.map((m) => m.network));
+    // A bridge entry exactly for each network with a sodaUSDC vault member (Sui's since piece M5d), Solana's aside: it
+    // has no entry until piece M6d.
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network !== 'solana').map((m) => m.network));
     // Each entry's id, chain, program and function are its network's own (sodax-networks.ts).
     for (const e of REVIEWED_PROGRAMS) {
       const n = SODAX_NETWORKS.find((x) => x.id === e.network)!;
@@ -275,7 +276,9 @@ describe('the entries as the build pins them', () => {
   it('builds each entry’s records per destination from the tables: a network added to them is in every entry that delivers to it', async () => {
     const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
     // Every network, Sui's since piece M5d: exactly its records are what its entries and every entry delivering there name.
-    for (const n of SODAX_NETWORKS) {
+    // Solana (a Sodax network since piece M6b) has no records until piece M6c and is no entry's destination until M6d:
+    // no entry names a record of Solana's (below).
+    for (const n of SODAX_NETWORKS.filter((x) => x.kind !== 'solana')) {
       // Every record on the network itself (its asset manager, and on EVM its message layer, validators and Safe), and
       // its hub asset tokens on Sonic, are in every entry of every other network that may deliver there.
       const own = REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.network === n.id).map((p) => p.id);
@@ -291,6 +294,7 @@ describe('the entries as the build pins them', () => {
         if (e.reading === 'swap') for (const id of assets) expect(e.code, `${e.id} → ${n.id}: ${id}`).toContain(id);
       }
     }
+    for (const e of REVIEWED_PROGRAMS) expect(e.code.filter((id) => id.includes('solana')), e.id).toEqual([]);
   });
 
 });
@@ -1077,7 +1081,12 @@ describe('the hub-asset table', () => {
       ['sui', 'native', '0x4676b2a551b25c04e235553c1c81019337384673'],
       ['sui', '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', '0x5635369c8a29a081d26c2e9e28012fca548ba0cb'],
     ];
-    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum, ...f4, ...sui]);
+    // Piece M6b's: SOL and Circle's USDC on Solana, the mainnet demo's payout listing (same hub assets).
+    const solana = [
+      ['solana', 'native', '0x0c09e69a4528945de6d16c7e469dea6996fdf636'],
+      ['solana', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '0xc3f020057510ffe10ceb882e1b48238b43d78a5e'],
+    ];
+    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum, ...f4, ...sui, ...solana]);
     // No USDT anywhere (D1131 point 6), and BNB Chain's Binance-Peg USDC isn't listed (point 3).
     expect(SODAX_HUB_ASSETS.some((h) => h.symbol === 'USDT')).toBe(false);
     expect(SODAX_HUB_ASSETS.filter((h) => h.network === 'bnb').map((h) => h.symbol)).toEqual(['BNB']);
@@ -1107,7 +1116,7 @@ describe('the hub-asset table', () => {
     for (const h of SODAX_HUB_ASSETS) {
       const net = SODAX_HUB_ASSET_NETWORKS[h.network];
       if (h.spoke === 'native') {
-        expect([h.symbol, h.decimals]).toEqual(net.kind === 'evm' ? [evmChainInfo(net.chainId)!.nativeSymbol, 18] : net.kind === 'sui' ? ['SUI', 9] : ['XLM', 7]);
+        expect([h.symbol, h.decimals]).toEqual(net.kind === 'evm' ? [evmChainInfo(net.chainId)!.nativeSymbol, 18] : net.kind === 'sui' ? ['SUI', 9] : net.kind === 'solana' ? ['SOL', 9] : ['XLM', 7]);
         if (h.assetContract) expect(knownToken(net, h.assetContract, KNOWN_TOKENS)?.symbol).toBe('XLM');
         continue;
       }

@@ -16,7 +16,7 @@ import type { ApprovalSubject } from './approval.ts';
 import { decodeApprovalRequest } from './decode/request.ts';
 import { type OwnAddresses, isOwnAddresses } from './protocol.ts';
 import { SODAX_SUI, type SodaxAssetListing, type SodaxSuiWholeCoinAmount, type SodaxWallets, readSodaxDeposit } from './sodax-deposit.ts';
-import { SODAX_NETWORKS, SODAX_PAYOUT_NETWORKS } from './sodax-networks.ts';
+import { SODAX_NETWORKS } from './sodax-networks.ts';
 
 export interface SodaxOwnAddressesOptions {
   /** The assets the reader may read (the vault passes REVIEWED_SODAX_LISTING, every Sodax network with reviewed entries). */
@@ -28,7 +28,7 @@ export interface SodaxOwnAddressesOptions {
 }
 
 /** The kind of the network a read bridge or swap pays out on, by its name. */
-const payoutKind = (name: string): string | undefined => [...SODAX_NETWORKS, ...SODAX_PAYOUT_NETWORKS].find((n) => n.name === name)?.kind;
+const payoutKind = (name: string): string | undefined => SODAX_NETWORKS.find((n) => n.name === name)?.kind;
 
 /**
  * The session's own addresses to send beside `subject`, or null to send none. Non-null only for an EVM, Stellar or Sui

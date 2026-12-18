@@ -38,7 +38,7 @@ import { type ApprovalSummary, UNEXPLAINED_SUMMARY, type SummaryContext, summari
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { PROGRAM_SIGNER, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
-import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_SOLANA_PAYOUT_LISTING, sodaxListingOf } from '../src/sodax-hub-assets.ts';
+import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
 import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
 import { STELLAR_TESTNET_PASSPHRASE } from '../src/verified-contracts.ts';
@@ -234,15 +234,14 @@ const ETH_AM = '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' as Hex;
 describe('the tables are the same', () => {
   it('the hub-asset table and the reviewed listing, but for the network’s name becoming its id (the later networks’ rows aside)', () => {
     expect(F1_HUB_ASSETS).toStrictEqual(renamed(HUB_ASSETS_BEFORE));
-    // Every listing built from the table pays out on Solana since piece M5d (a payout listing, the same for every table).
-    const { solana: f1Solana, ...f1Listing } = F1_LISTING;
-    expect(f1Solana).toBe(SODAX_SOLANA_PAYOUT_LISTING);
-    expect(f1Listing).toStrictEqual(renamed(LISTING_BEFORE));
+    // Solana is a listing's only when its table has Solana's rows (piece M6b; before it, every table's): F1's has none.
+    expect(Object.hasOwn(F1_LISTING, 'solana')).toBe(false);
+    expect(F1_LISTING).toStrictEqual(renamed(LISTING_BEFORE));
     // The later networks' rows are the table's last, and their chains the listing's only other keys.
     expect(SODAX_HUB_ASSETS.slice(0, F1_HUB_ASSETS.length)).toStrictEqual(F1_HUB_ASSETS);
     expect(Object.keys(REVIEWED_SODAX_LISTING.evm).sort()).toEqual([...Object.keys(F1_LISTING.evm), '42161', '10', '137', '56', '43114', '1'].sort());
-    // Sui (piece M5d) is the reviewed listing's only other key.
-    const { sui: _sui, ...reviewed } = REVIEWED_SODAX_LISTING;
+    // Sui (piece M5d) and Solana are the reviewed listing's only other keys.
+    const { sui: _sui, solana: _solana, ...reviewed } = REVIEWED_SODAX_LISTING;
     expect({ ...reviewed, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
   });
 
@@ -324,8 +323,9 @@ describe('every crafted case reads the same before and after', () => {
   });
 
   // The bridge one call at a time: every member and asset as the withdrawal and the delivery, other amounts.
-  // Sui's hub assets joined the table in piece M5b; what they change is pinned by sodax-m5b-differential.test.ts.
-  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui').map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
+  // Sui's and Solana's hub assets joined the table in pieces M5b and M6b; what they change is pinned by
+  // sodax-m5b-differential.test.ts and sodax-m6b-differential.test.ts.
+  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui' && h.network !== 'solana').map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
   const changes = [
     ['the withdrawal of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 2 ? ([c[0], c[1], encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [h, 1_000_000_000_000_000_000n] })] as const) : c))],
     ['the approval of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 0 ? ([h, c[1], c[2]] as const) : c))],

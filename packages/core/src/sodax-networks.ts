@@ -6,13 +6,13 @@
 //
 // SECURITY: a network's relay id is what its users' hub wallets derive from and what a swap's source and destination
 // name, so a wrong relay id is someone else's hub wallet. Each row is matched by its own chain id (EVM) or network
-// passphrase (Stellar) or chain identifier (Sui) together with its asset manager: several EVM networks share one asset
-// manager address. Which
-// networks a caller reads is its listing's choice (sodax-deposit.ts SodaxAssetListing): a network its listing doesn't
+// passphrase (Stellar), chain identifier (Sui) or genesis hash (Solana) together with its asset manager: several EVM
+// networks share one asset manager address. Which networks a caller reads is its listing's choice (sodax-deposit.ts SodaxAssetListing): a network its listing doesn't
 // have is, for that caller, not a Sodax destination at all. Adding a row changes nothing for a caller whose listing
 // doesn't name it. The table's invariants (unique ids, names, chain ids and relay ids; one Stellar network; each vault
 // member on a row) are checked when sodax-deposit.ts loads, and by test/sodax-networks.test.ts.
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { SOLANA_MAINNET_GENESIS_HASH } from './solana/codec.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from './sui/codec.ts';
 
 const ROWS = [
@@ -44,6 +44,30 @@ const ROWS = [
     assetManager: { package: '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72', module: 'asset_manager', function: 'transfer' },
     config: { objectId: '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61', initialSharedVersion: 515_353_333n },
     connection: { objectId: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf', initialSharedVersion: 515_353_329n },
+  },
+  // Solana mainnet (piece M6b; a payout network only before it). Read 2026-12-18 about 09:00 to 10:00 UTC from two
+  // providers (PublicNode and the Solana Foundation, agreeing at about slot 482,921,900; the M6 plan): the asset manager
+  // and the connection are upgradeable programs whose program-data accounts are the loader's addresses for them; the
+  // asset manager's config (seed "config-seed") names hub chain 146, the hub asset manager below and the connection
+  // program; the connection's config (seed "config") names chain id 1. The vaults and the authority are the program's
+  // addresses for their seeds ("vault_native", "vault_seed" and the mint, "dapp_authority"); a test derives every one of
+  // them again offline. Every recorded deposit (sodax-solana-deposits.json) passes exactly these accounts. Sodax's SDK
+  // names the same programs; its rate-limit program id is an older, closed one, and no deposit names a rate-limit
+  // account. Nothing calls the Solana reader yet.
+  {
+    id: 'solana',
+    name: 'Solana',
+    kind: 'solana',
+    genesisHash: SOLANA_MAINNET_GENESIS_HASH,
+    relayChainId: 1,
+    assetManager: { program: 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH', programData: 'xQdZRWaGxWURHguoFfGUUUkssR2Zf1noEi5Z1Na6sWz' },
+    connection: { program: 'GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB', programData: 'FoiTEQ29B13yZSrBQoBW7V75dSWUbmL6kjnsTi6BGNUL', config: '4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms' },
+    config: '5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL',
+    nativeVault: 'FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY',
+    authority: 'B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch',
+    // By mint: Circle's USDC (a classic Token account for the mint, owned by the config).
+    tokenVaults: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: '28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg' },
+    hub: { chainId: 146, assetManager: '0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0' },
   },
 ] as const;
 
@@ -90,45 +114,57 @@ export interface SodaxSuiNetwork extends SodaxNetworkFacts {
   /** The connection's `State` (Sodax's message layer on Sui), passed `&mut`. */
   readonly connection: SodaxSuiSharedObject;
 }
-export type SodaxNetwork = SodaxEvmNetwork | SodaxStellarNetwork | SodaxSuiNetwork;
-
-/** Every Sodax network Journear knows, in a fixed order (Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum, Sui). */
-export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(
-  ROWS.map((r) => Object.freeze(r.kind === 'sui' ? { ...r, assetManager: Object.freeze({ ...r.assetManager }), config: Object.freeze({ ...r.config }), connection: Object.freeze({ ...r.connection }) } : { ...r }) as SodaxNetwork),
-);
-
 /**
- * Sodax's networks a swap or bridge may pay out on but that no deposit is read from (stage A1 of Solana and Sui
- * mainnet; Sui became a spoke network above in piece M5b): Journear reads where a swap or bridge delivers on them,
- * never a transaction signed on them. Relay ids from @sodax/types 2.4.0's `RelayChainIdMap`. They have no asset manager
- * here and no reviewed entries: the reviewed program calls and the upgrade watch never read this table.
+ * Solana mainnet's Sodax accounts, every one a base58 address. A deposit (`transfer`) names exactly eleven of them in a
+ * fixed order (sodax-deposit.ts readSodaxSolanaDeposit); the program-data accounts are what the upgrade check reads.
  */
-const PAYOUT_ROWS = [{ id: 'solana', name: 'Solana', kind: 'solana', relayChainId: 1 }] as const;
-
-/** How the code names a payout-only network (PAYOUT_ROWS). */
-export type SodaxPayoutNetworkId = (typeof PAYOUT_ROWS)[number]['id'];
-/** A payout-only network's name as the window shows it ("Receiver on {name}"). */
-export type SodaxPayoutNetworkName = (typeof PAYOUT_ROWS)[number]['name'];
-
-/**
- * A network a swap or bridge pays out on and nothing is read from. The recipient is Sodax's `encodeAddress` of the
- * address: on Solana the 32 bytes of the public key.
- */
-export interface SodaxPayoutNetwork {
-  readonly id: SodaxPayoutNetworkId;
-  readonly name: SodaxPayoutNetworkName;
+export interface SodaxSolanaNetwork extends SodaxNetworkFacts {
   readonly kind: 'solana';
-  /** Sodax's relay id for the network: what an intent's destination names. */
-  readonly relayChainId: number;
+  /** Solana mainnet's genesis hash (SOLANA_MAINNET_GENESIS_HASH). */
+  readonly genesisHash: string;
+  /** The asset manager (the program a deposit calls) and its program-data account (where its code lives). */
+  readonly assetManager: { readonly program: string; readonly programData: string };
+  /** Sodax's connection (its message layer on Solana), its program-data account and its config (seed "config"). */
+  readonly connection: { readonly program: string; readonly programData: string; readonly config: string };
+  /** The asset manager's config (seed "config-seed"): where its hub chain, hub asset manager and connection are stored. */
+  readonly config: string;
+  /** The SOL vault (seed "vault_native"). */
+  readonly nativeVault: string;
+  /** The asset manager's authority (seed "dapp_authority"). */
+  readonly authority: string;
+  /** Each listed mint's token vault (seeds "vault_seed" and the mint): a token deposit goes there. */
+  readonly tokenVaults: Readonly<Record<string, string>>;
+  /** What the asset manager hands the connection: the hub chain and the hub asset manager on it (EIP-55). */
+  readonly hub: { readonly chainId: 146; readonly assetManager: string };
+}
+export type SodaxNetwork = SodaxEvmNetwork | SodaxStellarNetwork | SodaxSuiNetwork | SodaxSolanaNetwork;
+
+/** One row frozen whole: its nested records too. */
+function frozenRow(r: (typeof ROWS)[number]): SodaxNetwork {
+  switch (r.kind) {
+    case 'evm':
+    case 'stellar':
+      return Object.freeze({ ...r });
+    case 'sui':
+      return Object.freeze({ ...r, assetManager: Object.freeze({ ...r.assetManager }), config: Object.freeze({ ...r.config }), connection: Object.freeze({ ...r.connection }) });
+    case 'solana':
+      return Object.freeze({
+        ...r,
+        assetManager: Object.freeze({ ...r.assetManager }),
+        connection: Object.freeze({ ...r.connection }),
+        tokenVaults: Object.freeze({ ...r.tokenVaults }),
+        hub: Object.freeze({ ...r.hub }),
+      });
+  }
 }
 
-/** Solana (relay id 1). */
-export const SODAX_PAYOUT_NETWORKS: readonly SodaxPayoutNetwork[] = Object.freeze(PAYOUT_ROWS.map((r) => Object.freeze({ ...r }) as SodaxPayoutNetwork));
+/** Every Sodax network Journear knows, in a fixed order (Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum, Sui, Solana). */
+export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(ROWS.map(frozenRow));
 
-/** A network a swap or bridge may deliver to: one of Sodax's spoke networks, or a payout-only one. */
-export type SodaxDestination = SodaxNetwork | SodaxPayoutNetwork;
+/** A network a swap or bridge may deliver to: every Sodax network (Solana was a payout-only network before piece M6b). */
+export type SodaxDestination = SodaxNetwork;
 /** A destination's name ("On {name}", "Receiver on {name}"). */
-export type SodaxDestinationName = SodaxNetworkName | SodaxPayoutNetworkName;
+export type SodaxDestinationName = SodaxNetworkName;
 
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
 export interface SodaxUsdcVaultMember {
@@ -157,23 +193,8 @@ export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.
   // `assetInfo` names Sui's USDC coin type, and the vault lists it with no deposit or withdrawal fee). From @sodax/types
   // 2.4.0's packaged config.
   Object.freeze({ network: 'sui', hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6 }),
-] as const);
-
-/** A sodaUSDC vault member on a payout-only network: the bridge may deliver there, never take a deposit from there. */
-export interface SodaxUsdcVaultPayoutMember {
-  readonly network: SodaxPayoutNetworkId;
-  readonly hubAsset: string;
-  /** The spoke token's decimals: what an amount delivered on that network is in. */
-  readonly decimals: number;
-}
-
-/**
- * The sodaUSDC vault's member on Solana (stage A1): USDC, 6 decimals. From @sodax/types 2.4.0's packaged config (not
- * yet checked against Circle's page by a person); the hub's `assetInfo` names exactly this spoke token, and the vault
- * lists it as supported with no deposit or withdrawal fee (both Sonic providers, 2026-12-16 about 16:30 UTC). Kept
- * apart from SODAX_USDC_VAULT_MEMBERS, which the reviewed program calls' entries are built from: it changes no entry.
- * (Sui's member moved to SODAX_USDC_VAULT_MEMBERS in piece M5b.)
- */
-export const SODAX_USDC_VAULT_PAYOUT_MEMBERS: readonly SodaxUsdcVaultPayoutMember[] = Object.freeze([
+  // Solana (piece M6b; a payout member before it, read 2026-12-16 about 16:30 UTC, both Sonic providers: the hub's
+  // `assetInfo` names Circle's USDC mint, and the vault lists it with no deposit or withdrawal fee; Circle's page
+  // checked by the Tech Lead on 2026-12-18). From @sodax/types 2.4.0's packaged config.
   Object.freeze({ network: 'solana', hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6 }),
 ] as const);

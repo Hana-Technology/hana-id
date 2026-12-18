@@ -28,7 +28,7 @@ export { W as TOKEN_WATCHED, agreeTokenReads, recipientKind, tokenKeyIndex, toke
 export { SOLANA_RENT_SYSVAR, SOLANA_SYSVAR_OWNER, freshTokenAccount, parseMint, parseRent, parseTokenAccount, parseTokenBalances, parseTokenSimulation, rentMinimum } from './token-parse.ts';
 export { sameTokenCheck, solanaTokenCheckHolds, solanaTokenSetupOverMax } from './token-view.ts';
 export { notAsShown, solanaTestRunView } from './view.ts';
-// The Sodax deposit's check (the second gate): no caller yet.
+// The Sodax deposit's check (the second gate): the approval window holds Approve on it.
 export {
   DEPOSIT_WATCHED,
   SODAX_SOLANA_SEND_MESSAGE_DISCRIMINATOR_HEX,

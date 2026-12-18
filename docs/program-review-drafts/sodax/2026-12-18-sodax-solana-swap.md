@@ -15,7 +15,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Program | asset manager `AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH`, upgradeable ("Sodax Asset Manager" on Solana in `verified-contracts.ts`) |
 | Function | `transfer(amount: u64, to: bytes, data: bytes)`, eleven accounts: signer, System program, config, SOL vault, token vault, token account, authority, mint, connection, Token program, connection config |
 | Reading | `swap`, delivers on any other network whose own swap entry is live (`destinationCovered`) |
-| Waits on | S1 (what happens to a swap that expires unfilled), M6h (a deposit signed on Solana read as a Sodax deposit, with both gates around it) |
+| Waits on | S1 (what happens to a swap that expires unfilled). It also waited on M6h (a deposit signed on Solana read as a Sodax deposit, with both gates around it) until piece M6h built the window's half on 2026-12-19 |
 | Upgrade-watch records (`code`) | every Solana record (`sodax-solana-*`), `sodax-intents`, the hub's records, every network's hub assets and spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |
@@ -51,9 +51,10 @@ both providers at the finalized commitment). **[gate 1]**: `SODAX_SOLANA_UPGRADE
    funds alone. Any change to the state fails the daily watch **[record]**. This matters for routes paying out on
    Solana, which are behind one switch (`REVIEWED_SODAX_SOLANA_PAYOUTS`) pending the Tech Lead's answer; for a swap
    from Solana it is a stuck-refund risk only if the swap is refunded to Solana **[NOT CHECKED]** (S1).
-6. **Not a signing rule yet.** Nothing signed on Solana is read by the reviewed reading or the vault until pieces M6f
-   to M6h; signing this entry today changes only what other networks' swaps to Solana show (a card, with the user's
-   own Solana address, when this entry is live and Solana takes payouts).
+6. **A signing rule since piece M6h.** A deposit signed on Solana is read in the staff demo (pieces M6f to M6h: the
+   vault's upgrade check before the popup and before the key, the window's held test run). Signing this entry, with
+   the payout network's own entry live, lets the demo sign such a swap; it also changes what other networks' swaps to
+   Solana show (a card, with the user's own Solana address, when this entry is live and Solana takes payouts).
 
 ## 1. What the call does
 

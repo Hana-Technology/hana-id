@@ -305,11 +305,12 @@ describe('/approve', () => {
     expect(vault.postMessage).toHaveBeenCalledWith({ v: 1, t: 'hana:approve-hello' }, ENV.vaultOrigin);
   });
 
-  it('M5f: says it takes the wide ownAddresses immediately before its hello, and nothing else first', () => {
+  it('M5f and M6h: says it takes the wide ownAddresses (2), then also a Solana deposit’s details (3), immediately before its hello, and nothing else first', () => {
     const sent = vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>);
     const hello = sent.findIndex((m) => m.t === 'hana:approve-hello');
-    expect(sent.slice(0, hello + 1)).toEqual([{ v: 1, t: 'hana:approve-takes', own: 2 }, { v: 1, t: 'hana:approve-hello' }]);
+    expect(sent.slice(0, hello + 1)).toEqual([{ v: 1, t: 'hana:approve-takes', own: 2 }, { v: 1, t: 'hana:approve-takes', own: 3 }, { v: 1, t: 'hana:approve-hello' }]);
     expect(parseWindowMessage(sent[0], ['hana:approve-takes'])).not.toBeNull();
+    expect(parseWindowMessage(sent[1], ['hana:approve-takes'])).not.toBeNull();
   });
 
   it('ignores requests from another origin or another window', () => {

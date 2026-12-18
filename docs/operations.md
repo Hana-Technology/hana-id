@@ -10682,10 +10682,32 @@ timeout). Shipping both at once means no window says `hana:approve-takes { own: 
 ### Release note: M6g, then M6h (Sodax deposits from Solana)
 
 M6g's vault accepts `hana:approve-takes { own: 3 }` (a window that also takes a Solana deposit's details,
-`sodaxData`) and sends the details only to such a window. Today's window still says `own: 2`, so with M6g alone a
-Solana Sodax deposit ends `solana_reload` ("Reload this page and try again.") and is never shown; with every entry
-unsigned it is refused before any popup anyway. M6h's window says `own: 3`; it can ship with M6g or after it, never
-before it (an older vault ignores `own: 3`, so the window would get no details and show nothing it could approve).
+`sodaxData`) and sends the details only to such a window. A window from before M6h says only `own: 2`, so with M6g
+alone a Solana Sodax deposit ends `solana_reload` ("Reload this page and try again.") and is never shown; with every
+entry unsigned it is refused before any popup anyway.
+
+M6h's window says `hana:approve-takes { own: 2 }`, then `{ own: 3 }`, then its hello, in that order. The vault keeps
+the last `own` it accepts before the hello, so either deploy order is safe, and so is a vault iframe still cached from
+before a deploy:
+
+| Vault (cached or deployed) | Window | What happens |
+|---|---|---|
+| Before M5f | M6h | Ignores both `hana:approve-takes` messages: the narrow `ownAddresses`, as before. No Sui or Solana deposit is read there (that vault refuses them before any popup) |
+| M5f to before M6g | M6h | Refuses `own: 3` (its validator knows only 2) and keeps `own: 2`: Sui deposits keep working; that vault refuses Solana deposits before any popup |
+| M6g or later | Before M6h (`own: 2` only) | A Solana deposit ends `solana_reload` and is never shown; Sui deposits as before |
+| M6g or later | M6h | Takes `own: 3`: a Solana deposit reaches the window with its details, and the window holds Approve on its test run |
+
+The order matters: a window saying `{ own: 3 }` first and `{ own: 2 }` last would leave a current vault at 2, and every
+Solana deposit would end `solana_reload` (the vault test `solana-sodax-vault.test.ts` pins both orders). Before M6h the
+window said only `own: 2`, so an M6h window against a vault cached from before M6g (PR 612's review, L4) would
+otherwise have lost Sui deposits until the tab was reloaded.
+
+The window's held check (gate 2) runs on the window's mainnet providers (`solana.mainnet.preview`, one provider in the
+staff demo): per check, `getGenesisHash`, one `getMultipleAccounts` of the signer, the vault and (a token) the signer's
+token account, and one `simulateTransaction` with those accounts back and its inner instructions; asked once more at
+the later slot when the two reads don't fit together, and again whole at Approve when the result on show is older
+than 10 s. Approve stays off until the run is `exact`; a run that would fail shows "This would fail if sent now. Check
+your balance, then check again." with "Check again".
 The staff demo's Solana deposits also need the env's `solana.mainnet` (the view), `solana.mainnet.demoSends` and the
 window's mainnet check (`solanaMainnetPreview`); without any one the vault reads a deposit as before (refused).
 Gate 1 asks every mainnet provider `getGenesisHash`, `getSlot` and `getBlockTime`, then one `getMultipleAccounts`
@@ -10816,6 +10838,11 @@ HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # only to pick
   and an API with the Solana and Sui wallets on are served on base + 46 to base + 48, as if at the e2e origins, and
   every Solana and Sui provider is a route of the test's browser (`apps/e2e/src/solsui-providers.ts`), never the real
   network. No manifest sets `demoSends`.
+- A Sodax deposit from Solana in the staff mainnet demo (`tests/mainnet-demo-solana-deposit.spec.ts`, on
+  `SOLSUI_ENV`'s stack, no ports of its own): as built (every Solana entry unsigned) the session's own bridge with its
+  details is refused before any popup, with nothing signed and no row; and a deposit posted to the real approval window
+  as the vault posts one (its details beside the wide `ownAddresses`) whose test run would fail shows "This would fail
+  if sent now. Check your balance, then check again." with "Check again", and Approve stays off.
 
 ### Trying the gas-free check-in by hand on the local stack (D867)
 

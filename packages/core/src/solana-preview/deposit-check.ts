@@ -1,5 +1,5 @@
-// The deposit check's rule for Sodax deposits on Solana mainnet (the second of the two gates; pure, no caller yet: the
-// window will hold Approve on it, as it does on the token send's check). Each provider's test run of the unsigned
+// The deposit check's rule for Sodax deposits on Solana mainnet (the second of the two gates; pure: the
+// approval window holds Approve on it, as it does on the token send's check). Each provider's test run of the unsigned
 // deposit is held to the exact change on its own, then the two are compared.
 //
 // The signed bytes can't bound what the asset manager then does with the user's signature: it could move all the

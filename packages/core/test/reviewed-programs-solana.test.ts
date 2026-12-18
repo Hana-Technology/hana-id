@@ -1,5 +1,5 @@
 // Solana's reviewed entries (piece M6d of the Solana and Sui mainnet plan):
-// - the two entries, unsigned and waiting on M6h (the swap on S1 too): on Solana mainnet's genesis hash, the asset
+// - the two entries, unsigned (the swap waiting on S1): on Solana mainnet's genesis hash, the asset
 //   manager program (on the verified list), the `transfer` with its eleven seats, nothing live by any lookup;
 // - their upgrade-watch records: every Solana record the watch keeps, in every entry that delivers on Solana;
 // - nothing signed on Solana is read yet: a real Sodax deposit signed on Solana matches no entry and gets no ownAddresses;
@@ -103,17 +103,18 @@ describe('Solana’s two entries (piece M6d), unsigned', () => {
     }
   });
 
-  it('wait on M6h (the swap on S1 too): signed, each is still absent; signed with no wait, live', () => {
-    expect(solana.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1', 'M6h']);
-    expect(solana.find((e) => e.reading === 'bridge')!.waitsOn).toEqual(['M6h']);
+  it('wait on nothing but S1 (the swap) since the window piece: signed, the bridge is live and the swap absent; a signed entry still waiting is absent', () => {
+    expect(solana.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1']);
+    expect(solana.find((e) => e.reading === 'bridge')!.waitsOn).toEqual([]);
     for (const e of solana) {
-      expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(false);
-      // The swap's S1 answered, M6h kept: still absent.
-      expect(isLiveReviewedCall({ ...e, review: reviewOf(e), waitsOn: e.waitsOn.filter((w) => w !== 'S1') }, TEST_NOTES), e.id).toBe(false);
+      expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(e.reading === 'bridge');
+      // Any wait keeps a signed entry absent.
+      expect(isLiveReviewedCall({ ...e, review: reviewOf(e), waitsOn: ['S1'] }, TEST_NOTES), e.id).toBe(false);
       expect(isLiveReviewedCall({ ...e, review: reviewOf(e), waitsOn: [] }, TEST_NOTES), e.id).toBe(true);
     }
+    // As built: unsigned, nothing live.
     expect(liveReviewedCalls(SOLANA_CHAIN, AM)).toEqual([]);
-    expect(liveReviewedCalls(SOLANA_CHAIN, AM, REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e) })), TEST_NOTES)).toEqual([]);
+    expect(liveReviewedCalls(SOLANA_CHAIN, AM, REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e) })), TEST_NOTES).map((e) => e.id)).toEqual(['sodax-solana-bridge']);
   });
 
   it('match only Solana mainnet’s genesis hash and the program’s one spelling', () => {
@@ -240,8 +241,8 @@ describe('a payout on Solana (piece M6d): a card only with Solana’s own entry 
     for (const c of [...TO_SOLANA_SWAPS, ...TO_SOLANA_BRIDGES]) for (const own of [WITH_ALL, WALLETS, null]) expect(read(subjectOf(c), own, REVIEWED_PROGRAMS), c.name).toBeNull();
   });
 
-  it('every other entry live, Solana’s not (or signed but waiting on M6h): no card', () => {
-    const waiting = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e), waitsOn: e.network === 'solana' ? (['M6h'] as const) : [] }));
+  it('every other entry live, Solana’s not (or signed but still waiting): no card', () => {
+    const waiting = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e), waitsOn: e.network === 'solana' ? (['S1'] as const) : [] }));
     for (const c of [...TO_SOLANA_SWAPS, ...TO_SOLANA_BRIDGES]) {
       for (const list of [ALL_BUT_SOLANA, waiting]) expect(read(subjectOf(c), WITH_ALL, list), c.name).toBeNull();
     }

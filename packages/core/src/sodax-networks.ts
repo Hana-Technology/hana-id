@@ -161,6 +161,36 @@ function frozenRow(r: (typeof ROWS)[number]): SodaxNetwork {
 /** Every Sodax network Journear knows, in a fixed order (Base, Stellar, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum, Sui, Solana). */
 export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(ROWS.map(frozenRow));
 
+/** What the upgrade check pins of one upgradeable program's program-data account. */
+export interface SodaxSolanaProgramPin {
+  /**
+   * The account's first 45 bytes, hex: the loader's kind (u32le 3, "program data"), the slot the code was last
+   * deployed in (u64le) and the upgrade authority (an option: 1 and 32 bytes; 0 once frozen). Any upgrade moves the slot.
+   */
+  readonly head: string;
+  /** The account's whole size in bytes: those 45 and the code. */
+  readonly size: number;
+}
+
+/**
+ * Solana mainnet's upgrade pins (the upgrade check, solana/sodax-gate.ts): what the reviewed code and configuration of
+ * the Solana row above were when Journear read them. Read 2026-12-18 about 10:00 UTC from PublicNode and the Solana
+ * Foundation, agreeing at about slot 482,964,390 (recorded: test/fixtures/sodax-solana-gate-runs.json), and the same as the M6 plan's reading that morning:
+ * - the asset manager's code last deployed in slot 423,546,071, 531,720 bytes of code; the connection's in slot
+ *   462,390,283, 288,680 bytes; both upgradeable by `5eJYXYhqxsTgBZmp7CJkoBQpRe2bEWnQZdT3iwaqh715` (vault 0 of Sodax's
+ *   2-of-3 Squads multisig);
+ * - the asset manager's config, all 219 bytes: its owner (that vault), hub chain 146, the hub asset manager, the
+ *   connection program, the rate-limit program and its config, its bump, the proposed owner (that vault) and the
+ *   minimum rent (1,000,000 lamports). No field moves with a deposit.
+ * A new pin is a new review: these change only with the reviewed entries.
+ */
+export const SODAX_SOLANA_UPGRADE_PINS = Object.freeze({
+  assetManager: Object.freeze({ head: '03000000d7cc3e19000000000144fd12ff83ba7ca356d418a76d5e75582fb4ff90d0439b4410a933a4920427bc', size: 531_765 } satisfies SodaxSolanaProgramPin),
+  connection: Object.freeze({ head: '030000000b848f1b000000000144fd12ff83ba7ca356d418a76d5e75582fb4ff90d0439b4410a933a4920427bc', size: 288_725 } satisfies SodaxSolanaProgramPin),
+  /** The asset manager's config: its size and the sha256 of all of it. */
+  config: Object.freeze({ size: 219, sha256: '343b38dc6eda14e8d302a410eae1eef5005794252019aed9ada65dfdce6ce8b9' }),
+});
+
 /** A network a swap or bridge may deliver to: every Sodax network (Solana was a payout-only network before piece M6b). */
 export type SodaxDestination = SodaxNetwork;
 /** A destination's name ("On {name}", "Receiver on {name}"). */

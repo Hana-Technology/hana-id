@@ -6074,6 +6074,53 @@ call, so it rests on gates that all fail closed:
   `sodax-m6b-differential.test.ts`, `readSodaxDeposit` and `readSodaxSuiDeposit` before and after over every recorded
   EVM, Stellar and Sui request, each with the same listing given to both (the demo's, the reviewed one, and the reviewed
   one without Solana and Sui), so it doesn't cover the listing change itself or `sodaxReviewedReading`.
+- **The two gates for Solana deposits (piece M6e; rules only, no caller).** Both fail closed; nothing calls either
+  yet (the vault takes up the first in piece M6g, the window the second in M6h), so nothing signs a Solana deposit.
+  **The upgrade check** (`packages/core/src/solana/sodax-gate.ts`, `sodaxSolanaUpgradeCheck`): one `getMultipleAccounts`
+  (`sodaxSolanaUpgradeParams`: base64, `confirmed`, the first 219 bytes of each, the config's whole size) of the asset
+  manager, its program data, the connection, its program data and the asset manager's config, held to
+  `SODAX_SOLANA_UPGRADE_PINS` beside the Solana row: each program account owned by the upgradeable loader, executable,
+  36 bytes, tag 2 and the program-data address the loader derives for it (derived again here, and the row's); each
+  program-data account the loader's, not executable, of the pinned whole size (`space`, required: without it the answer
+  is unavailable), its first 45 bytes the pin (kind 3, the last-deploy slot, the upgrade authority, so an upgrade, a new
+  authority or freezing it is a change); the config owned by the asset manager, 219 bytes, their sha256 the pin (owner,
+  hub chain 146, hub asset manager, connection, rate-limit program and config, bump, proposed owner, minimum rent; no
+  field moves with a deposit). Any difference, a missing account or the answers in another order is `changed`; no
+  answer, a provider error, a timeout, an answer over the cap or out of shape is `unavailable`; only `unchanged` lets a
+  deposit on, and it is asked again just before the key (nothing kept from the first ask). The pins are the reading of
+  2026-12-18 from PublicNode and the Solana Foundation (recorded in `packages/core/test/fixtures/sodax-solana-gate-runs.json`,
+  and the M6 plan's reading that morning); a new pin is a new review. **The deposit check** (the test run that will
+  hold Approve; `packages/core/src/solana-preview/deposit-check.ts`, the source's `depositCheck`): per provider, the
+  genesis hash every time, the watched accounts (the signer, the vault, the signer's token account), then the unsigned
+  deposit run (an all-zero signature, `sigVerify` false, its own blockhash kept) with those accounts back and
+  `innerInstructions: true`. The request's facts are read again from its bytes first (`solanaDepositKeys`: the signer,
+  the amount, `maxFee`, the hub message, the vault, the connection and hub the row's); facts other than the bytes' are
+  unavailable with nothing asked. `exact` only when, measured from the run's own start: the signer loses exactly the
+  amount and the fee (SOL) or the fee (a token) and stays a plain System account with no data; a token's account loses
+  exactly the amount with every other byte as before and its lamports as at the start; the vault gains exactly the
+  amount (a token vault still the config's account of the mint); the inner instructions are exactly one group, under
+  the `transfer`, of exactly the one transfer (System `transfer` or Token `transferChecked`, signer to vault) and the
+  connection's `send_message` with exactly the signer, the authority, the System program and the connection's config,
+  and its whole data frame (discriminator, hub chain as u128, the hub asset manager, and exactly the RLP the reader
+  built offline); each at stack height 2 when given; the run's fee at most `maxFee`. Anything else is `not_exact`; a
+  run that fails is `would_fail`; no inner instructions, no start state or an answer out of shape is `unavailable`
+  (never exact). Two providers must agree on the verdict and read the signer's own accounts byte for byte the same,
+  after one retry `disagree`; one unavailable is unavailable; one provider only under the staff demo's switch
+  (`oneProvider`, mainnet), as for the token check. `sameDepositCheck` is the re-check at Approve (same kind, an exact
+  one at the same fee). Providers give inner instructions as they parse them: the System and Token transfers as parsed
+  objects, read with exactly their fields (any other parsed instruction, a multisig authority or Token-2022, is
+  "something else"), other programs' calls as accounts and base58 data. The probe (2026-12-18, read-only, unsigned,
+  recorded in that fixture): PublicNode and the Solana Foundation both answer with inner instructions, and three
+  recorded deposits re-made with an amount of 1 read `exact` through this code on both and on PublicNode alone. What
+  stays open is the accepted risk of an upgrade between the check and the block. Tests
+  (`packages/core/test/solana-sodax-gate.test.ts`, `packages/core/test/solana-preview/deposit-check.test.ts`): the pins
+  decoded field by field against the recording; every gate case of the M6 plan's section 5 with its exact verdict
+  (each of the 45 head bytes and 219 config bytes changed, the slot, authority, frozen, size, owners, the program
+  pointing elsewhere, answers swapped; a lamport more or less, the fee, the token account's delegate, owner, close
+  authority, state and closing, the signer assigned or given data, a third inner instruction, the transfer elsewhere,
+  each field of `send_message` and every byte of its frame, it missing, no inner instructions, would fail, the
+  re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 36 mutations of the two
+  rules (the loader-owner check and the full frame among them), each caught.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

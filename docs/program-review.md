@@ -51,8 +51,8 @@ package id (on the verified list as "Sodax Asset Manager" on Sui mainnet, compar
 `asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)`, and its own
 records every Sui record of the upgrade watch (the package, the caps, the Config and its executor, the State, the rate
 limits and the multisig). Since then Sui is a destination of every entry, so every entry's `code` names Sui's records
-and its two hub assets, and the reviewed listing has Sui as a source and a destination and Solana as a payout network
-(no entry: a payout there is never a card). Nothing signed on Sui is read by the reviewed reading yet: that comes with
+and its two hub assets, and the reviewed listing has Sui as a source and a destination, and Solana too (its entries
+since piece M6d, below). Nothing signed on Sui is read by the reviewed reading yet: that comes with
 the decoded Sodax deposit on Sui (piece M5e). The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
 A Solana network (piece M6b, stage A3 of D1137) is a row of its own kind (`SodaxSolanaNetwork`): Solana mainnet's
@@ -67,11 +67,17 @@ records came in piece M6c (the network keyed `solana`: its genesis hash, two pro
 PublicNode and the Solana Foundation, which must both answer and agree, and a 300-slot gap limit; the three programs,
 the configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the Squads multisig, and on Sonic the hub's words for relay id 1 and
 Solana's two hub assets; the record check holds the row and gate 1's pins, `SODAX_SOLANA_UPGRADE_PINS`, to the record
-and fails when they differ) and its two entries (`sodax-solana-swap`,
-`sodax-solana-bridge`) in piece M6d. Until then no
-entry is on Solana and no entry's `code` names a Solana record, not even its USDC member's hub asset: M6d adds Solana's
-records to every entry it is a destination of, every bridge entry included, so an entry signed before M6d merges drops
-back to unsigned then (none is signed today). Recording real deposits: `node
+and fails when they differ) and its two entries (`sodax-solana-swap`, `sodax-solana-bridge`, unsigned) in piece M6d.
+A Solana entry's chain is `{ kind: 'solana', genesisHash }`, its program the asset manager's program id (on the
+verified list as "Sodax Asset Manager" on Solana mainnet, compared exactly), its function `transfer(amount: u64, to:
+bytes, data: bytes)` with its eleven seats named, and its own records every Solana record of the upgrade watch. Both
+wait on `M6h` (nothing signed on Solana is read as a Sodax deposit until the vault and window pieces, M6f to M6h), the
+swap on S1 too. Since then Solana is a destination of every entry, so every entry's `code` names Solana's records (a
+swap's, Solana's two hub assets; every bridge's, Solana's USDC vault member's): an entry signed before M6d merged drops
+back to unsigned (none was signed). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS`
+in `packages/core/src/sodax-hub-assets.ts` (on; off, no entry but Solana's own delivers there or names its records,
+and no card pays out on Solana): flipping it changes every other entry's `code` the same way. The drafts of the two
+notes are in `docs/program-review-drafts/sodax/`. Recording real deposits: `node
 packages/core/test/fixtures/capture-sodax-solana-deposits.mjs <signature>=<label> … >
 packages/core/test/fixtures/sodax-solana-deposits.json` (read-only; the built-in set plus the signatures given).
 

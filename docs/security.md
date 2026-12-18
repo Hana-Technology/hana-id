@@ -6034,7 +6034,7 @@ call, so it rests on gates that all fail closed:
   there, the user's own or an attacker's, shows the generic red "Journear can't check what this does" (not
   explainable, no card; `packages/core/test/reviewed-programs-sui.test.ts` checks the summary). Once the vault sends
   one, a receiver known not to be the user's is red `someone_else`, a card on Sui needs both ends' entries live and the
-  user's own Sui address, and Solana, with no entry, never has a card.
+  user's own Sui address, and a card on Solana the same on Solana (piece M6d, below).
 - **The Solana deposit codec (piece M6a; no caller).** `packages/core/src/solana/sodax.ts` decodes the parts of a
   Sodax deposit on Solana mainnet and nothing calls it yet: Solana is still a payout network only, and nothing signed on
   Solana is read as a Sodax deposit. Strict: the message's Compute Budget instructions are exactly a limit (at most
@@ -6139,6 +6139,25 @@ call, so it rests on gates that all fail closed:
   re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 44 mutations of the two
   rules (the loader-owner check, the full frame, letting a deposit that would fail through, the request's signer, lookup table, vault and token account, and the
   fee compared between two exact readings among them), each caught.
+- **Solana's reviewed entries (piece M6d; unsigned).** `sodax-solana-swap` and `sodax-solana-bridge` are unsigned and
+  wait on `M6h` (the swap on S1 too), so neither is live and nothing new reads as a card or can be signed. An entry is
+  held to Solana mainnet's genesis hash and the asset manager's program id, both compared exactly (devnet, another
+  spelling, the connection or the SDK's closed rate-limit id match nothing), and its `code` is every Solana record the
+  upgrade watch keeps, so a change to any of them names both entries and every entry that delivers on Solana. A route
+  to Solana needs Solana's own entry of that reading live (`destinationCovered`), so `M6h` holds every route there
+  too. **The payout switch.** Solana's rate-limit program, which can pause payouts to Solana or re-point their limits,
+  answers to one Sodax key, not the multisig (PR 604's review, H1; the daily watch fails on any change to it). Whether
+  payouts to Solana stay in the reviewed list is open with the Tech Lead: `REVIEWED_SODAX_SOLANA_PAYOUTS`
+  (`sodax-hub-assets.ts`) is the one switch, on as before. Off, no entry but Solana's own names Solana's records or
+  delivers there, and `destinationCovered` refuses Solana, so no card pays out on Solana whatever is signed (the reader
+  and the listing are unchanged: a deposit made on Solana is not affected). Flipping it changes other entries' `code`, so
+  an entry signed before the flip drops back to unsigned (fails closed). Tests:
+  `packages/core/test/reviewed-programs-solana.test.ts` (the switch both ways, the card on Solana only with both ends
+  live, the user's own Solana address and the switch on; a real deposit signed on Solana matches no entry and gets no
+  `ownAddresses`), and 15 mutations of the entry and switch rules (the `M6h` wait, the switch ignored in
+  `destinationCovered`, in `destinationsOf` or in the reading's option, the switch flipped, the genesis hash or program
+  compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
+  and explorer, the sources), each caught.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

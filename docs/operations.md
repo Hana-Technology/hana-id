@@ -10498,8 +10498,9 @@ and `perChain[1]`, the same three validators, three of three) and Solana's two h
 
 **Not watched on Solana yet:** who holds the rate-limit state's `authority` (`4u62…GpU`, an ordinary account, not
 the multisig: what it can change is to be read with the review; any change to the state itself fails the check), and
-the code of the Squads v4 program the multisig runs on. No Solana record
-is in an entry's `code` until Sodax's Solana entries (piece M6d).
+the code of the Squads v4 program the multisig runs on. Since Sodax's Solana entries (piece M6d) every Solana record
+is in Solana's two entries and in every entry that delivers on Solana, so a Solana failure names them all (while
+`REVIEWED_SODAX_SOLANA_PAYOUTS` is on; off, only Solana's own two).
 
 ### When Sodax upgrades its Sui package
 

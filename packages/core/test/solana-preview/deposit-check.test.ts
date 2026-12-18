@@ -632,10 +632,22 @@ describe('the re-check at Approve, and what Approve may do', () => {
     }
   });
 
-  it('Approve stays off unless exact or both say it would fail; and while there is no result', () => {
+  it('Approve is on only when exact: off while there is no result, and for would fail (unlike a token send), not exact, disagree and unavailable', () => {
     expect(solanaDepositCheckHolds(null)).toBe(true);
     expect(solanaDepositCheckHolds(EXACT(5_000n))).toBe(false);
-    expect(solanaDepositCheckHolds({ kind: 'would_fail' })).toBe(false);
-    for (const k of [{ kind: 'not_exact' }, { kind: 'disagree' }, { kind: 'unavailable', why: 'network' }] as SolanaDepositCheck[]) expect(solanaDepositCheckHolds(k)).toBe(true);
+    for (const k of [{ kind: 'would_fail' }, { kind: 'would_fail', err: '{"InstructionError":[2,{"Custom":1}]}' }, { kind: 'not_exact' }, { kind: 'disagree' }, { kind: 'unavailable', why: 'network' }] as SolanaDepositCheck[]) {
+      expect(solanaDepositCheckHolds(k), k.kind).toBe(true);
+    }
+  });
+
+  it('a deposit short of funds, read by both providers, holds Approve (the person tops up and asks again)', async () => {
+    const fail = (v: any) => {
+      v.err = CUSTOM_1;
+      v.accounts = null;
+    };
+    const { source } = setup(answers(CASE.sol, PUBLICNODE, fail), answers(CASE.sol, FOUNDATION, fail));
+    const check = await source.depositCheck(requestOf(CASE.sol), live());
+    expect(check.kind).toBe('would_fail');
+    expect(solanaDepositCheckHolds(check)).toBe(true);
   });
 });

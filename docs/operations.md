@@ -1534,7 +1534,9 @@ manifest only".
   least 90 s after the send. Meanwhile Propose, Approve and Execute on that env are refused ("Not sure yet.
   Checking…"), also after a restart: the check is saved in `.secrets/<env>/deploy-console-unsure.json` (public values
   only) and taken up again by a console started with `--sign`. If the console says it can't read that file, see where
-  things stand (`corepack pnpm contract:prepare <env>`), then remove the file. **Try again** (shown only after Not
+  things stand (`corepack pnpm contract:prepare <env>`), then remove the file. A readable check can also stay Not sure
+  yet for good, when the signer key's nonce moved for another reason (the same key used in a terminal) or the key is
+  gone: see where things stand the same way, stop the console, then remove the file. **Try again** (shown only after Not
   sent.) presses the same button again: new reads, a new plan, a new code to type. Sends are never retried by
   themselves.
 - After an Execute that went through, the Deploy box says "Live: new code. Checking…" and runs **Check**
@@ -1552,7 +1554,8 @@ and its code. The plan is made only by a press, never by the page's refresh, so 
 mainnet, a stage-like and a renamed manifest, among others, refused before any step or read; the transaction checks;
 `--sign` off refuses every press before the env is read), `test/contract-run.test.ts` (the whole upgrade against the
 simulated chain with test keys in temp folders, one send per code, a stale or other-run code refused, "Not sure yet"
-blocking Try again until the check reads both providers, the check's verdicts), `test/server.test.ts` (the three paths
+blocking Try again until the check reads both providers, the check's verdicts, the library given the manifest text
+the gate checked even when the file changes after it), `test/server.test.ts` (the three paths
 guarded) and `test/render.test.ts`.
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
@@ -5457,7 +5460,8 @@ the environment is switched on (with the demo's app switched on too):
    the lookup was sent, and `start` to `looked-up` is only what was left of its round trip (often 0). How much the
    lookup overlapped the check is `lastLogin.timings.earlyLead` (`pk_test_` apps, in the demo's diagnostics JSON): ms
    from sending the lookup to the end of `verify`. Expect about the length of `verify` (0.5 to 1 s on sandbox-dev);
-   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). In DevTools' **Network** track
+   absent when it wasn't used (a retried answer, an RS256 passkey, a waiting removal). The lookup's own round trip
+   and the API's phases are `lookupRtt` and `lookupServer*` beside it (any sign-in; apps/smoke README "Timings"). In DevTools' **Network** track
    a passkey sign-in has two `/v1/wallets/lookup` requests, both `200`: one per key the passkey's signature fits. The
    one whose key has no record answers `{known: false}` (not an error). Each sign-in's extra one costs one Worker
    request, about 4 D1 reads, 1 Durable Object read, 2 NEAR `get_passkey` views and one slot of the per-IP `fp-ip`

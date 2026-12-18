@@ -385,3 +385,20 @@ describe('the recipe for apps that use @mysten/sui', () => {
     expect(encodeSuiTokenSend(input({ coins: [ref(COIN_A), ref(COIN_B)], amount: 7n, gasBudget: budget, gasPayment: [], epoch: EPOCH, nonce }))).toEqual(wire);
   });
 });
+
+// The SDK's builder writes testnet's expiry only (the SDK signs Sui testnet only). A mainnet request made with it is
+// refused offline by the mainnet rule when its fee comes from the address balance (the expiry names testnet), and a
+// mainnet payment of a reservation alone with no expiry is refused too (`sui_no_gas_payment`): intended, so a
+// reservation-only mainnet signature is always bounded in time and named to mainnet. With gas coins it passes.
+describe('the builder’s bytes under the mainnet rule (the staff demo’s Sui mainnet sends)', () => {
+  const MAINNET_USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+  const onMainnet = (o: Partial<SuiTokenSendInput>) => suiTransaction(decodeSuiTransactionData(encodeSuiTokenSend(input({ coinType: MAINNET_USDC, ...o }))), USER_ADDRESS, 'mainnet');
+
+  it('the fee from gas coins (no expiry): accepted on mainnet', () => {
+    expect(onMainnet({})).toMatchObject({ ok: true, send: 'token' });
+  });
+
+  it('the fee from the address balance: the builder’s expiry names testnet, so mainnet refuses it (sui_other_network)', () => {
+    expect(onMainnet({ gasPayment: [], epoch: 10n })).toMatchObject({ ok: false, reason: 'sui_other_network' });
+  });
+});

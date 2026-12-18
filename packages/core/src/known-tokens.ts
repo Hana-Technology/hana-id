@@ -180,8 +180,8 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
       '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
     }),
     // Circle's USDC page, row "Sui" (mainnet), read 2026-12-17 by an agent for piece M5b (the Sodax Sui reader's hub
-    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Nothing signs a Sui
-    // mainnet transaction yet (Sui is testnet only for the vault).
+    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Since M3e the vault
+    // signs a Sui mainnet send only under the staff mainnet demo's rule (no manifest turns it on).
     mainnet: Object.freeze({
       '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI_MAINNET }),
     }),

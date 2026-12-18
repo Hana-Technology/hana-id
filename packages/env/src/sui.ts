@@ -53,8 +53,9 @@ export const suiMainnetSchema = z
     /** Optional: the approval window's mainnet test run, on two gRPC providers (suiPreviewSchema's shape). */
     preview: suiPreviewSchema.optional(),
     /**
-     * M3d: `true` will let the staff mainnet demo sign Sui mainnet sends in this env (read by the vault from M3e on; each
-     * app still needs the staff switch). Never set before the test-send check (D1165) is deployed and seen working.
+     * `true` lets the staff mainnet demo sign Sui mainnet sends in this env (M3e; a demo build; each app still needs the
+     * staff switch). Absent, every Sui mainnet request is refused before any popup. Never set before the test-send
+     * check (D1165) is deployed and seen working (docs/operations.md, the switch-on steps).
      */
     demoSends: z.literal(true).optional(),
   })

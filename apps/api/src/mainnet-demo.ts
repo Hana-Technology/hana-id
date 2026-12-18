@@ -36,7 +36,7 @@ const MAX_ADDRESS = 66;
 
 /**
  * One demo signature. Solana and Sui (M3b) name `mainnet` and are accepted only with the env's wallet switch for the
- * chain on; nothing sends them until the vault's mainnet sends (M3d, M3e) are built and switched on.
+ * chain on; the vault's mainnet sends (Solana M3d, Sui M3e) send them once the env's `demoSends` flag is switched on.
  */
 export interface MainnetDemoEvent {
   chain: 'evm' | 'stellar' | 'solana' | 'sui';

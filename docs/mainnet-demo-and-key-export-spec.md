@@ -63,7 +63,9 @@ The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `
 2. **The app has it on, freshly confirmed.** `GET /v1/app` answered `mainnetDemo: true` within the last 10 s
    (`POLICY_FRESH_MS`, as raw signing); older, it is re-read; a re-read that fails refuses (`api_unavailable`,
    `mainnet_demo_unconfirmed`). The API serves `true` only when the D1 column is on, the scope is `test`, and the
-   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s.
+   Worker's env is a dev env on testnet. Turning it off takes effect in open tabs within 10 s. It is confirmed again
+   after Approve, before the key is used (every chain's demo request; usually free, the read still fresh): off by
+   then, `mainnet_not_allowed`; unconfirmable, `mainnet_demo_unconfirmed`. Nothing is signed or reported.
 3. **The network is one of the two.** EVM chain 8453, or Stellar's `Public Global Stellar Network ; September 2015`.
    Every other mainnet stays refused (`mainnet_not_allowed`).
 4. **The price table is in date.** `MAINNET_DEMO.validUntilMs` (45 days after its review) hasn't passed by the
@@ -142,7 +144,7 @@ earlier): a higher price makes the cap stricter and the balance warning earlier,
 
 **SOL and SUI (M3a of Solana and Sui mainnet, D1167):** priced in the vault's book (fixed at the ceilings above, live
 between $35 and $300 and between $0.30 and $3.00) under the table's same review date and expiry (2027-01-28). A price
-enables nothing: no Solana or Sui mainnet request is an approval subject or is valued until M3c to M3e and the Tech
+enables nothing: a Solana or Sui mainnet request is signed only under the staff demo's rule (M3d, M3e) after the Tech
 Lead's switch-on (the plan's section 4 gates). The SDK's page is still told only ETH, XLM, USDC and EURC (below).
 
 **Solana and Sui sends valued (M3c, D1172; nothing reaches it yet):** core values a request that claims Solana or Sui
@@ -161,7 +163,8 @@ by nothing. The two USDC ids are also on Journear's token list for mainnet now (
 devnet or testnet token send naming one is refused offline (`solana_other_network`, `sui_other_network`). Since M3d an
 approval can name Solana mainnet, signed only under the staff demo in a build with the env's `solana.mainnet.demoSends`
 flag, the mainnet providers and the test-send check (`docs/security.md`, "Solana mainnet sends in the staff demo"; no
-manifest sets the flag). Sui mainnet waits for M3e. `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
+manifest sets the flag). Since M3e the same for Sui mainnet, with `sui.mainnet.demoSends` (`docs/security.md`, "Sui
+mainnet sends in the staff demo"). `MAINNET_DEMO_RULE` still names Base, Arbitrum and Stellar only.
 A Solana mainnet signature's event (`chain` `solana`, `network` `mainnet`, `kind` `solana_tx`) carries a wallet proof
 made by the same key in the same derivation as the signature, not a stored one.
 

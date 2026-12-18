@@ -130,9 +130,21 @@ export interface SubjectRules {
    */
   solanaMainnet?: true;
   /**
+   * M3e, as `solanaMainnet` for Sui: set only by a demo build whose env has the `sui.mainnet.demoSends` flag, a working
+   * Sui mainnet view, and the test-send check wired for Sui (vault.ts suiMainnetRules). Absent, every Sui request naming
+   * mainnet is refused before any popup (`mainnet_not_allowed`), for every app.
+   */
+  suiMainnet?: true;
+  /**
    * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
-   * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana mainnet request past the any-app rule
-   * there, with `solanaMainnet` still required; sign() never sets it.
+   * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana (M3e: or Sui) mainnet request past the
+   * any-app rule there, with the chain's `solanaMainnet` / `suiMainnet` still required; sign() never sets it.
+   *
+   * Invariant: set only for a test app. refuseEarly sets it only in a demo build (a test app in a dev testnet env), and
+   * then passes `testApp: false` on purpose, so the test-app mainnet check waits for sign() instead of refusing for want of the
+   * staff switch; `testApp` can't also be required here without breaking that deferral. Every path it opens is run
+   * again in full by sign() with `testApp` and `mainnetDemo` before anything is signed, and the chain's mainnet rule it
+   * still needs is itself set only in a demo build.
    */
   mainnetDeferred?: true;
 }
@@ -144,7 +156,17 @@ export interface SubjectRules {
  * without the mainnet view or without the test-send check never sets `solanaMainnet`, so the request is refused here.
  */
 function solanaMainnetAllowed(rules: SubjectRules): boolean {
-  return rules.solanaMainnet === true && (rules.mainnetDeferred === true || (rules.testApp === true && rules.mainnetDemo != null));
+  return rules.solanaMainnet === true && demoMayGoOn(rules);
+}
+
+/** M3e: as solanaMainnetAllowed, for a Sui request naming mainnet, with the build's `suiMainnet` rule. */
+function suiMainnetAllowed(rules: SubjectRules): boolean {
+  return rules.suiMainnet === true && demoMayGoOn(rules);
+}
+
+/** The demo half of the any-app rule: a test app under the fresh staff switch (sign()), or the early check's deferral. */
+function demoMayGoOn(rules: SubjectRules): boolean {
+  return rules.mainnetDeferred === true || (rules.testApp === true && rules.mainnetDemo != null);
 }
 
 /** Hana's own signing domains start with this; raw Stellar bytes that do are refused (D179). */
@@ -270,6 +292,12 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   // signer check the same rule again). A token send also needs the build's check (rules.suiTokenSends): without it, no
   // token send.
   if (request.method === 'sui_signTransaction') {
+    // M3e, as Solana's (M3d), for every app, before the bytes are read: a mainnet request goes on only under the demo's
+    // rule. The D39 block below then values it (a test app's only; `mainnetDeferred` is the early check's, which sign()
+    // repeats in full).
+    if (request.params.network === 'mainnet' && !suiMainnetAllowed(rules)) {
+      throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
+    }
     let tx: ReturnType<typeof decodeSuiTransactionData>;
     try {
       tx = decodeSuiTransactionData(content.bytes);
@@ -322,7 +350,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     const mainnet = mainnetOfRequest(request);
     if (mainnet) {
       // The mainnet demo covers Base, Arbitrum, Stellar's public network and, with the build's rule (checked above),
-      // Solana mainnet: NEAR mainnet is always refused (D726).
+      // Solana and Sui mainnet: NEAR mainnet is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses });
@@ -400,9 +428,10 @@ function approvedSuiNetwork(subject: ApprovalSubject, requested: string): SuiNet
 }
 
 /**
- * M3d: the mainnet demo's wallet proof of a Solana mainnet signature (the M3 plan, section 1.6): made by the same key,
- * in the same derivation, as the signature, for `ctx` (the session's), and handed to `take` as public bytes. Only for
- * a Solana transaction whose approved network is mainnet; nothing else asks for one.
+ * M3d: the mainnet demo's wallet proof of a Solana (M3e: or Sui) mainnet signature (the M3 plan, section 1.6): made by
+ * the same key, in the same derivation, as the signature, for `ctx` (the session's), and handed to `take` as public
+ * bytes. It proves the session controls the address; it is not tied to the transaction. Only for a Solana or Sui
+ * transaction whose approved network is mainnet; nothing else asks for one.
  */
 export interface DemoProofRequest {
   readonly ctx: WalletProofContext;
@@ -412,7 +441,7 @@ export interface DemoProofRequest {
 /**
  * Signs `request` with the key derived from `prk`. `subject` is the approved (or auto-approved) subject; the request is
  * re-checked against it, so the signature covers exactly the approved bytes and network. `demoProof` (M3d): for an
- * approved Solana mainnet transaction, the wallet proof the demo's report carries, made with the same key.
+ * approved Solana or Sui mainnet transaction, the wallet proof the demo's report carries, made with the same key.
  */
 export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest): PortResultMap[SignMethod] {
   const again = approvalContent(request);
@@ -497,7 +526,15 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // The network is the approved subject's (approvedSuiNetwork): it ties a reservation or an expiry to it.
         const bytes = again.bytes;
         const network = approvedSuiNetwork(subject, request.params.network);
-        return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes, network));
+        return withChainKey(prk, 'sui', ACCOUNT, (seed) => {
+          const signed = signSuiTransfer(seed, bytes, network);
+          // M3e: the signer checked the sender and gas owner are this key's address, the subject's: the proof is of that
+          // address. A proof is a plain Ed25519 signature of a message starting with the identity domain; a Sui
+          // transaction or personal message is signed only under its intent's digest, and a personal message starting
+          // with the domain is refused (sui/message.ts SUI_MESSAGE_RESERVED_PREFIX).
+          if (demoProof && network === 'mainnet') demoProof.take({ address: subject.address, signature: signWalletProof('sui', seed, walletProofMessage(demoProof.ctx, 'sui', subject.address)) });
+          return signed;
+        });
       }
       case 'sui_signPersonalMessage': {
         // The approved bytes, re-checked by the signer against the message rule, signed under the personal-message

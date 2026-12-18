@@ -355,11 +355,20 @@ describe('the window picks by the request’s network', () => {
     expect(seen.solana.filter((s) => s.network === 'devnet')).toEqual([]);
   });
 
+  it('M3e: a Sui mainnet send runs on mainnet’s source, built when it first asks; testnet’s is never asked', async () => {
+    const sources = { suiTestRun: fakeSui(), suiMainnetTestRun: fakeSui() };
+    open(sources);
+    win.message(request('sui', { suiNetwork: 'mainnet' }), ENV.vaultOrigin, vault);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([sources.suiTestRun.runs, sources.suiMainnetTestRun.runs]).toEqual([0, 1]);
+    expect(seen.sui.filter((s) => s.network === 'testnet')).toEqual([]);
+  });
+
   it.each([
     ['solana', { solanaNetwork: 'mainnet-beta' }],
-    ['sui', { suiNetwork: 'mainnet' }],
     ['sui', { suiNetwork: 'Mainnet' }],
-  ] as const)('a %s request naming %j today: refused before any source (the port takes only test networks)', async (chain, context) => {
+    ['sui', { suiNetwork: 'mainnet-beta' }],
+  ] as const)('a %s request naming %j today: refused before any source (no network of that name)', async (chain, context) => {
     const sources = { solanaTestRun: fakeSolana(), solanaMainnetTestRun: fakeSolana(), suiTestRun: fakeSui(), suiMainnetTestRun: fakeSui() };
     open(sources);
     win.message(request(chain, context), ENV.vaultOrigin, vault);

@@ -444,8 +444,14 @@ export const solanaNetworkLabel = (network: SolanaTokenNetwork): string => (netw
 /** A SUI amount (MIST, 9 decimals) as the summary shows it. */
 export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
 
-/** The Sui network as the window names it (phase 1: testnet, the only one signed for). */
+/** The Sui network as the window names it: testnet (phase 1). */
 export const SUI_TESTNET_LABEL = 'Sui (test network)';
+
+/** Sui mainnet as the window names it (the Tech Lead's words, 2026-12-18); the demo's red banner says it is real money. */
+export const SUI_MAINNET_LABEL = 'Sui mainnet';
+
+/** The window's network row for a Sui transaction, by the network its approval context names. */
+export const suiNetworkLabel = (network: SuiTokenNetwork): string => (network === 'mainnet' ? SUI_MAINNET_LABEL : SUI_TESTNET_LABEL);
 
 /** A NEAR amount as the summary shows it. */
 export const nearDisplay = (yocto: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(yocto, 24, dir)} NEAR`;
@@ -2671,7 +2677,7 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
         headline: [APP, ' wants to send ', strong(suiDisplay(t.mist)), ' to ', code(t.to, 'to')],
         lines: [],
         fee: rowValue(upTo(suiDisplay(t.gasBudget))),
-        network: [SUI_TESTNET_LABEL],
+        network: [suiNetworkLabel(decoded.network)],
         warnings: [],
         explainable: true,
       };
@@ -2728,7 +2734,7 @@ function suiTokenSendSummary(t: SuiTokenSend, network: SuiTokenNetwork): Approva
     headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
     lines: [token ? realTokenLine(t.coinType, token) : unlistedLine(t.amount, t.coinType)],
     fee: rowValue(upTo(suiDisplay(t.gasBudget))),
-    network: [SUI_TESTNET_LABEL],
+    network: [suiNetworkLabel(network)],
     warnings: copied ? [lookalikeToken(copied, t.coinType)] : [],
     explainable: true,
   };

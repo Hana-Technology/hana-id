@@ -98,10 +98,15 @@ export const SOLANA_NETWORKS = ['devnet', 'mainnet'] as const;
 export type SolanaNetwork = (typeof SOLANA_NETWORKS)[number];
 export const isSolanaNetwork = (v: unknown): v is SolanaNetwork => v === 'devnet' || v === 'mainnet';
 
-/** The Sui networks a request may name: testnet only (phase 1, every app). */
-export const SUI_NETWORKS = ['testnet'] as const;
+/**
+ * The Sui networks a request may name: testnet (every app), and mainnet (M3e), which the vault signs only under the
+ * staff mainnet demo, in a build with the env's `demoSends` flag and its mainnet providers; for every other app and
+ * build it is refused before any popup (mainnet_not_allowed). An older window's guard takes only testnet, so it never
+ * shows a mainnet send as a test one.
+ */
+export const SUI_NETWORKS = ['testnet', 'mainnet'] as const;
 export type SuiNetwork = (typeof SUI_NETWORKS)[number];
-export const isSuiNetwork = (v: unknown): v is SuiNetwork => v === 'testnet';
+export const isSuiNetwork = (v: unknown): v is SuiNetwork => v === 'testnet' || v === 'mainnet';
 
 export type ApprovalContext =
   | { readonly networkPassphrase: string }
@@ -215,7 +220,7 @@ export function approvalContextString(chain: ApprovalChain, context: ApprovalCon
   }
   if (chain === 'sui') {
     if (keys.length !== 1 || !('suiNetwork' in context)) throw new Error('Sui context is {suiNetwork}');
-    if (!isSuiNetwork(context.suiNetwork)) throw new Error('suiNetwork is testnet');
+    if (!isSuiNetwork(context.suiNetwork)) throw new Error('suiNetwork is testnet or mainnet');
     return `sui:${context.suiNetwork}`;
   }
   if (keys.length !== 1 || !('chainId' in context)) throw new Error('EVM context is {chainId}');

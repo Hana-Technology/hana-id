@@ -1314,7 +1314,7 @@ in its plain decimal form, one of `MAINNET_DEMO_EVM_CHAINS`, for Stellar `pubnet
 with its own chain's kind, else `400 bad_request`; `walletProof.address` at most 66 characters, its `signature` 65 bytes
 for EVM, 64 for Stellar and Solana, 97 for Sui (flag, signature, public key); the body at most 2,048 bytes). Solana and
 Sui since M3b (migration 0061): the API takes them; the vault sends a Solana one since M3d (its proof made with the
-signature) and a Sui one from M3e, both off until the Tech Lead's switch-on. Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
+signature) and a Sui one since M3e (the same way), both off until the Tech Lead's switch-on. Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
 the session key's Ed25519 signature over `identityMessage` with `mainnetDemoEventPayload` (the event and the wallet
 proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); for Solana or Sui, the env's wallet switch for
 that chain on (`SOLANA_WALLETS` / `SUI_WALLETS` `"on"`, each opening only its own chain; else `409 mainnet_demo_off`);

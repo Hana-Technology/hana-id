@@ -107,6 +107,7 @@ import {
   QUIET_SIGNIN_SDK_MIN,
   type PortAddresses,
   TEST_APP_NETWORK_RULE,
+  mainnetNotAllowedLine,
   decodeNearDelegateAction,
   decodeNearTransaction,
   nearHashString,
@@ -219,7 +220,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPricesForSdk, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -2111,11 +2112,12 @@ export class Vault {
   private announceMainnetDemo(): void {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
-    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
-    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
-    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
+    // The prices first, so an SDK that reads them has them when it learns the demo is on. An SDK from 0.10.0 gets the
+    // whole book; an older one the book's four-asset view (a 0.9.0 SDK drops any other book), so for it
+    // a change to SOL or SUI alone sends nothing unless it moves the book's time (the oldest live price's, which the
+    // view carries when one of the four is live).
     if (on) {
-      const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
+      const view = mainnetDemoPricesForSdk(this.mainnetDemoPrices, this.sdkVersion);
       const book = JSON.stringify(view);
       if (book !== this.announcedDemoPrices) {
         this.announcedDemoPrices = book;
@@ -5218,7 +5220,7 @@ export class Vault {
       const still = await this.freshMainnetDemo();
       if (this.live() !== s) throw sessionEnded(s);
       const mainnet = mainnetOfRequest(request);
-      if (!still) throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+      if (!still) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet?.chain ?? 'evm'), { reason: 'mainnet_not_allowed', ...mainnet });
     }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
     // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet

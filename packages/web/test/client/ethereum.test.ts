@@ -236,10 +236,26 @@ describe('chains', () => {
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...book.assets, ETH: { usdMicros: '99000000000', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toHaveLength(2);
-    // So is a six-asset book (the vault's own; the page is sent the four-asset view until M4).
+    // The whole book (a vault telling an SDK from 0.10.0): SOL and SUI too, in the book's order.
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    await vi.waitFor(() => expect(seen).toHaveLength(3));
+    expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+    expect(s.client.mainnetDemo?.prices?.assets.SOL).toEqual({ usd: '56.112', usdMicros: '56112000', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.SUI).toEqual({ usd: '1.617', usdMicros: '1617000', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.source).toBe('live');
+    // `live` only when all six are: SUI on the fixed table makes it `fixed`.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '3000000', source: 'fixed' } } });
+    await vi.waitFor(() => expect(seen).toHaveLength(4));
+    expect(s.client.mainnetDemo?.prices?.source).toBe('fixed');
+    // A book of five, or a SOL price outside its band, is dropped whole: the last good one stays.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '400000000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(4);
+    expect(s.client.mainnetDemo?.prices?.assets.SUI?.source).toBe('fixed');
+    // The four-asset view again (a vault that predates the whole book): SOL and SUI are absent, not stale.
+    s.vault.emit('mainnetDemoPrices', allLive);
+    await vi.waitFor(() => expect(seen).toHaveLength(5));
     expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
     // Off clears the prices; on again without any starts from null.
     s.vault.emit('mainnetDemo', null);

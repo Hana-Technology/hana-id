@@ -33,7 +33,11 @@ import { httpUrl, invalid, isObject, unlessAborted } from './http.ts';
 import { NOT_OURS, SUI_OFF_MESSAGE, type SodaxSuiNetwork, type SuiLibrary, type SuiNodeClient, TRANSACTION_JSON, inTime, signSuiAppTransaction, suiNetwork, suiNode } from './sui-sign.ts';
 
 export interface SodaxSuiProviderConfig {
-  /** The network the provider signs for: `'testnet'`, the only one Journear signs Sui transactions for, for now. */
+  /**
+   * The network the provider signs for: `'testnet'`, or `'mainnet'` for Journear's staff mainnet
+   * demo. Journear Passport's vault refuses a mainnet request from any other app (4100 `mainnet_not_allowed`) before
+   * any window; this entry never decides that.
+   */
   network: SodaxSuiNetwork;
   /**
    * A Sui gRPC-Web endpoint of that network, e.g. `https://fullnode.testnet.sui.io:443`: the provider builds, executes

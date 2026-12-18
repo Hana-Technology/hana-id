@@ -7,7 +7,7 @@
 // covers exactly the bytes. Every other app, build and window is refused, with nothing fetched where nothing may be.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, SUI_SDK_MIN, TEST_APP_NETWORK_RULE, base64Decode, base64Encode, decodeSuiTransactionData, parseSuiAddress, suiAddress, suiTransactionSigningDigest } from '@hana-id/core';
+import { ErrorCode, SUI_MAINNET_OFF, SUI_SDK_MIN, base64Decode, base64Encode, decodeSuiTransactionData, parseSuiAddress, suiAddress, suiTransactionSigningDigest } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
 import { sodaxHubWalletOf } from '../../../core/src/sodax-deposit.ts';
@@ -226,7 +226,7 @@ describe('a Sodax deposit from Sui, every other case refused before any popup', 
     const bytes = depositFor(s, BRIDGE);
     holds(s, bytes);
     const reply = await s.t.request('sui_signTransaction', params(bytes));
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });

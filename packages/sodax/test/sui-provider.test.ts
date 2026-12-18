@@ -140,7 +140,7 @@ describe('the provider', () => {
     [[null, { network: 'testnet', grpcUrl: GRPC }], 'createSodaxSuiProvider takes the Journear Passport client (createHana)'],
     [[{ sui: {} }, { network: 'testnet', grpcUrl: GRPC }], 'createSodaxSuiProvider takes the Journear Passport client (createHana)'],
     [['hana', undefined], 'createSodaxSuiProvider takes { network, grpcUrl }'],
-    [['hana', { network: 'mainnet', grpcUrl: GRPC }], "network must be 'testnet'"],
+    [['hana', { network: 'devnet', grpcUrl: GRPC }], "network must be 'testnet' or 'mainnet'"],
     [['hana', { network: 'testnet' }], /grpcUrl/u],
     [['hana', { network: 'testnet', grpcUrl: 'ftp://x.test' }], /grpcUrl/u],
   ] as const)('checks the client and the config %#', ([h, config], message) => {
@@ -173,6 +173,37 @@ describe('getWalletAddress', () => {
     hana.next = SUI_OFF;
     const e = await refusal(setup(hana).provider.getWalletAddress());
     expect([e.code, e.message]).toEqual([4100, SUI_OFF_MESSAGE]);
+  });
+});
+
+// M4: a mainnet provider, for Journear's staff mainnet demo: a mainnet node, mainnet passed on, the vault decides.
+describe('a mainnet provider', () => {
+  const mainnet = (hana = new FakeHana()) => ({ hana, vault: hana.vault, provider: createSuiProvider(hana.client as never, { network: 'mainnet', grpcUrl: GRPC }, { loadSui: async () => LIB }) });
+
+  it('a mainnet node: the node is made for mainnet, the vault asked for mainnet, its mainnet_not_allowed passed through, nothing executed', async () => {
+    FakeNode.chainIdentifier = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+    const { provider, vault } = mainnet();
+    const e = await refusal(provider.signAndExecuteTxn(wrap(plainSend())));
+    expect([e.code, (e.data as { reason: string }).reason]).toEqual([4100, 'mainnet_not_allowed']);
+    expect(vault.seen('sui_signTransaction').map((c) => c.params.network)).toEqual(['mainnet']);
+    expect(FakeNode.made).toEqual([{ network: 'mainnet', baseUrl: GRPC }]);
+    expect(ProviderNode.executed).toEqual([]);
+  });
+
+  it('in the staff demo (the vault allows it): signed for mainnet and executed', async () => {
+    FakeNode.chainIdentifier = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+    const { provider, vault } = mainnet();
+    vault.mainnetAllowed = true;
+    const bytes = await plainSend().build();
+    await expect(provider.signAndExecuteTxn(wrap(plainSend()))).resolves.toBe(suiTransactionDigest(bytes));
+    expect(ProviderNode.executed).toHaveLength(1);
+  });
+
+  it('a testnet node: refused before the vault', async () => {
+    const { provider, vault } = mainnet();
+    const e = await refusal(provider.signAndExecuteTxn(wrap(plainSend())));
+    expect([e.code, e.message]).toEqual([-32603, 'grpcUrl is not a Sui mainnet node']);
+    expect(vault.calls).toEqual([]);
   });
 });
 

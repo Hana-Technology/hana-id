@@ -14,7 +14,7 @@
 // before any request is sent. Pure but for the nonce: it reads no network and signs nothing.
 import { base58 } from '@scure/base';
 import { type Bytes, concatBytes, utf8 } from '../bytes.ts';
-import { SUI_MAX_GAS_COINS, SUI_MAX_IDENTIFIER_LENGTH, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiObjectRef, decodeSuiTransactionData } from './codec.ts';
+import { SUI_MAX_GAS_COINS, SUI_MAX_IDENTIFIER_LENGTH, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiCheckNetwork, type SuiObjectRef, decodeSuiTransactionData } from './codec.ts';
 import { SUI_MAX_TOKEN_COINS, type SuiTokenSend, type SuiTransactionRefusalReason, suiTransaction } from './token.ts';
 
 // The approved SDK errors (Sui phase 3, question 13), verbatim.
@@ -24,6 +24,7 @@ export const SUI_TOKEN_SEND_ERRORS = Object.freeze({
   amount: 'amount must be a whole number of units above 0',
   coins: `coins must be 1 to ${SUI_MAX_TOKEN_COINS} object references`,
   epoch: 'epoch is needed when gasPayment is empty',
+  mainnetBalanceFee: 'gasPayment must list SUI coins on mainnet: the fee from the address balance is for testnet only',
 });
 
 /** The largest u64: the most a token amount, a gas price or budget, or an object version can be. */
@@ -217,7 +218,9 @@ function encode(p: SuiTokenSendInput): { readonly transaction: Bytes; readonly f
  * (suiTransaction): the unsigned transaction and what the approval window will show, or the reason and words the
  * vault would refuse it with. Throws (encodeSuiTokenSend) for arguments of the wrong form.
  */
-export function buildSuiTokenSend(p: SuiTokenSendInput): SuiTokenSendBuild {
+export function buildSuiTokenSend(p: SuiTokenSendInput, network: SuiCheckNetwork = 'testnet'): SuiTokenSendBuild {
+  // The fee-from-balance form's expiration names testnet's chain (above): on mainnet only the gas-coin form is built.
+  if (network === 'mainnet' && Array.isArray(p.gasPayment) && p.gasPayment.length === 0) throw new TypeError(SUI_TOKEN_SEND_ERRORS.mainnetBalanceFee);
   const { transaction, from } = encode(p);
   let data: ReturnType<typeof decodeSuiTransactionData>;
   try {
@@ -227,8 +230,8 @@ export function buildSuiTokenSend(p: SuiTokenSendInput): SuiTokenSendBuild {
     // raw decoder error.
     throw new TypeError(SUI_TOKEN_SEND_ERRORS.shape);
   }
-  // Testnet's rule: the writer's expiration names Sui testnet's chain (above), the only network it builds for.
-  const checked = suiTransaction(data, from, 'testnet');
+  // The network's own rule (a coin type only the other network lists is refused, sui_other_network).
+  const checked = suiTransaction(data, from, network);
   if (!checked.ok) return checked;
   // A Move call always goes to the token rule; a plain send here would be this writer's bug.
   if (checked.send !== 'token') throw new Error('The Sui token-send writer built something else');

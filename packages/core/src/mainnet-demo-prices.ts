@@ -9,7 +9,8 @@
 //
 // SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
 // Sui sends (M3c); a price alone enables nothing (no Solana or Sui mainnet request is signed before the Tech Lead's
-// switch-on of the env's `demoSends` flags). The SDK's page gets a four-asset view of the book (mainnetDemoPagePrices): a 0.9.0 SDK
+// switch-on of the env's `demoSends` flags). The SDK's page gets the whole book from SDK 0.10.0
+// (MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN), and a four-asset view of it (mainnetDemoPagePrices) before that: a 0.9.0 SDK
 // checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and EURC and drops anything else.
 
 /** The assets the mainnet demo can value, by the symbol the vault's config uses. */
@@ -17,8 +18,8 @@ export const MAINNET_DEMO_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC', 
 export type MainnetDemoAsset = (typeof MAINNET_DEMO_ASSETS)[number];
 
 /**
- * The assets the SDK's page is told about (the `mainnetDemoPrices` port event): frozen at the four a 0.9.0 SDK's check
- * takes, until an SDK that reads more ships behind its own version gate.
+ * The assets an SDK before 0.10.0 is told about (the `mainnetDemoPrices` port event): frozen at the four a 0.9.0 SDK's
+ * check takes. SDK 0.10.0 and later get every asset (MAINNET_DEMO_ASSETS).
  */
 export const MAINNET_DEMO_PAGE_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC'] as const satisfies readonly MainnetDemoAsset[]);
 export type MainnetDemoPageAsset = (typeof MAINNET_DEMO_PAGE_ASSETS)[number];
@@ -137,6 +138,17 @@ export function parseMainnetDemoPrices(raw: unknown, nowMs: number | null): Main
  */
 export function parseMainnetDemoPagePrices(raw: unknown, nowMs: number | null): MainnetDemoPagePriceBook | null {
   return parseBook(raw, nowMs, MAINNET_DEMO_PAGE_ASSETS);
+}
+
+/** What the `mainnetDemoPrices` port event carries: the whole book (SDK 0.10.0 and later) or its four-asset view. */
+export type MainnetDemoPricesEvent = MainnetDemoPriceBook | MainnetDemoPagePriceBook;
+
+/**
+ * The `mainnetDemoPrices` event's check from SDK 0.10.0: the whole book or the four-asset view (a vault that predates
+ * the whole book), each exactly as it may be; anything else (a book of five, an odd field) is null.
+ */
+export function parseMainnetDemoPricesEvent(raw: unknown, nowMs: number | null): MainnetDemoPricesEvent | null {
+  return parseMainnetDemoPrices(raw, nowMs) ?? parseMainnetDemoPagePrices(raw, nowMs);
 }
 
 /**

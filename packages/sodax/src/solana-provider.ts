@@ -42,7 +42,10 @@ export const SOLANA_CONFIRM_TIMEOUT_MS = 60_000;
 export const SOLANA_RPC_TIMEOUT_MS = 20_000;
 
 export interface SodaxSolanaProviderConfig {
-  /** The network the provider signs for: `'devnet'`, the only one Journear signs Solana transactions for, for now. */
+  /**
+   * The network the provider signs for: `'devnet'`, or `'mainnet'` for Journear's staff mainnet demo (Journear Passport's
+   * vault refuses a mainnet request from any other app, 4100 `mainnet_not_allowed`).
+   */
   network: SodaxSolanaNetwork;
   /** A Solana JSON-RPC node of that network (blockhashes, broadcasts, confirmations, balances). Checked to be that network. */
   rpcUrl: string;

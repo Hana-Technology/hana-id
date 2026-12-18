@@ -17,6 +17,7 @@ import {
   HASH_MESSAGE_OFF_RULE,
   TEST_APP_HASH_RULE,
   TEST_APP_NETWORK_RULE,
+  mainnetNotAllowedLine,
   TEST_APP_RAW_RULE,
   isBlindHashRequest,
   hashTypedData,
@@ -331,7 +332,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     // M3d, for every app, before the bytes are read: a mainnet request goes on only under the demo's rule. The D39 block
     // below then values it (a test app's only; `mainnetDeferred` is the early check's, which sign() repeats in full).
     if (request.params.network === 'mainnet' && !solanaMainnetAllowed(rules)) {
-      throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
     }
     const checked = solanaTransaction(decodeSolanaMessage(content.bytes), address, request.params.network);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
@@ -353,7 +354,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     // rule. The D39 block below then values it (a test app's only; `mainnetDeferred` is the early check's, which sign()
     // repeats in full).
     if (request.params.network === 'mainnet' && !suiMainnetAllowed(rules)) {
-      throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
+      throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('sui'), { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
     }
     let tx: ReturnType<typeof decodeSuiTransactionData>;
     try {
@@ -422,7 +423,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     if (mainnet) {
       // The mainnet demo covers Base, Arbitrum, Stellar's public network and, with the build's rule (checked above),
       // Solana and Sui mainnet: NEAR mainnet is always refused (D726).
-      if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+      if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet.chain), { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       // M5g: a Sui deposit of whole coins is valued with the amount both providers gave for exactly its coins.
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin);
@@ -439,7 +440,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
  * minimum as a percentage of the deposit (rounded down) and the floor, for a developer: never in the user's sentence.
  */
 export function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
-  const message = a.reason === 'mainnet_not_allowed' ? TEST_APP_NETWORK_RULE : a.message;
+  const message = a.reason === 'mainnet_not_allowed' ? mainnetNotAllowedLine(mainnet.chain) : a.message;
   return new VaultError(ErrorCode.unauthorized, message, {
     reason: a.reason,
     ...mainnet,

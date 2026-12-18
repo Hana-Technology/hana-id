@@ -19,6 +19,8 @@
 //   pages/local-e2e-queue-line/auth               the auth pages of QUEUE_LINE_ENV (reject-first and the queue line, D1056)
 //   pages/local-e2e-reviewed-programs/auth        the auth pages of REVIEWED_PROGRAMS_ENV (reject-first and the reviewed
 //                                                 program calls, D1078), built from web-reviewed-programs/ below
+//   pages/local-e2e-solsui/vault, …/auth          the vault and the auth pages of SOLSUI_ENV (Solana and Sui mainnet
+//                                                 sends in the staff demo switched on, this test env only)
 //   web-reviewed-programs/                        the same kind of copy with the window's list test-signed
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
@@ -43,7 +45,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, QUEUE_LINE_ENV, REJECT_FIRST_ENV, REVIEWED_PROGRAMS_ENV, withSignedReviewedCalls, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, QUEUE_LINE_ENV, REJECT_FIRST_ENV, REVIEWED_PROGRAMS_ENV, withSignedReviewedCalls, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV, SOLSUI_ENV } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -263,6 +265,9 @@ export async function buildAll(): Promise<void> {
   // The shorter automatic-approvals window (D1058), alone and with "Reject" first: their auth pages only.
   await buildAuthPages(SIMPLER_CONSENT_ENV, PAGES_DIR);
   await buildAuthPages(SIMPLER_CONSENT_REJECT_FIRST_ENV, PAGES_DIR);
+  // Solana and Sui mainnet sends in the staff demo, switched on (this test env only): its vault and its auth pages.
+  await buildVault(SOLSUI_ENV, PAGES_DIR);
+  await buildAuthPages(SOLSUI_ENV, PAGES_DIR);
   await buildPartner();
   await buildDemo();
   await buildStamps();

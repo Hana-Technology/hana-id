@@ -2254,8 +2254,10 @@ and the hub, not yet checked against Circle's page by a person; Sui's from Circl
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
 and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
-reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
-sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
+reads "The demo can't value this, so it won't sign it", a send from another wallet "This send is from another wallet,
+so the demo won't sign it." (`DEMO_OTHER_WALLET_WORDS`, the Tech Lead's wording, D1175 point 1, still
+`mainnet_demo_unknown_call` with `detail` "a send from another address") and a missing price "No price for this
+token, so the demo won't sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
 a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
 `assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
@@ -2540,7 +2542,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
    (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a, which nothing reads yet: the deposit on the source chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   M3a, a field nothing reads: the cap values the deposit on the source chain, and a swap's minimum-output floor values
+   the payout at the book's live price by symbol, M3f), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
@@ -2551,6 +2554,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
+   **A swap's minimum (M3f, D1174).** Last, after the cap: a swap whose deposited and output assets both have live
+   prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
+   rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
+   with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
+   price fixed there is no floor. Sends, transfers, approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Never auto-approved.

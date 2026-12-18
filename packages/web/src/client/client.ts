@@ -256,8 +256,11 @@ export interface MainnetDemoPrices {
  * The vault values each request itself with exactly these prices, and refuses one over the cap (4100
  * `mainnet_demo_over_cap`, `data.usd` and `data.capUsd` strings such as `"$12.40"`) or one it can't value
  * (`mainnet_demo_unknown_call`, `mainnet_demo_unpriced`), or one that would send funds anywhere but the user's own
- * wallets (`mainnet_demo_wrong_destination`). Your page can aim under the cap: value the amount, plus the transaction's
- * maximum fee in the native asset, at `prices`, and compare with `txCapUsd`.
+ * wallets (`mainnet_demo_wrong_destination`), or, when both of its assets' prices are live, a Sodax swap whose minimum
+ * output is worth under 80% of its deposit (`mainnet_demo_low_minimum`, with `data.inputUsd` rounded up,
+ * `data.minimumUsd` rounded down, both exact dollars such as `"1.04895"`, `data.minimumPercent` such as `"8.99"` and
+ * `data.floorPercent` `"80"`). Your page can aim under the cap: value the amount, plus the transaction's maximum fee in
+ * the native asset, at `prices`, and compare with `txCapUsd`.
  */
 export interface MainnetDemo extends MainnetDemoState {
   /** The cap in dollars, `"9.99"`. */

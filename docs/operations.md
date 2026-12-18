@@ -1332,32 +1332,37 @@ before its upload, and nothing after it runs. The box:
   done. The Deploy box then reads the record (`apps/deploy-console/src/resume.ts`):
   - **Resume from `<step>`**, with "The last deploy stopped without finishing." under it, when the run stopped in the
     Workers leg or the checks: from the first Worker or check that has no recorded pass (the one that started without
-    an end, or the next one), that step included (a Worker deployed again with the same build changes nothing). It
-    runs `deploy:env <env> --strict --from <step>` like the Resume above, with the same guards, and only when: the
-    record is the env's newest deploy record; its process is gone (a reused pid can only make a dead run look alive,
-    never the reverse); no other live console holds the env's lock; HEAD is the run's commit and nothing is
-    uncommitted or untracked ("The checkout moved since that run: deploy again." otherwise). `deploy:env` is also
-    given that commit and tree, and refuses any other before a step runs.
-  - **No Resume**, with one line: stopped before it was confirmed ("The last deploy stopped before it was confirmed.
-    Nothing changed: deploy again."); stopped before the Workers ("The last deploy stopped before any Worker was
-    deployed: deploy again."); a step that ended "fail" without the run's end (it may be a strict stop), a record that
-    can't be read whole or is odd ("The last deploy stopped without finishing, and its record can't say where. Deploy
-    again, or finish in your terminal."); `--only` or `--skip-verify-check` ("The last run used options this page does
-    not run: finish it in your terminal."); every step finished ("Every step of the last deploy had finished.", or
-    with "Run the checks again to make its tag." when it has none); another console's lock ("Another deploy console
-    holds this env: wait for it.").
-  - **Stopped in the databases** (`deploy:all`'s database leg, or a `deploy:migrate` that started an apply): never
-    resumed here, since a database may be partly changed. The box says "The last deploy stopped during the database
-    changes, so it can't be resumed here. In your terminal:" and lists, from the record: the databases finished and
-    the one that may be partly changed (`deploy:all`'s record has only the leg, so these come from its run log's
-    `── apply:` and `done:` lines; when it can't tell: "Which databases it changed is not in its record: see the
-    terminal that ran it."), then for each D1 changed or being changed the commands to copy: `wrangler d1
-    time-travel info <db> --timestamp=<the leg's start>` for the bookmark of that time, then `wrangler d1
-    time-travel restore <db> --bookmark=<bookmark>`, and for the ledger Neon's point-in-time restore to that time.
-    The record keeps no bookmarks (the run log's are redacted): the ones `deploy:migrate` printed are in the
-    terminal that ran it (`<db>: bookmark …`) and are closer than the time. Read "Restoring a D1 database (Time
-    Travel)" before any restore; then `corepack pnpm deploy:prepare <env>` (reads only) shows what is still
-    waiting, and a new Deploy applies it. The console runs none of these.
+    an end, or the next one; a pass whose output wasn't read counts as none), that step included (a Worker deployed
+    again with the same build changes nothing). It runs `deploy:env <env> --strict --from <step>` like the Resume
+    above, with the same guards, and only when: the record is the env's newest deploy record ("Another run came after
+    it: deploy again." otherwise); its record names its process and that process is gone (a reused pid can only make
+    a dead run look alive, never the reverse); no other live console holds the env's lock; HEAD is the run's commit
+    and nothing is uncommitted or untracked ("The checkout moved since that run: deploy again." otherwise).
+    `deploy:env` is also given that commit and tree, and refuses any other before a step runs.
+  - **No Resume**, with one line: stopped before it was confirmed, with no database leg yet ("The last deploy stopped
+    before it was confirmed. Nothing changed: deploy again."); stopped before the Workers, a second confirmation
+    included ("The last deploy stopped before any Worker was deployed: deploy again."); a step that ended "fail"
+    without the run's end (it may be a strict stop), a record that can't be read whole, names no process, or is odd
+    ("The last deploy stopped without finishing, and its record can't say where. Deploy again, or finish in your
+    terminal."); the page's own checks ("The last checks stopped without finishing: run them again."); other `--only`
+    or `--skip-verify-check` ("The last run used options this page does not run: finish it in your terminal.");
+    every step finished ("Every step of the last deploy had finished.", or with "Run the checks again to make its
+    tag." when it has none); another console's lock ("Another deploy console holds this env: wait for it.").
+  - **Stopped in the databases** (the last round of `deploy:all`'s database leg not ended, or a `deploy:migrate` that
+    started an apply): never resumed here, since a database may be partly changed. The box says "The last deploy
+    stopped during the database changes, so it can't be resumed here. In your terminal:", then "First make sure no
+    wrangler from that run is still running (`ps`).", then from the record: the databases finished and the one that
+    may be partly changed (`deploy:all`'s record has only the leg, so these come from its run log's last database
+    section, its `── apply:` and `done:` lines), and for each of those the command to copy: a D1's exact `corepack
+    pnpm --dir <app> exec wrangler d1 time-travel restore <db> --bookmark=<its recorded bookmark>`, the ledger's
+    Neon point-in-time restore to its recorded time. A record from before the restore points were recorded gets
+    `wrangler d1 time-travel info <db> --timestamp=<5 s before the leg>` and a restore with `--bookmark=BOOKMARK`
+    (the terminal that ran it printed the exact one). When the record can't say which databases changed: "Which
+    databases it changed is not in its record: see the terminal that ran it." and "Restore only a database that run
+    changed, after reading docs/operations.md "Restoring a D1 database (Time Travel)".", with the restore points as
+    text and no command. Read that section before any restore; then `corepack pnpm deploy:prepare <env>` (reads only,
+    the last line) shows what is still waiting, and a new Deploy applies it. These steps stay on the page after that
+    `deploy:prepare` (only Resume needs the newest record). The console runs none of them.
   - In History, a run that failed or ended without a word, followed by a `deploy:env --from` on the same commit,
     reads "resumed by the run of <time>".
 - **Run the checks again**: after any deploy, `deploy:env <env> --only check,check-watchdog,check-near-reviewed`.
@@ -1406,7 +1411,10 @@ terminal path unchanged).
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
-flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
+flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command, and
+`deploy:migrate`'s restore points: each D1's Time Travel bookmark, checked whole against its 8-8-8-32 hex format and
+never through redaction, and the ledger's time before its change; `deploy:all` passes these on from its database leg).
+A bookmark is not a secret: it only names a moment of the database for a restore. They
 hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
 through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `scripts/lib/run-record.ts`) cuts keys,
 tokens (by shape and by prefix: `npg_`, `ghp_`, `sk-…`, `xoxb-`, `glpat-`, `AKIA…`), database URLs, URL

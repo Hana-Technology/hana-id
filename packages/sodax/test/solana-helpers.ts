@@ -125,13 +125,26 @@ export class FakeHana {
     return this.#addresses === null ? null : { ...this.#addresses };
   }
 
+  /** `hana.mainnetDemo` (null: off) and `hana.mainnetDemoKnown`, as the client holds them. */
+  mainnetDemo: object | null = null;
+  mainnetDemoKnown = true;
+  readonly demoListeners = new Set<() => void>();
+  /** The staff demo turns on or off, as the client emits mainnetDemoChanged. */
+  setDemo(on: boolean, known = true): void {
+    this.mainnetDemo = on ? { evmChains: [8453] } : null;
+    this.mainnetDemoKnown = known;
+    for (const l of [...this.demoListeners]) l();
+  }
+
   on(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.add(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.add(listener as unknown as () => void);
     return this;
   }
 
   removeListener(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.delete(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.delete(listener as unknown as () => void);
     return this;
   }
 

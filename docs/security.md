@@ -6029,8 +6029,10 @@ call, so it rests on gates that all fail closed:
 'mainnet'` (listed on `solana:mainnet` or `sui:mainnet`), as `hana.solana` and `hana.sui` do. **The add-on and the SDK
 are never the gate for mainnet:** they pass it on as asked, for any app, and the vault's any-app rule (D1177, D1179)
 signs it only in the staff mainnet demo; every other app, a live one included, gets `mainnet_not_allowed` before any
-window or provider (tests: `packages/web/test/vault/solana-mainnet-demo.test.ts` and `sui-mainnet-demo.test.ts`, a
-page on SDK 0.10.0; the API's own check that a live app never has the demo, `apps/api/test/mainnet-demo.test.ts`).
+approval is shown or provider asked (the SDK opens the popup in the click, so a blank popup opens and closes), in the
+chain's own words ("Journear doesn’t sign on Solana mainnet yet.", D1185 point 2). The mainnet wallet entries list no
+account outside the staff demo (D1185 point 1); that is advisory only and holds nothing. Tests for the refusal: `packages/web/test/vault/solana-mainnet-demo.test.ts` and `sui-mainnet-demo.test.ts`, a
+page on SDK 0.10.0; the API's own check that a live app never has the demo, `apps/api/test/mainnet-demo.test.ts`.
 
 - **The signing surface is page-wide.** Registering hands the wallet object to every script on the partner page (the
   standard's `register-wallet` event goes to any listener, and any script can send `app-ready`), as the EIP-6963

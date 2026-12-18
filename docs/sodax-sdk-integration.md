@@ -440,11 +440,13 @@ and words as `hana.solana` / `hana.sui`, nothing new in our windows:
 
 **Network limits.** Journear signs Solana devnet and Sui testnet for every app; Sodax runs on mainnet only. Since M4
 the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` too, and an entry registered for it lists
-`solana:mainnet` or `sui:mainnet`, so a mainnet Sodax app lists the wallet. The add-on is never the gate: it passes
+`solana:mainnet` or `sui:mainnet`, so a mainnet Sodax app lists the wallet; it shows the account only when
+`hana.mainnetDemo` is on (D1185 point 1, advisory only). The add-on is never the gate: it passes
 mainnet on, and the vault signs it only for Journear's staff mainnet demo (a test app with the staff switch on, in a
 dev testnet build with that chain's demo rule; D1170, D1177, D1179). Every other app, a live app included, gets
-`4100` `mainnet_not_allowed` before any window, so in a partner's mainnet Sodax app the wallet is listed and every send
-is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network` (D1184): devnet and testnet by default,
+`4100` `mainnet_not_allowed` before any approval is shown (the popup opens in the click, then closes), with the chain's
+own line, "Journear doesn’t sign on Solana mainnet yet." or "… on Sui mainnet yet." (D1185 point 2), so in a partner's
+mainnet Sodax app the wallet is listed with no account and every send is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network` (D1184): devnet and testnet by default,
 or `'mainnet'`, which checks mainnet's listed tokens (Circle's mainnet USDC) and rule; on Sui mainnet only the
 gas-coin form is built (the fee from the address balance names testnet, so it is refused, `-32602`). As for
 `signTransaction`, the vault alone decides who may sign it. On devnet and testnet a partner's app gets the address, balances, messages and its own

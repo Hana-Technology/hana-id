@@ -22,7 +22,7 @@
 //
 // The Wallet Standard types below are written out (no Sui or Wallet Standard package at run time or in the published
 // declarations); test/sui-wallet.test.ts checks they fit `@mysten/wallet-standard`.
-import { ErrorCode, SUI_REFUSALS } from '@hana-id/core';
+import { ErrorCode, suiRefusal } from '@hana-id/core';
 import type { ApprovalTicket, HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { httpUrl } from './http.ts';
@@ -39,7 +39,7 @@ import {
   suiNetwork,
   suiNode,
 } from './sui-sign.ts';
-import { STANDARD_WALLET_ICON, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
+import { STANDARD_WALLET_ICON, listsMainnetAccount, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
 
 /** `sui:signTransaction`'s and `sui:signPersonalMessage`'s input account, as an app passes it back. */
 type InputAccount = Pick<StandardWalletAccount, 'address'>;
@@ -169,7 +169,7 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
   };
 
   const current = (): StandardWalletAccount | null => {
-    if (!live || !connected) return null;
+    if (!live || !connected || !listsMainnetAccount(hana, network)) return null;
     const address = hana.sui.address;
     const key = hana.sui.publicKey;
     return address === null || key === null ? null : accountFor(address, key);
@@ -202,6 +202,9 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
     report();
   };
   hana.on('accountsChanged', onAccounts);
+  // A mainnet entry lists the account only in the staff demo: it follows the demo's state.
+  const onDemo = (): void => report();
+  if (network === 'mainnet') hana.on('mainnetDemoChanged', onDemo);
 
   const alive = (): void => {
     if (!live) throw new HanaError(ErrorCode.disconnected, UNREGISTERED);
@@ -253,7 +256,7 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
       alive();
       if (!isObject(input) || !isObject(input.transaction) || typeof input.transaction.toJSON !== 'function') throw new HanaError(RpcCode.invalidParams, SIGN_TRANSACTION_SHAPE);
       address = ours(input);
-      if (input.chain !== chain) throw new HanaError(ErrorCode.unauthorized, SUI_REFUSALS.sui_other_network, { reason: 'sui_other_network', chain: 'sui' });
+      if (input.chain !== chain) throw new HanaError(ErrorCode.unauthorized, suiRefusal('sui_other_network', network).message, { reason: 'sui_other_network', chain: 'sui' });
       const t = input.transaction;
       toJSON = async () => (t.toJSON as () => unknown).call(t);
       signal = input.signal instanceof AbortSignal ? input.signal : undefined;
@@ -319,6 +322,7 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
     live = false;
     connected = false;
     hana.removeListener('accountsChanged', onAccounts);
+    if (network === 'mainnet') hana.removeListener('mainnetDemoChanged', onDemo);
     report();
     listeners.clear();
     leave();

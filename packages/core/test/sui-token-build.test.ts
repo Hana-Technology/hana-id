@@ -241,6 +241,15 @@ describe('the argument errors, in the approved words', () => {
     expect(SUI_TOKEN_SEND_ERRORS).toEqual({ shape, amount, coins: coinsError, epoch, mainnetBalanceFee });
   });
 
+  // D1184: on mainnet only the gas-coin form is built; the fee-from-balance form names testnet's chain.
+  it('mainnet with an empty gasPayment: throws the mainnet line, whatever else is given; testnet builds it', () => {
+    for (const e of [5n, 0n, null]) {
+      expect(() => buildSuiTokenSend(input({ gasPayment: [], epoch: e }), 'mainnet')).toThrow(new TypeError(mainnetBalanceFee));
+    }
+    expect(buildSuiTokenSend(input({ gasPayment: [], epoch: 5n }))).toMatchObject({ ok: true });
+    expect(buildSuiTokenSend(input({ gasPayment: [], epoch: 5n }), 'testnet')).toMatchObject({ ok: true });
+  });
+
   const bad = (o: Record<string, unknown>) => input(o as Partial<SuiTokenSendInput>);
   it.each([
     ['not an object', null],

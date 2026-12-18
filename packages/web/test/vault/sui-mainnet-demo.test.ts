@@ -13,7 +13,7 @@ import {
   SUI_PROOF_BYTES,
   SUI_SDK_MIN,
   SUI_TESTNET_CHAIN_IDENTIFIER,
-  TEST_APP_NETWORK_RULE,
+  SUI_MAINNET_OFF,
   base64Decode,
   buildSuiTokenSend,
   base64Encode,
@@ -186,7 +186,7 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
   it.each([
     ['switched off', (t: Tab) => {
       t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };
-    }, { code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } }],
+    }, { code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } }],
     ['unconfirmable', (t: Tab) => {
       t.browser.backend.overrides.set('/v1/app', async () => new Response('{"error":"down","code":"config_unavailable"}', { status: 503 }));
     }, { code: 'api_unavailable', data: { reason: 'mainnet_demo_unconfirmed' } }],
@@ -345,7 +345,7 @@ describe('a Sui mainnet send in the staff demo (everything on)', () => {
 describe('every gate of the M3 plan’s section 4, alone, refuses a Sui mainnet request before any popup or provider', () => {
   const refusedFirst = async (s: S) => {
     const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
     expect(s.t.browser.backend.suiCalls).toEqual([]);
@@ -401,7 +401,7 @@ describe('a page on SDK 0.10.0 asking for Sui mainnet: the SDK version opens not
   const SDK = '0.10.0';
   const refused = async (s: S) => {
     const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SUI_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
     expect(demoEvents(s.t)).toHaveLength(0);
@@ -430,6 +430,14 @@ describe('a page on SDK 0.10.0 asking for Sui mainnet: the SDK version opens not
     expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'sui' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
+  });
+
+  // D1185 point 2: the refusal's words name the chain, for a live app above all (the test-app line would be wrong).
+  it('a live app’s refusal reads “Journear doesn’t sign on Sui mainnet yet.”', async () => {
+    const s = await session({ key: LIVE_KEY, sdk: SDK });
+    const reply = await s.t.request('sui_signTransaction', { network: 'mainnet', transaction: base64Encode(plain(s)) });
+    expect(reply.error?.message).toBe('Journear doesn’t sign on Sui mainnet yet.');
+    expect(SUI_MAINNET_OFF).toBe('Journear doesn’t sign on Sui mainnet yet.');
   });
 
   it('the staff demo, everything on: the same popup and signature as before', async () => {

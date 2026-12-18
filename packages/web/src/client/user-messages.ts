@@ -4,7 +4,7 @@
 // the SDK, from the error's `code` and `data.reason` only: never from `message` or any other text the vault, the API or
 // the network sent, so nothing a page receives can put words in front of the user. Each sentence says what happened,
 // whether anything was done, and what to do (D853 rule 7); no code, key or chain word.
-import { ErrorCode } from '@hana-id/core';
+import { ErrorCode, SOLANA_MAINNET_OFF, SUI_MAINNET_OFF } from '@hana-id/core';
 
 const P = 'Journear Passport';
 
@@ -366,6 +366,12 @@ export function userMessageFor(code: unknown, data: unknown, source?: UserMessag
   const near = table(NEAR_RELAY_REASONS);
   // A sponsored action's reasons are the vault's words, first (`invalid_request` reads as the vault says).
   if (source === 'sponsored_action' && actionCode) for (const r of reasons) if (Object.hasOwn(sponsor, r)) return sponsor[r] as string;
+  // Solana and Sui mainnet outside the staff demo, for every app: the chain's own line (the Tech Lead's words), not the
+  // test-app one, which would be wrong for a live app.
+  if (key === String(ErrorCode.unauthorized) && reasons.includes('mainnet_not_allowed') && isObj(data) && data.network === 'mainnet') {
+    if (data.chain === 'solana') return SOLANA_MAINNET_OFF;
+    if (data.chain === 'sui') return SUI_MAINNET_OFF;
+  }
   const closer = Object.hasOwn(BY_REASON, key) ? BY_REASON[key] : undefined;
   if (closer) for (const r of reasons) if (Object.hasOwn(closer, r)) return closer[r] as string;
   if (actionCode) {

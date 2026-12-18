@@ -13915,7 +13915,10 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). One is
    `0.10.0`, not yet released: `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices`
    check takes the whole six-asset book); cut 0.10.0 only from a commit with that check, as an older SDK drops the
-   whole book. Say what changed for partners in the PR. Merge it
+   whole book. Since this source carries that check, `sdk-version` refuses any version below 0.10.0
+   (`UNRELEASED_SDK_MINIMUMS` in `scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`): a release
+   from it can't ship the six-asset check as 0.9.x, where Journear Passport would only ever send it four prices.
+   Once 0.10.0 is tagged, take the constant out of that list. Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the

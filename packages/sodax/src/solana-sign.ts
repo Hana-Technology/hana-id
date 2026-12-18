@@ -30,7 +30,8 @@ export const SODAX_SOLANA_CHAINS: { readonly [N in SodaxSolanaNetwork]: `solana:
 export const SOLANA_GENESIS_HASHES: Readonly<Record<SodaxSolanaNetwork, string>> = Object.freeze({ devnet: SOLANA_DEVNET_GENESIS_HASH, mainnet: SOLANA_MAINNET_GENESIS_HASH });
 
 /** What the Solana entry needs from the client (createHana). */
-export type SodaxSolanaHana = Pick<HanaClient, 'solana' | 'addresses' | 'login' | 'on' | 'removeListener'>;
+export type SodaxSolanaHana = Pick<HanaClient, 'solana' | 'addresses' | 'login' | 'on' | 'removeListener'> & Partial<Pick<HanaClient, 'mainnetDemo' | 'mainnetDemoKnown'>>;
+
 
 /** `hana.solana`'s own words while logged out or where Solana is off (web client/solana.ts). */
 export const SOLANA_OFF_MESSAGE = 'Not logged in, or Solana isn’t on in this Journear Passport environment';

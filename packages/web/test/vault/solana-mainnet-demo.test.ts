@@ -5,7 +5,7 @@
 // the request to the providers, the window and the signer. The event's proof is made with the signature.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_SDK_MIN, buildSolanaTokenSend, TEST_APP_NETWORK_RULE, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_MAINNET_OFF, SOLANA_SDK_MIN, buildSolanaTokenSend, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { IDENTITY_WALLET_DOMAIN, verifyWalletProof } from '@hana-id/core/identity';
 import { base58 } from '@scure/base';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -204,7 +204,7 @@ describe('a Solana mainnet send in the staff demo (everything on)', () => {
     s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
     s.t.browser.timers.advance(11_000);
     answer(s.t, popup, m, true);
-    expect((await reply).error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect((await reply).error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
     expect(mainnetCalls(s.t)).toHaveLength(before);
     await sleepReal(20);
     expect(demoEvents(s.t)).toHaveLength(0);
@@ -238,7 +238,7 @@ describe('a Solana mainnet send in the staff demo (everything on)', () => {
 describe('every gate of the M3 plan’s section 4, alone, refuses a Solana mainnet request before any popup or provider', () => {
   const refusedFirst = async (s: S) => {
     const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(mainnetCalls(s.t)).toEqual([]);
     expect(devnetCalls(s.t)).toEqual([]);
@@ -296,7 +296,7 @@ describe('a page on SDK 0.10.0 asking for Solana mainnet: the SDK version opens 
   const SDK = '0.10.0';
   const refused = async (s: S) => {
     const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(mainnetCalls(s.t)).toEqual([]);
     expect(demoEvents(s.t)).toHaveLength(0);
@@ -325,6 +325,14 @@ describe('a page on SDK 0.10.0 asking for Solana mainnet: the SDK version opens 
     expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'solana' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(mainnetCalls(s.t)).toEqual([]);
+  });
+
+  // D1185 point 2: the refusal's words name the chain, for a live app above all (the test-app line would be wrong).
+  it('a live app’s refusal reads “Journear doesn’t sign on Solana mainnet yet.”', async () => {
+    const s = await session({ key: LIVE_KEY, sdk: SDK });
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
+    expect(reply.error?.message).toBe('Journear doesn’t sign on Solana mainnet yet.');
+    expect(SOLANA_MAINNET_OFF).toBe('Journear doesn’t sign on Solana mainnet yet.');
   });
 
   it('the staff demo, everything on: the same popup and signature as before', async () => {

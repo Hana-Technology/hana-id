@@ -393,16 +393,19 @@ or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`.
 
 - `hana.solana.signTransaction` and `hana.sui.signTransaction` take `network: 'mainnet'` too, and so do
   `registerSodaxSolanaWallet`, `createSodaxSolanaProvider`, `registerSodaxSuiWallet` and `createSodaxSuiProvider`
-  (a wallet registered for mainnet is listed on `solana:mainnet` or `sui:mainnet`). This is for Journear's own sandbox
-  mainnet demo ([section 12](#12-test-and-live-keys)): **for your app a mainnet request is still refused**, with
-  `4100` and `data.reason: 'mainnet_not_allowed'`, before any window. Another network's name is `-32602`, "network
+  (a wallet registered for mainnet is listed on `solana:mainnet` or `sui:mainnet`, and shows the account only in
+  Journear's own demo). This is for Journear's own sandbox mainnet demo ([section 12](#12-test-and-live-keys)): **for
+  your app a mainnet request is still refused**, with `4100` and `data.reason: 'mainnet_not_allowed'`, before any
+  approval is shown (the popup opens and closes at once). Its `userMessage` is "Journear doesn’t sign on Solana mainnet
+  yet." or "Journear doesn’t sign on Sui mainnet yet.". Another network's name is `-32602`, "network
   must be 'devnet' or 'mainnet'" (Solana) or "network must be 'testnet' or 'mainnet'" (Sui).
 - `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network`: `'devnet'` / `'testnet'` (the
   default, so your calls don't change) or `'mainnet'`, for Journear's own demo; your app's mainnet token send is
   refused as above. On Sui mainnet `gasPayment` must list SUI coins: the fee from the address balance is testnet only
   (`-32602`). Another network's name is `-32602`, as for `signTransaction`.
 - `hana.mainnetDemo.prices.assets` (Journear's own demo only) gains `SOL` and `SUI` once Journear Passport's side of
-  your environment is current.
+  your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices are
+  live (before, it covered the four EVM and Stellar ones).
 
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
@@ -2525,7 +2528,8 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 
 **Mainnet (SDK releases after 0.9.0).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
 demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
-and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` takes the same optional `network` (`'devnet'` by
+and `data.reason: 'mainnet_not_allowed'` before any approval is shown ("Journear doesn’t sign on Solana mainnet yet.").
+`tokenSend` takes the same optional `network` (`'devnet'` by
 default): on `'mainnet'` it checks mainnet's tokens (Circle's mainnet USDC), and a token of the other network is
 `solana_other_network`.
 
@@ -2694,7 +2698,8 @@ hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 
 **Mainnet (SDK releases after 0.9.0).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
 demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
-and `data.reason: 'mainnet_not_allowed'` before any window. `tokenSend` takes the same optional `network` (`'testnet'` by
+and `data.reason: 'mainnet_not_allowed'` before any approval is shown ("Journear doesn’t sign on Sui mainnet yet.").
+`tokenSend` takes the same optional `network` (`'testnet'` by
 default): on `'mainnet'` `gasPayment` must list SUI coins, as a send paying its fee from the address balance
 (`gasPayment: []`) names testnet (`-32602`, "gasPayment must list SUI coins on mainnet: the fee from the address
 balance is for testnet only"); a token of the other network is `sui_other_network`.

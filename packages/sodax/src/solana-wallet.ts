@@ -28,7 +28,7 @@ import { ErrorCode, base64Decode, bytesEqual, parseSolanaAddress } from '@hana-i
 import type { HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork, checkSolanaMessage, networkMessage, signSolanaTransaction, solanaAddress, solanaNetwork } from './solana-sign.ts';
-import { STANDARD_WALLET_ICON, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
+import { STANDARD_WALLET_ICON, listsMainnetAccount, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
 
 /** `solana:signTransaction`'s and `solana:signMessage`'s input account, as an app passes it back. */
 type InputAccount = Pick<StandardWalletAccount, 'address'>;
@@ -162,7 +162,7 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
   };
 
   const current = (): StandardWalletAccount | null => {
-    const address = live && connected ? hana.solana.address : null;
+    const address = live && connected && listsMainnetAccount(hana, network) ? hana.solana.address : null;
     return address === null ? null : accountFor(address);
   };
 
@@ -193,6 +193,9 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     report();
   };
   hana.on('accountsChanged', onAccounts);
+  // A mainnet entry lists the account only in the staff demo: it follows the demo's state.
+  const onDemo = (): void => report();
+  if (network === 'mainnet') hana.on('mainnetDemoChanged', onDemo);
 
   const alive = (): void => {
     if (!live) throw new HanaError(ErrorCode.disconnected, UNREGISTERED);
@@ -299,6 +302,7 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     live = false;
     connected = false;
     hana.removeListener('accountsChanged', onAccounts);
+    if (network === 'mainnet') hana.removeListener('mainnetDemoChanged', onDemo);
     report();
     listeners.clear();
     leave();

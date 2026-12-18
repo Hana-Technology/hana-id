@@ -220,7 +220,8 @@ export class HanaSolana {
     const amount = units(p.amount);
     if (amount === null || amount < 1n || amount > SOLANA_MAX_TOKEN_AMOUNT) throw invalid(SOLANA_TOKEN_SEND_ERRORS.amount);
     if (!Number.isInteger(p.decimals) || p.decimals < 0 || p.decimals > 255) throw invalid(SOLANA_TOKEN_SEND_ERRORS.decimals);
-    const network = p.network === undefined ? 'devnet' : p.network;
+    const { network: networkIn } = p;
+    const network = networkIn === undefined ? 'devnet' : networkIn;
     if (network !== 'devnet' && network !== 'mainnet') throw invalid(SOLANA_NETWORK_MESSAGE);
     const from = this.#host.solanaAddress() as string;
     let built: ReturnType<typeof buildSolanaTokenSend>;

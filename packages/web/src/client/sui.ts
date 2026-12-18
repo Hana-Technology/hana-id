@@ -269,7 +269,6 @@ export class HanaSui {
     if (gasPrice === null || gasBudget === null || paymentList === null) throw invalid(E.shape);
     const gasPayment = paymentList.map((c) => objectRef(c, E.shape));
     let epoch: bigint | null = null;
-    if (gasPayment.length === 0 && network === 'mainnet') throw invalid(E.mainnetBalanceFee);
     if (gasPayment.length === 0) {
       if (epochIn === undefined || epochIn === null) throw invalid(E.epoch);
       epoch = units(epochIn);

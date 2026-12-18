@@ -107,6 +107,7 @@ import {
   QUIET_SIGNIN_SDK_MIN,
   type PortAddresses,
   TEST_APP_NETWORK_RULE,
+  mainnetNotAllowedLine,
   decodeNearDelegateAction,
   decodeNearTransaction,
   nearHashString,
@@ -5078,7 +5079,7 @@ export class Vault {
       const still = await this.freshMainnetDemo();
       if (this.live() !== s) throw sessionEnded(s);
       const mainnet = mainnetOfRequest(request);
-      if (!still) throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+      if (!still) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet?.chain ?? 'evm'), { reason: 'mainnet_not_allowed', ...mainnet });
     }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
     // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet

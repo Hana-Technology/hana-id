@@ -245,8 +245,9 @@ describe('standard:disconnect and standard:events', () => {
 // M4: an entry for Solana mainnet, for Journear's staff mainnet demo. The entry is never the gate: it lists
 // `solana:mainnet` and passes the request on; the vault refuses every app outside the demo (mainnet_not_allowed).
 describe('a mainnet entry', () => {
-  function mainnet(hana = new FakeHana()) {
+  function mainnet(hana = new FakeHana(), demo = true) {
     page();
+    hana.setDemo(demo);
     const reg = registerSodaxSolanaWallet(hana.client, { network: 'mainnet' });
     return { hana, vault: hana.vault, ...reg, f: reg.wallet.features };
   }
@@ -279,6 +280,42 @@ describe('a mainnet entry', () => {
     const bytes = unsignedLegacy(legacy([transfer()]));
     const [out] = await f['solana:signTransaction'].signTransaction({ account: account!, transaction: bytes });
     expect(base64Encode(out!.signedTransaction)).toBe(signSolanaTransfer(SEED, decodeSolanaTransaction(bytes).messageBytes, 'mainnet').signedTransaction);
+  });
+
+  // D1185 point 1: advisory listing. The entry lists the account on mainnet only in the staff demo; the vault stays the gate.
+  it('outside the staff demo lists no account, and follows the demo turning on and off', async () => {
+    const { hana, wallet, f } = mainnet(new FakeHana(), false);
+    const seen: number[] = [];
+    f['standard:events'].on('change', ({ accounts }) => seen.push(accounts?.length ?? -1));
+    expect((await f['standard:connect'].connect()).accounts).toEqual([]);
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(true, false); // not known yet: still none
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(true);
+    expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
+    hana.setDemo(false);
+    expect(wallet.accounts).toEqual([]);
+    expect(seen).toEqual([1, 0]);
+  });
+
+  it('a client without the demo fields (an older one) lists no mainnet account; a devnet entry lists as before', async () => {
+    const hana = new FakeHana();
+    (hana as { mainnetDemoKnown?: boolean }).mainnetDemoKnown = undefined as never;
+    hana.mainnetDemo = { evmChains: [8453] };
+    page();
+    const reg = registerSodaxSolanaWallet(hana.client, { network: 'mainnet' });
+    expect((await reg.wallet.features['standard:connect'].connect()).accounts).toEqual([]);
+    reg.unregister();
+    const { wallet, f } = setup(new FakeHana());
+    await f['standard:connect'].connect();
+    expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
+  });
+
+  it('unregister stops following the demo', () => {
+    const { hana, unregister } = mainnet();
+    expect(hana.demoListeners.size).toBe(1);
+    unregister();
+    expect(hana.demoListeners.size).toBe(0);
   });
 
   it('refuses devnet’s chain before any request', async () => {

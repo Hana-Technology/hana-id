@@ -36,7 +36,7 @@ export const SODAX_SUI_CHAINS: { readonly [N in SodaxSuiNetwork]: `sui:${N}` } =
 export const SUI_CHAIN_IDENTIFIERS: Readonly<Record<SodaxSuiNetwork, string>> = Object.freeze({ testnet: SUI_TESTNET_CHAIN_IDENTIFIER, mainnet: SUI_MAINNET_CHAIN_IDENTIFIER });
 
 /** What the Sui entry needs from the client (createHana). */
-export type SodaxSuiHana = Pick<HanaClient, 'sui' | 'login' | 'on' | 'removeListener'> & Partial<Pick<HanaClient, 'prepareApproval' | 'testApp'>>;
+export type SodaxSuiHana = Pick<HanaClient, 'sui' | 'login' | 'on' | 'removeListener'> & Partial<Pick<HanaClient, 'prepareApproval' | 'testApp' | 'mainnetDemo' | 'mainnetDemoKnown'>>;
 
 /** `hana.sui`'s own words while logged out or where Sui is off (web client/sui.ts). */
 export const SUI_OFF_MESSAGE = 'Not logged in, or Sui isn’t on in this Journear Passport environment';

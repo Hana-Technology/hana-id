@@ -2552,8 +2552,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`capture-sodax-sui-sdk.mjs`). **Solana as a Sodax source (M6, in pieces; still a payout network only).** Piece M6a
    adds the pure pieces a Solana deposit will be read with, in `packages/core/src/solana/sodax.ts`, and nothing calls
    them: `decodeSolanaComputeBudgetData` (`SetComputeUnitLimit`, 5 bytes, at most 1,400,000; `SetComputeUnitPrice`, 9
-   bytes; any other Compute Budget instruction refused), `solanaComputeBudget` (exactly a limit then a price, no
-   accounts) with `solanaMaxFeeLamports` (5,000 a signature + ⌈limit × price ÷ 1,000,000⌉, bigint, never short),
+   bytes; any other Compute Budget instruction refused), `solanaComputeBudget(message)` (over the whole message: its
+   Compute Budget instructions exactly a limit then a price with no accounts, and no Ed25519, secp256k1 or secp256r1
+   signature-checking instruction anywhere, since the cluster bills their signatures too) with `solanaMaxFeeLamports`
+   (5,000 a signature + ⌈limit × price ÷ 1,000,000⌉, bigint, never short),
    `decodeSodaxSolanaTransferData` and `sodaxSolanaTransferCall` (the asset manager's Anchor `transfer`: exactly 76
    bytes, amount above 0, a 20-byte `to`, a 32-byte hash; the program the caller pins and exactly eleven accounts),
    `solanaProgramDataAddress` (the upgradeable loader's address for a program's code, which the upgrade check will

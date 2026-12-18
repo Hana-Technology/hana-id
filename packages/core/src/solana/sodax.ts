@@ -12,8 +12,9 @@
 // reads, and the message the asset manager hands Sodax's connection (what the test run must see, byte for byte).
 //
 // Strict, as the wire codec: a wrong length, a wrong tag or discriminator, a length field other than 20 and 32, bytes
-// after the hash, any account on a compute-budget instruction, a program other than the one named, or the two
-// compute-budget instructions missing, doubled or in another order is a refusal with its reason. Nothing throws on
+// after the hash, any account on a compute-budget instruction, a program other than the one named, the message's
+// compute-budget instructions anything but one limit then one price, or a signature-checking precompile anywhere in the
+// message (each of its signatures is billed too) is a refusal with its reason. Nothing throws on
 // hostile bytes; the builders throw only for a caller's bug (a wrong-sized argument).
 //
 // The program-data address is Solana's own address for a program's code (a program-derived address of the program id
@@ -33,17 +34,29 @@ export const SOLANA_MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 /** A priority fee is priced in micro-lamports per compute unit. */
 export const SOLANA_MICRO_LAMPORTS_PER_LAMPORT = 1_000_000n;
 
-/** The asset manager's `transfer`: its Anchor discriminator, its data's exact size and its exact account count. */
-export const SODAX_SOLANA_TRANSFER_DISCRIMINATOR: Bytes = fromHex('a334c8e78c0345ba');
+/**
+ * The programs that check signatures inside an instruction (Ed25519, secp256k1, secp256r1). The cluster bills each
+ * signature they check like a transaction signature, so a message with one is refused: the fee bound would be short.
+ */
+export const SOLANA_SIGNATURE_PRECOMPILES: readonly string[] = Object.freeze([
+  'Ed25519SigVerify111111111111111111111111111',
+  'KeccakSecp256k11111111111111111111111111111',
+  'Secp256r1SigVerify1111111111111111111111111',
+]);
+
+/** The asset manager's `transfer`: its Anchor discriminator (hex), its data's exact size and its exact account count. */
+export const SODAX_SOLANA_TRANSFER_DISCRIMINATOR_HEX = 'a334c8e78c0345ba';
 export const SODAX_SOLANA_TRANSFER_DATA_BYTES = 76;
 export const SODAX_SOLANA_TRANSFER_ACCOUNTS = 11;
-/** The `token` of a SOL deposit in the hub message: 32 zero bytes (a token deposit names its mint). */
-export const SODAX_SOLANA_NATIVE_TOKEN: Bytes = new Uint8Array(32);
+/** The `token` of a SOL deposit in the hub message: 32 zero bytes, a new copy each call (a token deposit names its mint). */
+export const sodaxSolanaNativeToken = (): Bytes => new Uint8Array(32);
 
 const SET_COMPUTE_UNIT_LIMIT = 2;
 const SET_COMPUTE_UNIT_PRICE = 3;
 const COMPUTE_BUDGET = base58.decode(SOLANA_COMPUTE_BUDGET_PROGRAM);
 const UPGRADEABLE_LOADER = base58.decode(SOLANA_UPGRADEABLE_LOADER);
+const PRECOMPILES = SOLANA_SIGNATURE_PRECOMPILES.map((p) => base58.decode(p));
+const TRANSFER_DISCRIMINATOR = fromHex(SODAX_SOLANA_TRANSFER_DISCRIMINATOR_HEX);
 const U64_MAX = (1n << 64n) - 1n;
 
 /** Why a piece of a Sodax Solana deposit doesn't decode (stable; the reader maps each to its own refusal). */
@@ -54,9 +67,11 @@ export type SodaxSolanaCodecReason =
   | 'other_instruction'
   /** The wrong accounts: any on a compute-budget instruction, other than eleven on `transfer`, or an index past the keys. */
   | 'accounts'
-  /** The compute-budget pair isn't exactly a limit and then a price (one missing, one doubled, another order). */
+  /** The message's compute-budget instructions aren't exactly a limit and then a price (one missing, one doubled, another order, a third). */
   | 'order'
-  /** The data has the wrong size, a length field other than 20 or 32, or bytes left over. */
+  /** A signature-checking precompile in the message: its signatures are billed beyond the fee bound. */
+  | 'precompile'
+  /** The data has the wrong size, a length field other than 20 or 32, or bytes left over; a message with no signer or a program index past its keys. */
   | 'malformed'
   /** A compute-unit limit above SOLANA_MAX_COMPUTE_UNIT_LIMIT. */
   | 'limit_too_high'
@@ -109,7 +124,9 @@ export interface SolanaComputeBudget {
 /**
  * The most a transaction costs in fees, in lamports: the base fee for each signature, plus the priority fee
  * ⌈units × price ÷ 1,000,000⌉ that the cluster charges on the limit asked for (not the units used). Exact bigint
- * arithmetic, so no price overflows: the cluster saturates at u64's maximum, so the true fee is never above this. Pure.
+ * arithmetic, so no price overflows: the cluster saturates at u64's maximum, so the true fee is never above this, as
+ * long as the message checks no signatures in a precompile and sets no other compute budget (solanaComputeBudget
+ * refuses both). Pure.
  */
 export function solanaMaxFeeLamports(units: number, microLamportsPerUnit: bigint, signatures: number): bigint {
   if (!Number.isSafeInteger(units) || units < 0 || units > SOLANA_MAX_COMPUTE_UNIT_LIMIT) throw new RangeError('Compute-unit limit out of range');
@@ -124,15 +141,23 @@ export function solanaMaxFeeLamports(units: number, microLamportsPerUnit: bigint
 const programOf = (message: SolanaMessage, ix: SolanaInstruction): Bytes | undefined => message.accountKeys[ix.programIndex];
 
 /**
- * A deposit's compute-budget pair: `instructions` must be exactly two Compute Budget instructions with no accounts, a
- * `SetComputeUnitLimit` and then a `SetComputeUnitPrice` (Sodax's SDK order). One missing, doubled or out of order is
- * `order`; anything else in the pair is refused with its reason. The fee counts the message's own signatures. Pure.
+ * The message's compute budget, read from the whole message: its Compute Budget instructions, wherever they sit, must be
+ * exactly a `SetComputeUnitLimit` and then a `SetComputeUnitPrice` (Sodax's SDK order), each with no accounts; one
+ * missing, doubled, out of order or a third is `order`, another Compute Budget instruction is refused with its reason.
+ * A signature-checking precompile anywhere is `precompile`. With both, `maxFeeLamports` is never below what the cluster
+ * charges: the message's own signatures, no others, and the priority fee on the limit. Where the instructions must sit
+ * is the reader's rule. Pure.
  */
-export function solanaComputeBudget(message: SolanaMessage, instructions: readonly SolanaInstruction[]): SodaxSolanaCodecResult<{ readonly budget: SolanaComputeBudget }> {
+export function solanaComputeBudget(message: SolanaMessage): SodaxSolanaCodecResult<{ readonly budget: SolanaComputeBudget }> {
+  const signatures = message.header.numRequiredSignatures;
+  if (!Number.isSafeInteger(signatures) || signatures < 1) return refuse('malformed');
   const settings: SolanaComputeBudgetSetting[] = [];
-  for (const ix of instructions) {
+  for (const ix of message.instructions) {
     const program = programOf(message, ix);
-    if (program === undefined || !bytesEqual(program, COMPUTE_BUDGET)) return refuse('other_program');
+    // A program can't come from a lookup table: an index past the keys is a message the cluster refuses.
+    if (program === undefined) return refuse('malformed');
+    if (PRECOMPILES.some((p) => bytesEqual(program, p))) return refuse('precompile');
+    if (!bytesEqual(program, COMPUTE_BUDGET)) continue;
     if (ix.accounts.length !== 0) return refuse('accounts');
     const d = decodeSolanaComputeBudgetData(ix.data);
     if (!d.ok) return d;
@@ -140,7 +165,7 @@ export function solanaComputeBudget(message: SolanaMessage, instructions: readon
   }
   const [limit, price] = settings;
   if (settings.length !== 2 || limit?.kind !== 'limit' || price?.kind !== 'price') return refuse('order');
-  const maxFeeLamports = solanaMaxFeeLamports(limit.units, price.microLamportsPerUnit, message.header.numRequiredSignatures);
+  const maxFeeLamports = solanaMaxFeeLamports(limit.units, price.microLamportsPerUnit, signatures);
   return { ok: true, budget: { units: limit.units, microLamportsPerUnit: price.microLamportsPerUnit, maxFeeLamports } };
 }
 
@@ -161,7 +186,7 @@ export interface SodaxSolanaTransferData {
  */
 export function decodeSodaxSolanaTransferData(data: Uint8Array): SodaxSolanaCodecResult<{ readonly transfer: SodaxSolanaTransferData }> {
   if (data.length < 8) return refuse('malformed');
-  if (!bytesEqual(data.subarray(0, 8), SODAX_SOLANA_TRANSFER_DISCRIMINATOR)) return refuse('other_instruction');
+  if (!bytesEqual(data.subarray(0, 8), TRANSFER_DISCRIMINATOR)) return refuse('other_instruction');
   if (data.length !== SODAX_SOLANA_TRANSFER_DATA_BYTES) return refuse('malformed');
   if (uintLe(data, 16, 4) !== 20n || uintLe(data, 40, 4) !== 32n) return refuse('malformed');
   const amount = uintLe(data, 8, 8);
@@ -206,7 +231,7 @@ export function solanaProgramDataAddress(program: string): string | null {
 
 /** The message the asset manager hands Sodax's connection for a deposit. */
 export interface SodaxSolanaHubMessage {
-  /** The mint's 32 bytes, or SODAX_SOLANA_NATIVE_TOKEN for SOL. */
+  /** The mint's 32 bytes, or sodaxSolanaNativeToken() for SOL. */
   readonly token: Uint8Array;
   /** The signer's 32 bytes (the user's Solana address). */
   readonly from: Uint8Array;

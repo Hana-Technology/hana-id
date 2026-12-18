@@ -9,16 +9,17 @@
 // - Hostile cases: truncated and malformed data, extra accounts, other programs, the compute-budget pair missing,
 //   doubled or reordered, overflow, and a seeded fuzz over single-byte changes.
 import { ed25519 } from '@noble/curves/ed25519';
-import { ComputeBudgetProgram, PublicKey } from '@solana/web3.js';
+import { ComputeBudgetProgram, Ed25519Program, PublicKey, Secp256k1Program } from '@solana/web3.js';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
-import { type Bytes, base64Decode, concatBytes, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
+import { type Bytes, base64Decode, concatBytes, fromHex, sha256, toBytes, toHex, utf8 } from '../src/bytes.ts';
 import { decodeRlp } from '../src/decode/rlp.ts';
+import { SODAX } from '../src/sodax-deposit.ts';
 import {
-  SODAX_SOLANA_NATIVE_TOKEN,
-  SODAX_SOLANA_TRANSFER_DISCRIMINATOR,
+  SODAX_SOLANA_TRANSFER_DISCRIMINATOR_HEX,
   SOLANA_COMPUTE_BUDGET_PROGRAM,
   SOLANA_MAX_COMPUTE_UNIT_LIMIT,
+  SOLANA_SIGNATURE_PRECOMPILES,
   SOLANA_UPGRADEABLE_LOADER,
   type SolanaInstruction,
   type SolanaMessage,
@@ -26,6 +27,7 @@ import {
   decodeSolanaComputeBudgetData,
   decodeSolanaTransaction,
   sodaxSolanaHubMessage,
+  sodaxSolanaNativeToken,
   sodaxSolanaTransferCall,
   solanaComputeBudget,
   solanaMaxFeeLamports,
@@ -41,6 +43,9 @@ const RATE_LIMIT = 'Dv2eWUQmZ5vqqLvvPMq7Z54tW3eAwJ5chAeXYWYnmCPk';
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const ASSET_MANAGER_BYTES = base58.decode(ASSET_MANAGER);
 const U64_MAX = (1n << 64n) - 1n;
+const DISCRIMINATOR = fromHex(SODAX_SOLANA_TRANSFER_DISCRIMINATOR_HEX);
+/** Sonic's chain id: where the asset manager sends every deposit's message. */
+const HUB_CHAIN = 146n;
 
 /** The asset manager's message to the connection, as the real deposits have it: [discriminator, hub chain u128, hub asset manager, message]. */
 const SEND_MESSAGE_DISCRIMINATOR = sha256(utf8('global:send_message')).subarray(0, 8);
@@ -83,7 +88,7 @@ const u64le = (n: bigint) => {
 function transferData(o: { amount?: bigint; to?: Uint8Array; hash?: Uint8Array; toLen?: number; hashLen?: number; disc?: Uint8Array; trailing?: Uint8Array } = {}): Bytes {
   const to = o.to ?? new Uint8Array(20).fill(0x11);
   const hash = o.hash ?? new Uint8Array(32).fill(0x22);
-  return concatBytes(o.disc ?? SODAX_SOLANA_TRANSFER_DISCRIMINATOR, u64le(o.amount ?? 1_000n), u32le(o.toLen ?? to.length), to, u32le(o.hashLen ?? hash.length), hash, o.trailing ?? new Uint8Array(0));
+  return concatBytes(o.disc ?? DISCRIMINATOR, u64le(o.amount ?? 1_000n), u32le(o.toLen ?? to.length), to, u32le(o.hashLen ?? hash.length), hash, o.trailing ?? new Uint8Array(0));
 }
 
 /** BASE with other instructions (indexes into BASE's keys). */
@@ -103,8 +108,8 @@ describe('the recorded deposits read as the real chain charged and sent them', (
     it(s.label, () => {
       const { message, signer } = load(s);
       expect(message.instructions).toHaveLength(3);
-      const [a, b, c] = message.instructions as [SolanaInstruction, SolanaInstruction, SolanaInstruction];
-      const budget = solanaComputeBudget(message, [a, b]);
+      const c = message.instructions[2] as SolanaInstruction;
+      const budget = solanaComputeBudget(message);
       expect(budget).toEqual({ ok: true, budget: { units: SOLANA_MAX_COMPUTE_UNIT_LIMIT, microLamportsPerUnit: want.price, maxFeeLamports: BigInt(s.fee) } });
       const call = sodaxSolanaTransferCall(message, c, ASSET_MANAGER_BYTES);
       if (!call.ok) throw new Error(call.reason);
@@ -113,15 +118,23 @@ describe('the recorded deposits read as the real chain charged and sent them', (
       expect(call.call.accounts[0]).toEqual(signer);
       if (want.token !== null) expect(base58.encode(call.call.accounts[7] as Bytes)).toBe(want.token);
       // The message the asset manager handed the connection is exactly the builder's, after a u32le length.
-      const rlp = sodaxSolanaHubMessage({ token: want.token === null ? SODAX_SOLANA_NATIVE_TOKEN : base58.decode(want.token), from: signer, to: call.call.to, amount: call.call.amount, hash: call.call.hash });
-      const sent = fromHex(s.sendMessage);
-      expect(toHex(sent.subarray(0, 8))).toBe(toHex(SEND_MESSAGE_DISCRIMINATOR));
-      expect(toHex(sent.subarray(sent.length - rlp.length - 4))).toBe(toHex(concatBytes(u32le(rlp.length), rlp)));
+      const rlp = sodaxSolanaHubMessage({ token: want.token === null ? sodaxSolanaNativeToken() : base58.decode(want.token), from: signer, to: call.call.to, amount: call.call.amount, hash: call.call.hash });
+      // The whole send_message data: discriminator ‖ hub chain u128le ‖ u32le 20 ‖ the hub asset manager ‖ u32le ‖ the message.
+      const hubChain = concatBytes(u64le(HUB_CHAIN), u64le(0n));
+      const frame = concatBytes(SEND_MESSAGE_DISCRIMINATOR, hubChain, u32le(20), fromHex(SODAX.bridge.hubAssetManager.slice(2)), u32le(rlp.length), rlp);
+      expect(s.sendMessage).toBe(toHex(frame));
     });
   }
 
   it('the discriminator is Anchor’s for `transfer`', () => {
-    expect(toHex(SODAX_SOLANA_TRANSFER_DISCRIMINATOR)).toBe(toHex(sha256(utf8('global:transfer')).subarray(0, 8)));
+    expect(SODAX_SOLANA_TRANSFER_DISCRIMINATOR_HEX).toBe(toHex(sha256(utf8('global:transfer')).subarray(0, 8)));
+  });
+
+  it('exports no byte array a caller could change', () => {
+    const token = sodaxSolanaNativeToken();
+    token[0] = 1;
+    expect(sodaxSolanaNativeToken()).toEqual(new Uint8Array(32));
+    expect(Object.isFrozen(SOLANA_SIGNATURE_PRECOMPILES)).toBe(true);
   });
 });
 
@@ -175,42 +188,59 @@ describe('decodeSolanaComputeBudgetData', () => {
   });
 });
 
-describe('solanaComputeBudget: the pair', () => {
+describe('solanaComputeBudget: the whole message', () => {
   const L = cb(limitData(SOLANA_MAX_COMPUTE_UNIT_LIMIT));
   const P = cb(priceData(50_000n));
+  const T = TRANSFER_IX;
+  const budget = (ixs: SolanaInstruction[], message: SolanaMessage = BASE) => solanaComputeBudget(withIxs(ixs, message));
 
   it('reads a limit and then a price, and the fee they allow', () => {
-    expect(solanaComputeBudget(BASE, [L, P])).toEqual({ ok: true, budget: { units: 1_400_000, microLamportsPerUnit: 50_000n, maxFeeLamports: 75_000n } });
-    expect(solanaComputeBudget(BASE, [LIMIT_IX, PRICE_IX])).toMatchObject({ ok: true, budget: { maxFeeLamports: 5_000n } });
+    expect(budget([L, P, T])).toEqual({ ok: true, budget: { units: 1_400_000, microLamportsPerUnit: 50_000n, maxFeeLamports: 75_000n } });
+    expect(solanaComputeBudget(BASE)).toMatchObject({ ok: true, budget: { maxFeeLamports: 5_000n } });
+    // Where they sit is the reader's rule; this reads every instruction of the message.
+    expect(budget([L, T, P])).toMatchObject({ ok: true, budget: { maxFeeLamports: 75_000n } });
   });
 
-  it('refuses one missing, one doubled, or another order', () => {
-    for (const ixs of [[], [L], [P], [P, L], [L, L], [P, P], [L, P, P], [L, L, P], [L, P, L]]) expect(solanaComputeBudget(BASE, ixs)).toEqual({ ok: false, reason: 'order' });
+  it('refuses one missing, one doubled, another order, or a third anywhere in the message', () => {
+    for (const ixs of [[T], [L, T], [P, T], [P, L, T], [L, L, T], [P, P, T], [L, P, P, T], [L, L, P, T], [L, P, T, L], [L, P, T, P]]) expect(budget(ixs)).toEqual({ ok: false, reason: 'order' });
   });
 
-  it('refuses another Compute Budget instruction in the pair', () => {
+  it('refuses another Compute Budget instruction anywhere in the message', () => {
     const heap = cb(Uint8Array.from(ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }).data));
-    expect(solanaComputeBudget(BASE, [L, heap])).toEqual({ ok: false, reason: 'other_instruction' });
-    expect(solanaComputeBudget(BASE, [heap, L, P])).toEqual({ ok: false, reason: 'other_instruction' });
-    expect(solanaComputeBudget(BASE, [cb(concatBytes(Uint8Array.of(2), u32le(1_400_001))), P])).toEqual({ ok: false, reason: 'limit_too_high' });
+    const loaded = cb(concatBytes(Uint8Array.of(4), u32le(64 * 1024)));
+    for (const x of [heap, loaded]) {
+      expect(budget([L, P, T, x])).toEqual({ ok: false, reason: 'other_instruction' });
+      expect(budget([x, L, P, T])).toEqual({ ok: false, reason: 'other_instruction' });
+    }
+    expect(budget([cb(concatBytes(Uint8Array.of(2), u32le(1_400_001))), P, T])).toEqual({ ok: false, reason: 'limit_too_high' });
+  });
+
+  it('refuses a signature-checking precompile anywhere in the message (its signatures are billed too)', () => {
+    expect(SOLANA_SIGNATURE_PRECOMPILES).toContain(Ed25519Program.programId.toBase58());
+    expect(SOLANA_SIGNATURE_PRECOMPILES).toContain(Secp256k1Program.programId.toBase58());
+    for (const id of SOLANA_SIGNATURE_PRECOMPILES) {
+      const withKey: SolanaMessage = { ...BASE, accountKeys: [...BASE.accountKeys, toBytes(base58.decode(id))] };
+      const pre: SolanaInstruction = { programIndex: BASE.accountKeys.length, accounts: [], data: Uint8Array.of(1, 0) };
+      for (const ixs of [[pre, L, P, T], [L, P, T, pre], [L, pre, P, T]]) expect(budget(ixs, withKey)).toEqual({ ok: false, reason: 'precompile' });
+    }
   });
 
   it('refuses an account on either instruction', () => {
-    expect(solanaComputeBudget(BASE, [cb(L.data, [0]), P])).toEqual({ ok: false, reason: 'accounts' });
-    expect(solanaComputeBudget(BASE, [L, cb(P.data, [1])])).toEqual({ ok: false, reason: 'accounts' });
+    expect(budget([cb(L.data, [0]), P, T])).toEqual({ ok: false, reason: 'accounts' });
+    expect(budget([L, cb(P.data, [1]), T])).toEqual({ ok: false, reason: 'accounts' });
   });
 
-  it('refuses the same bytes under another program, or a program index past the keys', () => {
+  it('doesn’t count the same bytes under another program, and refuses a program index past the keys', () => {
     for (let i = 0; i < BASE.accountKeys.length; i++) {
       if (i === cbIndex) continue;
-      expect(solanaComputeBudget(BASE, [{ ...L, programIndex: i }, P])).toEqual({ ok: false, reason: 'other_program' });
+      expect(budget([{ ...L, programIndex: i }, P, T])).toEqual({ ok: false, reason: 'order' });
     }
-    expect(solanaComputeBudget(BASE, [L, { ...P, programIndex: BASE.accountKeys.length }])).toEqual({ ok: false, reason: 'other_program' });
+    expect(budget([L, P, { ...T, programIndex: BASE.accountKeys.length }])).toEqual({ ok: false, reason: 'malformed' });
   });
 
-  it('counts each of the message’s signatures in the fee', () => {
-    const two = { ...BASE, header: { ...BASE.header, numRequiredSignatures: 2 } };
-    expect(solanaComputeBudget(two, [L, P])).toMatchObject({ ok: true, budget: { maxFeeLamports: 80_000n } });
+  it('counts each of the message’s signatures in the fee, and refuses a message with none', () => {
+    expect(budget([L, P, T], { ...BASE, header: { ...BASE.header, numRequiredSignatures: 2 } })).toMatchObject({ ok: true, budget: { maxFeeLamports: 80_000n } });
+    expect(budget([L, P, T], { ...BASE, header: { ...BASE.header, numRequiredSignatures: 0 } })).toEqual({ ok: false, reason: 'malformed' });
   });
 });
 
@@ -273,7 +303,7 @@ describe('decodeSodaxSolanaTransferData', () => {
     for (const name of ['recv_message', 'set_owner', 'send_message', 'accept_ownership', 'set_min_rent', 'set_rate_limit']) {
       expect(decodeSodaxSolanaTransferData(transferData({ disc: sha256(utf8(`global:${name}`)).subarray(0, 8) }))).toEqual({ ok: false, reason: 'other_instruction' });
     }
-    const off = Uint8Array.from(SODAX_SOLANA_TRANSFER_DISCRIMINATOR);
+    const off = Uint8Array.from(DISCRIMINATOR);
     off[7] = (off[7] as number) ^ 1;
     expect(decodeSodaxSolanaTransferData(transferData({ disc: off }))).toEqual({ ok: false, reason: 'other_instruction' });
   });
@@ -314,7 +344,7 @@ describe('sodaxSolanaTransferCall', () => {
 });
 
 describe('sodaxSolanaHubMessage', () => {
-  const fields = { token: SODAX_SOLANA_NATIVE_TOKEN, from: new Uint8Array(32).fill(1), to: new Uint8Array(20).fill(2), amount: 5n, hash: new Uint8Array(32).fill(3) };
+  const fields = { token: sodaxSolanaNativeToken(), from: new Uint8Array(32).fill(1), to: new Uint8Array(20).fill(2), amount: 5n, hash: new Uint8Array(32).fill(3) };
 
   it('is the RLP list [token, from, to, amount, hash], the amount minimal', () => {
     for (const amount of [0n, 1n, 0x7fn, 0x80n, 5_000_000_000n, U64_MAX]) {
@@ -323,7 +353,9 @@ describe('sodaxSolanaHubMessage', () => {
       expect(decoded[0]).toEqual(fields.token);
       expect(decoded[1]).toEqual(fields.from);
       expect(decoded[2]).toEqual(fields.to);
-      expect(decoded[3]?.[0]).not.toBe(0);
+      // Minimal: no leading zero byte, and 0 is the empty string.
+      if (amount === 0n) expect(decoded[3]).toHaveLength(0);
+      else expect(decoded[3]?.[0]).not.toBe(0);
       expect(BigInt(`0x${toHex(decoded[3] as Uint8Array) || '0'}`)).toBe(amount);
       expect(decoded[4]).toEqual(fields.hash);
     }
@@ -401,7 +433,7 @@ describe('fuzz: a changed byte never reads as something else', () => {
     const int = generator(SEED + 2);
     for (let round = 0; round < 3_000; round++) {
       const d = Uint8Array.from({ length: int(100) }, () => int(256));
-      if (round % 2 === 0 && d.length >= 8) d.set(SODAX_SOLANA_TRANSFER_DISCRIMINATOR);
+      if (round % 2 === 0 && d.length >= 8) d.set(DISCRIMINATOR);
       expect(() => decodeSodaxSolanaTransferData(d)).not.toThrow();
       expect(() => decodeSolanaComputeBudgetData(d)).not.toThrow();
     }

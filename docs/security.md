@@ -6085,7 +6085,9 @@ call, so it rests on gates that all fail closed:
   is unavailable), its first 45 bytes the pin (kind 3, the last-deploy slot, the upgrade authority, so an upgrade, a new
   authority or freezing it is a change); the config owned by the asset manager, 219 bytes, their sha256 the pin (owner,
   hub chain 146, hub asset manager, connection, rate-limit program and config, bump, proposed owner, minimum rent; no
-  field moves with a deposit). Any difference, a missing account or the answers in another order is `changed`; no
+  field moves with a deposit). Of the configuration it pins the asset manager's config only: the connection's config
+  (its admin, validators and threshold, who signs deliveries) and the rate-limit program's state are left to the daily
+  watch (the M6 plan's section 4), as is the multisig itself. Any difference, a missing account or the answers in another order is `changed`; no
   answer, a provider error, a timeout, an answer over the cap or out of shape is `unavailable`; only `unchanged` lets a
   deposit on, and it is asked again just before the key (nothing kept from the first ask). The pins are the reading of
   2026-12-18 from PublicNode and the Solana Foundation (recorded in `packages/core/test/fixtures/sodax-solana-gate-runs.json`,
@@ -6093,9 +6095,11 @@ call, so it rests on gates that all fail closed:
   hold Approve; `packages/core/src/solana-preview/deposit-check.ts`, the source's `depositCheck`): per provider, the
   genesis hash every time, the watched accounts (the signer, the vault, the signer's token account), then the unsigned
   deposit run (an all-zero signature, `sigVerify` false, its own blockhash kept) with those accounts back and
-  `innerInstructions: true`. The request's facts are read again from its bytes first (`solanaDepositKeys`: the signer,
-  the amount, `maxFee`, the hub message, the vault, the connection and hub the row's); facts other than the bytes' are
-  unavailable with nothing asked. `exact` only when, measured from the run's own start: the signer loses exactly the
+  `innerInstructions: true`. The request's facts are held to its bytes and the row first (`solanaDepositKeys`: no lookup
+  table; one signer, not read-only, key 0 and the request's; the amount, `maxFee` and the hub message; the vault the
+  row's SOL vault or the mint's pinned vault; the token account the signer's own derived classic-Token account; the
+  connection and hub the row's). It does not re-check the eleven seats, the writable set or the details: the request is
+  meant to be the reader's own facts. Facts that don't agree are unavailable with nothing asked. `exact` only when, measured from the run's own start: the signer loses exactly the
   amount and the fee (SOL) or the fee (a token) and stays a plain System account with no data; a token's account loses
   exactly the amount with every other byte as before and its lamports as at the start; the vault gains exactly the
   amount (a token vault still the config's account of the mint); the inner instructions are exactly one group, under
@@ -6119,8 +6123,9 @@ call, so it rests on gates that all fail closed:
   pointing elsewhere, answers swapped; a lamport more or less, the fee, the token account's delegate, owner, close
   authority, state and closing, the signer assigned or given data, a third inner instruction, the transfer elsewhere,
   each field of `send_message` and every byte of its frame, it missing, no inner instructions, would fail, the
-  re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 36 mutations of the two
-  rules (the loader-owner check and the full frame among them), each caught.
+  re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 43 mutations of the two
+  rules (the loader-owner check, the full frame, the request's signer, lookup table, vault and token account, and the
+  fee compared between two exact readings among them), each caught.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

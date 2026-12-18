@@ -230,6 +230,54 @@ describe('the request is read again from the bytes', () => {
     expect(expectedOf(Buffer.from(bytes).toString('base64'))).toEqual(r.solana);
   });
 
+  it('a signer other than key 0, even with a hub message built for it: null', () => {
+    const c = CASE.sol;
+    const e = c.expected;
+    const m = decodeSolanaMessage(base64Decode(c.message));
+    const d = Buffer.from(m.instructions[2]!.data);
+    const hubMessage = `0x${toHex(sodaxSolanaHubMessage({ token: sodaxSolanaNativeToken(), from: base58.decode(OTHER), to: Uint8Array.from(d.subarray(20, 40)), amount: 1n, hash: Uint8Array.from(d.subarray(44, 76)) }))}`;
+    expect(solanaDepositKeys(requestOf(c), m)).toEqual(keysOf(c));
+    expect(solanaDepositKeys(requestOf(c, { expected: { ...e, signer: OTHER, hubMessage } }), m)).toBeNull();
+  });
+
+  it('a lookup table, or the signer read-only: null, and nothing asked', async () => {
+    for (const c of [CASE.sol, CASE.usdc]) {
+      const bytes = base64Decode(c.message);
+      // The v0 message's last byte is its count of lookup tables (0): one table with no indexes instead.
+      expect(bytes[bytes.length - 1]).toBe(0);
+      const withTable = Uint8Array.from([...bytes.subarray(0, bytes.length - 1), 1, ...base58.decode(OTHER), 0, 0]);
+      expect(decodeSolanaMessage(withTable).lookupTables, c.signature).toBe(1);
+      expect(solanaDepositKeys(requestOf(c, { messageBytes: withTable }), decodeSolanaMessage(withTable)), c.signature).toBeNull();
+      // The header's read-only signed count (byte 2 after the v0 prefix) set to 1: the decoder refuses a read-only fee
+      // payer already, and the rule refuses such a message too (given one decoded some other way).
+      expect(bytes[0]).toBe(0x80);
+      const readonlySigner = Uint8Array.from(bytes);
+      readonlySigner[2] = 1;
+      expect(() => decodeSolanaMessage(readonlySigner)).toThrow(/fee payer must be writable/u);
+      const m = structuredClone(decodeSolanaMessage(bytes)) as { header: { numReadonlySigned: number } };
+      m.header.numReadonlySigned = 1;
+      expect(solanaDepositKeys(requestOf(c), m as never), c.signature).toBeNull();
+      const { ta, source } = setup(answers(c, PUBLICNODE));
+      for (const messageBytes of [withTable, readonlySigner]) expect(await source.depositCheck(requestOf(c, { messageBytes }), live())).toEqual({ kind: 'unavailable', why: 'unsupported' });
+      expect(ta.calls).toEqual([]);
+    }
+  });
+
+  it('a vault other than the row’s, or a token account other than the signer’s own, even one of the message’s keys: null', () => {
+    const m = (c: Case) => decodeSolanaMessage(base64Decode(c.message));
+    // The config is one of every deposit's keys: "among the keys" alone would take it.
+    expect(keysOf(CASE.sol)).toContain(SOLANA.config);
+    expect(keysOf(CASE.usdc)).toContain(SOLANA.config);
+    expect(solanaDepositKeys(requestOf(CASE.sol, { expected: { ...CASE.sol.expected, vault: SOLANA.config } }), m(CASE.sol))).toBeNull();
+    expect(solanaDepositKeys(requestOf(CASE.usdc, { expected: { ...CASE.usdc.expected, vault: SOLANA.config } }), m(CASE.usdc))).toBeNull();
+    // The SOL vault for a token deposit, the USDC vault for a SOL one.
+    expect(solanaDepositKeys(requestOf(CASE.usdc, { expected: { ...CASE.usdc.expected, vault: SOLANA.nativeVault } }), m(CASE.usdc))).toBeNull();
+    expect(solanaDepositKeys(requestOf(CASE.sol, { expected: { ...CASE.sol.expected, vault: CASE.usdc.expected.vault } }), m(CASE.sol))).toBeNull();
+    expect(solanaDepositKeys(requestOf(CASE.usdc, { expected: { ...CASE.usdc.expected, tokenAccount: SOLANA.config } }), m(CASE.usdc))).toBeNull();
+    expect(solanaDepositKeys(requestOf(CASE.usdc, { expected: { ...CASE.usdc.expected, tokenAccount: CASE.usdc.expected.vault } }), m(CASE.usdc))).toBeNull();
+    expect(solanaDepositKeys(requestOf(CASE.usdc), m(CASE.usdc))).toEqual(keysOf(CASE.usdc));
+  });
+
   it('facts other than the bytes’: nothing asked, unavailable', async () => {
     const c = CASE.usdc;
     const e = c.expected;
@@ -290,6 +338,19 @@ describe('gate 2: what leaves', () => {
     expect(verdict(CASE.usdc, (v) => (v.accounts[1].lamports += 1))).toEqual(NOT);
     expect(verdict(CASE.usdc, (v) => (v.accounts[1] = null))).toEqual(NOT);
     expect(verdict(CASE.sol, (v) => (v.accounts[1].owner = OTHER))).toEqual(NOT);
+  });
+
+  it('the SOL vault’s bytes, owner or flag not as before', () => {
+    expect(verdict(CASE.sol, (v) => setData(v.accounts[1], Buffer.alloc(9, 7)))).toEqual(NOT);
+    expect(verdict(CASE.sol, (v) => setData(v.accounts[1], Buffer.alloc(10)))).toEqual(NOT);
+    expect(verdict(CASE.sol, (v) => (v.accounts[1].executable = true))).toEqual(NOT);
+    // The read before differing from the run's after (the bytes, the flag), the run itself unchanged.
+    const r = reading(CASE.sol, PUBLICNODE) as Extract<SolanaDepositProviderRead, { kind: 'read' }>;
+    const vaultBefore = (f: (x: NonNullable<(typeof r.before)[number]>) => object) => ({ ...r, before: r.before.map((x, i) => (i === 1 && x ? { ...x, ...f(x) } : x)) });
+    expect(depositVerdict(requestOf(CASE.sol), keysOf(CASE.sol), vaultBefore(() => ({ data: Buffer.alloc(9, 7).toString('base64') })))).toEqual(NOT);
+    expect(depositVerdict(requestOf(CASE.sol), keysOf(CASE.sol), vaultBefore(() => ({ owner: OTHER })))).toEqual(NOT);
+    expect(depositVerdict(requestOf(CASE.sol), keysOf(CASE.sol), vaultBefore(() => ({ executable: true })))).toEqual(NOT);
+    expect(depositVerdict(requestOf(CASE.sol), keysOf(CASE.sol), vaultBefore((x) => ({ lamports: x.lamports + 1n })))).toEqual(EXACT(5_000n));
   });
 
   it('the signer’s account assigned to a program, or given data', () => {
@@ -474,6 +535,19 @@ describe('gate 2: can’t check, would fail, and two providers', () => {
     expect(agreed(CASE.sol, (v) => ((v.err = CUSTOM_1), (v.accounts = null)), (v) => ((v.err = 'AccountNotFound'), (v.accounts = null)), true)).toEqual({ kind: 'would_fail' });
     // Both exact, at different fees.
     expect(agreed(CASE.sol, (v) => ((v.fee -= 1), (v.accounts[0].lamports += 1)), undefined, true)).toEqual({ kind: 'disagree' });
+  });
+
+  it('two providers each exact on its own at different fees, reading the signer’s accounts the same: asked once more, then `disagree`', () => {
+    for (const c of [CASE.sol, CASE.usdc]) {
+      const req = requestOf(c);
+      const keys = keysOf(c);
+      const a = reading(c, PUBLICNODE);
+      // The second ran from a start one lamport lower and charged one lamport less: the signer ends the same.
+      const cheaper = reading(c, FOUNDATION, (v) => ((v.preBalances[0] -= 1), (v.fee -= 1)));
+      expect(cheaper.kind === 'read' && depositVerdict(req, keys, cheaper), c.signature).toEqual(EXACT(BigInt(c.maxFee) - 1n));
+      expect(agreeDepositReads(req, keys, a, cheaper, false), c.signature).toMatchObject({ kind: 'retry' });
+      expect(agreeDepositReads(req, keys, a, cheaper, true), c.signature).toEqual({ kind: 'disagree' });
+    }
   });
 
   it('two providers each exact on its own, reading the signer’s own accounts differently (before, or after): asked once more, then `disagree`', () => {

@@ -2612,8 +2612,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    amounts measured from the run's own start, the token account's other bytes, exactly the transfer and `send_message`
    with its whole frame, `sodaxSolanaSendMessageData`) and gives `exact` (with the fee), `not_exact`, `would_fail`,
    `disagree` or `unavailable`; `sameDepositCheck` is Approve's re-check and `solanaDepositCheckHolds` what holds
-   Approve. The request is the reader's `solana`, amount and `maxFee` with the message bytes, read again from the bytes
-   (`solanaDepositKeys`). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;
+   Approve. The request is the reader's `solana`, amount and `maxFee` with the message bytes, held to the bytes and the
+   row (`solanaDepositKeys`: no lookup table, the one writable signer at key 0, the amount, `maxFee` and hub message,
+   the vault the row's pin, the token account the signer's derived one; not the seats or the details, which are the
+   reader's). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;
    tests `packages/core/test/solana-sodax-gate.test.ts` and `packages/core/test/solana-preview/deposit-check.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since

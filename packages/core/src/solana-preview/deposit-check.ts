@@ -38,15 +38,15 @@
 // SOLANA_MAX_SLOT_GAP slots apart: unavailable (stale); either reading that can't be held to the rule: unavailable.
 // Otherwise both must give the same verdict (both exact with the same fee, both not exact, or both would fail) and read
 // the signer's own accounts (the signer, its token account) byte for byte the same, before and after; anything else
-// (or "unsettled": the user's own accounts moved between a provider's two reads) is asked once more at the later slot,
-// then `disagree`. With one provider (the staff demo only, as solanaTestRunSource allows) its reading stands on both
+// (or "unsettled": a run that succeeded although the provider's own read before found the signer not a plain System
+// account, or the token account not a classic token account) is asked once more at the later slot, then `disagree`. With one provider (the staff demo only, as solanaTestRunSource allows) its reading stands on both
 // sides. Pure; never throws.
 import { base58 } from '@scure/base';
 import { isSolanaAddress } from '../addresses.ts';
 import { bytesEqual, concatBytes, from0xHex, fromHex, toHex } from '../bytes.ts';
 import { SOLANA_SYSTEM_PROGRAM, type SolanaMessage } from '../solana/codec.ts';
 import { sodaxSolanaHubMessage, sodaxSolanaNativeToken, sodaxSolanaTransferCall, solanaComputeBudget } from '../solana/sodax.ts';
-import { SOLANA_TOKEN_PROGRAM } from '../solana/token.ts';
+import { SOLANA_TOKEN_PROGRAM, solanaTokenAccountBytes } from '../solana/token.ts';
 import type { SodaxSolanaExpected } from '../sodax-deposit.ts';
 import { SODAX_NETWORKS, type SodaxSolanaNetwork } from '../sodax-networks.ts';
 import { SOLANA_MAX_SLOT_GAP, sameAccount } from './agree.ts';
@@ -126,7 +126,10 @@ export type SolanaDepositVerdict =
   | { readonly kind: 'exact'; readonly fee: bigint }
   | { readonly kind: 'not_exact' }
   | { readonly kind: 'would_fail'; readonly err: string }
-  /** The signer's own accounts read before don't line up with the run: something moved between the two reads. */
+  /**
+   * The run succeeded, but the provider's read before found the signer not a plain System account (missing, another
+   * owner, data) or the token account not a classic token account: the two reads don't fit together.
+   */
   | { readonly kind: 'unsettled' }
   | { readonly kind: 'cannot'; readonly why: SolanaUnavailableWhy };
 
@@ -183,16 +186,19 @@ export function sodaxSolanaSendMessageData(hubChainId: number, hubAssetManager: 
 }
 
 /**
- * The message's account keys (base58) when `req` is exactly the deposit its facts say, read again from the bytes (the
- * request is never trusted): no lookup table, one signer who is `expected.signer`, three instructions, the third the
- * pinned asset manager's `transfer` of `amount` whose hub message is exactly `expected.hubMessage`, the fee bound
- * `maxFee`, the vault (and the token account) among the keys, and the connection and hub the row's. Else null.
+ * The message's account keys (base58) when every fact of `req` the rule holds the run to agrees with the bytes and the
+ * row, else null: no lookup table; exactly one signer, not read-only, who is key 0 and `expected.signer`; three
+ * instructions, the third the pinned asset manager's `transfer` of `amount`, whose hub message (from `expected`'s mint
+ * and signer and the signed `to` and hash) is exactly `expected.hubMessage`; the fee bound `maxFee`; the vault the row's
+ * SOL vault (no mint) or the mint's pinned vault; the token account the signer's own classic-Token account for the mint;
+ * each among the keys; the connection and hub the row's. It does not re-check the eleven seats, the writable set or the
+ * details (the reader's rule, readSodaxSolanaDeposit): a request is expected to be that reading's facts.
  */
 export function solanaDepositKeys(req: SolanaDepositCheckRequest, message: SolanaMessage): string[] | null {
   try {
     const row = solanaRow();
     const e = req.expected;
-    if (message.lookupTables !== 0 || message.header.numRequiredSignatures !== 1 || message.instructions.length !== 3) return null;
+    if (message.lookupTables !== 0 || message.header.numRequiredSignatures !== 1 || message.header.numReadonlySigned !== 0 || message.instructions.length !== 3) return null;
     const keys = message.accountKeys.map((k) => base58.encode(k));
     if (keys[0] !== e.signer) return null;
     if (e.connection !== row.connection.program || e.hubChainId !== row.hub.chainId || e.hubAssetManager !== row.hub.assetManager) return null;
@@ -204,6 +210,13 @@ export function solanaDepositKeys(req: SolanaDepositCheckRequest, message: Solan
     const token = e.mint === null ? sodaxSolanaNativeToken() : base58.decode(e.mint);
     const hub = sodaxSolanaHubMessage({ token, from: base58.decode(e.signer), to: t.call.to, amount: t.call.amount, hash: t.call.hash });
     if (`0x${toHex(hub)}` !== e.hubMessage) return null;
+    // The vault and the token account: the row's, and the signer's own (derived), never only "some key of the message".
+    const vault = e.mint === null ? row.nativeVault : Object.hasOwn(row.tokenVaults, e.mint) ? row.tokenVaults[e.mint] : undefined;
+    if (vault === undefined || e.vault !== vault) return null;
+    if (e.mint !== null) {
+      const own = solanaTokenAccountBytes(base58.decode(e.signer), base58.decode(e.mint));
+      if (own === null || e.tokenAccount !== base58.encode(own)) return null;
+    }
     if (!keys.includes(e.vault) || (e.tokenAccount !== null && !keys.includes(e.tokenAccount)) || (e.mint !== null && !keys.includes(e.mint))) return null;
     return keys;
   } catch {

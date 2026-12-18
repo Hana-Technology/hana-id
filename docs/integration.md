@@ -394,7 +394,7 @@ or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`.
 - `hana.solana.signTransaction` and `hana.sui.signTransaction` take `network: 'mainnet'` too, and so do
   `registerSodaxSolanaWallet`, `createSodaxSolanaProvider`, `registerSodaxSuiWallet` and `createSodaxSuiProvider`
   (a wallet registered for mainnet is listed on `solana:mainnet` or `sui:mainnet`, and shows the account only in
-  Journear's own demo). This is for Journear's own sandbox mainnet demo ([section 12](#12-test-and-live-keys)): **for
+  Journear's own demo; outside it, connecting is refused with the line below, without a sign-in window). This is for Journear's own sandbox mainnet demo ([section 12](#12-test-and-live-keys)): **for
   your app a mainnet request is still refused**, with `4100` and `data.reason: 'mainnet_not_allowed'`, before any
   approval is shown (the popup opens and closes at once). Its `userMessage` is "Journear doesn’t sign on Solana mainnet
   yet." or "Journear doesn’t sign on Sui mainnet yet.". Another network's name is `-32602`, "network

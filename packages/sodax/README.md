@@ -65,7 +65,8 @@ Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (release
 Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
 for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet, plain and token sends only; Sodax's own
 actions on these chains stay refused. From the release after 0.9.0 each also takes `network: 'mainnet'` (listed on
-`solana:mainnet` or `sui:mainnet`; it shows the account only in Journear's own demo), for Journear's own mainnet demo
+`solana:mainnet` or `sui:mainnet`; it shows the account only in Journear's own demo, and outside it connecting is
+refused with the line below, without a sign-in window), for Journear's own mainnet demo
 only: for your app a mainnet request is refused (`4100`, `data.reason: 'mainnet_not_allowed'`, "Journear doesn’t sign
 on Solana mainnet yet." or the Sui line) before any approval is shown. Each exports its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
 `SODAX_SUI_CHAINS`). `@hana-id/sodax` itself loads neither. The Sui entry uses your app's own `@mysten/sui`, an

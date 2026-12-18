@@ -24,7 +24,7 @@
 // The Wallet Standard types below are written out (no Solana or Wallet Standard package at run time or in the published
 // declarations); test/solana-wallet.test.ts checks they fit `@solana/wallet-standard-features` and the wallet adapter's
 // `WalletAdapterCompatibleStandardWallet`.
-import { ErrorCode, base64Decode, bytesEqual, parseSolanaAddress } from '@hana-id/core';
+import { ErrorCode, SOLANA_MAINNET_OFF, base64Decode, bytesEqual, parseSolanaAddress } from '@hana-id/core';
 import type { HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork, checkSolanaMessage, networkMessage, signSolanaTransaction, solanaAddress, solanaNetwork } from './solana-sign.ts';
@@ -220,6 +220,11 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     if (isObject(input) && input.silent === true) {
       if (hana.solana.address !== null) connected = true;
     } else {
+      // A mainnet entry for an app known to be outside the staff demo: refused before the sign-in window, in the
+      // vault's own words (advisory: the vault stays the gate). Not known yet: sign-in goes on.
+      if (network === 'mainnet' && hana.mainnetDemoKnown === true && hana.mainnetDemo == null) {
+        throw new HanaError(ErrorCode.unauthorized, SOLANA_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      }
       // In the call, before any await: from a click the sign-in window opens in it.
       await hana.login();
       alive();

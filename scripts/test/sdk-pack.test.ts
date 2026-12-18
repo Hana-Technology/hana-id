@@ -1,3 +1,4 @@
+import { sdkAtLeast } from '@hana-id/core';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -319,12 +320,16 @@ describe('sdk-version', () => {
 
   // The six-asset price check ships only at or above its gate: the release step refuses a lower version from this source.
   it('refuses a version below an unreleased SDK minimum (the SOL and SUI price gate, 0.10.0)', () => {
-    expect(UNRELEASED_SDK_MINIMUMS).toEqual({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0' });
-    for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1']) expect(() => checkSdkMinimums(v), v).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
-    for (const v of ['0.10.0', '0.10.0-rc.1', '0.10.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v), v).not.toThrow();
-    // The packages' own version: a release from this source must move it to the gate first.
+    // Each entry names a real minimum (the list empties in the release PR that reaches them).
+    for (const [name, min] of Object.entries(UNRELEASED_SDK_MINIMUMS)) expect(() => checkVersion(min), name).not.toThrow();
+    const gate = { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0' };
+    for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1', '0.10.0-rc.1']) expect(() => checkSdkMinimums(v, gate), v).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
+    for (const v of ['0.10.0', '0.10.1', '0.10.1-rc.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v, gate), v).not.toThrow();
+    // The packages' own version: refused while it is below the gate (a release from this source moves it there first).
     const own = (JSON.parse(readFileSync(new URL('../../packages/core/package.json', import.meta.url), 'utf8')) as { version: string }).version;
-    expect(() => checkSdkMinimums(own)).toThrow(/below/u);
+    const below = Object.values(UNRELEASED_SDK_MINIMUMS).some((min) => !sdkAtLeast(own, min));
+    if (below) expect(() => checkSdkMinimums(own)).toThrow(/below/u);
+    else expect(() => checkSdkMinimums(own)).not.toThrow();
   });
 
   it('sets the VERSION constant', () => {
@@ -347,8 +352,8 @@ describe('sdk-version', () => {
         expect(readFileSync(join(root, p.dir, p.versionFile), 'utf8')).toContain("export const VERSION = '9.8.7';");
       }
       expect(() => setSdkVersion(root, 'v1')).toThrow(/is not a version/u);
-      // Below an unreleased minimum: refused before anything is written.
-      expect(() => setSdkVersion(root, '0.9.1')).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN/u);
+      // Below an unreleased minimum (while there is one): refused before anything is written.
+      if (Object.keys(UNRELEASED_SDK_MINIMUMS).length > 0) expect(() => setSdkVersion(root, '0.0.1')).toThrow(/is below/u);
       expect(readFileSync(join(root, 'packages/core/src/index.ts'), 'utf8')).toContain("export const VERSION = '9.8.7';");
     } finally {
       rmSync(root, { recursive: true, force: true });

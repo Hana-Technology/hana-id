@@ -321,13 +321,15 @@ describe('sui:signTransaction: what is refused', () => {
     // D1185 point 1: advisory listing. The entry lists the account on mainnet only in the staff demo; the vault stays the gate.
     it('outside the staff demo lists no account, and follows the demo turning on and off', async () => {
       const hana = new FakeHana();
-      hana.setDemo(false);
+      hana.setDemo(false, false); // not known yet: sign-in goes on, no account listed
       const reg = createSodaxSuiWallet(hana.client, { network: 'mainnet', grpcUrl: GRPC }, { loadSui: async () => LIB, window: new EventTarget() });
       regs.push(reg);
       const seen: number[] = [];
       reg.wallet.features['standard:events'].on('change', ({ accounts }) => seen.push(accounts?.length ?? -1));
       expect((await reg.wallet.features['standard:connect'].connect()).accounts).toEqual([]);
       hana.setDemo(true, false);
+      expect(reg.wallet.accounts).toEqual([]);
+      hana.setDemo(false);
       expect(reg.wallet.accounts).toEqual([]);
       hana.setDemo(true);
       expect(reg.wallet.accounts.map((a) => a.address)).toEqual([SUI]);
@@ -336,6 +338,17 @@ describe('sui:signTransaction: what is refused', () => {
       expect(seen).toEqual([1, 0]);
       reg.unregister();
       expect(hana.demoListeners.size).toBe(0);
+    });
+
+    it('connect outside the staff demo (known): refused before the sign-in window, in the vault’s words', async () => {
+      const hana = new FakeHana();
+      hana.setDemo(false);
+      const reg = createSodaxSuiWallet(hana.client, { network: 'mainnet', grpcUrl: GRPC }, { loadSui: async () => LIB, window: new EventTarget() });
+      regs.push(reg);
+      await expect(reg.wallet.features['standard:connect'].connect()).rejects.toMatchObject({ code: 4100, message: 'Journear doesn’t sign on Sui mainnet yet.', data: { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' }, userMessage: 'Journear doesn’t sign on Sui mainnet yet.' });
+      expect(hana.login).not.toHaveBeenCalled();
+      hana.setDemo(true);
+      expect((await reg.wallet.features['standard:connect'].connect()).accounts.map((a) => a.address)).toEqual([SUI]);
     });
 
     it('lists sui:mainnet only, on the wallet and its account', async () => {

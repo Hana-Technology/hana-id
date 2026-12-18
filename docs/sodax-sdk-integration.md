@@ -441,7 +441,8 @@ and words as `hana.solana` / `hana.sui`, nothing new in our windows:
 **Network limits.** Journear signs Solana devnet and Sui testnet for every app; Sodax runs on mainnet only. Since M4
 the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` too, and an entry registered for it lists
 `solana:mainnet` or `sui:mainnet`, so a mainnet Sodax app lists the wallet; it shows the account only when
-`hana.mainnetDemo` is on (D1185 point 1, advisory only). The add-on is never the gate: it passes
+`hana.mainnetDemo` is on (D1185 point 1, advisory only), and once the demo is known off, `connect()` refuses before
+the sign-in window with the chain's line below. The add-on is never the gate: it passes
 mainnet on, and the vault signs it only for Journear's staff mainnet demo (a test app with the staff switch on, in a
 dev testnet build with that chain's demo rule; D1170, D1177, D1179). Every other app, a live app included, gets
 `4100` `mainnet_not_allowed` before any approval is shown (the popup opens in the click, then closes), with the chain's

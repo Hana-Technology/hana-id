@@ -1697,7 +1697,8 @@ before any approval is shown or provider asked (the SDK has already opened the p
 opens and closes), in the chain's own words, `SOLANA_MAINNET_OFF` / `SUI_MAINNET_OFF` (D1185 point 2; the test-app
 line stays for the other chains); `hana.sui` and `@hana-id/sodax/sui` likewise (`sui:mainnet`, D1179). The mainnet
 wallet entries list the account only when `hana.mainnetDemo` is on once known (`listsMainnetAccount`, following
-`mainnetDemoChanged`; D1185 point 1): advisory, the vault stays the gate. `tokenSend` takes an
+`mainnetDemoChanged`; D1185 point 1), and once the demo is known off their `connect()` refuses before `hana.login()`
+with the same chain line (not known yet: sign-in goes on): advisory, the vault stays the gate. `tokenSend` takes an
 optional `network` too (D1184): `'devnet'` by default for Solana (mainnet checks mainnet's listed tokens and rule),
 `'testnet'` by default for Sui (mainnet builds the gas-coin form only; the fee-from-balance form names testnet and is
 -32602 on mainnet, `SUI_TOKEN_SEND_ERRORS.mainnetBalanceFee`); it decides nothing about who may sign.

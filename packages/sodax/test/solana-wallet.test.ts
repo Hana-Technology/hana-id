@@ -285,11 +285,14 @@ describe('a mainnet entry', () => {
   // D1185 point 1: advisory listing. The entry lists the account on mainnet only in the staff demo; the vault stays the gate.
   it('outside the staff demo lists no account, and follows the demo turning on and off', async () => {
     const { hana, wallet, f } = mainnet(new FakeHana(), false);
+    hana.setDemo(false, false); // not known yet: sign-in goes on, no account listed
     const seen: number[] = [];
     f['standard:events'].on('change', ({ accounts }) => seen.push(accounts?.length ?? -1));
     expect((await f['standard:connect'].connect()).accounts).toEqual([]);
     expect(wallet.accounts).toEqual([]);
-    hana.setDemo(true, false); // not known yet: still none
+    hana.setDemo(true, false); // still not known: still none
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(false); // known off: none
     expect(wallet.accounts).toEqual([]);
     hana.setDemo(true);
     expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
@@ -309,6 +312,19 @@ describe('a mainnet entry', () => {
     const { wallet, f } = setup(new FakeHana());
     await f['standard:connect'].connect();
     expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
+  });
+
+  it('connect outside the staff demo (known): refused before the sign-in window, in the vault’s words', async () => {
+    const { hana, f } = mainnet(new FakeHana(), false);
+    await expect(f['standard:connect'].connect()).rejects.toMatchObject({ code: 4100, message: 'Journear doesn’t sign on Solana mainnet yet.', data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' }, userMessage: 'Journear doesn’t sign on Solana mainnet yet.' });
+    expect(hana.login).not.toHaveBeenCalled();
+    // In the demo, and on devnet with the demo off, connect signs in as before.
+    hana.setDemo(true);
+    expect((await f['standard:connect'].connect()).accounts.map((a) => a.address)).toEqual([SOLANA]);
+    const dev = new FakeHana();
+    dev.setDemo(false);
+    const { f: df } = setup(dev);
+    expect((await df['standard:connect'].connect()).accounts.map((a) => a.address)).toEqual([SOLANA]);
   });
 
   it('unregister stops following the demo', () => {

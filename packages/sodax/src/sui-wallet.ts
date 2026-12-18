@@ -22,7 +22,7 @@
 //
 // The Wallet Standard types below are written out (no Sui or Wallet Standard package at run time or in the published
 // declarations); test/sui-wallet.test.ts checks they fit `@mysten/wallet-standard`.
-import { ErrorCode, suiRefusal } from '@hana-id/core';
+import { ErrorCode, SUI_MAINNET_OFF, suiRefusal } from '@hana-id/core';
 import type { ApprovalTicket, HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { httpUrl } from './http.ts';
@@ -223,6 +223,11 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
     if (isObject(input) && input.silent === true) {
       if (hana.sui.address !== null && hana.sui.publicKey !== null) connected = true;
     } else {
+      // A mainnet entry for an app known to be outside the staff demo: refused before the sign-in window, in the
+      // vault's own words (advisory: the vault stays the gate). Not known yet: sign-in goes on.
+      if (network === 'mainnet' && hana.mainnetDemoKnown === true && hana.mainnetDemo == null) {
+        throw new HanaError(ErrorCode.unauthorized, SUI_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
+      }
       // In the call, before any await: from a click the sign-in window opens in it.
       await hana.login();
       alive();

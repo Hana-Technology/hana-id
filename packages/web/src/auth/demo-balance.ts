@@ -17,7 +17,7 @@
 //           coin type asked, and its `balance` (address balance plus coins) is what is counted.
 import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_PROGRAM, SUI_CHAIN_IDENTIFIER_OF, isSolanaAddress, isSuiAddress, solanaTokenAccount } from '@hana-id/core';
 import { parseAccounts, parseTokenAccount, rpcResult } from '@hana-id/core/solana-preview';
-import { SUI_SERVICE_INFO_METHOD, type SuiGrpcTransport, grpcWebTransport, lenField, one, parseServiceInfo, readMessage, serviceInfoRequest } from '@hana-id/core/sui-preview';
+import { SUI_SERVICE_INFO_METHOD, type SuiGrpcTransport, grpcWebTransport, lenField, one, parseServiceInfo, readCappedBytes, readMessage, serviceInfoRequest } from '@hana-id/core/sui-preview';
 import { type DemoNetwork, MAINNET_DEMO, type MainnetDemoPriceBook, type UsdMicros, fixedMainnetDemoPrices, pricedDemoAsset, usdOf } from '@hana-id/core/mainnet-demo';
 
 export type DemoBalance = { readonly kind: 'known'; readonly usdMicros: UsdMicros } | { readonly kind: 'unknown' };
@@ -34,11 +34,18 @@ const QUANTITY = /^0x[0-9a-fA-F]{1,64}$/u;
 /** `balanceOf(address)`'s selector. */
 const BALANCE_OF = '0x70a08231';
 
+/** `run(signal)` within `ms`: the signal aborts at the limit, and a read that ignores it still rejects then, so the line never stays on "Reading…". */
 async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      ctrl.abort();
+      reject(new Error('timeout'));
+    }, ms);
+  });
   try {
-    return await run(ctrl.signal);
+    return await Promise.race([run(ctrl.signal), late]);
   } finally {
     clearTimeout(timer);
   }
@@ -117,6 +124,9 @@ export const SUI_GET_BALANCE_METHOD = 'sui.rpc.v2.StateService/GetBalance';
 const SOLANA_USDC = Object.keys(MAINNET_DEMO.solana.tokens);
 const SUI_TOKENS = Object.keys(MAINNET_DEMO.sui.tokens);
 
+/** The largest Solana answer read (two accounts of at most 165 bytes of data are well under 2 KiB). */
+export const SOLANA_BALANCE_MAX_BYTES = 16 * 1024;
+
 async function solanaCall(fetchFn: BalanceFetch, url: string, method: string, params: unknown[], signal: AbortSignal): Promise<unknown> {
   const res = await fetchFn(url, {
     method: 'POST',
@@ -128,8 +138,12 @@ async function solanaCall(fetchFn: BalanceFetch, url: string, method: string, pa
     redirect: 'error',
     signal,
   });
-  if (!res.ok) throw new Error('rpc');
-  return rpcResult(await res.text(), 1);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error('rpc');
+  }
+  // The shared capped reader: a body past the cap is refused before it is all read (the line is then unknown).
+  return rpcResult(new TextDecoder('utf-8', { fatal: true }).decode(await readCappedBytes(res, SOLANA_BALANCE_MAX_BYTES)), 1);
 }
 
 /** One Solana provider's reading: [SOL lamports, then each listed token's amount]. Throws for anything off. */

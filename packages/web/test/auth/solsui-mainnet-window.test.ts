@@ -14,6 +14,7 @@ import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
 import { SUI_BALANCE_COIN_TYPE, SUI_GET_BALANCE_METHOD } from '../../src/auth/demo-balance.ts';
 import { PREVIEW_TEXT } from '../../src/auth/preview/render-preview.ts';
+import { RECHECK_AFTER_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { coin, suiSend, suiTokenSend } from '../sui-bytes.ts';
 import { DEVNET_USDC, tokenSendMessage } from '../vault/solana-token-message.ts';
@@ -87,12 +88,16 @@ const suiRequest = (bytes: Uint8Array): Req => ({
 });
 
 /** A Solana source whose token check answers `check` (a plain send's run never answers: silent). */
-const solanaSource = (check: SolanaTokenCheck): SolanaTestRunSource => ({
-  name: 'scripted',
-  run: () => new Promise(() => undefined),
-  recheck: () => Promise.resolve('ok'),
-  tokenCheck: () => Promise.resolve(check),
-});
+const solanaSource = (...checks: SolanaTokenCheck[]): SolanaTestRunSource => {
+  let n = 0;
+  return {
+    name: 'scripted',
+    run: () => new Promise(() => undefined),
+    recheck: () => Promise.resolve('ok'),
+    // Each check answers the next result in turn (the last repeats): Approve's re-check asks again.
+    tokenCheck: () => Promise.resolve(checks[Math.min(n++, checks.length - 1)] as SolanaTokenCheck),
+  };
+};
 const SUI_SILENT: SuiTestRunSource = {
   name: 'scripted',
   run: () => new Promise(() => undefined),
@@ -156,16 +161,18 @@ let vault: RemoteWindow;
 let page: ReturnType<typeof startApprovePage>;
 const primary = () => document.querySelector<HTMLButtonElement>('button.primary, .actions.decide button[data-action="approve"]');
 const send = (m: unknown) => win.message(m, ENV.vaultOrigin, vault);
+const answers = () => vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.t === 'hana:approve-result');
 const arm = () => {
   vi.advanceTimersByTime(GUARD_DELAY_MS);
   win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
 };
 
-function start(o: { check?: SolanaTokenCheck; fetch?: (url: string, init: RequestInit) => Promise<Response>; env?: HanaEnv } = {}): void {
+function start(o: { check?: SolanaTokenCheck | SolanaTokenCheck[]; fetch?: (url: string, init: RequestInit) => Promise<Response>; env?: HanaEnv } = {}): void {
   win = new FakeWindow('/approve');
   vault = remoteWindow();
   win.opener = asWindow(vault);
-  const source = solanaSource(o.check ?? { kind: 'exact', setupFee: 0n, opened: false, recipient: 'wallet' });
+  const checks = o.check === undefined ? [{ kind: 'exact', setupFee: 0n, opened: false, recipient: 'wallet' } as const] : Array.isArray(o.check) ? o.check : [o.check];
+  const source = solanaSource(...checks);
   page = startApprovePage({
     win,
     env: o.env ?? ON,
@@ -231,6 +238,22 @@ describe('the Solana mainnet token check: a setup fee above what the demo counts
   it('754,475 lamports (today’s real fee): Approve on', async () => {
     start({ check: { kind: 'exact', setupFee: 754_475n, opened: true, recipient: 'wallet' } });
     expect(await approvable(solanaRequest(SOL_TOKEN))).toBe(true);
+  });
+
+  it('Approve’s re-check finds the fee now above the count: the press gives no answer, Approve off, the red line on show', async () => {
+    start({ check: [{ kind: 'exact', setupFee: 754_475n, opened: true, recipient: 'wallet' }, { kind: 'exact', setupFee: SOLANA_TOKEN_SETUP_MAX_LAMPORTS + 1n, opened: true, recipient: 'wallet' }] });
+    send(solanaRequest(SOL_TOKEN));
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    expect(document.querySelector('.token-setup-over')).toBeNull();
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    win.dispatch('pointerdown', { pointerType: 'mouse' });
+    primary()?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers()).toEqual([]);
+    expect(document.querySelector('.token-setup-over')?.textContent).toContain(PREVIEW_TEXT.lines.more_leaving.lead);
+    arm();
+    expect(primary()?.disabled).toBe(true);
   });
 
   it('a devnet token send keeps its rule: a fee above it is shown, not held (no demo value rests on it)', async () => {

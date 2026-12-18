@@ -5,7 +5,7 @@ import { SOLANA_GENESIS_HASH_OF, SUI_CHAIN_IDENTIFIER_OF, solanaTokenAccount } f
 import { freshTokenAccount } from '@hana-id/core/solana-preview';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
-import { SUI_BALANCE_COIN_TYPE, readDemoBalance } from '../../src/auth/demo-balance.ts';
+import { SOLANA_BALANCE_MAX_BYTES, SUI_BALANCE_COIN_TYPE, readDemoBalance } from '../../src/auth/demo-balance.ts';
 
 const SOLANA = { chain: 'solana', network: 'mainnet' } as const;
 const SUI = { chain: 'sui', network: 'mainnet' } as const;
@@ -90,6 +90,17 @@ describe('readDemoBalance on Solana mainnet', () => {
     expect(await readDemoBalance(SOLANA, ME, fetchFn)).toEqual({ kind: 'unknown' });
     expect(await readDemoBalance(SOLANA, SUI_ME, fetchFn, undefined, undefined, { solana: [A, B] })).toEqual({ kind: 'unknown' });
     expect(calls).toEqual([]);
+  });
+
+  it('an oversized answer (past the shared reader’s cap): unknown, the body never read whole', async () => {
+    const huge = `{"jsonrpc":"2.0","id":1,"result":"${'x'.repeat(SOLANA_BALANCE_MAX_BYTES)}"}`;
+    const fetchFn = async () => new Response(huge, { status: 200 });
+    expect(await readDemoBalance(SOLANA, ME, fetchFn, undefined, undefined, { solana: [A, B] })).toEqual({ kind: 'unknown' });
+  });
+
+  it('a read that ignores the abort: still unknown at the limit (the timer races it)', async () => {
+    const fetchFn = () => new Promise<Response>(() => undefined);
+    expect(await readDemoBalance(SOLANA, ME, fetchFn, undefined, 20, { solana: [A, B] })).toEqual({ kind: 'unknown' });
   });
 
   it('a provider that never answers: unknown at the limit', async () => {

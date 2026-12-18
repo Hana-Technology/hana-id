@@ -113,7 +113,7 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 |---|---|---|
 | Node | ≥ 22.12 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
-| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
+| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer, the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) and the test-only mock-mpc (since 2026-12-18, D1176: serde_with 3.25.0 for Dependabot alert 21) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook and hana-stamps 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
 | wrangler | 4.172.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
@@ -146,7 +146,7 @@ passkeys need; 5.31.0 waits out the 7-day release age, D966), with no change to 
 layout, byte layouts, paths and derivation. After pulling it:
 
 1. Install the new toolchain once: `rustup toolchain install 1.95.0 --target wasm32-unknown-unknown` (rustup may
-   also do it on the first `cargo` in `contracts/hana-signer`). Keep 1.85.1: the demo contracts, mock-mpc, the
+   also do it on the first `cargo` in `contracts/hana-signer`). Keep 1.85.1: the demo contracts, the
    reviewed rebuild (`REVIEWED_NEAR_BUILD`) and the older hana-signer commits the sandbox upgrade tests build all use it.
 2. Keep cargo-near at 0.22.0: it builds the new crate as it is (it runs `wasm-opt` with bulk memory and
    non-trapping float-to-int switched on for Rust ≥ 1.87, which the runtime has accepted since protocol 84), and the
@@ -14287,8 +14287,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     binary's SHA-256 is `f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54` (`shasum -a 256 <path>`; the archive from NEAR's S3 bucket and the copy
     near-workspaces' build script downloaded, both 2026-12-16; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
     and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
-  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe, the sandbox tests' own crate) and
-    1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
+  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe, mock-mpc, the sandbox tests' own crate) and
+    1.85.1 (the demo contracts, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:
     without it the step is skipped and the summary says so; its Solidity dependencies come with `pnpm install`), Playwright's browsers (`pnpm --filter @hana-id/e2e
     e2e:install`), the npm registry (the pack check). macOS WebKit is not Linux WebKit: D381's bug would pass here.

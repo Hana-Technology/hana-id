@@ -13,13 +13,19 @@
 //     to the run's run.log (redacted). The page escapes it.
 //   - A pass (exit 0 only) on a clean checkout is noted in .secrets/<env>/coop-passed.json (0600, no secret), naming
 //     the commit and its tree, the way contract:verify notes its pass in contract-verified.json. Only this code
-//     writes it; the SDK tag (a later piece) requires a pass for the commit it tags (coopPassProblem).
+//     writes it; the SDK tag (a later piece) requires a pass for the commit it tags, at most 24 hours old
+//     (coopPassProblem): the canary checks Google's behaviour, which changes. Any later check that ends without a
+//     noted pass (a finding, inconclusive, the time limit, a pass not noted) removes the file; only Stop keeps it.
+//   - The canary gets a minimal environment (never NODE_OPTIONS or the console's other variables), and its own
+//     deadline (HANA_COOP_DEADLINE_MS, a little past the console's limit) so it ends even if the console is killed.
 import { type ChildProcess, spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { type OnEvent, type RunVerdict, runEvents } from '@hana-id/scripts/lib/run-record.ts';
+import { COOP_DEADLINE_VAR } from '@hana-id/scripts/lib/coop-canary.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 
@@ -43,9 +49,27 @@ const CANARY_SCRIPT = 'coop-canary.ts';
  * The canary's command: this Node, the scripts package's own tsx, the canary's script, the env. No shell, and nothing
  * from the page but the env, which is one of the console's.
  */
-export function coopArgv(env: string): string[] {
-  const tsx = createRequire(join(SCRIPTS_DIR, 'package.json')).resolve('tsx/cli');
+export function coopArgv(env: string, resolve: (id: string) => string = (id) => createRequire(join(SCRIPTS_DIR, 'package.json')).resolve(id)): string[] {
+  const tsx = resolve('tsx/cli');
+  // The repository's own tsx only (node_modules under this checkout), never one found elsewhere.
+  if (!tsx.startsWith(`${repoRoot}${sep}`)) throw new Error(`tsx resolved outside this checkout (${tsx}): refused`);
   return [process.execPath, tsx, CANARY_SCRIPT, env];
+}
+
+/** How much past the console's limit the canary's own deadline is (the console's limit fires first). */
+export const DEADLINE_SLACK_MS = 30_000;
+/** The variables the canary gets from the console's environment, when set: what node, Playwright and its browsers need. */
+export const CANARY_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'PLAYWRIGHT_BROWSERS_PATH'] as const;
+
+/**
+ * The canary's environment: CANARY_ENV_KEYS from `base` and its own deadline. Nothing else: no NODE_OPTIONS (it could
+ * load code into the canary), no token, no cloud login.
+ */
+export function canaryEnv(base: NodeJS.ProcessEnv, deadlineMs: number): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const k of CANARY_ENV_KEYS) if (typeof base[k] === 'string') out[k] = base[k];
+  out[COOP_DEADLINE_VAR] = String(Math.round(deadlineMs));
+  return out;
 }
 
 /**
@@ -133,7 +157,7 @@ export function spawnCanary(argv: readonly string[], o: SpawnCanaryOptions): Pro
     };
     let child: ChildProcess;
     try {
-      child = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd ?? SCRIPTS_DIR, env: o.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true, shell: false });
+      child = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd ?? SCRIPTS_DIR, env: o.env ?? canaryEnv(process.env, (o.limitMs ?? COOP_LIMIT_MS) + DEADLINE_SLACK_MS), stdio: ['ignore', 'pipe', 'pipe'], detached: true, shell: false });
     } catch (e) {
       finish({ code: null, timedOut, stopped, error: (e as Error).message });
       return;
@@ -208,22 +232,51 @@ export function readCoopPass(env: string, secretsRoot?: string): unknown {
   }
 }
 
-const HEX = /^[0-9a-f]{40,64}$/u;
+/** Removes the noted pass (an unlink: there is a file or there isn't). Never throws; says whether one was removed. */
+export function clearCoopPass(env: string, secretsRoot?: string): boolean {
+  try {
+    rmSync(coopPassFile(env, secretsRoot));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-/** Whether a noted pass is one for this env and commit: null when it is, else why not (the SDK tag's check). */
-export function coopPassProblem(v: unknown, o: { env: string; commit: string }): string | null {
-  if (v === undefined || v === null) return 'Run the COOP check first.';
+const HEX = /^[0-9a-f]{40,64}$/u;
+/** How long a COOP pass counts: Google's pages change, so a pass is for this commit and today only. */
+export const COOP_PASS_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** The parsed time of a well-formed pass for `env`, or null. */
+function passTime(v: unknown, env: string): { pass: CoopPass; at: number } | 'malformed' | 'other-env' {
   const r = v as Partial<CoopPass>;
-  if (typeof r !== 'object' || r.format !== COOP_PASS_FORMAT || typeof r.commit !== 'string' || !HEX.test(r.commit) || typeof r.tree !== 'string' || typeof r.passedAt !== 'string') return 'the noted COOP pass is not one this version writes: run the COOP check again';
-  if (r.env !== o.env) return `the noted COOP pass is for ${String(r.env)}, not ${o.env}`;
-  if (r.commit !== o.commit) return `the last COOP pass (${r.passedAt}) was on ${r.commit.slice(0, 12)}, not ${o.commit.slice(0, 12)}: run the COOP check on this commit`;
+  if (!r || typeof r !== 'object' || r.format !== COOP_PASS_FORMAT || typeof r.commit !== 'string' || !HEX.test(r.commit) || typeof r.tree !== 'string' || !HEX.test(r.tree) || typeof r.passedAt !== 'string') return 'malformed';
+  const at = Date.parse(r.passedAt);
+  if (!Number.isFinite(at) || new Date(at).toISOString() !== r.passedAt) return 'malformed';
+  if (r.env !== env) return 'other-env';
+  return { pass: r as CoopPass, at };
+}
+
+/**
+ * Whether a noted pass is one for this env and commit, from the last 24 hours (COOP_PASS_MAX_AGE_MS) and not from the
+ * future: null when it is, else why not (the SDK tag's check).
+ */
+export function coopPassProblem(v: unknown, o: { env: string; commit: string; now?: number }): string | null {
+  if (v === undefined || v === null) return 'Run the COOP check first.';
+  const t = passTime(v, o.env);
+  if (t === 'malformed') return 'the noted COOP pass is not one this version writes: run the COOP check again';
+  if (t === 'other-env') return `the noted COOP pass is for ${String((v as { env?: unknown }).env)}, not ${o.env}`;
+  const now = o.now ?? Date.now();
+  if (t.at > now) return `the noted COOP pass (${t.pass.passedAt}) is in the future: run the COOP check again`;
+  if (now - t.at > COOP_PASS_MAX_AGE_MS) return `the last COOP pass (${t.pass.passedAt}) is over 24 hours old: run the COOP check again`;
+  if (t.pass.commit !== o.commit) return `the last COOP pass (${t.pass.passedAt}) was on ${t.pass.commit.slice(0, 12)}, not ${o.commit.slice(0, 12)}: run the COOP check on this commit`;
   return null;
 }
 
-/** The page's view of the noted pass: its commit and time, or null. */
-export function coopPassView(env: string, secretsRoot?: string): { commit: string; passedAt: string } | null {
-  const v = readCoopPass(env, secretsRoot) as Partial<CoopPass> | undefined;
-  return v && v.format === COOP_PASS_FORMAT && v.env === env && typeof v.commit === 'string' && HEX.test(v.commit) && typeof v.passedAt === 'string' ? { commit: v.commit, passedAt: v.passedAt } : null;
+/** The page's view of the noted pass: its commit, time, and whether it is past COOP_PASS_MAX_AGE_MS; or null. */
+export function coopPassView(env: string, secretsRoot?: string, now: number = Date.now()): { commit: string; passedAt: string; expired: boolean; maxAgeMs: number } | null {
+  const t = passTime(readCoopPass(env, secretsRoot), env);
+  if (typeof t === 'string') return null;
+  return { commit: t.pass.commit, passedAt: t.pass.passedAt, expired: t.at > now || now - t.at > COOP_PASS_MAX_AGE_MS, maxAgeMs: COOP_PASS_MAX_AGE_MS };
 }
 
 interface Checkout {
@@ -254,6 +307,19 @@ export interface ReleaseRunContext {
   onAbort: (abort: (() => void) | null) => void;
   /** The run record's id, once open. */
   recordId: () => string | null;
+  /** How it ended, as data (the page's result line). */
+  onResult?: (r: CoopRunResult) => void;
+}
+
+/** How a COOP check ended, as the page shows it. */
+export interface CoopRunResult {
+  outcome: CoopOutcome;
+  /** The commit a pass was noted for, or null. */
+  noted: string | null;
+  /** Why a pass was not noted: the checkout has changes, HEAD or its tree moved, the file couldn't be written. */
+  notNoted: 'dirty' | 'moved' | 'write' | null;
+  /** An earlier noted pass was removed. */
+  cleared: boolean;
 }
 
 export interface ReleaseRunDeps {
@@ -267,6 +333,8 @@ export interface ReleaseRunDeps {
   secretsRoot?: string;
   writePass?: (file: string, value: CoopPass) => void;
   now?: () => number;
+  /** The environment the canary's is picked from (default process.env; canaryEnv keeps only what it needs). */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Runs a release step of the console; resolves with its exit code (COOP_EXIT). */
@@ -276,30 +344,39 @@ export async function runRelease(kind: ReleaseKind, env: string, ctx: ReleaseRun
   const ev = runEvents(ctx.onEvent, deps.now);
   const before = checkout(git);
   ev.start({ type: 'run-started', command: 'coop-canary', env, head: before.head, flags: [] });
-  const finish = (outcome: CoopOutcome, why?: string): number => {
-    ctx.log(`${COOP_RESULT[outcome]}${why ? ` ${why}` : ''}`);
-    ev.end({ verdict: VERDICT[outcome], exit: COOP_EXIT[outcome], ...(outcome === 'pass' ? {} : { why: why ?? COOP_RESULT[outcome] }) });
+  const finish = (outcome: CoopOutcome, o: { why?: string; noted?: string; notNoted?: CoopRunResult['notNoted'] } = {}): number => {
+    // Only a noted pass leaves a pass on file: anything else but Stop says nothing good about Google today.
+    const cleared = !o.noted && outcome !== 'stopped' ? clearCoopPass(env, deps.secretsRoot) : false;
+    const extra = o.noted ? `Noted for ${o.noted.slice(0, 12)}.` : o.notNoted ? NOT_NOTED[o.notNoted] : o.why;
+    ctx.log(`${COOP_RESULT[outcome]}${extra ? ` ${extra}` : ''}${cleared ? ' The earlier pass is removed.' : ''}`);
+    ctx.onResult?.({ outcome, noted: o.noted ?? null, notNoted: o.notNoted ?? null, cleared });
+    ev.end({ verdict: VERDICT[outcome], exit: COOP_EXIT[outcome], ...(outcome === 'pass' ? {} : { why: o.why ? `${COOP_RESULT[outcome]} ${o.why}` : COOP_RESULT[outcome] }) });
     return COOP_EXIT[outcome];
   };
   if (ctx.stopped()) return finish('stopped');
   const limitMs = deps.limitMs ?? COOP_LIMIT_MS;
   ctx.log(`deploy console: the COOP canary on ${env} (scripts/${CANARY_SCRIPT} ${env}; at most ${Math.round(limitMs / 60_000)} min).`);
   const done = ev.step('coop-canary', 'check', 'COOP canary');
-  const r = await (deps.spawnCanary ?? spawnCanary)((deps.argv ?? coopArgv)(env), { log: ctx.log, onAbort: ctx.onAbort, limitMs, ...(deps.graceMs !== undefined ? { graceMs: deps.graceMs } : {}) });
+  const r = await (deps.spawnCanary ?? spawnCanary)((deps.argv ?? coopArgv)(env), { log: ctx.log, onAbort: ctx.onAbort, limitMs, env: canaryEnv(deps.env ?? process.env, limitMs + DEADLINE_SLACK_MS), ...(deps.graceMs !== undefined ? { graceMs: deps.graceMs } : {}) });
   const outcome = coopOutcome(r);
   done(outcome === 'pass' ? 'pass' : 'fail', outcome === 'pass' ? undefined : r.error ? `${COOP_RESULT[outcome]} ${r.error}` : COOP_RESULT[outcome]);
-  if (outcome !== 'pass') return finish(outcome, r.error ? `(${r.error})` : outcome === 'failed' ? `(exit ${r.code ?? 'by a signal'})` : undefined);
+  if (outcome !== 'pass') return finish(outcome, { ...(r.error ? { why: `(${r.error})` } : outcome === 'failed' ? { why: `(exit ${r.code ?? 'by a signal'})` } : {}) });
   // A pass is noted only for a commit: the checkout clean, and HEAD and its tree the same before and after.
   const after = checkout(git);
-  if (!before.head || !before.tree || !before.clean || !after.clean || after.head !== before.head || after.tree !== before.tree) {
-    const why = !before.clean || !after.clean ? 'the checkout has changes' : 'HEAD moved while it ran';
-    return finish('pass', `Not noted for a commit: ${why}. Commit or stash, then run it again.`);
-  }
+  if (!before.clean || !after.clean) return finish('pass', { notNoted: 'dirty' });
+  if (!before.head || !before.tree || after.head !== before.head || after.tree !== before.tree) return finish('pass', { notNoted: 'moved' });
   const pass: CoopPass = { format: COOP_PASS_FORMAT, env, commit: before.head, tree: before.tree, passedAt: new Date((deps.now ?? Date.now)()).toISOString(), run: ctx.recordId() };
   try {
     (deps.writePass ?? writeSecretJson)(coopPassFile(env, deps.secretsRoot), pass);
-  } catch (e) {
-    return finish('pass', `Not noted: .secrets/${env}/${COOP_PASS_FILE} could not be written (${(e as Error).message}).`);
+  } catch {
+    return finish('pass', { notNoted: 'write' });
   }
-  return finish('pass', `Noted for ${before.head.slice(0, 12)}.`);
+  return finish('pass', { noted: before.head });
 }
+
+/** Why a pass was not noted, as the result line says it (the page has the same: public/render.js NOT_NOTED). */
+export const NOT_NOTED: Readonly<Record<'dirty' | 'moved' | 'write', string>> = {
+  dirty: 'Not noted: the checkout has changes. Commit or stash, then run it again.',
+  moved: 'Not noted: HEAD moved while it ran. Run it again.',
+  write: `Not noted: ${COOP_PASS_FILE} could not be written.`,
+};

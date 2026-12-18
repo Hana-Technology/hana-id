@@ -31,6 +31,24 @@ import { CALLBACK_PATH, googleAuthUrl, googleTokenFirstUrl } from '../../package
 import { CliError, parseCli } from './cli.ts';
 import { safeLine } from './identity-probe.ts';
 
+/**
+ * The canary's own overall deadline, in ms, from the environment (the deploy console sets it a little past its own
+ * limit): if whatever started the canary dies without ending it (a SIGKILLed console), the canary still ends,
+ * inconclusive (exit 2). Unset, empty or not a whole number of ms from 1 s to 1 h: no deadline (the terminal's case).
+ */
+export const COOP_DEADLINE_VAR = 'HANA_COOP_DEADLINE_MS';
+export function armDeadline(raw: string | undefined, o: { exit: (code: number) => void; log: (line: string) => void; setTimer?: (f: () => void, ms: number) => { unref?: () => unknown } }): number | null {
+  if (raw === undefined || !/^[1-9][0-9]{3,6}$/u.test(raw)) return null;
+  const ms = Number(raw);
+  if (ms > 3_600_000) return null;
+  const t = (o.setTimer ?? setTimeout)(() => {
+    o.log(`INCONCLUSIVE: the canary's own deadline (${Math.round(ms / 1000)} s, ${COOP_DEADLINE_VAR}) passed; it stops.`);
+    o.exit(2);
+  }, ms);
+  t.unref?.();
+  return ms;
+}
+
 export const COOP_CANARY_USAGE = `Usage: coop-canary.ts <env> [--headers-only]
   Checks that Google's sign-in pages (and Hana's callback) don't enforce Cross-Origin-Opener-Policy, which would make
   the vault's popup-close watch (D347) cancel logins. Uses envs/<env>.json's first sharedGoogleClientIds entry and

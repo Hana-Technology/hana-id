@@ -1376,8 +1376,13 @@ else (any other key is refused), the env from the console's list, behind the sam
 deploy's start, the same lock file and one-run rule (no COOP check while a deploy runs here or in a terminal, and no
 deploy while it runs). `apps/deploy-console/src/release.ts`:
 
-- It runs `node <scripts' tsx>/cli.mjs coop-canary.ts <env>` in `scripts/`: an argv array (no shell), stdin closed, in
-  a process group of its own, at most **5 minutes**. At the limit, or on **Stop** (offered the whole time), or when
+- It runs `node <scripts' tsx>/cli.mjs coop-canary.ts <env>` in `scripts/` (a tsx resolved outside this checkout is
+  refused): an argv array (no shell), stdin closed, in a process group of its own, at most **5 minutes**. Its
+  environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `PLAYWRIGHT_BROWSERS_PATH` (when
+  set) and `HANA_COOP_DEADLINE_MS`: never `NODE_OPTIONS` or the console's other variables. `HANA_COOP_DEADLINE_MS`
+  (5 min 30 s) is the canary's own deadline: past it the canary prints `INCONCLUSIVE: the canary's own deadline …`
+  and exits 2, so it ends even if the console was killed without a chance to stop it (unset in a terminal: no
+  deadline). At the limit, or on **Stop** (offered the whole time), or when
   the console stops, the whole group gets SIGTERM, then SIGKILL 5 s later; whatever is left of the group when the
   canary exits is killed too. It doesn't go through `pnpm --filter … run`: that reports any failure as exit 1, and the
   verdict needs the canary's own code.
@@ -1393,15 +1398,22 @@ deploy while it runs). `apps/deploy-console/src/release.ts`:
 - **The noted pass**: after exit 0 only, and only when the checkout was clean (`git status --porcelain` empty) before
   and after and HEAD and its tree didn't change while it ran, it writes `.secrets/<env>/coop-passed.json` (0600, no
   secret): `{format: "hana-id/coop-passed/v1", env, commit, tree, passedAt, run}`, the way `contract:verify` writes
-  `contract-verified.json`. Only this code writes it. Otherwise the result line says why it wasn't noted ("the
-  checkout has changes", "HEAD moved while it ran"). The box shows "Last pass: `<commit>` · <time>". The SDK tag (a
-  later piece) requires a pass for the commit it tags (`coopPassProblem`: "Run the COOP check first.").
+  `contract-verified.json`. Only this code writes it. Otherwise the result line says why it wasn't noted ("Not noted:
+  the checkout has changes", "Not noted: HEAD moved while it ran"). **Any check that ends without a noted pass** (a
+  finding, inconclusive, the time limit, a canary that didn't run, a pass not noted) **removes the file** (one unlink)
+  and says "The earlier pass is removed.": the canary checks Google's pages, which change, so an earlier pass on the
+  same commit doesn't outlive a later finding. Only Stop keeps it. **A pass counts for 24 hours**
+  (`COOP_PASS_MAX_AGE_MS`): the box shows "Last pass: `<commit>` · <time> · <age> ago", or "expired" once it is older
+  (or dated in the future). The SDK tag (a later piece) requires a pass for the commit it tags, at most 24 hours old,
+  its `passedAt` a valid time not in the future (`coopPassProblem`: "Run the COOP check first.").
 - What stays outside: installing the browsers (`playwright install`, once per machine; without them the canary exits
   2), and `--headers-only` (use the terminal).
 
 Tests: `apps/deploy-console/test/release.test.ts` (exit 0, 1 and 2 shown and recorded right, the output cleaned and
 redacted, the time limit and Stop killing a grandchild that ignores SIGTERM, the pass file only on 0 and only on a
-clean, unmoved HEAD, the one-slot rule, the strict body, and the page), and `test/server.test.ts` (the path's guards).
+clean HEAD with HEAD and tree unmoved, a later non-pass removing it, its 24-hour age and a future time refused, the
+minimal environment, the one-slot rule, the strict body, the page, and a deploy staying the latest behind 100 newer
+COOP checks), `test/server.test.ts` (the path's guards), and `scripts/test/coop-canary.test.ts` (the deadline).
 
 **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
@@ -1469,7 +1481,8 @@ command prints, asks and sends exactly the same (tested byte for byte, `scripts/
 migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
 runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
 contract steps, and the console's COOP checks (`coop-canary`). A day of prepares never removes a deploy, and a day of
-deploys never removes the last upgrade's steps.
+deploys never removes the last upgrade's steps. The console reads every kept run of every group (`RUNS_READ`, 124),
+so a day of COOP checks hides no deploy.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:

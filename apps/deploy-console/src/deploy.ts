@@ -27,7 +27,7 @@ import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunRes
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type Recorder, type RunCommand, createRecorder, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
-import { type ReleaseKind, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
+import { type CoopRunResult, type ReleaseKind, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
 import { processAlive } from './runs.ts';
 import { tokenMatches } from './server.ts';
 
@@ -72,6 +72,8 @@ export interface RunStateView {
   recordId: string | null;
   /** Whether Stop is offered now: at a question, or any time in the COOP check (until Stop was pressed). */
   stoppable: boolean;
+  /** How a COOP check ended, as data (its result line), once it has. */
+  result: CoopRunResult | null;
 }
 
 export interface DeployStateView {
@@ -100,6 +102,8 @@ interface Run {
   stopping: boolean;
   /** Ends the running canary now, while it runs (the COOP check). */
   abort: (() => void) | null;
+  /** How a COOP check ended. */
+  result: CoopRunResult | null;
 }
 
 export interface ControllerDeps {
@@ -285,6 +289,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     error: r.error,
     recordId: r.recorder?.id() ?? null,
     stoppable: !r.done && (isReleaseKind(r.kind) ? !r.stopping : r.question !== null),
+    result: r.result,
   });
 
   /** Answers the waiting question (once). */
@@ -303,7 +308,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     if (deps.runningElsewhere(env)) return refuse(409, 'a deploy runs in a terminal now');
     const file = lockFile(env);
     if (!takeLock(file, owner, alive, now)) return refuse(409, `another deploy console is deploying this env (its lock: .secrets/${env}/${LOCK_FILE})`);
-    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null };
+    const r: Run = { id: random(), token: random(), env, kind, from, startedAt: new Date(now()).toISOString(), lines: [], question: null, done: false, exit: null, error: null, recorder: null, stopping: false, abort: null, result: null };
     active = r;
     last.set(env, r);
     actionToken = random();
@@ -354,6 +359,9 @@ export function deployController(deps: ControllerDeps): DeployController {
               if (f && (r.stopping || interrupted)) f();
             },
             recordId: () => rec.id(),
+            onResult: (res) => {
+              r.result = res;
+            },
           },
           deps.releaseDeps,
         );

@@ -259,13 +259,30 @@ export const COOP_RESULT = {
   130: 'COOP check stopped.',
 };
 export const coopResult = (exit) => COOP_RESULT[exit] ?? "COOP check didn't run.";
+/** The same by the run's outcome (src/release.ts COOP_EXIT's keys). */
+const OUTCOME_EXIT = { pass: 0, finding: 1, inconclusive: 2, failed: 3, timeout: 124, stopped: 130 };
 const COOP_ALERT = { 0: 'success', 1: 'danger' };
+/** Why a pass was not noted (src/release.ts NOT_NOTED). */
+const NOT_NOTED = {
+  dirty: 'Not noted: the checkout has changes. Commit or stash, then run it again.',
+  moved: 'Not noted: HEAD moved while it ran. Run it again.',
+  write: 'Not noted: coop-passed.json could not be written.',
+};
+
+/** A COOP check's result line, from its structured result (else its exit code). */
+export function coopResultLine(r) {
+  const res = r.result;
+  if (!res) return { exit: r.exit, text: coopResult(r.exit) };
+  const exit = OUTCOME_EXIT[res.outcome] ?? r.exit;
+  const extra = res.noted ? `Noted for ${short(res.noted, 12)}.` : res.notNoted ? (NOT_NOTED[res.notNoted] ?? '') : '';
+  return { exit, text: [coopResult(exit), extra, res.cleared ? 'The earlier pass is removed.' : ''].filter(Boolean).join(' ') };
+}
 
 /**
  * The Release box: the COOP check's button, the run while it runs (Stop, its output), its result, and the last pass
  * noted for a commit.
  * @param {any} d the deploy state (/api/deploy)
- * @param {{error?: string, sending?: boolean}} [o]
+ * @param {{error?: string, sending?: boolean, now?: number}} [o]
  */
 export function renderRelease(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
@@ -279,13 +296,17 @@ export function renderRelease(d, o = {}) {
   }
   const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
   const off = busy || o.sending ? ' disabled' : '';
-  // The run's own result line (it says whether the pass was noted), else the one for its exit code.
-  const said = r ? [...r.lines].reverse().find((l) => l.startsWith('COOP check ')) : undefined;
-  const result = r ? `<div class="jp-alert jp-alert-${COOP_ALERT[r.exit] ?? 'warning'}">${esc(said ?? coopResult(r.exit))}</div>` : '';
-  const pass = d.coopPass ? `<p class="sub">Last pass: <code title="${esc(d.coopPass.commit)}">${esc(short(d.coopPass.commit))}</code> · ${esc(when(d.coopPass.passedAt))}</p>` : '<p class="sub">No COOP pass yet.</p>';
+  const line = r ? coopResultLine(r) : null;
+  const result = line ? `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>` : '';
+  const p = d.coopPass;
+  const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
+  const expired = p && (p.expired || !(age >= 0) || age > (p.maxAgeMs ?? 86_400_000));
+  const pass = p
+    ? `<p class="sub">Last pass: <code title="${esc(p.commit)}">${esc(short(p.commit))}</code> · ${esc(when(p.passedAt))}${expired ? ` · ${badge('warning', 'expired')} (over 24 h: run it again)` : ` · ${esc(duration(age))} ago`}</p>`
+    : '<p class="sub">No COOP pass yet.</p>';
   return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button></div>
     ${result}${pass}
-    <p class="muted">Run before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min.</p>${lines(false)}`;
+    <p class="muted">Run before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>${lines(false)}`;
 }
 
 /** Whether an answer typed in the Deploy box is one the question takes: the plan's code or the env name. */

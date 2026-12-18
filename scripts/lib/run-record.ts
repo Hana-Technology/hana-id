@@ -39,7 +39,8 @@ export const isReleaseCommand = (c: string): c is (typeof RELEASE_COMMANDS)[numb
  * (deploy:prepare, deploy:migrate), the contract upgrade's steps, and the release checks (the COOP check). Prepares
  * and COOP checks run often: they never push out a deploy.
  */
-export type RunGroup = 'deploy' | 'deploy-step' | 'contract' | 'release';
+export const RUN_GROUPS = ['deploy', 'deploy-step', 'contract', 'release'] as const;
+export type RunGroup = (typeof RUN_GROUPS)[number];
 export const runGroup = (command: string): RunGroup =>
   /^contract[:-]/u.test(command) ? 'contract' : /^coop-canary(?![a-z])/u.test(command) ? 'release' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
 /** deploy:all's own legs; deploy:env's steps follow inside `workers`. */

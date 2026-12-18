@@ -6,9 +6,11 @@ import { describe, expect, it } from 'vitest';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
 import { createRecorder } from '@hana-id/scripts/lib/run-record.ts';
 import { coopResult, renderDeploy, renderHistory, renderRelease } from '../public/render.js';
+import { repoRoot } from '@hana-id/env';
+import { newRunId } from '@hana-id/scripts/lib/run-record.ts';
 import { deployController, LOCK_FILE } from '../src/deploy.ts';
-import { COOP_EXIT, COOP_PASS_FILE, COOP_PASS_FORMAT, COOP_RESULT, cleanLine, coopArgv, coopOutcome, coopPassProblem, coopPassView, spawnCanary } from '../src/release.ts';
-import { readRuns } from '../src/runs.ts';
+import { CANARY_ENV_KEYS, COOP_EXIT, COOP_LIMIT_MS, COOP_PASS_FILE, COOP_PASS_FORMAT, COOP_PASS_MAX_AGE_MS, COOP_RESULT, DEADLINE_SLACK_MS, canaryEnv, cleanLine, coopArgv, coopOutcome, coopPassProblem, coopPassView, spawnCanary } from '../src/release.ts';
+import { readRuns, RUNS_READ } from '../src/runs.ts';
 import { tempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -82,10 +84,10 @@ async function waitFile(f: string, ms = 5_000): Promise<string> {
 }
 
 /** A git with a clean checkout at HEADC, or as told. */
-function fakeGit(o: { dirty?: boolean | (() => boolean); head?: () => string } = {}): GitRun {
+function fakeGit(o: { dirty?: boolean | (() => boolean); head?: () => string; tree?: () => string } = {}): GitRun {
   return (args) => {
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return { status: 0, stdout: `${o.head?.() ?? HEADC}\n` };
-    if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD^{tree}') return { status: 0, stdout: `${TREE}\n` };
+    if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD^{tree}') return { status: 0, stdout: `${o.tree?.() ?? TREE}\n` };
     if (args[0] === 'status') return { status: 0, stdout: (typeof o.dirty === 'function' ? o.dirty() : o.dirty) ? ' M envs/sandbox-dev.json\n' : '' };
     return { status: 1, stdout: '' };
   };
@@ -97,8 +99,8 @@ interface Harness {
   start: (body?: unknown) => ReturnType<ReturnType<typeof deployController>['start']>;
 }
 
-function harness(o: { argv?: (env: string) => string[]; git?: GitRun; limitMs?: number; elsewhere?: boolean; pid?: number; deployAll?: Parameters<typeof deployController>[0]['deployAll'] } = {}): Harness {
-  const root = tempDir();
+function harness(o: { argv?: (env: string) => string[]; git?: GitRun; limitMs?: number; elsewhere?: boolean; pid?: number; root?: string; env?: NodeJS.ProcessEnv; deployAll?: Parameters<typeof deployController>[0]['deployAll'] } = {}): Harness {
+  const root = o.root ?? tempDir();
   const dir = join(root, '.secrets', ENV);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const canary = fakeCanary(root);
@@ -111,7 +113,7 @@ function harness(o: { argv?: (env: string) => string[]; git?: GitRun; limitMs?: 
     echo: () => undefined,
     ...(o.pid ? { pid: o.pid } : {}),
     ...(o.deployAll ? { deployAll: o.deployAll } : {}),
-    releaseDeps: { git: o.git ?? fakeGit(), argv: o.argv ?? (() => [process.execPath, canary, '0']), limitMs: o.limitMs ?? 20_000, graceMs: 200, secretsRoot: root },
+    releaseDeps: { git: o.git ?? fakeGit(), argv: o.argv ?? (() => [process.execPath, canary, '0']), limitMs: o.limitMs ?? 20_000, graceMs: 200, secretsRoot: root, ...(o.env ? { env: o.env } : {}) },
   });
   return { root, c, start: (body = { env: ENV }) => c.startRelease('coop-canary', body, c.state(ENV).token) };
 }
@@ -131,7 +133,32 @@ describe('the COOP check: its command', () => {
     const argv = coopArgv(ENV);
     expect(argv[0]).toBe(process.execPath);
     expect(argv[1]).toMatch(/tsx[/\\].*cli\.mjs$/u);
+    expect(argv[1]!.startsWith(`${repoRoot}/`)).toBe(true);
     expect(argv.slice(2)).toEqual(['coop-canary.ts', ENV]);
+    // A tsx found outside this checkout is refused.
+    expect(() => coopArgv(ENV, () => '/tmp/evil/node_modules/tsx/dist/cli.mjs')).toThrow(/outside this checkout/u);
+    expect(() => coopArgv(ENV, () => `${repoRoot}-other/node_modules/tsx/dist/cli.mjs`)).toThrow(/outside this checkout/u);
+  });
+
+  it('gets a minimal environment with its own deadline: never NODE_OPTIONS or the console\'s other variables', async () => {
+    const base = { PATH: '/usr/bin:/bin', HOME: '/Users/x', TMPDIR: '/tmp/x', LANG: 'en_US.UTF-8', PLAYWRIGHT_BROWSERS_PATH: '/pw', NODE_OPTIONS: '--require /tmp/evil.js', CLOUDFLARE_API_TOKEN: 'cf-secret', DATABASE_URL: 'postgres://u:p@h/db', GH_TOKEN: 'gh' };
+    const e = canaryEnv(base, 330_000);
+    expect(e).toEqual({ PATH: '/usr/bin:/bin', HOME: '/Users/x', TMPDIR: '/tmp/x', LANG: 'en_US.UTF-8', PLAYWRIGHT_BROWSERS_PATH: '/pw', HANA_COOP_DEADLINE_MS: '330000' });
+    expect(CANARY_ENV_KEYS).not.toContain('NODE_OPTIONS');
+    // The canary started by the console sees exactly that (its deadline a little past the console's limit).
+    const d = tempDir();
+    const dump = join(d, 'env.mjs');
+    // Keys on one line, the values the test reads on another (a line is cut at 400 characters).
+    writeFileSync(dump, "const e = process.env; console.log(JSON.stringify(Object.keys(e))); console.log(JSON.stringify({ HOME: e.HOME, PLAYWRIGHT_BROWSERS_PATH: e.PLAYWRIGHT_BROWSERS_PATH, HANA_COOP_DEADLINE_MS: e.HANA_COOP_DEADLINE_MS }));");
+    const h = harness({ argv: () => [process.execPath, dump], env: { ...base, PATH: process.env.PATH }, limitMs: 20_000 });
+    h.start();
+    await h.c.idle();
+    const keys: string[] = JSON.parse(h.c.state(ENV).run!.lines.find((l) => l.startsWith('['))!);
+    const seen = JSON.parse(h.c.state(ENV).run!.lines.find((l) => l.startsWith('{'))!);
+    for (const k of ['NODE_OPTIONS', 'CLOUDFLARE_API_TOKEN', 'DATABASE_URL', 'GH_TOKEN']) expect(keys, k).not.toContain(k);
+    expect(seen).toEqual({ HOME: '/Users/x', PLAYWRIGHT_BROWSERS_PATH: '/pw', HANA_COOP_DEADLINE_MS: String(20_000 + DEADLINE_SLACK_MS) });
+    expect(keys.every((k) => (CANARY_ENV_KEYS as readonly string[]).includes(k) || k === 'HANA_COOP_DEADLINE_MS' || k.startsWith('__CF')), keys.join(',')).toBe(true);
+    expect(canaryEnv({}, COOP_LIMIT_MS + DEADLINE_SLACK_MS)).toEqual({ HANA_COOP_DEADLINE_MS: '330000' });
   });
 
   it('maps exit codes to outcomes: only 0 passes', () => {
@@ -160,7 +187,7 @@ describe('the COOP check in the one slot', () => {
       expect(h.start()).toMatchObject({ ok: true });
       await h.c.idle();
       const r = h.c.state(ENV).run!;
-      expect(r).toMatchObject({ kind: 'coop-canary', done: true, exit: code, stoppable: false, token: null });
+      expect(r).toMatchObject({ kind: 'coop-canary', done: true, exit: code, stoppable: false, token: null, result: { outcome, noted: code === 0 ? HEADC : null } });
       expect(r.lines.at(-1)).toContain(COOP_RESULT[outcome]);
       // The output, cleaned and redacted (the page escapes it).
       expect(r.lines).toContain('header check: 6 user agents');
@@ -192,8 +219,17 @@ describe('the COOP check in the one slot', () => {
     const v = JSON.parse(readFileSync(f, 'utf8'));
     expect(v).toMatchObject({ format: COOP_PASS_FORMAT, env: ENV, commit: HEADC, tree: TREE, run: h.c.state(ENV).run!.recordId });
     expect(Date.parse(v.passedAt)).toBeGreaterThan(0);
-    expect(coopPassView(ENV, h.root)).toEqual({ commit: HEADC, passedAt: v.passedAt });
+    expect(coopPassView(ENV, h.root)).toEqual({ commit: HEADC, passedAt: v.passedAt, expired: false, maxAgeMs: COOP_PASS_MAX_AGE_MS });
     expect(coopPassProblem(v, { env: ENV, commit: HEADC })).toBeNull();
+    // At most 24 hours old, and never from the future.
+    const at = Date.parse(v.passedAt);
+    expect(COOP_PASS_MAX_AGE_MS).toBe(86_400_000);
+    expect(coopPassProblem(v, { env: ENV, commit: HEADC, now: at + COOP_PASS_MAX_AGE_MS })).toBeNull();
+    expect(coopPassProblem(v, { env: ENV, commit: HEADC, now: at + COOP_PASS_MAX_AGE_MS + 1 })).toMatch(/over 24 hours old/u);
+    expect(coopPassProblem(v, { env: ENV, commit: HEADC, now: at - 1 })).toMatch(/in the future/u);
+    expect(coopPassView(ENV, h.root, at + COOP_PASS_MAX_AGE_MS + 1)).toMatchObject({ expired: true });
+    expect(coopPassView(ENV, h.root, at - 1)).toMatchObject({ expired: true });
+    for (const bad of [{ ...v, tree: 'x' }, { ...v, tree: 'b'.repeat(39) }, { ...v, passedAt: 'yesterday' }, { ...v, passedAt: '2026-13-40T00:00:00.000Z' }, { ...v, passedAt: '2026-12-18' }]) expect(coopPassProblem(bad, { env: ENV, commit: HEADC }), JSON.stringify(bad)).toMatch(/not one this version writes/u);
     expect(coopPassProblem(v, { env: ENV, commit: 'c'.repeat(40) })).toMatch(/was on aaaaaaaaaaaa, not cccccccccccc/u);
     expect(coopPassProblem(undefined, { env: ENV, commit: HEADC })).toBe('Run the COOP check first.');
     expect(coopPassProblem({ ...v, env: 'sandbox-x' }, { env: ENV, commit: HEADC })).toMatch(/for sandbox-x/u);
@@ -205,7 +241,8 @@ describe('the COOP check in the one slot', () => {
     dirty.start();
     await dirty.c.idle();
     expect(dirty.c.state(ENV).run).toMatchObject({ exit: 0 });
-    expect(dirty.c.state(ENV).run!.lines.at(-1)).toMatch(/^COOP check passed\. Not noted for a commit: the checkout has changes/u);
+    expect(dirty.c.state(ENV).run!.lines.at(-1)).toMatch(/^COOP check passed\. Not noted: the checkout has changes/u);
+    expect(dirty.c.state(ENV).run!.result).toEqual({ outcome: 'pass', noted: null, notNoted: 'dirty', cleared: false });
     expect(exists(passFile(dirty.root))).toBe(false);
 
     let n = 0;
@@ -220,7 +257,59 @@ describe('the COOP check in the one slot', () => {
     await moved.c.idle();
     expect(moved.c.state(ENV).run!.lines.at(-1)).toMatch(/HEAD moved while it ran/u);
     expect(exists(passFile(moved.root))).toBe(false);
+
+    // Only the tree changes (HEAD the same): not noted either.
+    let trees = 0;
+    const tree = harness({ git: fakeGit({ tree: () => (trees++ === 0 ? TREE : 'e'.repeat(40)) }) });
+    tree.start();
+    await tree.c.idle();
+    expect(tree.c.state(ENV).run!.result).toMatchObject({ outcome: 'pass', notNoted: 'moved' });
+    expect(exists(passFile(tree.root))).toBe(false);
   });
+
+  it('a pass followed by any result but a noted pass on the same commit leaves no pass; Stop keeps it', async () => {
+    const root = tempDir();
+    const canary = fakeCanary(root);
+    const run = async (code: string, git?: GitRun) => {
+      const h = harness({ root, argv: () => [process.execPath, canary, code], ...(git ? { git } : {}) });
+      h.start();
+      await h.c.idle();
+      return h.c.state(ENV).run!;
+    };
+    for (const [code, git, outcome] of [
+      ['1', undefined, 'finding'],
+      ['2', undefined, 'inconclusive'],
+      ['7', undefined, 'failed'],
+      ['0', fakeGit({ dirty: true }), 'pass'],
+    ] as const) {
+      await run('0');
+      expect(coopPassProblem(JSON.parse(readFileSync(passFile(root), 'utf8')), { env: ENV, commit: HEADC })).toBeNull();
+      const r = await run(code, git);
+      expect(r.result, code).toMatchObject({ outcome, cleared: true });
+      expect(r.lines.at(-1)).toMatch(/The earlier pass is removed\.$/u);
+      expect(exists(passFile(root)), code).toBe(false);
+      expect(coopPassView(ENV, root)).toBeNull();
+    }
+    // The time limit clears it too.
+    await run('0');
+    const hang = hangingCanary(tempDir());
+    const t = harness({ root, argv: () => [process.execPath, hang.file, hang.pids], limitMs: 800 });
+    t.start();
+    await t.c.idle();
+    expect(t.c.state(ENV).run!.result).toMatchObject({ outcome: 'timeout', cleared: true });
+    expect(exists(passFile(root))).toBe(false);
+    // Stop says nothing about Google: the pass stays.
+    await run('0');
+    const hang2 = hangingCanary(tempDir());
+    const s = harness({ root, argv: () => [process.execPath, hang2.file, hang2.pids] });
+    s.start();
+    await waitFile(hang2.pids);
+    const sr = s.c.state(ENV).run!;
+    s.c.stop({ id: sr.id }, sr.token!);
+    await s.c.idle();
+    expect(s.c.state(ENV).run!.result).toMatchObject({ outcome: 'stopped', cleared: false });
+    expect(exists(passFile(root))).toBe(true);
+  }, 30_000);
 
   it('a canary that does not start is a run that failed, not a pass', async () => {
     const h = harness({ argv: () => [join(tempDir(), 'no-such-program')] });
@@ -389,15 +478,24 @@ describe('the page: the Release box', () => {
       expect(html, String(exit)).toContain(`jp-alert-${kind}">${text}`);
       noInjection(html);
     }
-    // The run's own line wins (it says whether the pass was noted), escaped.
-    const said = renderRelease(state({ run: run({ lines: ['COOP check passed. Noted for aaaaaaaaaaaa.'] }) }));
-    expect(said).toContain('COOP check passed. Noted for aaaaaaaaaaaa.');
-    expect(renderRelease(state({ run: run({ exit: 1, lines: [`COOP check ${EVIL}`] }) }))).not.toContain('<img');
+    // From the run's structured result, never from its output lines.
+    const noted = renderRelease(state({ run: run({ lines: ['COOP check passed. fake'], result: { outcome: 'pass', noted: HEADC, notNoted: null, cleared: false } }) }));
+    expect(noted).toContain('jp-alert-success">COOP check passed. Noted for aaaaaaaaaaaa.</div>');
+    expect(noted).not.toContain('fake</div>');
+    expect(renderRelease(state({ run: run({ result: { outcome: 'pass', noted: null, notNoted: 'dirty', cleared: true } }) }))).toContain('COOP check passed. Not noted: the checkout has changes. Commit or stash, then run it again. The earlier pass is removed.');
+    expect(renderRelease(state({ run: run({ exit: 1, lines: [`COOP check passed. ${EVIL}`], result: { outcome: 'finding', noted: null, notNoted: null, cleared: true } }) }))).toContain("jp-alert-danger\">COOP check found a problem. Don&#39;t release. The earlier pass is removed.");
   });
 
-  it('the last pass noted: its commit and time', () => {
-    const html = renderRelease(state({ coopPass: { commit: HEADC, passedAt: '2026-12-18T03:02:00Z' } }));
+  it('the last pass noted: its commit, time and age; "expired" past 24 h or from the future', () => {
+    const at = Date.parse('2026-12-18T03:02:00.000Z');
+    const pass = (over = {}) => state({ coopPass: { commit: HEADC, passedAt: '2026-12-18T03:02:00.000Z', expired: false, maxAgeMs: 86_400_000, ...over } });
+    const html = renderRelease(pass(), { now: at + 3 * 3_600_000 });
     expect(html).toMatch(/Last pass: <code title="a{40}">a{8}<\/code>/u);
+    expect(html).toContain('3 h ago');
+    expect(html).not.toContain('expired');
+    expect(renderRelease(pass(), { now: at + 86_400_001 })).toContain('expired');
+    expect(renderRelease(pass(), { now: at - 1 })).toContain('expired');
+    expect(renderRelease(pass({ expired: true }), { now: at + 1 })).toContain('expired');
   });
 
   it('the Deploy box leaves the COOP check to the Release box, and History names it', () => {
@@ -409,5 +507,26 @@ describe('the page: the Release box', () => {
     expect(done).not.toContain('Finished.');
     const hist = renderHistory({ history: [{ at: '2026-12-18T03:00:00Z', run: { id: 'x', command: 'coop-canary', status: 'pass', durationMs: 90_000, failedAt: null, head: HEADC }, tag: null }], unreadable: 0 });
     expect(hist).toContain('COOP check');
+  });
+});
+
+describe('the history reads every kept run', () => {
+  it('a deploy stays the latest behind 100 newer COOP checks (RUNS_READ covers every group)', () => {
+    const root = tempDir();
+    const dir = join(root, '.secrets', ENV, 'runs');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const write = (command: 'deploy:all' | 'coop-canary', ms: number, i: number) => {
+      const at = new Date(ms).toISOString();
+      const id = newRunId(command, ms, () => i.toString(16).padStart(6, '0'));
+      const lines = [{ type: 'run-started', command, env: ENV, head: HEADC, flags: [], at, pid: 1 }, { type: 'run-ended', verdict: 'pass', exit: 0, at }];
+      writeFileSync(join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n', { mode: 0o600 });
+    };
+    const t0 = Date.UTC(2026, 11, 18, 1);
+    write('deploy:all', t0, 1);
+    for (let i = 0; i < 100; i++) write('coop-canary', t0 + (i + 1) * 60_000, i + 2);
+    expect(RUNS_READ).toBe(124);
+    const runs = readRuns(ENV, { root, tags: [], alive: () => false });
+    expect(runs.latest).toMatchObject({ command: 'deploy:all', status: 'pass' });
+    expect(runs.unreadable).toBe(0);
   });
 });

@@ -201,6 +201,25 @@ Only the page's booleans and claim names are recorded here, no personal values.
 D270's gate (legs C and E for all three accounts) is met: `GOOGLE_EMAIL_FLOW` became `'token_first'` on
 `feat/token-first-on` (2026-11-04).
 
+### Sign-in first: legs B, C and D re-run (2026-12-18, `apps/smoke/spike-email.html`)
+
+The first go-live step for sign-in first, email permission second (`operations.md` "Sign-in first, email permission
+second"). Run by the Tech Lead with sandbox-dev's shared login client (Google project `875896…`), Chrome, for the same
+three account kinds as 2026-11-04: a personal Gmail, a Workspace account on its own domain, and a Google account
+registered with a non-Google address. Only the page's booleans and claim names are recorded here.
+
+- Every leg passed for all three accounts.
+- **B** (openid first, then the silent email request): `idTokenPersonalClaims: []`, `emailInIdToken: false`,
+  `nonceMatches`, `accessTokenWithIdToken: false`, `silentAccessToken: true`; tokeninfo's audience is the client and
+  its `sub` matches; scopes `email`, `userinfo.email`, `openid`; userinfo has a verified email and the same `sub`.
+- **C** (a plain `openid` login once the email grant exists): `lockoutClaims: []`, `tokenHasPiiLockout: false`,
+  `sameAccountAsB: true`.
+- **D** (B's silent request again, no interactive retry): `silentAccessToken: true`, no `silentError`.
+- Every ID token's claims were exactly `{aud, azp, exp, iat, iss, jti, nbf, nonce, sub}`. The Workspace account's
+  `hd` appeared only in userinfo (`hdEqualsEmailDomain: true`), never in an ID token.
+
+Step 1 of the go-live steps is met. The switch stays off until the security review and the Tech Lead's confirmation.
+
 ### Batch B status (2026-10-28)
 
 *Record of 2026-10-28. Since then batch B was merged into `develop` and deployed on sandbox-dev (2026-10-29), and the

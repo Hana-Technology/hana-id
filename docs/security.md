@@ -6308,7 +6308,9 @@ call, so it rests on gates that all fail closed:
   (refused as built; held in the real window when the run would fail), and 34 mutations of the window's reading
   switches, the hello, the deposit check's hold, re-check, words and request, the shared held check and core's
   `solanaDepositCheckHolds` and `sameDepositCheck`: 28 caught; the other six are equivalent or caught by a second
-  layer (the `testApp` and Solana-chain conditions, which the message validator and the decoder already imply; the held
+  layer (the `testApp` condition, which the window message's validator already implies: it refuses `mainnetDemo`
+  without `testApp: true`, `protocol.test.ts`, and the window test's row for that message sees it dropped whole; the
+  Solana-chain condition, which the decoder implies, as it reads the option only for a Solana transaction; the held
   check's `running` flag, when no result is held anyway; its `busy` flag and `beforeApprove`'s own hold test, which the
   page's check before Approve repeats; and the re-check's hold test, which `sameDepositCheck` already implies).
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that

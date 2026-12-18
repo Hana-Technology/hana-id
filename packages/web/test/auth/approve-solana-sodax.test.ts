@@ -26,6 +26,8 @@ import { RECHECK_AFTER_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { NOW_MS, SOLANA_WALLETS, SOL_SWAP, USDC_BRIDGE } from '../../../core/test/solana-sodax-fixtures.ts';
 import { USER_ADDRESS } from '../../../core/test/solana-fixtures.ts';
+import { MAINNET_DEMO } from '../../../core/src/mainnet-demo.ts';
+import { solanaSodaxTransaction } from '../../../core/src/solana/sodax-transaction.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 const list = vi.hoisted(() => ({ current: null as readonly unknown[] | null, notes: null as Readonly<Record<string, string>> | null }));
@@ -230,6 +232,9 @@ describe('a Sodax deposit from Solana in the window', () => {
   it.each<[string, HanaEnv, Record<string, unknown>]>([
     ['without the staff switch', ON, { mainnetDemo: undefined }],
     ['for an app that isn’t a test app', ON, { mainnetDemo: undefined, testApp: undefined }],
+    // The window message's validator refuses `mainnetDemo` without `testApp`, so the window's own testApp test is a
+    // second layer: the whole message is dropped first.
+    ['marked for the demo but not a test app', ON, { testApp: undefined }],
     ['in a build without Solana mainnet’s view', { ...ON, solanaMainnet: undefined } as HanaEnv, {}],
     ['in a build without the window’s mainnet check', { ...ON, solanaMainnetPreview: undefined } as HanaEnv, {}],
     ['in a build without the demo’s Solana sends', { ...ON, solanaMainnetSends: undefined } as HanaEnv, {}],
@@ -264,7 +269,11 @@ describe('gate 2: Approve held until the test run is exactly the deposit', () =>
     expect(req.messageBytes).toEqual(USDC_BRIDGE.bytes);
     expect(req.amount).toBe(1_000_000n);
     expect(req.expected.signer).toBe(USER_ADDRESS);
-    expect(req.maxFee).toBeGreaterThanOrEqual(5_000n);
+    // The reading's own facts, exactly: what the decoder reads from these bytes and details.
+    const read = solanaSodaxTransaction(USDC_BRIDGE.message, USER_ADDRESS, 'mainnet', { sodax: { listing: MAINNET_DEMO, receivers: 'shown', nowMs: NOW_MS, data: USDC_BRIDGE.data } });
+    if (!read.ok || read.send !== 'sodax') throw new Error('the fixture should read as a deposit');
+    expect(req.maxFee).toBe(read.deposit.maxFee);
+    expect(req.expected).toEqual(read.deposit.solana);
     // Only the deposit check: no plain-send run, no token check.
     expect(source.other).toBe(0);
   });

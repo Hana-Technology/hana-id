@@ -1705,13 +1705,13 @@ refreshed every minute with the builds (the server keeps a read for 30 s). It sh
   commit, the panel says so (fetch, or check the PR);
 - whether `verify --full` is recorded as passed for `origin/next`'s tree and for the release PR head's tree (the
   stamp `deploy:env` reads, `<git common dir>/hana-verify/`): "passed", "passed, with N skipped, N passed only on a
-  retry, N failed in an earlier run" (each listed under Details, as `deploy:env` prints them), "too old", "dated in
+  retry, N failed in an earlier run" (the counts are the real ones; each list under Details shows at most 5, as `deploy:env` prints them), "too old", "dated in
   the future", "no full check yet", or "commit not fetched here".
 
 How: git runs only reads (`rev-parse`, `rev-list --count`, `for-each-ref`); `gh` runs three fixed argvs, no shell,
 host and repository pinned with `--repo github.com/Hana-Technology/hana-id`, no prompts, 20 s each:
 `gh pr list --label hold --state open --json number,title --limit 100`, `gh pr list --head <release branch> --state
-all --json number,headRefName,isCrossRepository,headRepositoryOwner --limit 10` (the number is the newest PR whose
+all --json number,headRefName,isCrossRepository,headRepositoryOwner --limit 100` (the number is the newest PR whose
 head is exactly that branch, not cross-repository, owner `Hana-Technology`), and `gh pr view <n> --json
 state,headRefOid,baseRefName,mergeable` (its exit code is honoured). `gh` is not run at all while `GH_HOST`,
 `GH_REPO`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` is set: the panel names it ("Unset it"; unset it in the

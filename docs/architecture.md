@@ -2255,7 +2255,7 @@ that claims mainnet and is the signer's own (a send from another address is `mai
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
 and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
 reads "The demo can't value this, so it won't sign it", a send from another wallet "This send is from another wallet,
-so the demo won't sign it." (`DEMO_OTHER_WALLET_WORDS`, the Tech Lead's 2026-12-18 wording, still
+so the demo won't sign it." (`DEMO_OTHER_WALLET_WORDS`, the Tech Lead's wording, D1175 point 1, still
 `mainnet_demo_unknown_call` with `detail` "a send from another address") and a missing price "No price for this
 token, so the demo won't sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so

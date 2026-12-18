@@ -20,7 +20,7 @@
      before. An output price that is fixed means no floor, and nothing is stale, because the output is not something
      the request moves.
   6. The refusal is 4100 `mainnet_demo_low_minimum` before any window, and the launcher flashes "Refused: this swap
-     could return much less than it takes." (the Tech Lead's 2026-12-18 wording, with no "(mainnet demo)" suffix). The values are in `data` only: `inputUsd` and `minimumUsd`
+     could return much less than it takes." (the Tech Lead's wording, D1175 point 2, with no "(mainnet demo)" suffix). The values are in `data` only: `inputUsd` and `minimumUsd`
      (exact dollars, `usdMicrosToString`), `minimumPercent` (rounded down, two decimals) and `floorPercent` (`"80"`).
      The SDK's `userMessage` is the approved line and carries no number. The popup reads the same bytes at the same
      book, so it refuses them too. It never sees them, because the vault refuses first.

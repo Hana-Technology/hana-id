@@ -84,6 +84,7 @@ describe('the server', () => {
       if (run !== '20261216T140212Z-deploy-all-3f2a1b' || log !== '05-api.log') throw new Error('no');
       return ['line 1'];
     },
+    release: async () => (calls.push('release'), { held: { prs: [], more: 0 } }),
   };
   let cookie: string;
 
@@ -209,6 +210,20 @@ describe('the server', () => {
     expect(calls.filter((c) => c.startsWith('wrangler')).length).toBe(before);
     expect((await raw(port, '/api/wrangler?env=sandbox-dev', { headers: { cookie } })).status).toBe(200);
     expect(calls.filter((c) => c.startsWith('wrangler')).length).toBe(before + 1);
+  });
+
+  it('the Release panel: a GET reads it (no env needed); a HEAD never runs gh; a POST is refused', async () => {
+    const before = calls.filter((c) => c === 'release').length;
+    const h = await raw(port, '/api/release', { method: 'HEAD', headers: { cookie } });
+    expect(h.status).toBe(405);
+    expect(calls.filter((c) => c === 'release').length).toBe(before);
+    const g = await raw(port, '/api/release', { headers: { cookie } });
+    expect(g.status).toBe(200);
+    expect(JSON.parse(g.body)).toEqual({ held: { prs: [], more: 0 } });
+    expect(calls.filter((c) => c === 'release').length).toBe(before + 1);
+    const p = await raw(port, '/api/release', { method: 'POST', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
+    expect(p.status).toBe(405);
+    expect(calls.filter((c) => c === 'release').length).toBe(before + 1);
   });
 });
 

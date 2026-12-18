@@ -10481,10 +10481,12 @@ but exit 0.
 |---|---|---|---|
 | 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
 | 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
-| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error, a JSON-RPC refusal, or on Sui a gRPC status 8 (RESOURCE_EXHAUSTED, a rate limit) or 14 (UNAVAILABLE), each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
 On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
-there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1. The sorting is by the error's type,
+there), or a call answered with gRPC status 8 (RESOURCE_EXHAUSTED) or 14 (UNAVAILABLE) as its own status twice (asked
+once more after a 2 s pause, within the call's 10 s); any other gRPC status (5 NOT_FOUND, 13 INTERNAL, …) or an
+answer out of shape is exit 1, and so is a value inside an answer that only looks like a status. The sorting is by the error's type,
 never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
 provider".
 

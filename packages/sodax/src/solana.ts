@@ -6,12 +6,15 @@
 //                                                                      (@solana/wallet-adapter-react) and other Solana
 //                                                                      wallet lists
 //   createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })    an ISolanaWalletProvider, for apps that call
-//                                                                      @sodax/sdk themselves
+//                                                                      @sodax/sdk themselves; on mainnet its
+//                                                                      signAndSendSodaxDeposit signs a Sodax deposit
+//                                                                      built in Sodax's raw mode, with its details
 //
-// Everything signs through `hana.solana`, plain SOL sends and token sends only, each checked by core's own rule
-// before the vault decides again; every Sodax program call stays refused. It imports no Solana library: transactions
+// Everything signs through `hana.solana`, each request checked by core's own rule before the vault decides again.
+// Plain SOL sends and token sends go through either; a Sodax deposit only through signAndSendSodaxDeposit (the wallet
+// and the provider's other members refuse it, naming that member), and the vault reads it whole before signing. It imports no Solana library: transactions
 // go through @hana-id/core's own codec, and the provider's RPC calls through plain JSON-RPC.
-export { SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork } from './solana-sign.ts';
+export { SODAX_DEPOSIT_NEEDS_RAW_MODE, SODAX_DEPOSIT_NOT_ON_DEVNET, SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork } from './solana-sign.ts';
 export {
   type SodaxSolanaSignMessageInput,
   type SodaxSolanaSignMessageOutput,
@@ -26,8 +29,10 @@ export {
 export {
   SOLANA_CONFIRM_POLL_MS,
   SOLANA_CONFIRM_TIMEOUT_MS,
+  type SodaxSolanaDepositSent,
   type SodaxSolanaProvider,
   type SodaxSolanaProviderConfig,
+  type SodaxSolanaRawDeposit,
   type SodaxSolanaProviderHana,
   createSodaxSolanaProvider,
 } from './solana-provider.ts';

@@ -30,7 +30,7 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | A per-partner-app usage report for Sodax's backend | **Built, deployed nowhere yet** (D1132 phases 1 and 2): counts per app and UTC day or month (sign-ins, wallet opens, new and active users, failures), read with the platform key, `GET /v1/platform/usage` (`platform-guide.md` "The usage report"); never billed on; approvals and pilot signatures are phases 3 and 4, not built |
 | Our SDK on npm | **No** (tarballs, D706) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum and Stellar, $9.99 a transaction); real launch needs live keys |
-| Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet only, plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
+| Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet, and on mainnet for Journear's staff mainnet demo only (the vault refuses every other app), plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
 
 **Disconnect, chain by chain (D949; read in source of `@sodax/wallet-sdk-react` 2.3.0 as the sample patches it, not
 run against Sodax's kit).** `useXDisconnect({ xChainType })` disconnects one chain type at a time.
@@ -397,7 +397,8 @@ D910); Solana; Sui;
 Bitcoin; Injective; ICON; Stacks. Real use needs live keys: Sodax has no testnet, so on testnet only the signing can
 be tried, on each chain's own test network.
 
-**Solana and Sui in the add-on (D1130, D1133): built, on Solana devnet and Sui testnet only.** `@hana-id/sodax` has
+**Solana and Sui in the add-on (D1130, D1133): built, on Solana devnet and Sui testnet; mainnet for the staff demo
+only (M4 of the Solana and Sui mainnet plan).** `@hana-id/sodax` has
 two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (SDK releases after 0.8.0), each with a
 wallet-list entry and a direct provider. Nothing goes in Sodax's kit: it fills its Solana and Sui wallet lists from
 the Wallet Standard, and the entries register there with two window events (`src/wallet-standard.ts`, no library).
@@ -405,9 +406,9 @@ Solana and Sui stay off in every env until their own switch-on; where a chain is
 
 | | Solana (`@hana-id/sodax/solana`) | Sui (`@hana-id/sodax/sui`) |
 |---|---|---|
-| Wallet-list entry | `registerSodaxSolanaWallet(hana, { network: 'devnet' })`: `standard:connect` (signs in from a click; silent connect opens nothing), `standard:disconnect`, `standard:events`, `solana:signTransaction` (legacy and v0) and `solana:signMessage`, on `solana:devnet` | `registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })`: the same standard features, `sui:signTransaction` 2.0.0 and `sui:signPersonalMessage` 1.1.0, on `sui:testnet`; the account carries `hana.sui.publicKey` |
+| Wallet-list entry | `registerSodaxSolanaWallet(hana, { network: 'devnet' \| 'mainnet' })`: `standard:connect` (signs in from a click; silent connect opens nothing), `standard:disconnect`, `standard:events`, `solana:signTransaction` (legacy and v0) and `solana:signMessage`, on `solana:devnet` or `solana:mainnet` (one chain per entry, the network asked) | `registerSodaxSuiWallet(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`: the same standard features, `sui:signTransaction` 2.0.0 and `sui:signPersonalMessage` 1.1.0, on `sui:testnet` or `sui:mainnet`; the account carries `hana.sui.publicKey` |
 | Not offered | `solana:signAndSendTransaction`, `solana:signIn`: the wallet adapter signs, then sends through the app's own connection | `sui:signAndExecuteTransaction`: an app signs with dapp-kit's `signTransaction` and executes through its own client (dapp-kit's `signAndExecuteTransaction` needs that feature and has no fallback) |
-| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be devnet (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be Sui testnet |
+| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet' \| 'mainnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be that network (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be that network (its chain identifier) |
 | Libraries | none: core's own Solana codec and plain JSON-RPC | the app's own `@mysten/sui` 2.x (an optional peer, `^2.23.2`), loaded on first use; the entry imports and builds without it |
 | Tested against | the real `@solana/wallet-standard-wallet-adapter-base` that Sodax's kit uses (`test/solana-wallet.dom.test.ts`) | the real `@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`) |
 
@@ -429,18 +430,33 @@ and words as `hana.solana` / `hana.sui`, nothing new in our windows:
   vault, and the window opened in the click closes at once;
 - any other program or Move call, lookup tables, another fee payer, signer or sender, a sponsored Sui fee, a send to
   the user's own address, a token send in another shape (Token-2022, wrapped SOL, Sui's default `coinWithBalance`);
-- another network: a Solana chain other than `solana:devnet` or a mainnet blockhash (`solana_blockhash_unknown`), a
-  Sui chain other than `sui:testnet` (`sui_other_network`) or mainnet gas (`sui_gas_unknown`);
+- another network: a Solana chain other than the entry's (`network must be 'devnet'` or `'mainnet'`) or a blockhash of
+  another network (`solana_blockhash_unknown`), a Sui chain other than the entry's (`sui_other_network`) or gas of
+  another network (`sui_gas_unknown`); a network that is neither (`network must be 'devnet' or 'mainnet'`,
+  `network must be 'testnet' or 'mainnet'`);
+- mainnet from any app outside Journear's staff mainnet demo (`mainnet_not_allowed`, from the vault, before any
+  window);
 - a message that isn't readable text; a request from an account or `from` that isn't the user's; more than one
   transaction in one call.
 
-**Network limits.** Journear signs Solana devnet and Sui testnet only; Sodax runs on mainnet only. So in a live Sodax
-app the Solana wallet is listed and every send is refused, and the Sui wallet isn't listed at all (dapp-kit lists only
-wallets on the app's network). On devnet and testnet a partner's app gets the address, balances, messages and its own
+**Network limits.** Journear signs Solana devnet and Sui testnet for every app; Sodax runs on mainnet only. Since M4
+the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` too, and an entry registered for it lists
+`solana:mainnet` or `sui:mainnet`, so a mainnet Sodax app lists the wallet; it shows the account only when
+`hana.mainnetDemo` is on (D1185 point 1, advisory only), and once the demo is known off, `connect()` refuses before
+the sign-in window with the chain's line below. The add-on is never the gate: it passes
+mainnet on, and the vault signs it only for Journear's staff mainnet demo (a test app with the staff switch on, in a
+dev testnet build with that chain's demo rule; D1170, D1177, D1179). Every other app, a live app included, gets
+`4100` `mainnet_not_allowed` before any approval is shown (the popup opens in the click, then closes), with the chain's
+own line, "Journear doesn’t sign on Solana mainnet yet." or "… on Sui mainnet yet." (D1185 point 2), so in a partner's
+mainnet Sodax app the wallet is listed with no account and every send is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network` (D1184): devnet and testnet by default,
+or `'mainnet'`, which checks mainnet's listed tokens (Circle's mainnet USDC) and rule; on Sui mainnet only the
+gas-coin form is built (the fee from the address balance names testnet, so it is refused, `-32602`). As for
+`signTransaction`, the vault alone decides who may sign it. On devnet and testnet a partner's app gets the address, balances, messages and its own
 plain and token sends; Sodax's kit on Solana takes its RPC from the one mainnet key (`chains[ChainKeys.SOLANA_MAINNET]
 .rpcUrl`, a devnet URL there), and the wallet adapter's `sendTransaction` picks the chain from that URL (`devnet` must appear in it); on
 Sui from `SUI: { network: 'testnet' }`.
-Mainnet for both chains is studied, not built (D1133 point 2).
+Mainnet for both chains is built only for the staff demo (the Solana and Sui mainnet plan, M2 to M4); not for partner
+apps.
 
 **Size (measured 2026-12-17, esbuild 0.28.2, minified, ES2022; `packages/sodax/test/bundle-size.test.ts`).** An app
 pays only for the entries it imports. "Own code" is the add-on's, with `@hana-id/web` and `@hana-id/core` left out (an

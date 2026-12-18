@@ -234,8 +234,20 @@ describe('the argument errors, in the approved words', () => {
   const coinsError = 'coins must be 1 to 32 object references';
   const epoch = 'epoch is needed when gasPayment is empty';
 
-  it('are exactly the four approved strings', () => {
-    expect(SUI_TOKEN_SEND_ERRORS).toEqual({ shape, amount, coins: coinsError, epoch });
+  // The fifth: the developer error for the fee-from-balance form on mainnet (the mainnet token send, M4).
+  const mainnetBalanceFee = 'gasPayment must list SUI coins on mainnet: the fee from the address balance is for testnet only';
+
+  it('are exactly the five strings', () => {
+    expect(SUI_TOKEN_SEND_ERRORS).toEqual({ shape, amount, coins: coinsError, epoch, mainnetBalanceFee });
+  });
+
+  // D1184: on mainnet only the gas-coin form is built; the fee-from-balance form names testnet's chain.
+  it('mainnet with an empty gasPayment: throws the mainnet line, whatever else is given; testnet builds it', () => {
+    for (const e of [5n, 0n, null]) {
+      expect(() => buildSuiTokenSend(input({ gasPayment: [], epoch: e }), 'mainnet')).toThrow(new TypeError(mainnetBalanceFee));
+    }
+    expect(buildSuiTokenSend(input({ gasPayment: [], epoch: 5n }))).toMatchObject({ ok: true });
+    expect(buildSuiTokenSend(input({ gasPayment: [], epoch: 5n }), 'testnet')).toMatchObject({ ok: true });
   });
 
   const bad = (o: Record<string, unknown>) => input(o as Partial<SuiTokenSendInput>);

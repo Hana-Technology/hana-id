@@ -12,33 +12,41 @@
 //
 // Networks are named once, in SODAX_SOLANA_CHAINS and SOLANA_GENESIS_HASHES, so another network is one entry in each
 // when `hana.solana` signs for it.
-import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, classifySolanaMessage, decodeSolanaTransaction, solanaTransaction } from '@hana-id/core';
+import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, classifySolanaMessage, decodeSolanaTransaction, solanaTransaction } from '@hana-id/core';
 import type { HanaClient, SolanaSignTransactionParams, SolanaSignTransactionResult } from '@hana-id/web';
 import { HanaError } from '@hana-id/web';
 
-/** The Solana networks Journear Passport signs for: `'devnet'` only, for now. */
+/**
+ * The Solana networks the entry takes: `'devnet'`, and `'mainnet'` for Journear's staff mainnet demo. The add-on is
+ * never the gate: the vault signs mainnet only for a test app with the staff switch on, in a build with that rule, and
+ * refuses every other app's mainnet request (4100 `mainnet_not_allowed`) before any window.
+ */
 export type SodaxSolanaNetwork = SolanaSignTransactionParams['network'];
 
 /** Each network's Wallet Standard chain id, as a Solana wallet list matches it. */
-export const SODAX_SOLANA_CHAINS: Readonly<Record<SodaxSolanaNetwork, `solana:${SodaxSolanaNetwork}`>> = Object.freeze({ devnet: 'solana:devnet' });
+export const SODAX_SOLANA_CHAINS: { readonly [N in SodaxSolanaNetwork]: `solana:${N}` } = Object.freeze({ devnet: 'solana:devnet', mainnet: 'solana:mainnet' });
 
 /** Each network's genesis hash (base58), as its RPC nodes answer getGenesisHash. */
-export const SOLANA_GENESIS_HASHES: Readonly<Record<SodaxSolanaNetwork, string>> = Object.freeze({ devnet: SOLANA_DEVNET_GENESIS_HASH });
+export const SOLANA_GENESIS_HASHES: Readonly<Record<SodaxSolanaNetwork, string>> = Object.freeze({ devnet: SOLANA_DEVNET_GENESIS_HASH, mainnet: SOLANA_MAINNET_GENESIS_HASH });
 
 /** What the Solana entry needs from the client (createHana). */
-export type SodaxSolanaHana = Pick<HanaClient, 'solana' | 'addresses' | 'login' | 'on' | 'removeListener'>;
+export type SodaxSolanaHana = Pick<HanaClient, 'solana' | 'addresses' | 'login' | 'on' | 'removeListener'> & Partial<Pick<HanaClient, 'mainnetDemo' | 'mainnetDemoKnown'>>;
+
 
 /** `hana.solana`'s own words while logged out or where Solana is off (web client/solana.ts). */
 export const SOLANA_OFF_MESSAGE = 'Not logged in, or Solana isn’t on in this Journear Passport environment';
 
-/** The words `hana.solana` uses for another network (web client/solana.ts). */
+/** The words for a chain other than the entry's own (`network must be 'devnet'`): a wallet entry signs for one network. */
 export const networkMessage = (network: SodaxSolanaNetwork): string => `network must be '${network}'`;
+
+/** The words `hana.solana` uses for a network it doesn't take (web client/solana.ts). */
+export const NETWORKS_MESSAGE = "network must be 'devnet' or 'mainnet'";
 
 const isNetwork = (v: unknown): v is SodaxSolanaNetwork => typeof v === 'string' && Object.hasOwn(SODAX_SOLANA_CHAINS, v);
 
 /** `network` checked to be one Journear signs for, or a TypeError in `hana.solana`'s words. */
 export function solanaNetwork(v: unknown): SodaxSolanaNetwork {
-  if (!isNetwork(v)) throw new TypeError(networkMessage('devnet'));
+  if (!isNetwork(v)) throw new TypeError(NETWORKS_MESSAGE);
   return v;
 }
 

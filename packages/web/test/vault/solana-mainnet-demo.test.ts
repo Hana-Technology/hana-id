@@ -5,7 +5,7 @@
 // the request to the providers, the window and the signer. The event's proof is made with the signature.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_SDK_MIN, TEST_APP_NETWORK_RULE, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { ErrorCode, NEVER_AUTO_APPROVED_KINDS, SOLANA_MAINNET_OFF, SOLANA_SDK_MIN, buildSolanaTokenSend, base64Encode, classifySolanaMessage, identityMessage, mainnetDemoEventPayload, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { IDENTITY_WALLET_DOMAIN, verifyWalletProof } from '@hana-id/core/identity';
 import { base58 } from '@scure/base';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -61,11 +61,11 @@ interface S {
   solana: string;
   from: Uint8Array;
 }
-async function session(o: { env?: HanaEnv; demo?: boolean; key?: string } = {}): Promise<S> {
+async function session(o: { env?: HanaEnv; demo?: boolean; key?: string; sdk?: string } = {}): Promise<S> {
   const browser = new Browser();
   browser.backend.serverNow = () => NOW;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW, ...(o.key ? { publishableKey: o.key } : {}) }) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: o.sdk ?? SOLANA_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW, ...(o.key ? { publishableKey: o.key } : {}) }) });
   tabs.push(t);
   const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
@@ -204,7 +204,7 @@ describe('a Solana mainnet send in the staff demo (everything on)', () => {
     s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemo: false };
     s.t.browser.timers.advance(11_000);
     answer(s.t, popup, m, true);
-    expect((await reply).error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect((await reply).error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
     expect(mainnetCalls(s.t)).toHaveLength(before);
     await sleepReal(20);
     expect(demoEvents(s.t)).toHaveLength(0);
@@ -238,7 +238,7 @@ describe('a Solana mainnet send in the staff demo (everything on)', () => {
 describe('every gate of the M3 plan’s section 4, alone, refuses a Solana mainnet request before any popup or provider', () => {
   const refusedFirst = async (s: S) => {
     const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
-    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
     expect(popups(s.t)).toHaveLength(0);
     expect(mainnetCalls(s.t)).toEqual([]);
     expect(devnetCalls(s.t)).toEqual([]);
@@ -286,6 +286,61 @@ describe('every gate of the M3 plan’s section 4, alone, refuses a Solana mainn
     const s = await session({ env: ON_ONE, demo: false });
     expect((s.t.vault as unknown as { solanaMainnet: unknown }).solanaMainnet).toBeInstanceOf(SolanaView);
     await refusedFirst(s);
+  });
+});
+
+// M4: the SDK (from 0.10.0) and `@hana-id/sodax/solana` send `network: 'mainnet'` as the page asks, for any app. The
+// SDK is never the gate: a page on the newest SDK gets exactly what the port gave before, refused here for every app
+// outside the staff demo, and the demo's own path unchanged.
+describe('a page on SDK 0.10.0 asking for Solana mainnet: the SDK version opens nothing', () => {
+  const SDK = '0.10.0';
+  const refused = async (s: S) => {
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, message: SOLANA_MAINNET_OFF, data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(mainnetCalls(s.t)).toEqual([]);
+    expect(demoEvents(s.t)).toHaveLength(0);
+  };
+
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY }],
+    ['a test app with the staff switch off', { demo: false }],
+    ['a test app in a build without the `demoSends` flag', { env: { ...ON, solanaMainnetSends: undefined } as HanaEnv }],
+    ['a test app in a build with no mainnet providers', { env: { ...ON, solanaMainnet: undefined } as HanaEnv }],
+    ['a test app in a production build, every flag forged on', { env: Object.freeze({ ...ON, devEnv: false }) }],
+  ])('%s: refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    await refused(await session({ ...o, sdk: SDK }));
+  });
+
+  // D1184: the SDK's own mainnet token send (hana.solana.tokenSend with network 'mainnet') is refused the same way for
+  // every app outside the demo.
+  it.each<[string, { env?: HanaEnv; demo?: boolean; key?: string }]>([
+    ['a live app (pk_live_), everything on', { key: LIVE_KEY, env: { ...ON, solanaMainnetPreview: PAIR } as HanaEnv }],
+    ['a test app with the staff switch off', { demo: false, env: { ...ON, solanaMainnetPreview: PAIR } as HanaEnv }],
+  ])('%s: the SDK’s mainnet USDC send is refused before any popup or provider (mainnet_not_allowed)', async (_n, o) => {
+    const s = await session({ ...o, sdk: SDK });
+    const built = buildSolanaTokenSend({ from: s.solana, to: base58.encode(RECIPIENT), mint: MAINNET_USDC, amount: 1_000_000n, decimals: 6, recentBlockhash: base58.encode(MAINNET_HASH) }, 'mainnet');
+    if (!built.ok) throw new Error(built.reason);
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: base64Encode(built.transaction) });
+    expect(reply.error).toMatchObject({ code: ErrorCode.unauthorized, data: { reason: 'mainnet_not_allowed', chain: 'solana' } });
+    expect(popups(s.t)).toHaveLength(0);
+    expect(mainnetCalls(s.t)).toEqual([]);
+  });
+
+  // D1185 point 2: the refusal's words name the chain, for a live app above all (the test-app line would be wrong).
+  it('a live app’s refusal reads “Journear doesn’t sign on Solana mainnet yet.”', async () => {
+    const s = await session({ key: LIVE_KEY, sdk: SDK });
+    const reply = await s.t.request('solana_signTransaction', { network: 'mainnet', transaction: wire(plain(s.from)) });
+    expect(reply.error?.message).toBe('Journear doesn’t sign on Solana mainnet yet.');
+    expect(SOLANA_MAINNET_OFF).toBe('Journear doesn’t sign on Solana mainnet yet.');
+  });
+
+  it('the staff demo, everything on: the same popup and signature as before', async () => {
+    const s = await session({ sdk: SDK });
+    const msg = plain(s.from);
+    const { m, reply } = await approved(s, { network: 'mainnet', transaction: wire(msg) });
+    expect(m).toMatchObject({ kind: 'solana_tx', context: { solanaNetwork: 'mainnet' }, testApp: true, mainnetDemo: true });
+    expect(ed25519.verify(base58.decode((reply.result as { signature: string }).signature), msg, s.from)).toBe(true);
   });
 });
 

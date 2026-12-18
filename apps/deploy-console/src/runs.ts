@@ -426,10 +426,21 @@ export function upgrades(runs: readonly RunView[]): UpgradeView[] {
 
 export interface HistoryRow {
   at: string;
-  run: Pick<RunView, 'id' | 'command' | 'status' | 'durationMs' | 'failedAt' | 'head'> | null;
+  /** `resumedBy`: the run that went on from where this one stopped (resumedBy). */
+  run: (Pick<RunView, 'id' | 'command' | 'status' | 'durationMs' | 'failedAt' | 'head'> & { resumedBy?: { id: string; at: string; status: RunStatus } }) | null;
   tag: DeployTag | null;
   /** A contract upgrade's steps, as one row (at its newest step: D1093). */
   upgrade?: Pick<UpgradeView, 'key' | 'codeHash' | 'proposal' | 'status' | 'startedAt' | 'lastAt' | 'legs'> | null;
+}
+
+/**
+ * The run that resumed a deploy that failed or ended without a word: the next deploy run after it is a deploy:env
+ * with `--from` on the same commit (the console's Resume, or the terminal's resume command). Else null.
+ */
+export function resumedBy(runs: readonly RunView[], r: RunView): RunView | null {
+  if (!['fail', 'lost'].includes(r.status) || (r.command !== 'deploy:all' && r.command !== 'deploy:env') || !r.head) return null;
+  const next = runs.filter((x) => x.id !== r.id && Date.parse(x.startedAt) >= Date.parse(r.startedAt) && x.id > r.id).sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  return next && next.command === 'deploy:env' && next.head === r.head && next.flags.some((f) => f.startsWith('--from ')) ? next : null;
 }
 
 /** Runs, upgrades and tags, newest first; a run that made a tag is one row with it, an upgrade's steps one row. */
@@ -439,7 +450,8 @@ export function history(runs: readonly RunView[], tags: readonly DeployTag[], li
   const rows: HistoryRow[] = runs.map((r) => {
     const t = r.tag?.name ? (byName.get(r.tag.name) ?? null) : null;
     if (t) used.add(t.name);
-    return { at: r.startedAt, run: { id: r.id, command: r.command, status: r.status, durationMs: r.durationMs, failedAt: r.failedAt, head: r.head }, tag: t };
+    const by = resumedBy(runs, r);
+    return { at: r.startedAt, run: { id: r.id, command: r.command, status: r.status, durationMs: r.durationMs, failedAt: r.failedAt, head: r.head, ...(by ? { resumedBy: { id: by.id, at: by.startedAt, status: by.status } } : {}) }, tag: t };
   });
   for (const t of tags) if (!used.has(t.name)) rows.push({ at: t.at, run: null, tag: t });
   for (const u of ups) rows.push({ at: u.lastAt, run: null, tag: null, upgrade: { key: u.key, codeHash: u.codeHash, proposal: u.proposal, status: u.status, startedAt: u.startedAt, lastAt: u.lastAt, legs: u.legs } });

@@ -16,6 +16,7 @@ import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
 import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
 import { coopPassView } from './release.ts';
+import { sdkView } from './sdk-release.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -234,12 +235,14 @@ export function consoleActions(controller: DeployController, o: { root?: string;
       // A contract step in a terminal on any env: Build writes the wasm path they all share.
       const contractElsewhere = !s.busy && (anyContractRunning(runs) || (o.envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
       // The COOP check's noted pass (its commit and time), for the Release box.
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: nextActions(runs.latest), coopPass: coopPassView(env, o.root) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: nextActions(runs.latest), coopPass: coopPassView(env, o.root), sdk: sdkView(o.root ? { root: o.root } : {}) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
     coop: (body, token) => controller.startRelease('coop-canary', body, token),
+    sdkTag: (body, token) => controller.startRelease('sdk-tag', body, token),
+    tarballs: (body, token) => controller.startRelease('sdk-tarballs', body, token),
     build: (body, token) => controller.startContract('contract-prepare', body, token),
     check: (body, token) => controller.startContract('contract-verify', body, token),
   };

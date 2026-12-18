@@ -17,8 +17,9 @@
 //     whose code is not that one (the plan changed) is refused, and deploy:all reads the plan again after the answer.
 //   - The page gets the run's own text lines (the summary, the plan, the results), each redacted, never a command's
 //     output (that goes to the console's terminal and the step logs, as in a terminal run).
-//   - The COOP check (the COOP canary: ./release.ts) is a run of this same slot, with the same lock, token and record
-//     rules. It changes nothing on the env, and can be stopped at any time (Stop ends the canary's process group).
+//   - The release steps (./release.ts: the COOP check; ./sdk-release.ts: the SDK tag and tarballs) are runs of this same
+//     slot, with the same lock, token and record rules. None changes the env, and each can be stopped at any time (Stop
+//     ends the running child's process group; at the SDK tag's question it is a "no": nothing is tagged).
 //   - Build and Check (contract:prepare, contract:verify: ./contract-run.ts) are runs of this same slot, with the same
 //     lock, token and record rules; neither uses a key. They can be stopped at any time (Stop ends the build).
 import { randomBytes } from 'node:crypto';
@@ -29,7 +30,7 @@ import { type Cmd, CHECK_STEPS, type DeployEnvDeps, type RunOptions, type RunRes
 import { PREPARE_MAX_AGE_MS } from '@hana-id/scripts/lib/deploy-prepare.ts';
 import { type Recorder, type RunCommand, createRecorder, isContractCommand, redact } from '@hana-id/scripts/lib/run-record.ts';
 import { ensureSecretDir, secretsDir } from '@hana-id/scripts/lib/secrets.ts';
-import { type CoopRunResult, type ReleaseKind, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
+import { type ReleaseKind, type ReleaseResult, type ReleaseRunDeps, RELEASE_KIND_COMMAND, RELEASE_KIND_LABEL, RELEASE_KINDS, isReleaseKind, runRelease } from './release.ts';
 import { type ContractKind, CONTRACT_KIND_COMMAND, CONTRACT_KINDS, isContractKind } from './contract-kinds.ts';
 import type { ContractRunDeps, runContractStep } from './contract-run.ts';
 import { processAlive } from './runs.ts';
@@ -46,7 +47,7 @@ export const ALL_RUN_KINDS: readonly RunKind[] = [...RUN_KINDS, ...RELEASE_KINDS
 /** The runs Stop ends at any time (their child's process group), not only at a question. */
 const stopsAnyTime = (kind: RunKind): boolean => isReleaseKind(kind) || isContractKind(kind);
 /** What a run is called in a refusal ("a deploy runs already"). */
-const runLabel = (kind: RunKind): string => (isReleaseKind(kind) ? 'a COOP check' : isContractKind(kind) ? 'a contract step' : 'a deploy');
+const runLabel = (kind: RunKind): string => (isReleaseKind(kind) ? RELEASE_KIND_LABEL[kind] : isContractKind(kind) ? 'a contract step' : 'a deploy');
 
 /** The lock file of a console's run, in .secrets/<env>/. */
 export const LOCK_FILE = 'deploy-console.lock';
@@ -61,9 +62,11 @@ export type ActionResult = { ok: true; id?: string } | { ok: false; status: numb
 /** The question waiting for the page: deploy:all's (the plan's code or the env name) or deploy:env's (the env name). */
 export interface QuestionView {
   id: string;
-  /** The plan's code (deploy:all), or null when only the env name is asked (deploy:env). */
+  /** The plan's code (deploy:all, the SDK tag), or null when only the env name is asked (deploy:env). */
   code: string | null;
   env: string;
+  /** The SDK tag's question: the tag and the commit it goes on. */
+  push?: { tag: string; commit: string };
 }
 
 export interface RunStateView {
@@ -84,7 +87,7 @@ export interface RunStateView {
   /** Whether Stop is offered now: at a question, or any time in a release step, Build and Check (until Stop was pressed). */
   stoppable: boolean;
   /** How a release step ended, as data (its result line), once it has. */
-  result: CoopRunResult | null;
+  result: ReleaseResult | null;
 }
 
 export interface DeployStateView {
@@ -114,7 +117,7 @@ interface Run {
   /** Ends the running child now, while one runs (a release step, Build). */
   abort: (() => void) | null;
   /** How a release step ended. */
-  result: CoopRunResult | null;
+  result: ReleaseResult | null;
 }
 
 export interface ControllerDeps {
@@ -302,7 +305,7 @@ export function deployController(deps: ControllerDeps): DeployController {
     from: r.from,
     startedAt: r.startedAt,
     lines: r.lines.slice(-400),
-    question: r.question ? { id: r.question.id, code: r.question.code, env: r.question.env } : null,
+    question: r.question ? { id: r.question.id, code: r.question.code, env: r.question.env, ...(r.question.push ? { push: r.question.push } : {}) } : null,
     done: r.done,
     exit: r.exit,
     error: r.error,
@@ -386,6 +389,14 @@ export function deployController(deps: ControllerDeps): DeployController {
             onResult: (res) => {
               r.result = res;
             },
+            // The SDK tag's question: the code it gives (bound to the tag and commit), or the env name.
+            ask: (question, about) =>
+              new Promise((resolve) => {
+                if (interrupted || r.stopping) return resolve('');
+                echo(`${question} (answer it in the deploy console's page)`);
+                const timer = setTimeout(() => settle(r, ''), deps.questionMs ?? PREPARE_MAX_AGE_MS);
+                r.question = { id: random(), code: about.code, env: r.env, push: { tag: about.tag, commit: about.commit }, resolve, timer };
+              }),
           },
           deps.releaseDeps,
         );
@@ -495,12 +506,14 @@ export function deployController(deps: ControllerDeps): DeployController {
       const r = active;
       if (!r || !tokenMatches(token, r.token)) return refuse(403, 'reload the page and try again');
       if (b.id !== r.id) return refuse(409, 'that deploy is not running');
-      // The COOP check, Build and Check stop at any time: the reads refuse from now on, and the child's processes are ended.
+      // A release step, Build and Check stop at any time: the reads refuse from now on, and the child's processes are ended.
       if (stopsAnyTime(r.kind)) {
         if (!r.stopping) {
           r.stopping = true;
           r.lines.push('deploy console: Stop pressed. Stopping…');
-          echo(`deploy console: Stop pressed in the page: stopping ${isReleaseKind(r.kind) ? 'the COOP check' : 'the step'}.`);
+          echo(`deploy console: Stop pressed in the page: stopping ${isReleaseKind(r.kind) ? 'the release step' : 'the step'}.`);
+          // At the SDK tag's question: no answer, nothing pushed.
+          if (r.question) settle(r, '');
           r.abort?.();
         }
         return { ok: true };

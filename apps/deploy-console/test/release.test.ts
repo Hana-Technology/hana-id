@@ -1,9 +1,17 @@
-// The COOP check (src/release.ts): the canary in the console's one slot, its verdict by exit code, its time limit and
-// Stop (the whole process group ends), the pass noted only for exit 0 on a clean HEAD, the run record, and the page.
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+// The release steps. The COOP check (src/release.ts): the canary in the console's one slot, its verdict by exit code,
+// its time limit and Stop (the whole process group ends), the pass noted only for exit 0 on a clean HEAD, the run
+// record, and the page. The SDK tag and tarballs (src/sdk-release.ts): each refusal, the push argv, the tarballs and
+// SHA256SUMS from a fixture repository, the temporary worktree always removed, the slot, and the page.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
+import { type GitRun, type GitWrite, gitWriteIn } from '@hana-id/scripts/lib/deploy-env.ts';
+import { SDK_PACKAGES } from '@hana-id/scripts/lib/pack-check.ts';
+import { readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
+import { writeSecretJson } from '@hana-id/scripts/lib/secrets.ts';
+import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 import { createRecorder } from '@hana-id/scripts/lib/run-record.ts';
 import { coopResult, renderDeploy, renderHistory, renderRelease } from '../public/render.js';
 import { repoRoot } from '@hana-id/env';
@@ -11,6 +19,7 @@ import { newRunId } from '@hana-id/scripts/lib/run-record.ts';
 import { deployController, LOCK_FILE } from '../src/deploy.ts';
 import { CANARY_ENV_KEYS, COOP_EXIT, COOP_LIMIT_MS, COOP_PASS_FILE, COOP_PASS_FORMAT, COOP_PASS_MAX_AGE_MS, COOP_RESULT, DEADLINE_SLACK_MS, canaryEnv, cleanLine, coopArgv, coopOutcome, coopPassProblem, coopPassView, spawnCanary } from '../src/release.ts';
 import { readRuns, RUNS_READ } from '../src/runs.ts';
+import { type SdkDeps, type TarballDeps, type TarballResult, GITHUB_REPO, SUMS_FILE, folderState, isRepoPushUrl, packEnv, pushUrlProblem, sdkTagCode, sdkTagPlan, sdkTagPushArgv, sdkView, sumsText, tarballNames } from '../src/sdk-release.ts';
 import { tempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -528,5 +537,503 @@ describe('the history reads every kept run', () => {
     const runs = readRuns(ENV, { root, tags: [], alive: () => false });
     expect(runs.latest).toMatchObject({ command: 'deploy:all', status: 'pass' });
     expect(runs.unreadable).toBe(0);
+  });
+});
+
+// ---- the SDK tag and the tarballs (src/sdk-release.ts) ----
+
+const DEPLOY_TAG = `${ENV}-2026-12-18`;
+const sh = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+
+/** The four packages at `version` (or one of them at another). */
+function writePackages(work: string, versions: Partial<Record<'core' | 'web' | 'react' | 'sodax', string>> = {}, base = '0.9.0'): void {
+  for (const p of SDK_PACKAGES) {
+    const short = p.dir.split('/').at(-1) as 'core' | 'web' | 'react' | 'sodax';
+    const v = versions[short] ?? base;
+    mkdirSync(join(work, p.dir, 'src'), { recursive: true });
+    writeFileSync(join(work, p.dir, 'package.json'), `${JSON.stringify({ name: p.name, version: v, private: true }, null, 2)}\n`);
+    writeFileSync(join(work, p.dir, p.versionFile), `export const VERSION = '${v}';\n`);
+  }
+}
+
+interface Fixture {
+  dir: string;
+  /** The folder holding .secrets/ (outside the checkout, so the checkout stays clean). */
+  root: string;
+  work: string;
+  bare: string;
+  commit: string;
+  git: GitRun;
+  write: GitWrite;
+}
+
+/**
+ * A checkout with origin (a bare repository): the four packages, pushed as develop, tagged as the env's deploy, a
+ * passing full deploy record for it, and a fresh COOP pass for it, unless told otherwise.
+ */
+function sdkFixture(o: { versions?: Partial<Record<'core' | 'web' | 'react' | 'sodax', string>>; record?: 'pass' | 'fail' | 'none' | 'no-tag'; coop?: 'fresh' | 'none' | 'old' | 'before-tag' } = {}): Fixture {
+  const dir = tempDir();
+  const root = join(dir, 'root');
+  const work = join(dir, 'work');
+  const bare = join(dir, 'origin.git');
+  const hooks = join(dir, 'no-hooks');
+  mkdirSync(hooks);
+  mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
+  sh(dir, 'init', '-q', '--bare', '-b', 'develop', bare);
+  sh(bare, 'config', 'core.hooksPath', join(bare, 'hooks'));
+  sh(dir, 'init', '-q', '-b', 'develop', work);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['core.hooksPath', hooks], ['tag.gpgSign', 'false'], ['commit.gpgSign', 'false']]) sh(work, 'config', k!, v!);
+  writePackages(work, o.versions);
+  sh(work, 'add', '-A');
+  sh(work, 'commit', '-q', '-m', 'packages');
+  sh(work, 'remote', 'add', 'origin', bare);
+  sh(work, 'push', '-q', 'origin', 'develop');
+  sh(work, 'fetch', '-q', 'origin');
+  const commit = sh(work, 'rev-parse', 'HEAD');
+  sh(work, 'tag', '-a', DEPLOY_TAG, '-m', `${ENV} deploy`);
+  const now = Date.now();
+  if ((o.record ?? 'pass') !== 'none') {
+    const rec = createRecorder('deploy:all', { root, warn: () => undefined });
+    rec.onEvent({ type: 'run-started', command: 'deploy:all', env: ENV, head: commit, flags: [] });
+    if (o.record !== 'no-tag') rec.onEvent({ type: 'tag', tag: DEPLOY_TAG, pushed: true });
+    rec.onEvent({ type: 'run-ended', verdict: o.record === 'fail' ? 'fail' : 'pass', exit: o.record === 'fail' ? 1 : 0 });
+  }
+  const coop = o.coop ?? 'fresh';
+  if (coop !== 'none') {
+    const at = coop === 'old' ? now - COOP_PASS_MAX_AGE_MS - 60_000 : coop === 'before-tag' ? now - 3_600_000 : now + 1_000;
+    writeSecretJson(join(root, '.secrets', ENV, COOP_PASS_FILE), { format: COOP_PASS_FORMAT, env: ENV, commit, tree: 'c'.repeat(40), passedAt: new Date(Math.min(at, now + 1_000)).toISOString(), run: null });
+  }
+  return { dir, root, work, bare, commit, git: gitIn(work), write: gitWriteIn(work) };
+}
+
+/** The plan's deps for a fixture (origin's push URL is the bare repository there). */
+const planDeps = (f: Fixture, over: Partial<SdkDeps> = {}): SdkDeps => ({ git: f.git, write: f.write, secretsRoot: f.root, pushUrls: [f.bare], now: () => Date.now() + 5_000, ...over });
+const refusals = (r: ReturnType<typeof sdkTagPlan>): string[] => ('refusals' in r ? r.refusals : []);
+
+describe('the SDK tag: every check before it', () => {
+  it('passes on the deployed develop commit with a fresh COOP pass, the code bound to the tag and commit', () => {
+    const f = sdkFixture();
+    const r = sdkTagPlan(ENV, planDeps(f));
+    expect(refusals(r)).toEqual([]);
+    if (!('plan' in r)) throw new Error('no plan');
+    expect(r.plan).toMatchObject({ version: '0.9.0', tag: 'sdk-v0.9.0', commit: f.commit, deployTag: DEPLOY_TAG });
+    expect(r.plan.code).toMatch(/^sdk-v0\.9\.0-[0-9a-f]{6}$/u);
+    expect(r.plan.code).toBe(sdkTagCode({ env: ENV, tag: 'sdk-v0.9.0', commit: f.commit, deployTag: DEPLOY_TAG }));
+    expect(sdkTagCode({ env: ENV, tag: 'sdk-v0.9.0', commit: 'f'.repeat(40), deployTag: DEPLOY_TAG })).not.toBe(r.plan.code);
+    expect(sdkTagCode({ env: ENV, tag: 'sdk-v0.9.1', commit: f.commit, deployTag: DEPLOY_TAG })).not.toBe(r.plan.code);
+  });
+
+  it('refuses off the deployed commit: origin/develop moved past the deploy tag', () => {
+    const f = sdkFixture();
+    writeFileSync(join(f.work, 'later.txt'), 'x');
+    sh(f.work, 'add', '-A');
+    sh(f.work, 'commit', '-q', '-m', 'later');
+    sh(f.work, 'push', '-q', 'origin', 'develop');
+    sh(f.work, 'fetch', '-q', 'origin');
+    expect(refusals(sdkTagPlan(ENV, planDeps(f))).join('\n')).toMatch(/^Not on the deployed commit: origin\/develop is [0-9a-f]{7}, sandbox-dev's newest deploy tag sandbox-dev-2026-12-18 is on [0-9a-f]{7}\.$/mu);
+  });
+
+  it("refuses when origin/develop here is behind origin's", () => {
+    const f = sdkFixture();
+    const other = join(f.dir, 'other');
+    sh(f.dir, 'clone', '-q', '-b', 'develop', f.bare, other);
+    sh(other, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'elsewhere');
+    sh(other, 'push', '-q', 'origin', 'develop');
+    expect(refusals(sdkTagPlan(ENV, planDeps(f))).join('\n')).toContain("is not origin's develop");
+  });
+
+  for (const [record, text] of [
+    ['fail', 'did not pass (fail)'],
+    ['none', 'has no record'],
+    ['no-tag', 'did not check every piece'],
+  ] as const) {
+    it(`refuses when the env's last deploy record ${text}`, () => {
+      const f = sdkFixture({ record });
+      expect(refusals(sdkTagPlan(ENV, planDeps(f))).join('\n')).toContain(`Not on the deployed commit: ${ENV}'s last deploy here ${text}`);
+    });
+  }
+
+  it('refuses without a COOP pass, with an expired one, or one from before the deploy tag', () => {
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'none' }))))).toContain('Run the COOP check first.');
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'old' })))).join('\n')).toMatch(/Run the COOP check first: the last COOP pass .* is over 24 hours old/u);
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'before-tag' })))).join('\n')).toMatch(/Run the COOP check first: the last pass .* is from before the deploy tag sandbox-dev-2026-12-18\./u);
+    // A pass for another commit.
+    const f = sdkFixture();
+    const pass = JSON.parse(readFileSync(join(f.root, '.secrets', ENV, COOP_PASS_FILE), 'utf8'));
+    writeSecretJson(join(f.root, '.secrets', ENV, COOP_PASS_FILE), { ...pass, commit: 'd'.repeat(40) });
+    expect(refusals(sdkTagPlan(ENV, planDeps(f))).join('\n')).toContain('run the COOP check on this commit');
+  });
+
+  it('refuses when the tag exists here, or only on origin', () => {
+    const f = sdkFixture();
+    sh(f.work, 'tag', 'sdk-v0.9.0');
+    expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toContain('`sdk-v0.9.0` exists already.');
+    sh(f.work, 'push', '-q', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0');
+    sh(f.work, 'tag', '-d', 'sdk-v0.9.0');
+    expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toContain('`sdk-v0.9.0` exists already (on origin; git fetch origin --tags).');
+  });
+
+  it('refuses a checkout with changes', () => {
+    const f = sdkFixture();
+    writeFileSync(join(f.work, 'stray.txt'), 'x');
+    expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toContain('The checkout has changes. Commit or stash them first.');
+  });
+
+  it("refuses mixed versions, and a VERSION constant that isn't its package.json's", () => {
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ versions: { react: '0.8.0' } })))).join('\n')).toContain("The four packages' versions differ: @hana-id/core 0.9.0, @hana-id/web 0.9.0, @hana-id/react 0.8.0, @hana-id/sodax 0.9.0.");
+    const files: Record<string, string> = {};
+    for (const p of SDK_PACKAGES) {
+      files[join(p.dir, 'package.json')] = JSON.stringify({ name: p.name, version: '0.9.0' });
+      files[join(p.dir, p.versionFile)] = "export const VERSION = '0.9.0';\n";
+    }
+    expect(readSdkVersion((p) => files[p] ?? null)).toEqual({ version: '0.9.0' });
+    expect(readSdkVersion((p) => (p === 'packages/web/src/version.ts' ? "export const VERSION = '0.8.0';\n" : (files[p] ?? null)))).toEqual({ problem: "@hana-id/web's VERSION (0.8.0) is not its package.json's 0.9.0" });
+    expect(readSdkVersion((p) => (p.endsWith('package.json') ? JSON.stringify({ ...JSON.parse(files[p]!), version: '1.0.0-rc.1' }) : "export const VERSION = '1.0.0-rc.1';\n"))).toEqual({ problem: '1.0.0-rc.1 is not a release version (x.y.z)' });
+  });
+
+  it("refuses an origin that pushes anywhere but the GitHub repository, pushInsteadOf included", () => {
+    const f = sdkFixture();
+    // The real check (no test URL list): the bare repository is not GitHub.
+    expect(refusals(sdkTagPlan(ENV, planDeps(f, { pushUrls: undefined }))).join('\n')).toContain(`not github.com/${GITHUB_REPO}`);
+    // origin named as GitHub, but pushes rewritten elsewhere: refused, the password left out.
+    sh(f.work, 'remote', 'set-url', 'origin', `https://github.com/${GITHUB_REPO}.git`);
+    sh(f.work, 'config', `url.https://user:hunter2@evil.example/x.git.pushInsteadOf`, `https://github.com/${GITHUB_REPO}.git`);
+    const why = pushUrlProblem(f.git);
+    expect(why).toContain('origin pushes to https://evil.example/x.git');
+    expect(why).not.toContain('hunter2');
+    sh(f.work, 'config', '--unset', `url.https://user:hunter2@evil.example/x.git.pushInsteadOf`);
+    expect(pushUrlProblem(f.git)).toBeNull();
+    sh(f.work, 'config', 'remote.origin.pushurl', 'git@gitlab.com:Hana-Technology/hana-id.git');
+    expect(pushUrlProblem(f.git)).toContain('git@gitlab.com');
+    for (const u of [`https://github.com/${GITHUB_REPO}`, `https://github.com/${GITHUB_REPO}.git`, `git@github.com:${GITHUB_REPO}.git`, `ssh://git@github.com/${GITHUB_REPO}.git`, 'https://github.com/hana-technology/hana-id.git']) expect(isRepoPushUrl(u), u).toBe(true);
+    for (const u of ['https://github.com/Hana-Technology/hana-id-fork.git', 'https://github.com.evil.example/Hana-Technology/hana-id.git', 'https://evil.example/github.com/Hana-Technology/hana-id.git', 'http://github.com/Hana-Technology/hana-id.git', 'https://x@github.com/Hana-Technology/hana-id.git', 'file:///tmp/hana-id']) expect(isRepoPushUrl(u), u).toBe(false);
+  });
+
+  it('pushes with one fixed argv: an explicit refs/tags refspec, never --force', () => {
+    expect(sdkTagPushArgv('sdk-v0.9.0')).toEqual(['push', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0']);
+    for (const bad of ['sdk-v0.9.0 --force', '--force', 'sdk-v1.0.0-rc.1', 'v0.9.0', 'sdk-v01.0.0', '+sdk-v0.9.0']) expect(() => sdkTagPushArgv(bad), bad).toThrow(/not an SDK tag/u);
+  });
+});
+
+/** A controller whose release steps run on the fixture; `write` sees every git write. */
+function sdkHarness(f: Fixture, o: { write?: GitWrite; tarballs?: Partial<TarballDeps>; questionMs?: number } = {}) {
+  const writes: string[][] = [];
+  const write: GitWrite = (args) => {
+    writes.push(args);
+    return (o.write ?? f.write)(args);
+  };
+  const c = deployController({
+    envs: () => [ENV],
+    runningElsewhere: () => false,
+    next: () => ({ resume: null, checks: true }),
+    recorder: (command) => createRecorder(command, { root: f.root, warn: () => undefined }),
+    lockDir: () => join(f.root, '.secrets', ENV),
+    echo: () => undefined,
+    ...(o.questionMs ? { questionMs: o.questionMs } : {}),
+    releaseDeps: { git: f.git, secretsRoot: f.root, sdk: { write, pushUrls: [f.bare], now: () => Date.now() + 5_000, ...o.tarballs } },
+  });
+  const question = async () => {
+    const until = Date.now() + 10_000;
+    while (Date.now() < until) {
+      const r = c.state(ENV).run;
+      if (r?.question || r?.done) return r!;
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    throw new Error('no question');
+  };
+  return { c, writes, question, start: (kind: 'sdk-tag' | 'sdk-tarballs', body: unknown = { env: ENV }) => c.startRelease(kind, body, c.state(ENV).token) };
+}
+
+const remoteTag = (f: Fixture, tag: string): string => sh(f.work, 'ls-remote', '--tags', 'origin', `refs/tags/${tag}^{}`).split(/\s/u)[0] ?? '';
+
+describe('the SDK tag in the one slot', () => {
+  it('asks with the code, takes the env name or the code, and pushes an annotated tag on the deployed commit', async () => {
+    const f = sdkFixture();
+    const h = sdkHarness(f);
+    expect(h.start('sdk-tag')).toMatchObject({ ok: true });
+    const r = await h.question();
+    expect(r.question).toMatchObject({ env: ENV, push: { tag: 'sdk-v0.9.0', commit: f.commit } });
+    expect(r.question!.code).toMatch(/^sdk-v0\.9\.0-[0-9a-f]{6}$/u);
+    expect(r.stoppable).toBe(true);
+    // A code from another plan is refused; the env name is taken.
+    expect(h.c.answer({ id: r.id, question: r.question!.id, code: 'sdk-v0.9.0-000000', answer: ENV }, r.token!)).toMatchObject({ ok: false, status: 409 });
+    expect(h.c.answer({ id: r.id, question: r.question!.id, code: r.question!.code, answer: ENV }, r.token!)).toEqual({ ok: true });
+    await h.c.idle();
+    const done = h.c.state(ENV).run!;
+    expect(done).toMatchObject({ kind: 'sdk-tag', done: true, exit: 0, result: { step: 'sdk-tag', outcome: 'pushed', tag: 'sdk-v0.9.0', commit: f.commit } });
+    expect(done.lines.at(-1)).toBe(`Pushed sdk-v0.9.0 on ${f.commit.slice(0, 7)}.`);
+    expect(sh(f.work, 'cat-file', '-t', 'sdk-v0.9.0')).toBe('tag');
+    expect(sh(f.work, 'tag', '-l', '--format=%(contents:subject)', 'sdk-v0.9.0')).toBe('SDK 0.9.0');
+    expect(remoteTag(f, 'sdk-v0.9.0')).toBe(f.commit);
+    // The writes: reads of origin, the tag, then the push, with the fixed argv; nothing forced.
+    const push = h.writes.filter((w) => w[0] === 'push');
+    expect(push).toEqual([['push', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0']]);
+    expect(h.writes.flat().some((a) => a === '--force' || a === '-f' || a.startsWith('+'))).toBe(false);
+    expect(h.writes.find((w) => w[0] === 'tag')!.slice(0, 4)).toEqual(['tag', '-a', 'sdk-v0.9.0', f.commit]);
+    // Its record: in the history, never a deploy's latest.
+    const runs = readRuns(ENV, { root: f.root, tags: [] });
+    expect(runs.latest?.command).toBe('deploy:all');
+    expect(runs.history.find((x) => x.run?.command === 'sdk-tag')?.run).toMatchObject({ status: 'pass' });
+    // Again: the tag exists now.
+    expect(h.start('sdk-tag')).toMatchObject({ ok: true });
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 1, result: { outcome: 'refused', why: '`sdk-v0.9.0` exists already.' } });
+  }, 20_000);
+
+  it('a wrong answer, Stop at the question, or a check failing after the answer: nothing tagged or pushed', async () => {
+    const f = sdkFixture();
+    const h = sdkHarness(f);
+    h.start('sdk-tag');
+    let r = await h.question();
+    h.c.answer({ id: r.id, question: r.question!.id, code: r.question!.code, answer: 'sandbox' }, r.token!);
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 130, result: { outcome: 'stopped' } });
+
+    h.start('sdk-tag');
+    r = await h.question();
+    expect(h.c.stop({ id: r.id }, r.token!)).toEqual({ ok: true });
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 130, result: { outcome: 'stopped' } });
+
+    h.start('sdk-tag');
+    r = await h.question();
+    // The COOP pass goes while the question waits.
+    rmSync(join(f.root, '.secrets', ENV, COOP_PASS_FILE));
+    h.c.answer({ id: r.id, question: r.question!.id, code: r.question!.code, answer: r.question!.code! }, r.token!);
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 1, result: { outcome: 'refused', why: 'Run the COOP check first.' } });
+    expect(h.writes.some((w) => w[0] === 'tag' || w[0] === 'push')).toBe(false);
+    expect(sh(f.work, 'tag', '-l', 'sdk-v*')).toBe('');
+  }, 20_000);
+
+  it('a refused push leaves no tag here, so the next try is not blocked', async () => {
+    const f = sdkFixture();
+    writeFileSync(join(f.bare, 'hooks', 'pre-receive'), '#!/bin/sh\necho "refused by the test" >&2\nexit 1\n', { mode: 0o755 });
+    const h = sdkHarness(f);
+    h.start('sdk-tag');
+    const r = await h.question();
+    h.c.answer({ id: r.id, question: r.question!.id, code: r.question!.code, answer: ENV }, r.token!);
+    await h.c.idle();
+    const done = h.c.state(ENV).run!;
+    expect(done).toMatchObject({ exit: 1, result: { outcome: 'failed' } });
+    expect(done.lines.join('\n')).toContain('The tag made here is removed.');
+    expect(sh(f.work, 'tag', '-l', 'sdk-v*')).toBe('');
+    expect(remoteTag(f, 'sdk-v0.9.0')).toBe('');
+  }, 20_000);
+
+  it('the body is strictly {env} with the action token, and one run at a time', async () => {
+    const f = sdkFixture();
+    const h = sdkHarness(f);
+    const token = h.c.state(ENV).token;
+    for (const kind of ['sdk-tag', 'sdk-tarballs'] as const) {
+      for (const body of [{ env: 'sandbox-x' }, {}, null, { env: ENV, tag: 'sdk-v9.9.9' }, { env: ENV, force: true }, { env: ENV, commit: f.commit }]) expect(h.c.startRelease(kind, body, token), `${kind} ${JSON.stringify(body)}`).toMatchObject({ ok: false, status: 400 });
+      expect(h.c.startRelease(kind, { env: ENV }, 'guess')).toMatchObject({ ok: false, status: 403 });
+      expect(h.c.start({ env: ENV, kind }, token)).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(h.start('sdk-tag')).toMatchObject({ ok: true });
+    await h.question();
+    expect(h.start('sdk-tarballs')).toEqual({ ok: false, status: 409, why: `an SDK tag runs already (${ENV})` });
+    const r = h.c.state(ENV).run!;
+    expect(h.c.start({ env: ENV, kind: 'deploy' }, h.c.state(ENV).token)).toEqual({ ok: false, status: 409, why: `an SDK tag runs already (${ENV})` });
+    h.c.stop({ id: r.id }, r.token!);
+    await h.c.idle();
+  }, 20_000);
+});
+
+/** A stand-in for pnpm: `--fail=<step>` fails that step, `--hang=<step>` never ends it; `pack` writes the package's tarball. */
+function fakePnpm(dir: string): string {
+  const f = join(dir, 'pnpm.mjs');
+  writeFileSync(
+    f,
+    [
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      'let a = process.argv.slice(2);',
+      "const opt = (k) => (a[0]?.startsWith(`--${k}=`) ? a.shift().slice(k.length + 3) : null);",
+      "const fail = opt('fail');",
+      "const hang = opt('hang');",
+      "const step = a[0] === 'run' ? a[1] : a[0];",
+      "console.log(`fake pnpm ${a.join(' ')} NODE_OPTIONS=${process.env.NODE_OPTIONS ?? 'unset'}`);",
+      "if (step === fail) { console.error('failed on purpose'); process.exit(1); }",
+      "if (step === hang) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }",
+      "else if (step === 'pack') {",
+      "  const dest = a[a.indexOf('--pack-destination') + 1];",
+      "  const pkg = JSON.parse(readFileSync('package.json', 'utf8'));",
+      "  writeFileSync(join(dest, `${pkg.name.slice(1).replace('/', '-')}-${pkg.version}.tgz`), `tarball of ${pkg.name} ${pkg.version}\\n`);",
+      '}',
+    ].join('\n'),
+  );
+  return f;
+}
+
+/** The fixture with sdk-v0.9.0 made and pushed (as the SDK tag leaves it). */
+function taggedFixture(): Fixture {
+  const f = sdkFixture();
+  sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0');
+  sh(f.work, 'push', '-q', 'origin', 'refs/tags/sdk-v0.9.0:refs/tags/sdk-v0.9.0');
+  return f;
+}
+
+const worktrees = (f: Fixture): string[] => sh(f.work, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '));
+
+describe('the SDK tarballs', () => {
+  const setup = (o: { pnpmArgs?: string[]; limitsMs?: TarballDeps['limitsMs']; tagged?: boolean } = {}) => {
+    const f = o.tagged === false ? sdkFixture() : taggedFixture();
+    const releases = join(f.dir, 'releases');
+    const tmpRoot = join(f.dir, 'tmp');
+    mkdirSync(tmpRoot);
+    const pnpm = [process.execPath, fakePnpm(f.dir), ...(o.pnpmArgs ?? [])];
+    const h = sdkHarness(f, { tarballs: { pnpm, releasesDir: releases, tmpRoot, graceMs: 200, env: { ...process.env, NODE_OPTIONS: '--require=/nonexistent.js' }, ...(o.limitsMs ? { limitsMs: o.limitsMs } : {}) } });
+    return { f, h, folder: join(releases, 'sdk-0.9.0'), tmpRoot };
+  };
+  const names = tarballNames('0.9.0');
+
+  it('builds the four from the tag in a temporary worktree, writes SHA256SUMS that checks, and removes the worktree', async () => {
+    const { f, h, folder, tmpRoot } = setup();
+    // The person's checkout is elsewhere: on a branch with a commit of its own.
+    sh(f.work, 'switch', '-q', '-c', 'next');
+    sh(f.work, 'commit', '-q', '--allow-empty', '-m', 'next only');
+    const head = sh(f.work, 'rev-parse', 'HEAD');
+    expect(h.start('sdk-tarballs')).toMatchObject({ ok: true });
+    await h.c.idle();
+    const r = h.c.state(ENV).run!;
+    expect(r.result).toMatchObject({ step: 'sdk-tarballs', outcome: 'built', folder, already: false });
+    expect(r.exit).toBe(0);
+    expect(readdirSync(folder).sort()).toEqual([...names, SUMS_FILE].sort());
+    const res = r.result as TarballResult;
+    expect(res.files.map((x) => x.name)).toEqual(names);
+    for (const x of res.files) expect(x.sha256).toBe(createHash('sha256').update(readFileSync(join(folder, x.name))).digest('hex'));
+    expect(readFileSync(join(folder, SUMS_FILE), 'utf8')).toBe(sumsText(res.files));
+    expect(readFileSync(join(folder, SUMS_FILE), 'utf8')).toMatch(/^[0-9a-f]{64} {2}hana-id-core-0\.9\.0\.tgz$/mu);
+    // shasum's own check, as a partner runs it.
+    expect(spawnSync('shasum', ['-a', '256', '-c', SUMS_FILE], { cwd: folder }).status).toBe(0);
+    // The steps ran in order, without the console's NODE_OPTIONS.
+    const fake = r.lines.filter((l) => l.startsWith('fake pnpm'));
+    expect(fake.map((l) => l.split(' NODE_OPTIONS')[0])).toEqual(['fake pnpm install --frozen-lockfile', 'fake pnpm run pack:check', ...Array(4).fill(expect.stringMatching(/^fake pnpm pack --pack-destination /u))]);
+    expect(fake.every((l) => l.endsWith('NODE_OPTIONS=unset'))).toBe(true);
+    // The temporary worktree is gone, and the person's checkout didn't move.
+    expect(readdirSync(tmpRoot)).toEqual([]);
+    expect(worktrees(f)).toHaveLength(1);
+    expect(sh(f.work, 'rev-parse', 'HEAD')).toBe(head);
+    expect(sh(f.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('next');
+    // Again: the files match their sums, so nothing is built.
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'built', already: true });
+    expect(h.c.state(ENV).run!.lines.some((l) => l.startsWith('fake pnpm'))).toBe(false);
+    // The page's view reads the folder.
+    expect(sdkView({ root: f.work, releasesDir: join(f.dir, 'releases') })).toMatchObject({ version: '0.9.0', folder, files: res.files });
+  }, 30_000);
+
+  it('refuses a folder with other files, or files that no longer match their sums', async () => {
+    const { h, folder } = setup();
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'notes.txt'), 'x');
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused' });
+    expect((h.c.state(ENV).run!.result as TarballResult).why).toContain('has other files already (notes.txt)');
+    rmSync(join(folder, 'notes.txt'));
+    for (const n of names) writeFileSync(join(folder, n), n);
+    writeFileSync(join(folder, SUMS_FILE), sumsText(names.map((n) => ({ name: n, size: 0, sha256: '0'.repeat(64) }))));
+    expect(folderState(folder, '0.9.0')).toMatchObject({ state: 'other', why: expect.stringContaining("doesn't match its sum") });
+  }, 20_000);
+
+  it('refuses without the tag here, or on origin', async () => {
+    const { f, h } = setup({ tagged: false });
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: 'No `sdk-v0.9.0` here. Tag it first.' });
+    sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0');
+    h.start('sdk-tarballs');
+    await h.c.idle();
+    expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: '`sdk-v0.9.0` is not on origin. Push it first.' });
+  }, 20_000);
+
+  for (const [what, args, outcome] of [
+    ['pack:check fails', ['--fail=pack:check'], 'failed'],
+    ['a pack fails', ['--fail=pack'], 'failed'],
+    ['a step passes its time limit', ['--hang=install'], 'timeout'],
+  ] as const) {
+    it(`removes the temporary worktree and writes nothing when ${what}`, async () => {
+      const { f, h, folder, tmpRoot } = setup({ pnpmArgs: [...args], limitsMs: { install: 1_000 } });
+      h.start('sdk-tarballs');
+      await h.c.idle();
+      expect(h.c.state(ENV).run!.result).toMatchObject({ outcome, folder });
+      expect(h.c.state(ENV).run!.exit).toBe(outcome === 'timeout' ? 124 : 1);
+      expect(exists(folder)).toBe(false);
+      expect(readdirSync(tmpRoot)).toEqual([]);
+      expect(worktrees(f)).toHaveLength(1);
+    }, 20_000);
+  }
+
+  it('Stop ends the running step, removes the worktree and writes nothing', async () => {
+    const { f, h, folder, tmpRoot } = setup({ pnpmArgs: ['--hang=pack:check'] });
+    h.start('sdk-tarballs');
+    const until = Date.now() + 10_000;
+    while (Date.now() < until && !h.c.state(ENV).run!.lines.some((l) => l.includes('fake pnpm run pack:check'))) await new Promise((res) => setTimeout(res, 20));
+    const r = h.c.state(ENV).run!;
+    expect(h.c.stop({ id: r.id }, r.token!)).toEqual({ ok: true });
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 130, result: { outcome: 'stopped' } });
+    expect(exists(folder)).toBe(false);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+    expect(worktrees(f)).toHaveLength(1);
+  }, 20_000);
+
+  it("the steps' environment: what corepack, pnpm and npm need, never NODE_OPTIONS or a token", () => {
+    const e = packEnv({ PATH: '/bin', HOME: '/h', NODE_OPTIONS: '--require x', GITHUB_TOKEN: 'ghp_x', CLOUDFLARE_API_TOKEN: 'y', COREPACK_HOME: '/c' });
+    expect(e).toEqual({ PATH: '/bin', HOME: '/h', COREPACK_HOME: '/c', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' });
+  });
+});
+
+describe('the page: the SDK tag and tarballs', () => {
+  const state = (over: object = {}) => ({ token: 't', run: null, busy: null, elsewhere: false, next: { resume: null, checks: false }, coopPass: null, sdk: { version: '0.9.0', problem: null, folder: null, files: [] }, ...over });
+  const run = (over: object = {}) => ({ id: 'r1', token: 'tk', env: ENV, kind: 'sdk-tag', from: null, startedAt: '2026-12-18T03:00:00Z', lines: [EVIL], question: null, done: true, exit: 0, error: null, recordId: null, stoppable: false, result: null, ...over });
+  const file = { name: 'hana-id-core-0.9.0.tgz', size: 123_456, sha256: 'e'.repeat(64) };
+
+  it('offers Tag sdk-v<x> and Build tarballs when idle; off while busy; the tag off when the versions differ', () => {
+    const idle = renderRelease(state());
+    expect(idle).toMatch(/data-act="sdk-tag">Tag sdk-v0\.9\.0<\/button>/u);
+    expect(idle).toMatch(/data-act="tarballs">Build tarballs<\/button>/u);
+    expect(renderRelease(state({ busy: ENV }))).toMatch(/data-act="sdk-tag" disabled/u);
+    expect(renderRelease(state({ busy: ENV }))).toMatch(/data-act="tarballs" disabled/u);
+    const mixed = renderRelease(state({ sdk: { version: null, problem: `The four packages' versions differ: ${EVIL}`, folder: null, files: [] } }));
+    expect(mixed).toMatch(/data-act="sdk-tag" disabled>Tag SDK<\/button>/u);
+    expect(mixed).toContain('The four packages&#39; versions differ');
+    expect(mixed).not.toContain('<img');
+  });
+
+  it("the tag's question: the tag, the commit, the code or the env name, Push and Stop", () => {
+    const html = renderRelease(state({ busy: ENV, run: run({ done: false, exit: null, stoppable: true, question: { id: 'q1', code: 'sdk-v0.9.0-4be210', env: ENV, push: { tag: 'sdk-v0.9.0', commit: HEADC } } }) }));
+    expect(html).toContain('Pushes <code>sdk-v0.9.0</code> on <code title="' + HEADC + '">aaaaaaa</code>. Type <code>sdk-v0.9.0-4be210</code> or <code>sandbox-dev</code> to push.');
+    expect(html).toContain('id="confirm-input"');
+    expect(html).toContain('data-code="sdk-v0.9.0-4be210"');
+    expect(html).toMatch(/data-act="confirm" disabled>Push<\/button>/u);
+    expect(html).toContain('data-act="stop-run"');
+    expect(html).not.toContain('<img');
+    // The Deploy box shows none of it.
+    expect(renderDeploy(state({ busy: ENV, run: run({ done: false, question: { id: 'q1', code: 'c', env: ENV, push: { tag: 't', commit: HEADC } } }) }), { env: ENV })).not.toContain('confirm-input');
+  });
+
+  it("the results: pushed, refused with why (escaped), the tarballs' folder and sums", () => {
+    expect(renderRelease(state({ run: run({ result: { step: 'sdk-tag', outcome: 'pushed', tag: 'sdk-v0.9.0', commit: HEADC, why: null } }) }))).toContain('jp-alert-success">Pushed sdk-v0.9.0 on aaaaaaa.</div>');
+    const refused = renderRelease(state({ run: run({ exit: 1, result: { step: 'sdk-tag', outcome: 'refused', tag: null, commit: null, why: `Not on the deployed commit: ${EVIL}` } }) }));
+    expect(refused).toContain('jp-alert-danger">Not pushed: Not on the deployed commit: ');
+    expect(refused).not.toContain('<img');
+    const built = renderRelease(state({ run: run({ kind: 'sdk-tarballs', result: { step: 'sdk-tarballs', outcome: 'built', folder: '/Users/x/Documents/hana-id-releases/sdk-0.9.0', files: [file], already: false, why: null } }) }));
+    expect(built).toContain('Built. SHA256SUMS checked.');
+    expect(built).toContain('<code>/Users/x/Documents/hana-id-releases/sdk-0.9.0</code>');
+    expect(built).toContain(`<code class="sum">${'e'.repeat(64)}</code>`);
+    expect(built).toContain('121 KB');
+    // Tarballs already in the folder show when idle.
+    expect(renderRelease(state({ sdk: { version: '0.9.0', problem: null, folder: '/r/sdk-0.9.0', files: [file] } }))).toContain('Tarballs built:');
+    const hist = renderHistory({ history: [{ at: '2026-12-18T03:00:00Z', run: { id: 'x', command: 'sdk-tag', status: 'pass', durationMs: 9_000, failedAt: null, head: HEADC }, tag: null }, { at: '2026-12-18T03:01:00Z', run: { id: 'y', command: 'sdk-tarballs', status: 'pass', durationMs: 90_000, failedAt: null, head: HEADC }, tag: null }], unreadable: 0 });
+    expect(hist).toContain('SDK tag');
+    expect(hist).toContain('SDK tarballs');
   });
 });

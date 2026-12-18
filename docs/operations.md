@@ -1406,7 +1406,7 @@ deploy while it runs). `apps/deploy-console/src/release.ts`:
   and says "The earlier pass is removed.": the canary checks Google's pages, which change, so an earlier pass on the
   same commit doesn't outlive a later finding. Only Stop keeps it. **A pass counts for 24 hours**
   (`COOP_PASS_MAX_AGE_MS`): the box shows "Last pass: `<commit>` · <time> · <age> ago", or "expired" once it is older
-  (or dated in the future). The SDK tag (a later piece) requires a pass for the commit it tags, at most 24 hours old,
+  (or dated in the future). The SDK tag (below) requires a pass for the commit it tags, at most 24 hours old,
   its `passedAt` a valid time not in the future (`coopPassProblem`: "Run the COOP check first.").
 - What stays outside: installing the browsers (`playwright install`, once per machine; without them the canary exits
   2), and `--headers-only` (use the terminal).
@@ -1416,6 +1416,68 @@ redacted, the time limit and Stop killing a grandchild that ignores SIGTERM, the
 clean HEAD with HEAD and tree unmoved, a later non-pass removing it, its 24-hour age and a future time refused, the
 minimal environment, the one-slot rule, the strict body, the page, and a deploy staying the latest behind 100 newer
 COOP checks), `test/server.test.ts` (the path's guards), and `scripts/test/coop-canary.test.ts` (the deadline).
+
+**The SDK tag and tarballs from the console** (phase 3, piece P4b; D1180 point 5: only after the deploy's checks and a
+COOP check pass). Two more buttons in the **Release** box, each a run of the console's one slot like the COOP check
+(`POST /api/release/sdk-tag` and `POST /api/release/tarballs`, the body `{"env": "<env>"}` and nothing else, the same
+guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk-tarballs` runs, in History only).
+`apps/deploy-console/src/sdk-release.ts`:
+
+- **Tag sdk-v`<x>`** (the label names the version the four packages say in this checkout; off, with the reason, when
+  they differ). It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
+  - **the deployed commit** ("Not on the deployed commit: …"): `origin/develop` here equals origin's develop
+    (`git ls-remote origin refs/heads/develop`; otherwise "Run git fetch origin."), the env's newest deploy tag is on
+    that commit, and the env's newest `deploy:all`/`deploy:env` record here passed on it with its deploy tag (a run
+    that checked every piece: one without its tag event "did not check every piece"). Run the checks again to make one;
+  - **a COOP pass** for that commit (`coopPassProblem`: at most 24 hours old, not in the future), made after that deploy
+    tag ("Run the COOP check first." / "Run the COOP check first: …");
+  - **one version**: the four packages' `package.json` versions and `VERSION` constants **at that commit** (`git show`)
+    are the same plain `x.y.z` (`readSdkVersion`, `scripts/lib/sdk-version.ts`; "The four packages' versions differ:
+    …");
+  - **no `sdk-v<x>`** here (`git rev-parse refs/tags/…`) or on origin (`git ls-remote --tags origin`):
+    "`sdk-v0.9.0` exists already.";
+  - **a clean checkout** ("The checkout has changes. Commit or stash them first.");
+  - **origin pushes to GitHub**: every `git remote get-url --push --all origin` (which expands `pushurl`, `insteadOf`
+    and `pushInsteadOf`) is `https://github.com/Hana-Technology/hana-id(.git)`, `git@github.com:…` or
+    `ssh://git@github.com/…`; anything else is refused (a password in it is not shown).
+
+  Then the box asks: "Pushes `sdk-v0.9.0` on `3ab7bed`. Type `sdk-v0.9.0-4be210` or `sandbox-dev` to push." The code
+  is `sdk-v<x>-` and 6 hex of a SHA-256 of the env, the tag, the commit and the deploy tag; the answer is sent with the
+  code the page saw (another code is refused, as for a deploy), and it waits at most 30 minutes. **Push** runs every
+  check again; a refusal or a changed code ("The plan changed. Read it again.") stops it with nothing tagged. Then
+  `git tag -a sdk-v<x> <commit> -m "SDK <x>…"` (the message names the deploy tag and the COOP pass) and
+  `git push origin refs/tags/sdk-v<x>:refs/tags/sdk-v<x>`: fixed argv arrays, never `--force` (a tag of that name on
+  origin is refused, never moved), `GIT_TERMINAL_PROMPT=0` (a push that needs a login fails instead of waiting), with
+  your own git login, which the console never reads. A failed push removes the local tag it just made (so the next try
+  isn't refused by it) and shows git's last lines. Result: "Pushed sdk-v0.9.0 on 3ab7bed." or "Not pushed: <why>".
+  Stop, at the question or before, is a "no": nothing is tagged. A re-tag or a moved tag is never done from the page.
+- **Build tarballs** builds the version `origin/develop`'s packages say from its tag. It refuses without `sdk-v<x>`
+  here ("No `sdk-v0.9.0` here. Tag it first.") or on origin at the same commit ("… is not on origin. Push it first."),
+  and when `~/Documents/hana-id-releases/sdk-<x>/` holds anything but the four tarballs and a `SHA256SUMS` they
+  match ("… has other files already (…). Move them away first."). A folder whose files all match their sums is left
+  as it is ("Built already."). Otherwise, in a **temporary worktree** (`git worktree add --detach <tmp>/wt <the tag's
+  commit>` under the system temp folder; your checkout is never switched): `corepack pnpm install --frozen-lockfile`
+  (10 min), `corepack pnpm run pack:check` (15 min), then `corepack pnpm pack --pack-destination <tmp>/out` in each of
+  `packages/core`, `web`, `react`, `sodax` (5 min each; `prepack` builds each from the tag's code, as in a terminal).
+  Each is an argv (no shell), stdin closed, in its own process group, killed with its group at its limit or on Stop
+  (SIGTERM, then SIGKILL 5 s later), with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
+  `COREPACK_HOME`, `PNPM_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, the proxy variables and
+  `NODE_EXTRA_CA_CERTS` from the console's environment (never `NODE_OPTIONS` or a token). Exactly the four
+  `hana-id-{core,web,react,sodax}-<x>.tgz` must come out; they are copied into the folder (never over a file), with
+  `SHA256SUMS` (`<sha256>  <file>`, what `shasum -a 256` writes), and the sums are checked again on the files there.
+  The temporary worktree is removed afterwards whatever happened (`git worktree remove --force`, the folder deleted,
+  `git worktree prune`), so a failure or Stop leaves nothing there and nothing in the release folder. The box shows
+  the folder (with **Copy**) and each file's name, size and SHA-256; when idle it shows the folder's files if they
+  match their sums. Sending them to a partner and npm publishing stay outside.
+
+Tests: `apps/deploy-console/test/release.test.ts` (against a temporary repository with a bare origin: each refusal:
+origin/develop past the deploy tag or behind origin, the last deploy record failed, missing or without its tag, no,
+expired, other-commit or pre-deploy COOP pass, the tag here or only on origin, a dirty checkout, mixed versions or a
+`VERSION` constant that differs, a push URL elsewhere including `pushInsteadOf`; the push argv and no `--force`; the
+code; a wrong answer, Stop and a check failing after the answer tagging nothing; a refused push leaving no local tag;
+the tarballs and `SHA256SUMS` from the tag with a stand-in pnpm, the person's checkout unmoved; "Built already"; the
+temporary worktree removed after a failure, a time limit and Stop; the steps' environment; the strict body and the
+slot; the page), `test/server.test.ts` (the paths' guards), and `scripts/test/run-record.test.ts` (the run kinds).
 
 **Build and Check from the console** (phase 3, piece P1; the Tech Lead's 2026-12-18 choice). Under the Contract
 section, two buttons that use no key and send nothing:
@@ -13779,7 +13841,9 @@ functions; and runs `scripts/pack-smoke/run.mjs` in Node. A renamed heading fail
 before any pack. A sample may use only
 one-line `import { … } from '…';` imports, and may use what an earlier sample declared. `--keep` leaves the temp dir.
 
-**Tarballs for a partner (today).**
+**Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
+(the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
+`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag:
 
 ```sh
 corepack pnpm run pack:check                         # must pass
@@ -13813,8 +13877,10 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
-   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`).
-3. Tarballs: as above, from the tag. Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
+   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
+   the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
+   deploy's checks and a COOP check passed on it.
+3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
    with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
    the listing, then run again without dry run.
 

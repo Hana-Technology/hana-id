@@ -1,0 +1,4 @@
+# Verified on 2026-12-18: `feat/console-sdk-tag`
+
+- `docs/operations.md`: "The SDK tag and tarballs from the console" (deploy console), the "Tarballs for a partner" and "A release" steps 2 and 3 of "Releasing the SDK packages", checked against `apps/deploy-console/src/sdk-release.ts`, `src/release.ts`, `src/deploy.ts`, `src/server.ts`, `src/runs.ts`, `public/render.js`, `public/app.js` and `scripts/lib/sdk-version.ts` (each refusal, the code, the tag message, the push argv, the push URL check, the temporary worktree, the steps and their limits and environment, the folder rule, `SHA256SUMS`), against temporary repositories in `test/release.test.ts` (no real tag made or pushed, no real pack run; not merged, not deployed)
+- `docs/architecture.md`: the deploy-console row's SDK tag and tarballs sentence checked against `apps/deploy-console/src/sdk-release.ts` (not merged, not deployed)

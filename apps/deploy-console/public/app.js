@@ -111,16 +111,17 @@ function paintDeploy() {
   const out = $('deploy-lines');
   const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
   keepOpen('deploy', renderDeploy(state.deploy, { env: state.env, error: state.deployError, sending: state.sending }));
+  const lines = $('deploy-lines');
+  if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
+  paintContract();
+  // The question is in the Deploy box, or the Release box for the SDK tag: one of them at most.
+  paintRelease();
   const next = $('confirm-input');
   if (next && typed && typed.question === next.dataset.question) {
     next.value = typed.value;
     if (typed.focus) next.focus();
   }
   fitAnswer();
-  const lines = $('deploy-lines');
-  if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
-  paintContract();
-  paintRelease();
 }
 /** Repaints the Release box, keeping the output scrolled to the end. */
 function paintRelease() {
@@ -159,7 +160,10 @@ async function act(fn, where = 'deployError') {
   void loadRuns();
 }
 const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
-const startCoop = () => act(() => post('/api/release/coop', state.deploy?.token, { env: state.env }), 'releaseError');
+/** The Release box's steps: the COOP check, the SDK tag (it asks before it pushes) and the tarballs. */
+const RELEASE_PATHS = { coop: '/api/release/coop', 'sdk-tag': '/api/release/sdk-tag', tarballs: '/api/release/tarballs' };
+const RELEASE_RUN_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
+const startRelease = (step) => act(() => post(RELEASE_PATHS[step], state.deploy?.token, { env: state.env }), 'releaseError');
 const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
 /** Build asks first while an upgrade is under way (the env name typed); Check never does. */
 function startContract(b) {
@@ -188,11 +192,11 @@ const answer = () => {
   const r = state.deploy?.run;
   const input = $('confirm-input');
   if (!r || !input) return;
-  return act(() => post('/api/deploy/answer', r.token, { id: r.id, question: input.dataset.question, code: input.dataset.code || null, answer: input.value.trim() }));
+  return act(() => post('/api/deploy/answer', r.token, { id: r.id, question: input.dataset.question, code: input.dataset.code || null, answer: input.value.trim() }), RELEASE_RUN_KINDS.includes(r.kind) ? 'releaseError' : 'deployError');
 };
 const stopRun = () => {
   const r = state.deploy?.run;
-  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }), r.kind === 'coop-canary' ? 'releaseError' : 'deployError');
+  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }), RELEASE_RUN_KINDS.includes(r.kind) ? 'releaseError' : 'deployError');
 };
 
 async function readWrangler() {
@@ -231,7 +235,7 @@ document.addEventListener('click', (ev) => {
   } else if (act === 'wrangler') void readWrangler();
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
   else if (act === 'start') void startRun(b);
-  else if (act === 'coop') void startCoop();
+  else if (act === 'coop' || act === 'sdk-tag' || act === 'tarballs') void startRelease(act);
   else if (act === 'contract') startContract(b);
   else if (act === 'build-confirm') confirmBuild();
   else if (act === 'build-cancel') {

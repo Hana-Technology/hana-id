@@ -473,6 +473,21 @@ export const RUNS_READ = (KEEP_RUNS + 1) * RUN_GROUPS.length;
 
 /** The env's run records and tags as the page shows them. */
 export function readRuns(env: string, deps: RunsDeps): RunsView {
+  const { views, unreadable } = readViews(env, deps);
+  const deploys = views.filter((v) => !isContractCommand(v.command) && !isReleaseCommand(v.command));
+  const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
+  // The release steps show in the history only: never a deploy's latest, its Resume or its checks.
+  const checks = views.filter((v) => isReleaseCommand(v.command));
+  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history([...deploys, ...checks], deps.tags, 30, ups), unreadable };
+}
+
+/** The env's newest deploy:all or deploy:env run (the ones that deploy and check every piece), or null. */
+export function latestFullDeploy(env: string, deps: Omit<RunsDeps, 'tags'>): RunView | null {
+  return readViews(env, { ...deps, tags: [] }).views.find((v) => v.command === 'deploy:all' || v.command === 'deploy:env') ?? null;
+}
+
+/** The env's kept run records, newest first, as views. */
+function readViews(env: string, deps: RunsDeps): { views: RunView[]; unreadable: number } {
   const now = (deps.now ?? Date.now)();
   const views: RunView[] = [];
   let unreadable = 0;
@@ -486,11 +501,7 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
       unreadable++;
     }
   }
-  const deploys = views.filter((v) => !isContractCommand(v.command) && !isReleaseCommand(v.command));
-  const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
-  // The COOP checks show in the history only: never a deploy's latest, its Resume or its checks.
-  const checks = views.filter((v) => isReleaseCommand(v.command));
-  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history([...deploys, ...checks], deps.tags, 30, ups), unreadable };
+  return { views, unreadable };
 }
 
 /** The statuses whose run shows "What stopped" and how to go on. */

@@ -25,24 +25,27 @@ import { repoRoot } from '@hana-id/env';
 import { ensureSecretDir, DIR_MODE, FILE_MODE, secretsDir } from './secrets.ts';
 
 /** The commands that write a run record. */
-export const RUN_COMMANDS = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate', 'contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify', 'coop-canary'] as const;
+export const RUN_COMMANDS = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate', 'contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify', 'coop-canary', 'sdk-tag', 'sdk-tarballs'] as const;
 export type RunCommand = (typeof RUN_COMMANDS)[number];
 /** The contract upgrade's steps (lib/contract-upgrade.ts STEPS): their runs are linked by build and proposal (D1093). */
 export const CONTRACT_COMMANDS = ['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify'] as const;
 export type ContractCommand = (typeof CONTRACT_COMMANDS)[number];
 export const isContractCommand = (c: string): c is ContractCommand => (CONTRACT_COMMANDS as readonly string[]).includes(c);
-/** The release checks the deploy console runs (its COOP check: the COOP canary). Not a deploy: never a deploy's latest. */
-export const RELEASE_COMMANDS = ['coop-canary'] as const;
+/**
+ * The release steps the deploy console runs (the COOP check: the COOP canary; the SDK tag; the SDK tarballs). Not a
+ * deploy: never a deploy's latest.
+ */
+export const RELEASE_COMMANDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'] as const;
 export const isReleaseCommand = (c: string): c is (typeof RELEASE_COMMANDS)[number] => (RELEASE_COMMANDS as readonly string[]).includes(c);
 /**
  * The kept runs are counted per group (D1093): the full deploys (deploy:all, deploy:env), the step-by-step ones
- * (deploy:prepare, deploy:migrate), the contract upgrade's steps, and the release checks (the COOP check). Prepares
+ * (deploy:prepare, deploy:migrate), the contract upgrade's steps, and the release steps (the COOP check, the SDK tag and tarballs). Prepares
  * and COOP checks run often: they never push out a deploy.
  */
 export const RUN_GROUPS = ['deploy', 'deploy-step', 'contract', 'release'] as const;
 export type RunGroup = (typeof RUN_GROUPS)[number];
 export const runGroup = (command: string): RunGroup =>
-  /^contract[:-]/u.test(command) ? 'contract' : /^coop-canary(?![a-z])/u.test(command) ? 'release' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
+  /^contract[:-]/u.test(command) ? 'contract' : /^(?:coop-canary|sdk-tag|sdk-tarballs)(?![a-z])/u.test(command) ? 'release' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
 /** deploy:all's own legs; deploy:env's steps follow inside `workers`. */
 export const LEGS = ['install', 'prepare', 'confirm', 'migrate', 'workers'] as const;
 export type Leg = (typeof LEGS)[number];
@@ -530,7 +533,7 @@ export function sanitizeEvent(e: unknown): RunEvent | null {
 
 export const RUNS_DIR = 'runs';
 /** A run id: its start time (UTC), the command, 6 random hex characters. */
-export const RUN_ID_RE = /^\d{8}T\d{6}Z-(?:deploy-(?:all|env|prepare|migrate)|contract-(?:prepare|propose|approve|execute|verify)|coop-canary)-[0-9a-f]{6}$/u;
+export const RUN_ID_RE = /^\d{8}T\d{6}Z-(?:deploy-(?:all|env|prepare|migrate)|contract-(?:prepare|propose|approve|execute|verify)|coop-canary|sdk-tag|sdk-tarballs)-[0-9a-f]{6}$/u;
 /** The group of a run id (its command). */
 const idGroup = (id: string): RunGroup => runGroup(id.slice(17));
 export const RUN_LOG = 'run.log';

@@ -1,6 +1,6 @@
-// The release steps in the deploy console. Today: the COOP check, the COOP canary run from the page
-// (docs/operations.md "Before each release: the COOP canary"; the Tech Lead's 2026-12-18 choice of the release steps
-// that move into the console).
+// The release steps in the deploy console: the COOP check, the COOP canary run from the page (docs/operations.md
+// "Before each release: the COOP canary"; the Tech Lead's 2026-12-18 choice of the release steps that move into the
+// console), then the SDK tag and the tarballs (./sdk-release.ts).
 //
 //   - It is a run of the console's one slot (./deploy.ts): the same action token, lock file, one-run rule and run
 //     record as a deploy. The page sends the env only.
@@ -13,7 +13,7 @@
 //     to the run's run.log (redacted). The page escapes it.
 //   - A pass (exit 0 only) on a clean checkout is noted in .secrets/<env>/coop-passed.json (0600, no secret), naming
 //     the commit and its tree, the way contract:verify notes its pass in contract-verified.json. Only this code
-//     writes it; the SDK tag (a later piece) requires a pass for the commit it tags, at most 24 hours old
+//     writes it; the SDK tag (./sdk-release.ts) requires a pass for the commit it tags, at most 24 hours old
 //     (coopPassProblem): the canary checks Google's behaviour, which changes. Any later check that ends without a
 //     noted pass (a finding, inconclusive, the time limit, a pass not noted) removes the file; only Stop keeps it.
 //   - The canary gets a minimal environment (never NODE_OPTIONS or the console's other variables), and its own
@@ -28,13 +28,16 @@ import { type OnEvent, type RunVerdict, runEvents } from '@hana-id/scripts/lib/r
 import { COOP_DEADLINE_VAR } from '@hana-id/scripts/lib/coop-canary.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
+import { type SdkRunContext, type SdkTagResult, type TarballDeps, type TarballResult, runSdkTag, runSdkTarballs } from './sdk-release.ts';
 
-/** The release steps' run kinds (POST /api/release/coop). */
-export const RELEASE_KINDS = ['coop-canary'] as const;
+/** The release steps' run kinds (POST /api/release/coop, /api/release/sdk-tag, /api/release/tarballs). */
+export const RELEASE_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'] as const;
 export type ReleaseKind = (typeof RELEASE_KINDS)[number];
 export const isReleaseKind = (k: unknown): k is ReleaseKind => (RELEASE_KINDS as readonly unknown[]).includes(k);
 /** Each kind's command (its run record's). */
-export const RELEASE_KIND_COMMAND = { 'coop-canary': 'coop-canary' } as const;
+export const RELEASE_KIND_COMMAND = { 'coop-canary': 'coop-canary', 'sdk-tag': 'sdk-tag', 'sdk-tarballs': 'sdk-tarballs' } as const;
+/** What each is called in a refusal ("a COOP check runs already"). */
+export const RELEASE_KIND_LABEL: Readonly<Record<ReleaseKind, string>> = { 'coop-canary': 'a COOP check', 'sdk-tag': 'an SDK tag', 'sdk-tarballs': 'a tarball build' };
 
 /** How long the canary may run (about 1.5 min normally). */
 export const COOP_LIMIT_MS = 5 * 60_000;
@@ -308,8 +311,13 @@ export interface ReleaseRunContext {
   /** The run record's id, once open. */
   recordId: () => string | null;
   /** How it ended, as data (the page's result line). */
-  onResult?: (r: CoopRunResult) => void;
+  onResult?: (r: ReleaseResult) => void;
+  /** Asks the page (the SDK tag's confirmation); resolves with what was typed, '' for none. */
+  ask?: SdkRunContext['ask'];
 }
+
+/** How a release step ended, as the page shows it. */
+export type ReleaseResult = CoopRunResult | SdkTagResult | TarballResult;
 
 /** How a COOP check ended, as the page shows it. */
 export interface CoopRunResult {
@@ -335,10 +343,17 @@ export interface ReleaseRunDeps {
   now?: () => number;
   /** The environment the canary's is picked from (default process.env; canaryEnv keeps only what it needs). */
   env?: NodeJS.ProcessEnv;
+  /** Stand-ins for the SDK tag and tarballs (./sdk-release.ts). */
+  sdk?: TarballDeps;
 }
 
 /** Runs a release step of the console; resolves with its exit code (COOP_EXIT). */
 export async function runRelease(kind: ReleaseKind, env: string, ctx: ReleaseRunContext, deps: ReleaseRunDeps = {}): Promise<number> {
+  if (kind === 'sdk-tag' || kind === 'sdk-tarballs') {
+    const sctx: SdkRunContext = { log: ctx.log, onEvent: ctx.onEvent, stopped: ctx.stopped, onAbort: ctx.onAbort, ...(ctx.ask ? { ask: ctx.ask } : {}), ...(ctx.onResult ? { onResult: ctx.onResult } : {}) };
+    const sdeps: TarballDeps = { ...(deps.secretsRoot ? { secretsRoot: deps.secretsRoot } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.git ? { git: deps.git } : {}), ...(deps.env ? { env: deps.env } : {}), ...deps.sdk };
+    return kind === 'sdk-tag' ? runSdkTag(env, sctx, sdeps) : runSdkTarballs(env, sctx, sdeps);
+  }
   if (kind !== 'coop-canary') throw new Error(`unknown release step: ${String(kind)}`);
   const git = deps.git ?? gitIn(repoRoot);
   const ev = runEvents(ctx.onEvent, deps.now);

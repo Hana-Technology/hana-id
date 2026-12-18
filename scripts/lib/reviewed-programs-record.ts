@@ -10,6 +10,12 @@
 // keys can upgrade. The Stellar asset manager is a Soroban contract: its code is the Wasm hash in its instance, and its
 // stored `Admin` is a Stellar account whose signers and thresholds decide who acts for it.
 //
+// Sodax's Sui asset manager is an immutable package (piece M5c): an upgrade publishes a new id, which the deposit
+// reader refuses, so Sui deposits stop with no one acting (D1169). The record watches what can still change: the
+// package's UpgradeCap (a new version), the shared Config (which package the SDK calls, the hub it sends to), the
+// connection's State (who signs deliveries), the rate limits' state, and who owns each cap (a 2-of-4 multisig, its
+// address recomputed from its keys).
+//
 // Updating the record is a re-review, never a way to make the check pass: change a value here only after the two
 // people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
 // their note. docs/operations.md "Sodax upgrade watch" says what to do when the check fails.
@@ -36,6 +42,8 @@
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the Tech Lead has read the new code's fee lines.
+
+import { suiStringKey } from './sui-program-read.ts';
 
 /**
  * How the record names a network: a key of its own `networks` (Sonic, the hub; each Sodax spoke network by its Sodax
@@ -218,9 +226,128 @@ export interface EvmStorageRecord {
   readonly words: readonly EvmStorageWord[];
 }
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord;
+export interface SuiNetworkRecord {
+  readonly kind: 'sui';
+  readonly name: string;
+  /** base58 of the genesis checkpoint's digest (GetServiceInfo's `chain_id`). */
+  readonly chainIdentifier: string;
+  /** The most the two providers' latest checkpoints may differ by (about two minutes of checkpoints). */
+  readonly maxHeightGap: number;
+  /** gRPC-web origins: exactly two, different operators. */
+  readonly providers: readonly [ProgramProvider, ProgramProvider];
+}
 
-export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord;
+/** One row of a Sui package's linkage table (fixed when the package is published). Ids canonical. */
+export interface SuiLinkageRecord {
+  readonly original: string;
+  readonly upgraded: string;
+  readonly version: string;
+}
+
+/**
+ * A Sui package: immutable, so its code can't change; an upgrade publishes a new id. Recorded so that a provider
+ * answering other code for the id fails, and so that the diff tool (sui-package-diff.ts) has the reviewed hashes.
+ */
+export interface SuiPackageRecord {
+  readonly kind: 'sui-package';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  /** The package's id ("0x" and 64 lowercase hex characters). */
+  readonly package: string;
+  /** Its version (the object version: 1 for the first, one more per upgrade). */
+  readonly version: string;
+  /** Its object digest (base58). */
+  readonly digest: string;
+  /** Each module's bytecode sha256 (hex), by module name. */
+  readonly modules: Readonly<Record<string, string>>;
+  /** The linkage table, sorted by `original`: the dependency code it calls, fixed at publish. */
+  readonly linkage: readonly SuiLinkageRecord[];
+}
+
+/**
+ * A Sui package's `UpgradeCap` (0x2::package::UpgradeCap): whoever owns it can publish a new version. Its `version`
+ * moves at once when Sodax upgrades, before the Config is switched to the new package: the check fails then.
+ */
+export interface SuiUpgradeCapRecord {
+  readonly kind: 'sui-upgrade-cap';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  /** The cap's object id. */
+  readonly cap: string;
+  /** Its owner (an address: the recorded multisig). */
+  readonly owner: string;
+  /** Its fields: the latest package's id (an upgrade changes it), that package's version, the policy (0: any upgrade). */
+  readonly package: string;
+  readonly version: string;
+  readonly policy: string;
+  /**
+   * The cap's object version (D1140's counter, for Sui): any upgrade or call with the cap moves it. Watched, not
+   * compared: higher prints a notice; lower is a failure (a Sui object's version never goes down, so the answer is
+   * stale or replayed).
+   */
+  readonly objectVersion: number;
+}
+
+/** A Sui object's owner as recorded: an address (or object) with its address, shared with its first shared version, or immutable. */
+export type SuiOwnerRecord = { readonly kind: 'address' | 'object'; readonly address: string } | { readonly kind: 'shared'; readonly initialSharedVersion: string } | { readonly kind: 'immutable' };
+
+/**
+ * A Sui object a Sodax deposit or delivery rests on (a shared `Config` or `State`), an admin cap, or a dynamic field
+ * the admin sets (an executor, a token's rate limit): its type, owner and the fields of its Move value that change
+ * what it does. `fields` are compared as the provider's JSON gives them, type for type (a u64 is a string, a u8 a
+ * number). `moving` names what moves with every message and is left out: a field (`conn_sn`), or one key of an
+ * object field (`receipts.size`: the table's size moves, its `id` is compared). A field in neither, or one gone,
+ * fails the check: the type pins the layout, so a field can only appear with an upgrade or a wrong answer.
+ */
+export interface SuiObjectRecord {
+  readonly kind: 'sui-object';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly object: string;
+  /** The Move type. */
+  readonly type: string;
+  readonly owner: SuiOwnerRecord;
+  readonly fields: Readonly<Record<string, unknown>>;
+  readonly moving: readonly string[];
+  /**
+   * The object version read when recorded. A read below it fails (stale or replayed). With `watch` (an admin cap,
+   * which only an admin call moves), a read above it prints a notice, or fails with `moveFails` (a cap whose powers
+   * reach state the check can't read whole, such as the asset manager's executor set); without `watch` (a shared
+   * object every deposit moves), a read above it is expected.
+   */
+  readonly objectVersion: number;
+  readonly watch: boolean;
+  readonly moveFails?: boolean;
+  /**
+   * For a dynamic field: its parent, key type and key (BCS, hex). The record's own check derives `object` from them
+   * offline (lib/sui-program-read.ts `suiDynamicFieldId`), so the id read is the one the parent's key names.
+   */
+  readonly dynamicField?: { readonly parent: string; readonly keyType: string; readonly key: string };
+}
+
+/**
+ * A Sui multisig address (Sodax's admin): its members and threshold. Checked offline: the address is a hash of
+ * them (lib/sui-program-read.ts `suiMultisigAddress`), so no provider is asked and the keys can't change without the
+ * address changing; an owner that is another address fails on that owner's record.
+ */
+export interface SuiMultisigRecord {
+  readonly kind: 'sui-multisig';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly address: string;
+  readonly threshold: number;
+  readonly members: readonly { readonly scheme: number; readonly signer: string; readonly weight: number }[];
+}
+
+export type SuiProgramRecord = SuiPackageRecord | SuiUpgradeCapRecord | SuiObjectRecord | SuiMultisigRecord;
+
+export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord | SuiProgramRecord;
+
+export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord;
 
 /** The record, over its own networks `N` (by default any keys: the check reads whichever the record has). */
 export interface ReviewedProgramRecord<N extends Readonly<Record<ProgramNetwork, ProgramNetworkRecord>> = Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>> {
@@ -283,6 +410,57 @@ const HUB_ASSET_IMPLEMENTATION_CODE_HASH = '0x4e1035f904911a8d2d7c7ac43de6903ca9
 /** The hub asset tokens' own proxy code: two 163-byte builds, one for the EURC pair and one for the other four. */
 const HUB_ASSET_PROXY_CODE_HASH = '0xe02035ad941394e94fb4c4997c7d582c39e9248a55320e87003b248cb2b8f442';
 const HUB_ASSET_EURC_PROXY_CODE_HASH = '0x60e4e91a18d9ef4bc48f6a6145691777fcc03c6f805c59455d69c23fd808d6a6';
+
+/** Sodax's Sui admin: a 2-of-4 multisig (D1169's plan, section "Read-only reads"); it owns every Sui cap below. */
+const SODAX_SUI_MULTISIG = '0x06b9841e882aeb5dd1ea2c67256d8667110acfe19031140be209fd04d4ee6c79';
+/** Sodax's Sui asset manager: the reviewed package (version 11) and the first package of its line (version 1, where its types live). */
+const SUI_AM_PACKAGE = '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72';
+const SUI_AM_ORIGINAL = '0xa17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922';
+/** The connection's (Sodax's message layer on Sui) first package, and the rate limits'. */
+const SUI_CONNECTION_ORIGINAL = '0xf3b1e696a66d02cb776dc15aae73c68bc8f03adcb6ba0ec7f6332d9d90a6a3d2';
+const SUI_RATE_LIMITS_ORIGINAL = '0x4a25336d949648eddf4b5cf78e46d67bc529efffe4a5cca5169164116a56ea48';
+
+/** The asset manager's Config, the rate limits' state and its per-token table, and the one executor (Sui). */
+const SUI_CONFIG = '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61';
+const SUI_RATE_LIMITS_STATE = '0x63f2e2cca8c11993af03c66672a19461ab336f10d5ccbaea15aadb807df774eb';
+const SUI_LIMITS_TABLE = '0x8ebbf2aaefc2f0bd7785ac8b8e1d6193b5a276034c81b02ea4b0fd52f85cc087';
+const SUI_EXECUTOR = '0x03008bd97a9af82c038d924823959e2277de480cd9ae735e12eef812ecf258f5';
+/** The asset manager's version 9 package, where `ExecutorKey` was first defined. */
+const SUI_AM_V9 = '0xe5f0bfc0dcb121b5130e05f6739b4d82431580ae8b0302640a022be0de771845';
+const STRING_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000001::string::String';
+
+/**
+ * One token's rate limit on Sui: the rate limits' table entry (a dynamic field `String -> RateLimitConfig` of the
+ * token table) for the token's type name. Its id is derived offline from the table and the key.
+ */
+const tokenLimit = (r: { id: string; name: string; token: string; object: string; limit: { max_available: string; rate_per_second: string }; objectVersion: number }): SuiObjectRecord => ({
+  kind: 'sui-object',
+  id: r.id,
+  name: r.name,
+  network: 'sui',
+  object: r.object,
+  type: `0x0000000000000000000000000000000000000000000000000000000000000002::dynamic_field::Field<${STRING_TYPE},${SUI_RATE_LIMITS_ORIGINAL}::rate_limits::RateLimitConfig>`,
+  owner: { kind: 'object', address: SUI_LIMITS_TABLE },
+  // The limit itself (the most that can be out, and how fast it refills: base units); what is available now and when
+  // it was last used move with every payout.
+  fields: { id: r.object, name: r.token, value: r.limit },
+  moving: ['value.available', 'value.last_updated'],
+  objectVersion: r.objectVersion,
+  watch: false,
+  dynamicField: { parent: SUI_LIMITS_TABLE, keyType: STRING_TYPE, key: suiStringKey(r.token) },
+});
+/** A linked package's UpgradeCap, owned by the multisig: version 2 of its line, policy 0 (read 2026-12-18). */
+const linkedCap = (r: { id: string; name: string; cap: string; package: string; objectVersion: number }): SuiUpgradeCapRecord => ({ kind: 'sui-upgrade-cap', network: 'sui', owner: SODAX_SUI_MULTISIG, version: '2', policy: '0', ...r });
+/** An admin cap on Sui owned by Sodax's multisig: its only field is its id; its object version is watched. */
+const suiCap = (r: { id: string; name: string; object: string; type: string; objectVersion: number }): SuiObjectRecord => ({
+  kind: 'sui-object',
+  network: 'sui',
+  ...r,
+  owner: { kind: 'address', address: SODAX_SUI_MULTISIG },
+  fields: { id: r.object },
+  moving: [],
+  watch: true,
+});
 
 const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1967Beacon'> & { owner?: string }): EvmProxyRecord => ({ kind: 'evm-proxy', ...r, owner: r.owner ?? SODAX_SAFE, eip1967Admin: ZERO_ADDRESS, eip1967Beacon: ZERO_ADDRESS });
 /**
@@ -440,6 +618,18 @@ const NETWORKS = {
     providers: [
       { url: 'https://ethereum-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
       { url: 'https://eth.drpc.org', operator: 'dRPC' },
+    ],
+  },
+  // Piece M5c: Sui mainnet, read over gRPC-web (M2's pair: Mysten and Suiscan, docs/operations.md "Switch-on step for
+  // `sui.mainnet`"). About 0.25 s a checkpoint on 2026-12-18, so 480 checkpoints is about two minutes.
+  sui: {
+    kind: 'sui',
+    name: 'Sui',
+    chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',
+    maxHeightGap: 480,
+    providers: [
+      { url: 'https://fullnode.mainnet.sui.io', operator: 'Mysten Labs' },
+      { url: 'https://rpc-mainnet.suiscan.xyz', operator: 'Blockberry (Suiscan)' },
     ],
   },
 } satisfies Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>;
@@ -994,15 +1184,174 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its proxy runs the same proxy build as Ethereum's asset manager.
     spokeSettings('ethereum', { assetManager: '0x39e77f86c1b1f3fbab362a82b49d2e86c09659b4', connection: MESSAGE_LAYER, rateLimit: '0xb25508092cf56eaf32c6919a05d07016dac40a70' }),
     rateLimit('ethereum', { proxy: '0xb25508092cf56eaf32c6919a05d07016dac40a70', implementation: '0xc3f44f5cbce27e19f02e66d0584b24767bc6c8be', implementationCodeHash: '0xd33153233990ee4425535d85386ac67cb5f32e95b1814034ca2a7a4be954fa8c', proxyCodeHash: ETHEREUM_AM_PROXY_CODE_HASH }),
+    // Sui (piece M5c), read 2026-12-18 from both providers, agreeing (scripts/test/fixtures/sui-programs.json). The
+    // package, Config and State ids are core's Sui row (packages/core/src/sodax-networks.ts); the caps were found from
+    // the package's publish transaction and the multisig's owned objects (StateService/ListOwnedObjects, read-only). The
+    // package is immutable; what can change is a new version (the UpgradeCap), the Config that names the package the
+    // SDK calls and the hub it sends to, the connection's State (who signs deliveries), the rate limits' state, and the
+    // caps' owners, the one executor and the SUI and USDC rate limits (dynamic fields, their ids derived offline),
+    // and the UpgradeCaps of the linked packages. Not watched yet: the hub's words for relay id 21 on Sonic (required
+    // once a Sui entry exists: recordNetworkProblems) (docs/operations.md "Sodax upgrade watch", "Not watched on Sui").
+    {
+      kind: 'sui-multisig',
+      id: 'sodax-sui-admin',
+      name: 'Sodax Sui admin (multisig)',
+      network: 'sui',
+      address: SODAX_SUI_MULTISIG,
+      // From the multisig's signature on its update_package transaction (2JfTFmWH…GyQ5), in the committee's order. The
+      // fourth key is 'maven' and zero bytes, not a valid Ed25519 point: in effect 2 of 3.
+      threshold: 2,
+      members: [
+        { scheme: 0, signer: 'XYPdi6uQqk0izr/4XgVC60QZEfoUX1VlC8whBEK/hpY=', weight: 1 },
+        { scheme: 0, signer: 'Ne9ZtsLclNCcSzXbkLQYuxmpD9CzHEdWpAXH7U6rreI=', weight: 1 },
+        { scheme: 0, signer: 'ypCAsQiked75CJ9ZvQkQkQ2hKmRkD0q6+jdD+YhvRC4=', weight: 1 },
+        { scheme: 0, signer: 'bWF2ZW4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', weight: 1 },
+      ],
+    },
+    {
+      kind: 'sui-package',
+      id: 'sodax-sui-asset-manager-package',
+      name: 'Sodax Sui asset manager package (version 11)',
+      network: 'sui',
+      package: SUI_AM_PACKAGE,
+      version: '11',
+      digest: 'HE7htGWDp4aauHykAMouFJRqmt1tMMjyXRLT91sntqSr',
+      modules: { asset_manager: '1169a3d46f2abba71aec4c1f64652ed102e64aa865de721a95d7102a21100f0e', transfer_msg: 'ef8cc7fa8da7b2b28c4a610fc2c31d6890744b6439fd36007cdf51e08a11b77e' },
+      linkage: [
+        { original: '0x0000000000000000000000000000000000000000000000000000000000000001', upgraded: '0x0000000000000000000000000000000000000000000000000000000000000001', version: '26' },
+        { original: '0x0000000000000000000000000000000000000000000000000000000000000002', upgraded: '0x0000000000000000000000000000000000000000000000000000000000000002', version: '62' },
+        { original: SUI_RATE_LIMITS_ORIGINAL, upgraded: '0x7892534fced83e7445833e7d3e0ae8cb3eb8483e43903b293f3287ca079622f5', version: '2' },
+        { original: '0x5a6ab91581604273c78ef5bf421f0f57868ac40e519d39e2b80f39e9ddaef12e', upgraded: '0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4', version: '2' },
+        { original: SUI_CONNECTION_ORIGINAL, upgraded: '0x7fee13697e16c35acadce9b395e762aad015de8e817bac947638c33cbbaad64a', version: '2' },
+      ],
+    },
+    {
+      kind: 'sui-upgrade-cap',
+      id: 'sodax-sui-asset-manager-upgrade-cap',
+      name: 'Sodax Sui asset manager UpgradeCap',
+      network: 'sui',
+      cap: '0x10e080c7e255496be1fe37cef2d12d77b2db0cd175fd2b562d79f60e0824bfc2',
+      owner: SODAX_SUI_MULTISIG,
+      package: SUI_AM_PACKAGE,
+      version: '11',
+      policy: '0',
+      objectVersion: 1144922992,
+    },
+    {
+      kind: 'sui-object',
+      id: 'sodax-sui-asset-manager-config',
+      name: 'Sodax Sui asset manager Config',
+      network: 'sui',
+      object: SUI_CONFIG,
+      type: `${SUI_AM_ORIGINAL}::asset_manager::Config`,
+      owner: { kind: 'shared', initialSharedVersion: '515353333' },
+      // `hub_asset_manager` is the hub asset manager's 20 bytes in base64 (0x60c5681b…37c0). `token_deposits` is a
+      // table of the token types ever deposited: anyone's first deposit of a new token moves its size, not its id.
+      fields: {
+        hub_asset_manager: 'YMVoG9HbTlBzXEyjOGAFpLpJN8A=',
+        hub_nid: '146',
+        id: SUI_CONFIG,
+        latest_package_id: SUI_AM_PACKAGE.slice(2),
+        owner: '0xfa6aa7759462fa267b6222ca2f0b8a3d7cf26331b9a5187a261f8645552ef962',
+        publisher: { id: '0x7ab1599f9adf2204d33f4139a4f304f75d25b811c2cca26da3e5312870e9cd92', module_name: 'asset_manager', package: 'a17a409164d1676db71b411ab50813ba2c7dd547d2df538c699049566f1ff922' },
+        rate_limit_state_id: SUI_RATE_LIMITS_STATE,
+        token_deposits: { id: '0x06e2c015921e4afaca972835fb23513ab3e9eb602361ca383b5effb62f895e14' },
+        version: '7',
+      },
+      moving: ['token_deposits.size'],
+      objectVersion: 1150033502,
+      watch: false,
+    },
+    {
+      // The one executor (a dynamic field `ExecutorKey { executor } -> bool` on the Config, set with the AdminCap):
+      // who may relay deliveries to Sui. Listed once with StateService/ListDynamicFields (2026-12-18, read-only); its
+      // id is derived offline from the key. A new executor is a new field this read can't see: so a move of the
+      // asset manager's AdminCap fails the check (`moveFails`, below).
+      kind: 'sui-object',
+      id: 'sodax-sui-asset-manager-executor',
+      name: 'Sodax Sui asset manager executor',
+      network: 'sui',
+      object: '0x354c79946364c263db9632b9a3076d648d47fe5c60a73e9c3f573991c79b7205',
+      type: `0x0000000000000000000000000000000000000000000000000000000000000002::dynamic_field::Field<${SUI_AM_V9}::asset_manager::ExecutorKey,bool>`,
+      owner: { kind: 'object', address: SUI_CONFIG },
+      fields: { id: '0x354c79946364c263db9632b9a3076d648d47fe5c60a73e9c3f573991c79b7205', name: { executor: SUI_EXECUTOR }, value: true },
+      moving: [],
+      objectVersion: 998336873,
+      watch: false,
+      dynamicField: { parent: SUI_CONFIG, keyType: `${SUI_AM_V9}::asset_manager::ExecutorKey`, key: SUI_EXECUTOR.slice(2) },
+    },
+    {
+      kind: 'sui-object',
+      id: 'sodax-sui-connection-state',
+      name: 'Sodax Sui connection State',
+      network: 'sui',
+      object: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf',
+      type: `${SUI_CONNECTION_ORIGINAL}::connectionv3::State`,
+      owner: { kind: 'shared', initialSharedVersion: '515353329' },
+      // The validators who sign deliveries to Sui (65-byte uncompressed keys, base64) and how many must sign; the
+      // receipts table's id (its size moves with every delivery).
+      fields: {
+        chain_id: '21',
+        id: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf',
+        receipts: { id: '0x8c4f9d96004ab185c2121be3623e379c864a6ba784b29c2f57f9d67df9776ffc' },
+        validators: ['BJ9K9ABRjD2XAQDdC+y0whFOw18m532RVZsEmdzW5KVAMUVDsLumaVLqrqbVZzXE+IXcsCYlnSxyZuOTmAPju1Q=', 'BDV5oj/D3kjMMgtZD2BS9qNfHmiq5sR2DF079LMHVmMYudW3VF9xj5oqrvR3EJSIYFf3KNiaMvsjCEigtLm9Q1U='],
+        validators_threshold: '2',
+      },
+      moving: ['conn_sn', 'receipts.size'],
+      objectVersion: 1150033502,
+      watch: false,
+    },
+    {
+      kind: 'sui-object',
+      id: 'sodax-sui-rate-limits-state',
+      name: 'Sodax Sui rate limits state',
+      network: 'sui',
+      object: SUI_RATE_LIMITS_STATE,
+      type: `${SUI_RATE_LIMITS_ORIGINAL}::rate_limits::Config`,
+      owner: { kind: 'shared', initialSharedVersion: '626937110' },
+      // Who on the hub may change the limits (`hub_admin`, `hub_manager`, `hub_signers`: 20-byte addresses in base64),
+      // whether it is paused, and the per-token limit table: its id and size (a token added or removed is a change);
+      // the SUI and USDC entries are read below. `executed_messages` moves with every delivery (its id is compared).
+      fields: {
+        asset_manager: SUI_AM_ORIGINAL,
+        executed_messages: { id: '0xf27a50c222cf64096d5db33d474739e6f12cd42e5402e36354977d90968b2531' },
+        hub_admin: 'a+Okr71Zg2BDhby6caqjZFkY4uI=',
+        hub_chain_id: '146',
+        hub_manager: 'hBc8tNx0aG/RUFTtx63pvTtmy3c=',
+        hub_signers: ['j+8RuodLxj8534Fjab9yrEFO6ok='],
+        id: SUI_RATE_LIMITS_STATE,
+        latest_package_id: '0x7892534fced83e7445833e7d3e0ae8cb3eb8483e43903b293f3287ca079622f5',
+        paused: false,
+        publisher: { id: '0xa89984ca79f4ed43a8af22bb6c00ea79da9ec378f325c313f554db9112d50c16', module_name: 'rate_limits', package: '4a25336d949648eddf4b5cf78e46d67bc529efffe4a5cca5169164116a56ea48' },
+        token_configs: { id: SUI_LIMITS_TABLE, size: '19' },
+        version: '1',
+      },
+      moving: ['executed_messages.size'],
+      objectVersion: 1144923002,
+      watch: false,
+    },
+    tokenLimit({ id: 'sodax-sui-rate-limit-sui', name: 'Sodax Sui rate limit: SUI', token: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', object: '0xfe7847fad9bbb3d9417e8de88564b3f0ce493a40a66eb514378d22fc6e72fd6f', limit: { max_available: '43825908585600', rate_per_second: '1217386349' }, objectVersion: 1144922998 }),
+    tokenLimit({ id: 'sodax-sui-rate-limit-usdc', name: 'Sodax Sui rate limit: USDC', token: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', object: '0xf82dca4b4744a7ea482494217d3a0d637ba2315d83031319829c1350b076cb40', limit: { max_available: '30000000000', rate_per_second: '2777777' }, objectVersion: 1144923002 }),
+    // The asset manager's AdminCap reaches the executor set, which a read by id can't see whole: any use fails.
+    { ...suiCap({ id: 'sodax-sui-asset-manager-admin-cap', name: 'Sodax Sui asset manager AdminCap', object: '0xdfb3027814908203f8c7906175668005a3a613ddaea4fc14abe2f1a2a51912d6', type: `${SUI_AM_ORIGINAL}::asset_manager::AdminCap`, objectVersion: 1144922992 }), moveFails: true },
+    suiCap({ id: 'sodax-sui-connection-admin-cap', name: 'Sodax Sui connection AdminCap', object: '0x980768c9b90ca2e3d8bc8b2617abda83ce1cc173a5e57d571721927c2df5af12', type: `${SUI_CONNECTION_ORIGINAL}::connectionv3::AdminCap`, objectVersion: 550343793 }),
+    suiCap({ id: 'sodax-sui-rate-limits-admin-cap', name: 'Sodax Sui rate limits AdminCap', object: '0x5781a388855b379e816edd76708aab47984b0b0cc432c86f10095485651eaa97', type: `${SUI_RATE_LIMITS_ORIGINAL}::rate_limits::AdminCap`, objectVersion: 998336876 }),
+    // The UpgradeCaps of the packages version 11 links to (found among the multisig's objects by their `package`,
+    // 2026-12-18). A new version of one doesn't change what version 11 calls (its linkage is fixed), but it is Sodax
+    // acting on the deposit path's code: watched as the asset manager's cap is.
+    linkedCap({ id: 'sodax-sui-connection-upgrade-cap', name: 'Sodax Sui connection UpgradeCap', cap: '0x4a092cdb81710ae013db5e286142a8d3383239806ebbab6e7b9cc23843ad9f9f', package: '0x7fee13697e16c35acadce9b395e762aad015de8e817bac947638c33cbbaad64a', objectVersion: 629784215 }),
+    linkedCap({ id: 'sodax-sui-rate-limits-upgrade-cap', name: 'Sodax Sui rate limits UpgradeCap', cap: '0x41f51d2dfce2a6dd589c2d117587c0aee3206ac720292ea7547d97885becb2a0', package: '0x7892534fced83e7445833e7d3e0ae8cb3eb8483e43903b293f3287ca079622f5', objectVersion: 667237587 }),
+    linkedCap({ id: 'sodax-sui-dependency-upgrade-cap', name: 'Sodax Sui dependency 0x5a6a…f12e UpgradeCap', cap: '0x5ec2206b7b60f175e08fde6ae59a23733155e8a6594347a54a9a43439c20f88c', package: '0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4', objectVersion: 998336877 }),
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub
   // assets, the hub asset manager's settings and the message layer with its validators were added; again when Arbitrum
   // was added (20:02Z: Sonic 84,201,864, Base 71,305,190, Stellar 66,032,025, Arbitrum 533,941,660); and again, every
-  // record above, when piece F4's five networks were added (the values below).
+  // record above, when piece F4's five networks were added (the values below). Sui added 2026-12-18 (piece M5c), read
+  // again about 02:57Z with the dynamic fields and linked caps, its checkpoint the lower of the two providers'.
   read: {
     date: '2026-12-16',
-    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748 },
+    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748, sui: 357_155_996 },
     by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing, the asset managers\' settings and rate limits included (2026-12-16T22:03Z)',
   },
   sources: [

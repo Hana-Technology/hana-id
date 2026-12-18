@@ -21,13 +21,20 @@
 //     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
 //     that admin account's thresholds and signers, and every other value its instance stores (`settings`:
 //     `Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit` today; a key added or gone is a change);
+//   Sui (gRPC-web, piece M5c; lib/sui-program-read.ts): the chain identifier, the latest checkpoint's age and the two
+//     providers' gap (`GetServiceInfo`); the reviewed package's version, digest, module hashes and linkage table; its
+//     `UpgradeCap`'s owner, package, version and policy (a new version fails before Sodax switches the Config); the
+//     Config's, the connection State's and the rate limits' type, owner and recorded fields (the hub, the package the
+//     SDK calls, the validators); each admin cap's owner. An object version below the record is a stale or replayed
+//     answer and fails; a cap's version above it is a notice. The multisig is checked offline, from its keys;
 //
 // and compares each with the record, and the two providers with each other. Two values are watched, not compared
 // (D1140): the owning Safe's transaction counter (`nonce`, slot 5, read at the same block) and the Stellar instance's
 // last-change ledger (`lastModifiedLedgerSeq`). When one has moved since the record, the providers disagree on it, or
 // it can't be read, the check prints a NOTICE for a person to read: never a failure, and never a pass that would
 // otherwise fail. Only `eth_chainId`,
-// `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and `getLedgerEntries`:
+// `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`, `getLedgerEntries`, and Sui's
+// `GetServiceInfo` and `GetObject`:
 // nothing signs, nothing is sent.
 //
 // Any difference from the record, the providers disagreeing, a provider down, refusing, behind or stuck on an old
@@ -38,8 +45,9 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
+import { type SuiGrpcTransport, grpcWebTransport } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
 import {
   type EvmNetworkRecord,
@@ -47,16 +55,24 @@ import {
   type EvmProxyRecord,
   type EvmStorageRecord,
   type ProgramNetwork,
+  type ProgramNetworkRecord,
   type ProgramProvider,
   type ReviewedProgramRecord,
   type SafeRecord,
   type StellarAccountRules,
   type StellarContractRecord,
   type StellarNetworkRecord,
+  type SuiMultisigRecord,
+  type SuiNetworkRecord,
+  type SuiObjectRecord,
+  type SuiPackageRecord,
+  type SuiProgramRecord,
+  type SuiUpgradeCapRecord,
   REVIEWED_PROGRAM_RECORD,
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
+import { type SuiObjectRead, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
@@ -819,6 +835,254 @@ async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNe
   if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at[key] = Math.min(...latest);
 }
 
+/** The Move type of a package's `UpgradeCap`. */
+export const SUI_UPGRADE_CAP_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::package::UpgradeCap';
+
+/** How the check reaches a Sui provider: gRPC-web over `fetch` (tests pass recorded answers instead). */
+export type SuiTransportOf = (url: string) => SuiGrpcTransport;
+
+const SUISCAN_OBJECT = (id: string): string => `https://suiscan.xyz/mainnet/object/${id}/tx-blocks`;
+
+/** What the check compares of a Sui record (the read's fields of the same names), and the read's object version. */
+type SuiView = { view: object; version: bigint; read: SuiObjectRead };
+
+/**
+ * A Sui program's read on one provider, as the fields its record compares. Throws ProgramReadError for an answer of
+ * the wrong kind (a package that isn't one, a cap of another type). An object version below the record is a failure:
+ * a Sui object's version only grows, so the answer is stale or replayed.
+ */
+async function readSuiProgram(t: SuiGrpcTransport, p: Exclude<SuiProgramRecord, SuiMultisigRecord>): Promise<SuiView> {
+  if (p.kind === 'sui-package') {
+    const r = await readSuiObject(t, p.package, 'package', PROGRAM_CHECK_TIMEOUT_MS);
+    if (r.owner.kind !== 'immutable') throw new ProgramReadError(`${p.package} is not immutable (owner ${r.owner.kind}): not a package`);
+    const view = { package: r.objectId, version: r.version.toString(), digest: r.digest, modules: Object.fromEntries((r.modules ?? []).map((m) => [m.name, m.sha256])), linkage: r.linkage ?? [] };
+    return { view, version: r.version, read: r };
+  }
+  if (p.kind === 'sui-upgrade-cap') {
+    const r = await readSuiObject(t, p.cap, 'json', PROGRAM_CHECK_TIMEOUT_MS);
+    if (r.objectType !== SUI_UPGRADE_CAP_TYPE) throw new ProgramReadError(`${p.cap} is a ${r.objectType}, not an UpgradeCap`);
+    const j = r.json ?? {};
+    const keys = Object.keys(j).sort().join(',');
+    // `policy` is a u8, so a JSON number; `version` a u64, so a string; `package` the latest package's id.
+    if (keys !== 'id,package,policy,version' || j.id !== p.cap || typeof j.package !== 'string' || typeof j.version !== 'string' || typeof j.policy !== 'number' || !Number.isInteger(j.policy)) throw new ProgramReadError(`${p.cap}: an UpgradeCap's value out of shape (fields ${keys || 'none'})`);
+    const view = { owner: r.owner.kind === 'address' ? (r.owner.address ?? '') : `(${r.owner.kind})`, package: j.package, version: j.version, policy: String(j.policy) };
+    return { view, version: r.version, read: r };
+  }
+  const r = await readSuiObject(t, p.object, 'json', PROGRAM_CHECK_TIMEOUT_MS);
+  const j = r.json ?? {};
+  // Compared as the provider's JSON gives them, type for type; what moves (a field, or one key of an object field)
+  // must be there and is left out.
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(j)) if (!p.moving.includes(k)) fields[k] = v;
+  for (const m of p.moving) {
+    const [k, sub] = m.split('.') as [string, string | undefined];
+    const v = j[k];
+    if (sub === undefined) {
+      if (!Object.hasOwn(j, k)) throw new ProgramReadError(`${p.object}: its value has no ${k} (an answer out of shape)`);
+      continue;
+    }
+    if (typeof v !== 'object' || v === null || Array.isArray(v) || !Object.hasOwn(v, sub)) throw new ProgramReadError(`${p.object}: its value has no ${m} (an answer out of shape)`);
+    fields[k] = Object.fromEntries(Object.entries(fields[k] as Record<string, unknown>).filter(([x]) => x !== sub));
+  }
+  return { view: { type: r.objectType, owner: r.owner, fields }, version: r.version, read: r };
+}
+
+/** What the record holds for a Sui program, in the read's shape. */
+function suiRecordView(p: Exclude<SuiProgramRecord, SuiMultisigRecord>): object {
+  if (p.kind === 'sui-package') return { package: p.package, version: p.version, digest: p.digest, modules: p.modules, linkage: p.linkage };
+  if (p.kind === 'sui-upgrade-cap') return { owner: p.owner, package: p.package, version: p.version, policy: p.policy };
+  return { type: p.type, owner: p.owner, fields: p.fields };
+}
+
+/** The recorded object version a read must not go below, and whether moving above it is a notice. */
+function suiFloor(p: Exclude<SuiProgramRecord, SuiMultisigRecord>): { floor: bigint; watch: boolean; moveFails: boolean } {
+  if (p.kind === 'sui-package') return { floor: BigInt(p.version), watch: false, moveFails: false };
+  if (p.kind === 'sui-upgrade-cap') return { floor: BigInt(p.objectVersion), watch: true, moveFails: false };
+  return { floor: BigInt(p.objectVersion), watch: p.watch, moveFails: p.watch && p.moveFails === true };
+}
+
+const suiCounter = (net: SuiNetworkRecord, p: SuiUpgradeCapRecord | SuiObjectRecord, checkpoint: number): WatchedCounter => {
+  const object = p.kind === 'sui-upgrade-cap' ? p.cap : p.object;
+  return {
+    id: p.id,
+    what: `${p.name} ${object} on ${net.name}`,
+    field: 'object version',
+    recorded: p.objectVersion,
+    min: 1,
+    never: "A Sui object's version never goes down",
+    at: `about checkpoint ${checkpoint}`,
+    moved: () => `A transaction with it has run since (${p.kind === 'sui-upgrade-cap' ? 'an upgrade, or a change of its policy or owner' : 'an admin call'}).`,
+    look: () => `its transactions, ${SUISCAN_OBJECT(object)}, for ${UNDONE_HINT} (an upgrade, a new owner, a hub, validator, executor or rate-limit setting)`,
+    accept: (to) => `in ${RECORD_FILE}, change \`objectVersion: ${p.objectVersion}\` in the ${p.id} entry to \`objectVersion: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+  };
+};
+
+async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, nowS: number): Promise<void> {
+  const problem = providersProblem(net);
+  if (problem) out.failures.push(problem);
+  const live: { t: SuiGrpcTransport | null; label: string; checkpoint: number }[] = [];
+  for (const p of net.providers) {
+    const label = providerLabel(p.url);
+    try {
+      const t = transportOf(p.url);
+      const h = await readSuiHead(t, PROGRAM_CHECK_TIMEOUT_MS);
+      if (h.chainId !== net.chainIdentifier) throw new ProgramReadError(`${label} is on chain ${JSON.stringify(h.chainId)}, the record says ${net.name} (${net.chainIdentifier})`);
+      const age = nowS - h.timestampS;
+      if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck, or the answer is an old one`);
+      if (age < -MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest checkpoint ${h.checkpoint} is ${-age} s in the future: the answer is out of shape`);
+      live.push({ t, label, checkpoint: Number(h.checkpoint) });
+    } catch (e) {
+      out.failures.push(`${TAG} ${net.name}: ${label}: ${(e as Error).message}`);
+      live.push({ t: null, label, checkpoint: 0 });
+    }
+  }
+  let headsOk = live.every((l) => l.t !== null);
+  const cps = live.map((l) => l.checkpoint);
+  if (headsOk && Math.max(...cps) - Math.min(...cps) > net.maxHeightGap) {
+    out.failures.push(`${TAG} ${net.name}: the providers' latest checkpoints are ${Math.max(...cps) - Math.min(...cps)} apart (${live.map((l) => `${l.checkpoint} on ${l.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    headsOk = false;
+  }
+  const at = headsOk ? Math.min(...cps) : 0;
+  let allRead = headsOk;
+  for (const p of programs) {
+    if (p.kind === 'sui-multisig') continue; // offline: recordNetworkProblems
+    const reads: { label: string; read: object | null }[] = [];
+    const counters: CounterRead[] = [];
+    const { floor, watch, moveFails } = suiFloor(p);
+    for (const l of live) {
+      if (l.t === null) {
+        reads.push({ label: l.label, read: null });
+        counters.push({ label: l.label, value: null, why: `no checkpoint read on ${net.name} (above)` });
+        continue;
+      }
+      try {
+        const v = await readSuiProgram(l.t, p);
+        if (v.version < floor) throw new ProgramReadError(`object version ${v.version} on ${l.label} is below the record's ${floor}: a stale or replayed answer`);
+        if (moveFails && v.version > floor) {
+          out.failures.push(`${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable (the executor set), so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
+        }
+        out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: version ${v.version}, digest ${v.read.digest}, last transaction ${v.read.previousTransaction}, ${JSON.stringify(v.view)}`);
+        reads.push({ label: l.label, read: v.view });
+        counters.push({ label: l.label, value: Number(v.version), why: '' });
+      } catch (e) {
+        out.failures.push(`${TAG} ${p.id}: ${l.label}: ${(e as Error).message}`);
+        reads.push({ label: l.label, read: null });
+        counters.push({ label: l.label, value: null, why: (e as Error).message });
+        allRead = false;
+      }
+    }
+    judge(out, p.id, suiRecordView(p), reads);
+    if (watch && !moveFails && p.kind !== 'sui-package') watchCounter(out, suiCounter(net, p, at), counters);
+  }
+  // The checkpoint the run is recorded at only when every read answered: a partial run names none.
+  if (allRead) out.at[key] = at;
+}
+
+/**
+ * The record against core's Sui row (what the deposit reader pins): the package, the Config and the State it names
+ * at their first shared versions; the Config naming that package, hub 146 and the hub asset manager the record
+ * watches on Sonic, and a recorded rate limits' state; the State on relay id 21; an UpgradeCap for the Config's
+ * package line at the package's version.
+ */
+function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, sodax: SodaxSuiNetwork): string[] {
+  const problems: string[] = [];
+  const on = record.programs.filter((p) => p.network === key);
+  const objects = on.filter((p): p is SuiObjectRecord => p.kind === 'sui-object');
+  const pkg = on.find((p): p is SuiPackageRecord => p.kind === 'sui-package' && p.package === sodax.assetManager.package);
+  if (!pkg) problems.push(`${TAG} ${sodax.name}: no program on it is Sodax's Sui package ${sodax.assetManager.package}`);
+  const shared = (o: { objectId: string; initialSharedVersion: bigint }, what: string): SuiObjectRecord | undefined => {
+    const r = objects.find((x) => x.object === o.objectId);
+    if (!r || r.owner.kind !== 'shared' || r.owner.initialSharedVersion !== o.initialSharedVersion.toString()) {
+      problems.push(`${TAG} ${sodax.name}: Sodax's ${what} ${o.objectId} isn't recorded as shared at ${o.initialSharedVersion}`);
+      return undefined;
+    }
+    return r;
+  };
+  const config = shared(sodax.config, 'Config');
+  const state = shared(sodax.connection, 'connection State');
+  const hubManager = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.network === HUB.key && p.words.some((w) => w.label === 'connection'))?.contract.toLowerCase();
+  if (config) {
+    const f = config.fields;
+    if (f.latest_package_id !== sodax.assetManager.package.slice(2)) problems.push(`${TAG} ${config.id}: latest_package_id isn't recorded as the reviewed package ${sodax.assetManager.package}`);
+    if (f.hub_nid !== String(HUB.chainId)) problems.push(`${TAG} ${config.id}: hub_nid isn't recorded as ${HUB.chainId}`);
+    const ham = typeof f.hub_asset_manager === 'string' ? `0x${Buffer.from(f.hub_asset_manager, 'base64').toString('hex')}` : '';
+    // With no hub settings recorded, that fails on its own (below).
+    if (hubManager !== undefined && ham !== hubManager) problems.push(`${TAG} ${config.id}: hub_asset_manager ${ham || 'missing'} isn't the hub asset manager the record watches on Sonic`);
+    if (!objects.some((o) => o.object === f.rate_limit_state_id)) problems.push(`${TAG} ${config.id}: its rate_limit_state_id ${f.rate_limit_state_id ?? 'missing'} is no recorded Sui object`);
+  }
+  // The cap's `package` is the line's latest package: the reviewed one, at its version.
+  const cap = on.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-cap' && p.package === sodax.assetManager.package);
+  if (!cap) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded naming the reviewed package ${sodax.assetManager.package}`);
+  else if (pkg && cap.version !== pkg.version) problems.push(`${TAG} ${cap.id}: version ${cap.version} isn't the reviewed package's ${pkg.version}`);
+  if (state && state.fields.chain_id !== String(sodax.relayChainId)) problems.push(`${TAG} ${state.id}: chain_id isn't recorded as Sui's relay id ${sodax.relayChainId}`);
+  // Each line's AdminCap, owned by a recorded multisig and watched: the asset manager's, the connection's and the rate
+  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): its
+  // executor set is dynamic fields a read by id can't see whole; one executor field must be recorded.
+  const rateLimits = config ? objects.find((o) => o.object === config.fields.rate_limit_state_id) : undefined;
+  const lines: [SuiObjectRecord | undefined, string, string][] = [
+    [config, 'asset_manager', 'the asset manager'],
+    [state, 'connectionv3', 'the connection'],
+    [rateLimits, 'rate_limits', 'the rate limits'],
+  ];
+  for (const [holder, module, what] of lines) {
+    if (!holder) continue;
+    const type = `${holder.type.split('::')[0]}::${module}::AdminCap`;
+    const cap = objects.find((o) => o.type === type);
+    if (!cap || cap.owner.kind !== 'address' || !cap.watch) problems.push(`${TAG} ${sodax.name}: ${what}'s AdminCap (${type}) isn't recorded as an owned, watched cap`);
+    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`);
+  }
+  if (config && !objects.some((o) => o.dynamicField?.parent === config.object && o.dynamicField.keyType.endsWith('::asset_manager::ExecutorKey'))) problems.push(`${TAG} ${sodax.name}: no executor of the Config is recorded`);
+  // The UpgradeCap of each package version 11 links to (the framework's 0x1 and 0x2 aside), at the linked version.
+  for (const l of pkg?.linkage ?? []) {
+    if (/^0x0{63}[12]$/u.test(l.original)) continue;
+    const c = on.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-cap' && p.package === l.upgraded);
+    if (!c) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded for the linked package ${l.upgraded}`);
+    else if (c.version !== l.version) problems.push(`${TAG} ${c.id}: version ${c.version} isn't the linked version ${l.version}`);
+  }
+  return problems;
+}
+
+/**
+ * The Sui records' own problems, offline: each multisig's address is its members' hash; every cap's and every
+ * address-owned object's owner is a recorded multisig of its network; a package's modules and linkage are in shape.
+ */
+export function suiRecordProblems(record: ReviewedProgramRecord): string[] {
+  const problems: string[] = [];
+  const sui = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-'));
+  const multisigs = sui.filter((p): p is SuiMultisigRecord => p.kind === 'sui-multisig');
+  for (const m of multisigs) {
+    let address: string | null = null;
+    try {
+      address = suiMultisigAddress(m.members, m.threshold);
+    } catch (e) {
+      problems.push(`${TAG} ${m.id}: ${(e as Error).message}`);
+    }
+    if (address !== null && address !== m.address) problems.push(`${TAG} ${m.id}: its members and threshold make ${address}, not ${m.address}: the keys or the address are wrong`);
+    const weight = m.members.reduce((n, x) => n + x.weight, 0);
+    if (m.threshold > weight) problems.push(`${TAG} ${m.id}: threshold ${m.threshold} is more than its members' weight ${weight}`);
+  }
+  const isAdmin = (network: ProgramNetwork, a: string) => multisigs.some((m) => m.network === network && m.address === a);
+  for (const p of sui) {
+    if (p.kind === 'sui-upgrade-cap' && !isAdmin(p.network, p.owner)) problems.push(`${TAG} ${p.id}: its owner ${p.owner} is no recorded multisig on ${JSON.stringify(p.network)}`);
+    if (p.kind === 'sui-object' && p.dynamicField) {
+      let derived: string | null = null;
+      try {
+        derived = suiDynamicFieldId(p.dynamicField.parent, p.dynamicField.keyType, p.dynamicField.key);
+      } catch (e) {
+        problems.push(`${TAG} ${p.id}: ${(e as Error).message}`);
+      }
+      if (derived !== null && derived !== p.object) problems.push(`${TAG} ${p.id}: its parent and key make the dynamic field ${derived}, not ${p.object}`);
+      if (p.owner.kind !== 'object' || p.owner.address !== p.dynamicField.parent) problems.push(`${TAG} ${p.id}: a dynamic field must be owned by its parent ${p.dynamicField.parent}`);
+      if (!sui.some((x) => x.kind === 'sui-object' && x.network === p.network && (x.object === p.dynamicField!.parent || (typeof x.fields.token_configs === 'object' && (x.fields.token_configs as { id?: unknown })?.id === p.dynamicField!.parent)))) problems.push(`${TAG} ${p.id}: its parent ${p.dynamicField.parent} is no recorded object or table`);
+    }
+    if (p.kind === 'sui-object' && p.owner.kind === 'address' && !isAdmin(p.network, p.owner.address)) problems.push(`${TAG} ${p.id}: its owner ${p.owner.address} is no recorded multisig on ${JSON.stringify(p.network)}`);
+    if (p.kind === 'sui-object' && (p.moving.some((k) => Object.hasOwn(p.fields, k)) || Object.keys(p.fields).length === 0)) problems.push(`${TAG} ${p.id}: a field is both compared and moving, or none is compared`);
+    if ((p.kind === 'sui-upgrade-cap' || p.kind === 'sui-object') && !countOk(p.objectVersion, 1)) problems.push(`${TAG} ${p.id}: the record's objectVersion is ${JSON.stringify(p.objectVersion)}, not an object version`);
+    if (p.kind === 'sui-package' && (Object.keys(p.modules).length === 0 || Object.values(p.modules).some((h) => !/^[0-9a-f]{64}$/u.test(h)) || p.linkage.length === 0)) problems.push(`${TAG} ${p.id}: its modules or linkage are missing or out of shape`);
+  }
+  return problems;
+}
+
 /** Sodax's hub, as the record keys it: Sonic, chain 146. */
 const HUB = { key: 'sonic', chainId: 146 } as const;
 
@@ -843,18 +1107,31 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
  */
 /**
- * A network the watch records: EVM and Stellar. Sui became a Sodax network in piece M5b (its deposit reader, with no
- * caller and no entry); its records (the package, the Config and State, the caps, the hub's words for relay id 21)
- * come with piece M5c, so until then the watch neither expects nor reads them.
+ * A network the watch records: every Sodax network (EVM, Stellar and, since piece M5c, Sui). For Sui the record holds
+ * the package, the Config and State, the rate limits' state, the caps and the multisig; the hub's words for relay id 21
+ * on Sonic (relayMode, spokeAssetManager, assets, the validator set) are not recorded yet (they need a Sonic read), so
+ * the hub checks below cover the EVM and Stellar networks only (docs/operations.md "Sodax upgrade watch", "Not watched").
  */
-export type WatchedSodaxNetwork = Exclude<SodaxNetwork, { readonly kind: 'sui' }>;
-/** The Sodax networks the watch records today (WatchedSodaxNetwork). */
-export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS.filter((n): n is WatchedSodaxNetwork => n.kind !== 'sui');
-/** The hub assets of the networks the watch records. */
-export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => WATCHED_SODAX_NETWORKS.some((n) => n.id === h.network));
+export type WatchedSodaxNetwork = SodaxNetwork;
+/** The Sodax networks the watch records today (all of them). */
+export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS;
+/** The hub assets whose hub words the record holds: those of the EVM and Stellar networks. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => SODAX_NETWORKS.some((n) => n.id === h.network && n.kind !== 'sui'));
 
-export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS): string[] {
+export function recordNetworkProblems(
+  record: ReviewedProgramRecord,
+  networks: readonly WatchedSodaxNetwork[] = WATCHED_SODAX_NETWORKS,
+  hubAssets: readonly SodaxHubAsset[] = WATCHED_SODAX_HUB_ASSETS,
+  entries: readonly { readonly id: string; readonly network: string; readonly code: readonly string[] }[] = REVIEWED_PROGRAMS,
+): string[] {
   const problems: string[] = [];
+  // The guard for piece M5d: once any entry is on Sui or names a Sui record, the hub's words for a Sui network (relay
+  // id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held like any
+  // other network's, so a Sui entry can't land without them.
+  const suiRecords = new Set(record.programs.filter((p) => p.kind.startsWith('sui-')).map((p) => p.id));
+  const suiHub = entries.some((e) => networks.some((n) => n.kind === 'sui' && n.id === e.network) || e.code.some((c) => suiRecords.has(c)));
+  const skipHub = (n: WatchedSodaxNetwork): boolean => n.kind === 'sui' && !suiHub;
+  const assetsOf = (n: WatchedSodaxNetwork): readonly SodaxHubAsset[] => (n.kind === 'sui' ? SODAX_HUB_ASSETS : hubAssets).filter((x) => x.network === n.id);
   /** Keys that name the hub or a Sodax network rightly: only those are held to the shape below. */
   const good = new Set<ProgramNetwork>();
   const hub = Object.hasOwn(record.networks, HUB.key) ? record.networks[HUB.key] : undefined;
@@ -867,14 +1144,20 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
       problems.push(`${TAG} ${net.name}: the record keys it ${JSON.stringify(key)}, which is no Sodax network`);
       continue;
     }
-    const same = sodax.kind === 'evm' ? net.kind === 'evm' && net.chainId === sodax.chainId : net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase;
+    const same =
+      sodax.kind === 'evm' ? net.kind === 'evm' && net.chainId === sodax.chainId : sodax.kind === 'stellar' ? net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase : net.kind === 'sui' && net.chainIdentifier === sodax.chainIdentifier;
     if (!same || net.name !== sodax.name) {
-      const was = net.kind === 'evm' ? `chain ${net.chainId}` : `network ${JSON.stringify(net.networkPassphrase)}`;
-      const is = sodax.kind === 'evm' ? `chain ${sodax.chainId}` : `network ${JSON.stringify(sodax.networkPassphrase)}`;
+      const where = (n: ProgramNetworkRecord | SodaxNetwork): string => (n.kind === 'evm' ? `chain ${n.chainId}` : n.kind === 'stellar' ? `network ${JSON.stringify(n.networkPassphrase)}` : `Sui chain ${JSON.stringify(n.kind === 'sui' && 'chainIdentifier' in n ? n.chainIdentifier : '')}`);
+      const was = where(net);
+      const is = where(sodax);
       problems.push(`${TAG} ${net.name}: keyed ${JSON.stringify(key)} on ${was}, but Sodax's ${JSON.stringify(key)} is ${sodax.name} on ${is}`);
       continue;
     }
     good.add(key);
+    if (sodax.kind === 'sui') {
+      problems.push(...suiRowProblems(record, key, sodax));
+      continue;
+    }
     const manager = sodax.assetManager.toLowerCase();
     const onIt = record.programs.filter((p) => p.network === key);
     if (!onIt.some((p) => (p.kind === 'evm-proxy' ? p.proxy.toLowerCase() === manager : p.kind === 'stellar-contract' ? p.contract.toLowerCase() === manager : false))) {
@@ -893,11 +1176,12 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
   if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
   else {
     for (const n of networks) {
+      if (skipHub(n)) continue; // not recorded yet (WatchedSodaxNetwork); required once a Sui entry exists
       const relay = n.relayChainId;
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
-      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.assetManager}`);
-      for (const h of hubAssets.filter((x) => x.network === n.id)) {
+      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.assetManager}`);
+      for (const h of assetsOf(n)) {
         if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
           problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);
         }
@@ -933,6 +1217,7 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
     const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
     if (hubValidators) {
       for (const n of networks) {
+        if (skipHub(n)) continue;
         if (!wordOf(hubValidators, `perChain[${n.relayChainId}] validators length`) || !wordOf(hubValidators, `perChain[${n.relayChainId}] threshold`)) problems.push(`${TAG} ${hubValidators.id}: no validator set for Sodax's ${n.name} (perChain[${n.relayChainId}])`);
       }
     }
@@ -958,29 +1243,30 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
     const settings = (c as { settings?: unknown }).settings;
     if (typeof settings !== 'object' || settings === null || Array.isArray(settings) || Object.values(settings).some((v) => typeof v !== 'string' || v === '')) problems.push(`${TAG} ${c.id}: the record's settings are missing or not each a value: record every value the instance stores but Admin`);
   }
+  problems.push(...suiRecordProblems(record));
   return problems;
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
-export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[] }): Promise<ReviewedProgramsResult> {
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly WatchedSodaxNetwork[]; suiTransport?: SuiTransportOf }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
   // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
-  const networks: readonly [ProgramNetwork, EvmNetworkRecord | StellarNetworkRecord][] = Object.entries(record.networks);
+  const networks: readonly [ProgramNetwork, ProgramNetworkRecord][] = Object.entries(record.networks);
   const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
   // The record's networks against Sodax's own table: a network keyed wrongly fails, and its programs are affected.
   out.failures.push(...recordNetworkProblems(record, opts.networks));
   // A program on a network the record doesn't have, or on one of the other kind, can't be checked: that fails.
   for (const p of record.programs) {
-    const kind = p.kind === 'stellar-contract' ? 'stellar' : 'evm';
-    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${kind === 'evm' ? 'EVM' : 'Stellar'} network ${JSON.stringify(p.network)}`);
+    const kind = p.kind === 'stellar-contract' ? 'stellar' : p.kind.startsWith('sui-') ? 'sui' : 'evm';
+    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${kind === 'evm' ? 'EVM' : kind === 'sui' ? 'Sui' : 'Stellar'} network ${JSON.stringify(p.network)}`);
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
-    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && p.network === key);
+    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && !p.kind.startsWith('sui-') && p.network === key);
     if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, opts.fetch, nowS);
   }
   for (const [key, net] of networks) {
@@ -988,7 +1274,22 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     const programs = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract' && p.network === key);
     if (programs.length > 0) await checkStellar(out, key, net, programs, opts.fetch, nowS);
   }
+  const suiTransport: SuiTransportOf = opts.suiTransport ?? ((url) => grpcWebTransport(url, opts.fetch, PROGRAM_CHECK_BODY_LIMIT));
+  for (const [key, net] of networks) {
+    if (net.kind !== 'sui') continue;
+    const programs = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
+    if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, nowS);
+  }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
+  return finish(out, record);
+}
+
+/**
+ * The result's last part: each program affected by its own failures or its network's, and the watched counters'
+ * notices, whose wording rests on the whole result (D1140).
+ */
+function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgramsResult {
+  const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
   // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
   // record's providers of that network not two independent https ones): either way it wasn't checked.
   const networkFailed = (net: { name: string; providers: readonly ProgramProvider[] }): boolean => {
@@ -1011,13 +1312,32 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   return result;
 }
 
+/**
+ * Only the Sui networks of the record, on both providers (no other network asked, no table compared): for the Sui
+ * tests (test/reviewed-programs-sui.test.ts). The full check (checkReviewedPrograms) runs the same reads.
+ */
+export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
+  const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
+  const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
+  const nowS = Math.floor((opts.now ?? (() => new Date()))().getTime() / 1000);
+  const sui = { ...record, programs: record.programs.filter((p) => p.kind.startsWith('sui-')) };
+  for (const [key, net] of Object.entries(record.networks)) {
+    if (net.kind !== 'sui') continue;
+    const programs = sui.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
+    if (programs.length > 0) await checkSui(out, key, net, programs, opts.suiTransport, nowS);
+  }
+  return finish(out, sui);
+}
+
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
   env), on both recorded public providers of its network: EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
   its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
   wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
   words of the hub asset manager's settings and the message layer's validator sets; Stellar the
-  contract's Wasm hash, its Admin's signers and every other value its instance stores. Any difference from the record, the providers disagreeing, a provider
+  contract's Wasm hash, its Admin's signers and every other value its instance stores; Sui the package (version,
+  modules, linkage), its UpgradeCap, the Config, connection State and rate limits' fields, and each admin cap's
+  owner. Any difference from the record, the providers disagreeing, a provider
   down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). The owner Safe's
   transaction counter (nonce) and the Stellar instance's last-change ledger are watched, not compared: when one has
   moved, the providers disagree on it or it can't be read, a NOTICE says what to look at and the one-line record edit
@@ -1030,13 +1350,13 @@ export const noticeLines = (n: string, indent = ''): string[] => n.split('\n').m
 export const noticesSummary = (notices: readonly string[]): string => (notices.length === 0 ? '' : `; ${notices.length} notice${notices.length === 1 ? '' : 's'} above for a person to read (not failures)`);
 
 /** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise; a notice never changes it. */
-export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord } = {}): Promise<number> {
+export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord; suiTransport?: SuiTransportOf } = {}): Promise<number> {
   const args = parseCli(argv, {});
   if (args.positionals.length !== 1) throw new CliError('Name one env');
   const m = (deps.loadManifest ?? loadEnv)(args.positionals[0]!);
   const log = deps.log ?? ((line: string) => console.log(line));
   log(`${m.name}: Sodax's programs are on mainnet; the record is the same for every env`);
-  const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}) });
+  const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}), ...(deps.suiTransport ? { suiTransport: deps.suiTransport } : {}) });
   for (const l of r.lines) log(l);
   for (const f of r.failures) log(`FAIL ${f}`);
   for (const a of r.affects) log(`  affected: ${a}`);

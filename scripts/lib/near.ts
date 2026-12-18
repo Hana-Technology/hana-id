@@ -218,7 +218,8 @@ export class NearRpc {
       try {
         return await this.once<T>(method, params, limit);
       } catch (err) {
-        if (limit.aborted) throw new ReadTimeLimit(`NEAR RPC gave no answer to ${method} within ${READ_RETRY_BUDGET_MS / 1000} s`);
+        // A JSON-RPC answer that lands as the limit runs out keeps its meaning (an unknown account is still null).
+        if (limit.aborted && !(err instanceof RpcError)) throw new ReadTimeLimit(`NEAR RPC gave no answer to ${method} within ${READ_RETRY_BUDGET_MS / 1000} s`);
         if (!(err instanceof NoAnswer) || attempt >= READ_MAX_TRIES) throw unwrap(err);
         const base = BACKOFF_MS[attempt - 1]!;
         const jittered = Math.round(base * (0.8 + 0.4 * this.random()));
@@ -351,7 +352,7 @@ export class NearRpc {
     const deadline = this.now() + timeoutMs;
     const settled = (o: FinalOutcome | null): o is FinalOutcome => !!o && ('SuccessValue' in o.status || 'Failure' in o.status);
     while (!settled(outcome)) {
-      if (this.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}`);
+      if (this.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}: it may or may not have landed: read the chain before sending again`);
       await this.sleep(1000);
       try {
         outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });

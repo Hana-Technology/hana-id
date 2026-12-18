@@ -103,7 +103,7 @@ describe('NearRpc read retries', () => {
     const c = clock();
     const rpc = new NearRpc('https://rpc.invalid', undefined, c.deps);
     const err = await rpc.sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', [], 5_000).catch((e: Error) => e);
-    expect((err as Error).message).toMatch(/^Timed out waiting for transaction [1-9A-HJ-NP-Za-km-z]{43,44}$/u);
+    expect((err as Error).message).toMatch(/^Timed out waiting for transaction [1-9A-HJ-NP-Za-km-z]{43,44}: it may or may not have landed: read the chain before sending again$/u);
     expect(calls.send_tx).toBe(1);
     expect(calls.tx).toBeGreaterThan(1);
     await expect(rpc.call('broadcast_tx_commit', ['x'])).rejects.toThrow('NEAR RPC HTTP 503');
@@ -285,5 +285,15 @@ describe('NearRpc read retries', () => {
     expect(await new NearRpc('https://rpc.invalid', 60_000, deps).chainId()).toBe('testnet');
     expect(limits).toEqual([20_000, 15_000]);
     expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+
+  it('a JSON-RPC answer that lands as the limit runs out keeps its meaning: an unknown account is still null', async () => {
+    const ctl = new AbortController();
+    vi.stubGlobal('fetch', async () => {
+      ctl.abort(new DOMException('limit', 'TimeoutError'));
+      return Response.json({ error: { cause: { name: 'UNKNOWN_ACCOUNT' }, data: 'nobody.testnet does not exist' } });
+    });
+    const rpc = new NearRpc('https://rpc.invalid', undefined, { ...clock().deps, timeoutSignal: () => ctl.signal });
+    expect(await rpc.account('nobody.testnet')).toBeNull();
   });
 });

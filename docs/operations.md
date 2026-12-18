@@ -2098,7 +2098,7 @@ wait. A JSON-RPC error is an answer and is never retried (an unknown account, a 
 repeats what the client already retried. A **send** (`send_tx`; any method not on the list) is made exactly once,
 whatever comes back. A 429 on it is a refusal: the step ends with `NEAR rejected transaction <hash>: NEAR RPC HTTP
 429`. A 408, 502, 503, 504 or network failure on it leaves it unknown, so the step waits for the transaction by its
-hash (up to 2 minutes, reads retried) and reports what landed, or `Timed out waiting for transaction <hash>`; then
+hash (up to 2 minutes, reads retried) and reports what landed, or `Timed out waiting for transaction <hash>: it may or may not have landed: read the chain before sending again`; then
 read the chain (or run the step again: its checks refuse a vote or proposal already made) before sending anything
 else. This is the Tech Lead's 2026-12-18 choice, in the terminal commands and the deploy console alike (both use this
 client); the API's own fallbacks (`apiRpcFallbacks`) are separate.

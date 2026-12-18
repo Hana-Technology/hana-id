@@ -45,7 +45,8 @@
     "evm-preview-probe": "tsx evm-preview-probe.ts",
     "solana-provider-probe": "tsx solana-provider-probe.ts",
     "sui-provider-probe": "tsx sui-provider-probe.ts",
-    "sui-package-diff": "tsx sui-package-diff.ts"
+    "sui-package-diff": "tsx sui-package-diff.ts",
+    "solana-program-keep": "tsx solana-program-keep.ts"
   },
   "dependencies": {
     "@hana-id/console-core": "workspace:*",

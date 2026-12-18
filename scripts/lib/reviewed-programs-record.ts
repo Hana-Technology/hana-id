@@ -16,6 +16,12 @@
 // connection's State (who signs deliveries), the rate limits' state, and who owns each cap (a 2-of-4 multisig, its
 // address recomputed from its keys).
 //
+// Sodax's Solana programs (piece M6c) are upgradeable by the BPF upgradeable loader: the code is the program-data
+// account's bytes after its 45-byte head, which holds the last-deploy slot and the upgrade authority. All three
+// programs' authority is vault 0 of a Squads v4 multisig (2 of 3, no time lock), the vault derived again offline from
+// the multisig. The record holds each program's head and code hash, the accounts the deposit runs through, decoded, and
+// the multisig; the asset manager's and the connection's heads and the config's hash are gate 1's pins too.
+//
 // Updating the record is a re-review, never a way to make the check pass: change a value here only after the two
 // people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
 // their note. docs/operations.md "Sodax upgrade watch" says what to do when the check fails.
@@ -43,6 +49,7 @@
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the Tech Lead has read the new code's fee lines.
 
+import type { SolanaAccountLayout } from './solana-program-read.ts';
 import { suiStringKey } from './sui-program-read.ts';
 
 /**
@@ -374,9 +381,92 @@ export interface SuiMultisigRecord {
 
 export type SuiProgramRecord = SuiPackageRecord | SuiUpgradeCapRecord | SuiObjectRecord | SuiMultisigRecord;
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord | SuiProgramRecord;
+/**
+ * Solana mainnet (piece M6c), read over JSON-RPC (lib/solana-program-read.ts): its genesis hash, two providers of
+ * different operators (both must answer and agree), and the most their latest finalized slots may differ by.
+ */
+export interface SolanaNetworkRecord {
+  readonly kind: 'solana';
+  readonly name: string;
+  /** base58 of the genesis block's hash (getGenesisHash). */
+  readonly genesisHash: string;
+  /** The most the two providers' latest finalized slots, and their answers' slots, may differ by (about two minutes). */
+  readonly maxHeightGap: number;
+  /** JSON-RPC endpoints: exactly two, different operators. */
+  readonly providers: readonly [ProgramProvider, ProgramProvider];
+}
 
-export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord;
+/**
+ * An upgradeable Solana program: its program-data account (the loader's address for it, derived offline) holds the
+ * code after a 45-byte head (kind 3, the slot the code was last deployed in, the upgrade authority). Any upgrade moves
+ * the slot; `SetAuthority` changes the authority; both, the size and the code's sha256 are compared.
+ */
+export interface SolanaProgramRecord {
+  readonly kind: 'solana-program';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly program: string;
+  readonly programData: string;
+  readonly lastDeploySlot: number;
+  /** null once frozen (still a change from a recorded authority). */
+  readonly upgradeAuthority: string | null;
+  /** The program-data account's whole size: the head and the code. */
+  readonly size: number;
+  /** sha256 of the code (every byte after the head), hex: what solana-program-keep.ts prints and writes. */
+  readonly codeSha256: string;
+}
+
+/**
+ * A Solana account a Sodax deposit or delivery rests on: its owning program, size, and its data decoded by `layout`
+ * (lib/solana-program-read.ts decodeSolanaAccount) into `fields`, each compared as text. What moves with ordinary use
+ * (a message counter, a balance, lamports) is not a field. `sha256` (all of the data) is compared too where nothing
+ * in the account moves. With `notice`, a difference is a NOTICE for a person to read, never a failure (what nothing
+ * reads, as a published interface); the sentence says why.
+ */
+export interface SolanaAccountRecord {
+  readonly kind: 'solana-account';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly address: string;
+  /** The program that owns the account. */
+  readonly owner: string;
+  readonly layout: SolanaAccountLayout;
+  readonly size: number;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly sha256?: string;
+  readonly notice?: string;
+}
+
+/**
+ * A Squads v4 multisig (Sodax's upgrade authority is one of its vaults): who its members are and what each may do,
+ * the threshold, the time lock, the config authority (none: the members change only by their own vote) and the rent
+ * collector, compared. Each recorded vault is the multisig's address for that index, derived offline (no provider is
+ * asked). The transaction index (one more per proposal) is watched, not compared: a move prints a NOTICE.
+ */
+export interface SolanaSquadsRecord {
+  readonly kind: 'solana-squads';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly multisig: string;
+  readonly creator: string;
+  readonly configAuthority: string | null;
+  readonly threshold: number;
+  readonly timeLock: number;
+  readonly rentCollector: string | null;
+  /** Permissions: a mask of 1 (initiate), 2 (vote), 4 (execute). */
+  readonly members: readonly { readonly member: string; readonly permissions: number }[];
+  readonly vaults: readonly { readonly index: number; readonly address: string }[];
+  readonly transactionIndex: number;
+}
+
+export type SolanaRecord = SolanaProgramRecord | SolanaAccountRecord | SolanaSquadsRecord;
+
+export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord;
+
+export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord | SolanaNetworkRecord;
 
 /** The record, over its own networks `N` (by default any keys: the check reads whichever the record has). */
 export interface ReviewedProgramRecord<N extends Readonly<Record<ProgramNetwork, ProgramNetworkRecord>> = Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>> {
@@ -457,6 +547,38 @@ const SUI_EXECUTOR = '0x03008bd97a9af82c038d924823959e2277de480cd9ae735e12eef812
 /** The asset manager's version 9 package, where `ExecutorKey` was first defined. */
 const SUI_AM_V9 = '0xe5f0bfc0dcb121b5130e05f6739b4d82431580ae8b0302640a022be0de771845';
 const STRING_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000001::string::String';
+
+// Solana (piece M6c): Sodax's programs and the accounts the record names more than once.
+const SOLANA_AM = 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH';
+const SOLANA_AM_CONFIG = '5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL';
+const SOLANA_CONNECTION = 'GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB';
+/** The rate-limit program the asset manager's config names (Sodax's SDK names an older, closed one). */
+const SOLANA_RATE_LIMIT = 'Dv2eWUQmZ5vqqLvvPMq7Z54tW3eAwJ5chAeXYWYnmCPk';
+const SOLANA_RATE_LIMIT_STATE = 'DhbJQ5MR47go6B9NVemCeePqtA28DC5EHJGLMt97jeQ6';
+/** Sodax's Squads v4 multisig, and its vault 0: the upgrade authority and owner of everything below. */
+const SOLANA_MULTISIG = 'c76Nx76gEMd82nTvHxpvvVfk3cdtu4g6hyeY51ySTmE';
+const SOLANA_VAULT = '5eJYXYhqxsTgBZmp7CJkoBQpRe2bEWnQZdT3iwaqh715';
+const SOLANA_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const SOLANA_SYSTEM_PROGRAM = '11111111111111111111111111111111';
+/** The one plain key that can rewrite the programs' published interfaces (and nothing else). */
+const SOLANA_INTERFACE_AUTHORITY = 'HEtNFmfHts8Wh3tCjLnx57YsdhH1V8S2wDUL7wZVLmQv';
+
+const solanaProgram = (r: Omit<SolanaProgramRecord, 'kind' | 'network' | 'upgradeAuthority'>): SolanaProgramRecord => ({ kind: 'solana-program', network: 'solana', upgradeAuthority: SOLANA_VAULT, ...r });
+const solanaAccount = (r: Omit<SolanaAccountRecord, 'kind' | 'network' | 'fields'>): Omit<SolanaAccountRecord, 'fields'> => ({ kind: 'solana-account', network: 'solana', ...r });
+const idl = (r: { id: string; name: string; address: string; owner: string; size: number; length: number; sha256: string }): SolanaAccountRecord => ({
+  kind: 'solana-account',
+  network: 'solana',
+  id: r.id,
+  name: r.name,
+  address: r.address,
+  owner: r.owner,
+  layout: 'anchor-idl',
+  size: r.size,
+  fields: { authority: SOLANA_INTERFACE_AUTHORITY, length: String(r.length), rest: `${r.size - 44 - r.length} zero bytes` },
+  sha256: r.sha256,
+  notice: 'A published interface: nothing reads it, and its key can rewrite only it, never the code.',
+});
 
 /**
  * One token's rate limit on Sui: the rate limits' table entry (a dynamic field `String -> RateLimitConfig` of the
@@ -665,6 +787,19 @@ const NETWORKS = {
       { url: 'https://rpc-mainnet.suiscan.xyz', operator: 'Blockberry (Suiscan)' },
     ],
   },
+  // Piece M6c: Solana mainnet, read over JSON-RPC at the finalized commitment (the M6 plan's pair: PublicNode and the
+  // Solana Foundation, whose endpoint refuses browsers but not a script). About 0.4 s a slot, so 300 slots is about
+  // two minutes.
+  solana: {
+    kind: 'solana',
+    name: 'Solana',
+    genesisHash: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    maxHeightGap: 300,
+    providers: [
+      { url: 'https://solana-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
+      { url: 'https://api.mainnet-beta.solana.com', operator: 'Solana Foundation' },
+    ],
+  },
 } satisfies Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>;
 
 export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
@@ -732,6 +867,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'relayMode[2]', slot: '0x6add646517a5b0f6793cd5891b7937d28a5b2981a5d88ebc7cd776088fea9041', value: ZERO_WORD },
         // Sui (relay 21; piece M5d): read 2026-12-18 at Sonic block 84,264,068 from both providers, agreeing.
         { label: 'relayMode[21]', slot: '0xb29f796e1978e2043677a1f0396c8f9106e30db6bae4734a9de4f7fffa6f3fb8', value: ZERO_WORD },
+        // Solana (relay 1; piece M6c): read 2026-12-18 at Sonic block 84,276,509 from PublicNode and dRPC, agreeing.
+        { label: 'relayMode[1]', slot: '0xad67d757c34507f157cacfa2e3153e9f260a2244f30428821be7be64587ac55f', value: ZERO_WORD },
         // Short bytes (20): the data and its length (2 × 20) in one word.
         { label: 'spokeAssetManager[30]', slot: '0x6117fee2f1274e1b392d2c3fe842478040a980d896757f38cbfe2ceebfa9f55f', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         // Long bytes (40, the Stellar asset manager's ScVal XDR): 2 × 40 + 1 in the slot, the data at keccak256(slot).
@@ -752,6 +889,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'spokeAssetManager[21] data 2', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8e', value: '0x32323a3a61737365745f6d616e616765723a3a30786362373334363333393334' },
         { label: 'spokeAssetManager[21] data 3', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f8f', value: '0x3062376638646561343066636166623730373231646332666366613765383632' },
         { label: 'spokeAssetManager[21] data 4', slot: '0x19a33e3511799d9c0109227281b7e4367fe564d69398721a7f7adfd0ff0a3f90', value: '0x3661383966643935346434366331663932386236310000000000000000000000' },
+        // Solana: 32 bytes (a long `bytes`: 2 × 32 + 1 = 65), the asset manager program's id; equal to the getter.
+        { label: 'spokeAssetManager[1]', slot: '0xa15bc60c955c405d20d9149c709e2460f1c2d9a497496a7f46004d1772c3054c', value: numberWord(65) },
+        { label: 'spokeAssetManager[1] data 0', slot: '0x2c644dcf44e265ba93879b2da89e1b16ab48fc5eb8e31bc16b0612d6da8463f1', value: '0x914cfa157e58723b0533b6c4c5161e94cf89bea4fba431eeaa2d7fb13c4a809c' },
         // What a deposit of each token mints on the hub (`overrideToken` re-points it).
         { label: 'assets[30][ETH]', slot: '0xc17aa066ad4087c6bd0a5a817dd9425f941370a971b89568f7daf6a4c0c1fe0e', value: addressWord('0x70178089842be7f8e4726b33f0d1569db8021faa') },
         { label: 'assets[30][USDC]', slot: '0xa8ee91b8b5881cdf7126af1e463c8d20576b1fd1596dc122af68f50b3c4e0297', value: addressWord('0x72e852545b024ddcbc5b70c1bcbdaa025164259c') },
@@ -773,6 +913,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         // Sui's keys are the UTF-8 coin type with "0x" and the full 64-character address, as the deposit's `token` is.
         { label: 'assets[21][SUI]', slot: '0xa83ac3c0cd15c90759365aa7503b401938ec715cf6ea03cc130e38f91fdb1258', value: addressWord('0x4676b2a551b25c04e235553c1c81019337384673') },
         { label: 'assets[21][USDC]', slot: '0xf50e363011b577ceda3c207ff37a376430b2d940cff425ad233b8726dd01c576', value: addressWord('0x5635369c8a29a081d26c2e9e28012fca548ba0cb') },
+        // Solana's keys are 32 bytes: zeros for SOL, the mint for a token (as the deposit's `token` is).
+        { label: 'assets[1][SOL]', slot: '0xa854ba23287a95c22b66b66e4f07bb2441b3fd4ecec9d0720a55aaffc00a6db4', value: addressWord('0x0c09e69a4528945de6d16c7e469dea6996fdf636') },
+        { label: 'assets[1][USDC]', slot: '0xf09cf92222e24681af7d1eccf1cd610e5eaeed1fd1e26f1b7380d9533e135a7b', value: addressWord('0xc3f020057510ffe10ceb882e1b48238b43d78a5e') },
       ],
     },
     proxy({
@@ -844,6 +987,12 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'perChain[21] validators[1]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68eb', value: addressWord(VALIDATOR_B) },
         { label: 'perChain[21] validators[2]', slot: '0x2df1867bd6407ab07695ab737b8c36141b335b380b049ab6e98255807ddf68ec', value: addressWord(VALIDATOR_C) },
         { label: 'perChain[21] threshold', slot: '0xdcae836ed36bf3d20474cfcca00229d5b3b00239a2a956d8ca4bf29e25a7143d', value: numberWord(3) },
+        // Solana (relay 1; piece M6c), read 2026-12-18 at Sonic block 84,276,509 from PublicNode and dRPC: the same three, three of three.
+        { label: 'perChain[1] validators length', slot: '0x1471eb6eb2c5e789fc3de43f8ce62938c7d1836ec861730447e2ada8fd81017b', value: numberWord(3) },
+        { label: 'perChain[1] validators[0]', slot: '0x5ab3c568e6b9e23c87101e15642000038e2a634c0eba9355f868407d119483c2', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[1] validators[1]', slot: '0x5ab3c568e6b9e23c87101e15642000038e2a634c0eba9355f868407d119483c3', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[1] validators[2]', slot: '0x5ab3c568e6b9e23c87101e15642000038e2a634c0eba9355f868407d119483c4', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[1] threshold', slot: '0x1471eb6eb2c5e789fc3de43f8ce62938c7d1836ec861730447e2ada8fd81017c', value: numberWord(3) },
       ],
     },
     proxy({
@@ -879,6 +1028,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // hub assets' usual proxy build.
     hubAsset({ id: 'sodax-hub-asset-sui-sui', name: 'Sodax hub asset: Sui SUI', proxy: '0x4676b2a551b25c04e235553c1c81019337384673', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-sui-usdc', name: 'Sodax hub asset: Sui USDC', proxy: '0x5635369c8a29a081d26c2e9e28012fca548ba0cb', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    // Solana's two (piece M6c; read 2026-12-18 at Sonic block 84,276,509, PublicNode and dRPC): the same implementation
+    // and the hub assets' usual proxy build, owned by the hub asset manager.
+    hubAsset({ id: 'sodax-hub-asset-solana-sol', name: 'Sodax hub asset: Solana SOL', proxy: '0x0c09e69a4528945de6d16c7e469dea6996fdf636', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-solana-usdc', name: 'Sodax hub asset: Solana USDC', proxy: '0xc3f020057510ffe10ceb882e1b48238b43d78a5e', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     // Its nonce read 2026-12-16T19:58Z at Sonic block 84,201,745, both providers agreeing (D1140).
     safe('sonic', { nonce: 449 }),
     proxy({
@@ -1424,6 +1577,109 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     linkedCap({ id: 'sodax-sui-connection-upgrade-cap', name: 'Sodax Sui connection UpgradeCap', cap: '0x4a092cdb81710ae013db5e286142a8d3383239806ebbab6e7b9cc23843ad9f9f', package: '0x7fee13697e16c35acadce9b395e762aad015de8e817bac947638c33cbbaad64a', objectVersion: 629784215 }),
     linkedCap({ id: 'sodax-sui-rate-limits-upgrade-cap', name: 'Sodax Sui rate limits UpgradeCap', cap: '0x41f51d2dfce2a6dd589c2d117587c0aee3206ac720292ea7547d97885becb2a0', package: '0x7892534fced83e7445833e7d3e0ae8cb3eb8483e43903b293f3287ca079622f5', objectVersion: 667237587 }),
     linkedCap({ id: 'sodax-sui-dependency-upgrade-cap', name: 'Sodax Sui dependency 0x5a6a…f12e UpgradeCap', cap: '0x5ec2206b7b60f175e08fde6ae59a23733155e8a6594347a54a9a43439c20f88c', package: '0xae195d2f41acbd290738d306a6ff360d1a86e0c10544b6377e1988889b50caa4', objectVersion: 998336877 }),
+    // Solana (piece M6c). Read 2026-12-18 about 19:15 UTC from PublicNode and the Solana Foundation at the finalized
+    // commitment, agreeing on every value (about slot 482,979,405). One Squads v4 multisig, 2 of 3 with no time lock,
+    // holds all of it through its vault 0: the three programs' code, the asset manager's config (where deposits go on
+    // the hub) and the connection's config (who signs deliveries). Field names are the programs' published interfaces',
+    // held to the bytes; the rate-limit program and its state are the ones the asset manager's config names, not the
+    // older id in Sodax's SDK.
+    solanaProgram({ id: 'sodax-solana-asset-manager', name: 'Sodax Solana asset manager', program: 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH', programData: 'xQdZRWaGxWURHguoFfGUUUkssR2Zf1noEi5Z1Na6sWz', lastDeploySlot: 423_546_071, size: 531_765, codeSha256: 'b0fda7ae23ebeaa4a177bf140d9e203812c3ffd3a50bbdb63aa2b4593bc3500a' }),
+    solanaProgram({ id: 'sodax-solana-connection', name: 'Sodax Solana connection', program: 'GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB', programData: 'FoiTEQ29B13yZSrBQoBW7V75dSWUbmL6kjnsTi6BGNUL', lastDeploySlot: 462_390_283, size: 288_725, codeSha256: 'a5186263cfe7e4461dfeb9eedeec0c6bf24bd5ef147751b77754dbc07078fa6d' }),
+    solanaProgram({ id: 'sodax-solana-rate-limit', name: 'Sodax Solana rate limit', program: SOLANA_RATE_LIMIT, programData: 'Fbh971sDdqPQFHETC3KtS8jSgDPeQV2XJsk5jun5LNnk', lastDeploySlot: 435_698_076, size: 400_381, codeSha256: '6b29902cf876208da548943ba837a222955c601db1f62e42d054e3d640132d06' }),
+    {
+      // Every field gate 1 hashes (the same 219 bytes, so `sha256` is gate 1's pin): no field moves with a deposit.
+      ...solanaAccount({ id: 'sodax-solana-asset-manager-config', name: 'Sodax Solana asset manager config', address: SOLANA_AM_CONFIG, owner: SOLANA_AM, layout: 'sodax-asset-manager-config', size: 219 }),
+      fields: { owner: SOLANA_VAULT, hubChainId: '146', hubAssetManager: HUB_ASSET_MANAGER, connectionProgram: SOLANA_CONNECTION, rateLimitProgram: SOLANA_RATE_LIMIT, rateLimitConfig: SOLANA_RATE_LIMIT_STATE, bump: '255', proposedOwner: SOLANA_VAULT, minRent: '1000000', rest: 'none' },
+      sha256: '343b38dc6eda14e8d302a410eae1eef5005794252019aed9ada65dfdce6ce8b9',
+    },
+    {
+      // Who signs deliveries to Solana. The message counter (`sn`) moves with every message and is left out.
+      ...solanaAccount({ id: 'sodax-solana-connection-config', name: 'Sodax Solana connection config', address: '4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms', owner: SOLANA_CONNECTION, layout: 'sodax-connection-config', size: 724 }),
+      fields: {
+        admin: SOLANA_VAULT,
+        chainId: '1',
+        validators:
+          '0x043579a23fc3de48cc320b590f6052f6a35f1e68aae6c4760c5d3bf4b307566318b9d5b7545f718f9a2aaef4771094886057f728d89a32fb230848a0b4b9bd4355 0x049f4af400518c3d970100dd0becb4c2114ec35f26e77d91559b0499dcd6e4a540314543b0bba66952eaaea6d56735c4f885dcb026259d2c7266e3939803e3bb54',
+        threshold: '2',
+        bump: '254',
+        rest: '516 zero bytes',
+      },
+    },
+    {
+      // The rate-limit program's state (`State`), as the asset manager's config names it. Nothing in it moves. Its
+      // `authority` is not the multisig's vault: a system account (read the same day), so most likely one plain key.
+      ...solanaAccount({ id: 'sodax-solana-rate-limit-state', name: 'Sodax Solana rate-limit state', address: SOLANA_RATE_LIMIT_STATE, owner: SOLANA_RATE_LIMIT, layout: 'sodax-rate-limit-state', size: 654 }),
+      fields: {
+        paused: 'false',
+        assetManager: SOLANA_AM,
+        connection: SOLANA_CONNECTION,
+        hubAdmin: '0x6be3a4afbd5983604385bcba71aaa3645918e2e2',
+        hubManager: '0x84173cb4dc74686fd15054edc7ade9bd3b66cb77',
+        hubChainId: '146',
+        hubSigners: '0x8fef11ba874bc63f39df816369bf72ac414eea89',
+        authority: '4u62r6nHHQKvG23j4zPjvwpQZB2sczf4LrKCMSyezpGU',
+        bump: '255',
+        rest: '456 zero bytes',
+      },
+      sha256: 'e09e637c059aa0e7e7bd62147b2da68084268a5498cb6ff743c3f1c42d5f0b47',
+    },
+    {
+      // SOL's limit on payouts (`RateLimitConfig`, seeds "rate_limit" and the token, SOL's being all zero bytes) under
+      // the rate-limit program the config names. Its rate and its cap are compared; `available` and `last_updated`
+      // move with every payout and are left out, so the account has no hash here.
+      ...solanaAccount({ id: 'sodax-solana-rate-limit-sol', name: 'Sodax Solana rate limit: SOL', address: '4BEPmfYvT6xio4Pdp62N9NHvRhtshiEUhAtiRfCrrPNQ', owner: SOLANA_RATE_LIMIT, layout: 'sodax-rate-limit-config', size: 82 }),
+      fields: { ratePerSecond: '3491425', maxAvailable: '301659125189', isInitialized: 'true', tokenMint: SOLANA_SYSTEM_PROGRAM, bump: '254', rest: '8 zero bytes' },
+    },
+    {
+      // USDC's limit on payouts, the same way (seeds "rate_limit" and the mint).
+      ...solanaAccount({ id: 'sodax-solana-rate-limit-usdc', name: 'Sodax Solana rate limit: USDC', address: 'E3xNgkoW6xaXgFsL9T5XsoaKrYB625BoWciaJkGD9qPb', owner: SOLANA_RATE_LIMIT, layout: 'sodax-rate-limit-config', size: 82 }),
+      fields: { ratePerSecond: '2777777', maxAvailable: '30000000000', isInitialized: 'true', tokenMint: SOLANA_USDC, bump: '248', rest: '8 zero bytes' },
+    },
+    {
+      // The SOL vault (seed "vault_native"): owned by the asset manager; its balance is left out.
+      ...solanaAccount({ id: 'sodax-solana-vault-sol', name: 'Sodax Solana SOL vault', address: 'FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY', owner: SOLANA_AM, layout: 'sodax-vault-native', size: 9 }),
+      fields: { bump: '255', rest: 'none' },
+      sha256: 'e84d6f1fd279c9a230edc2d5d229b3dcda814315f3087eb635416f193ec901fc',
+    },
+    {
+      // The USDC vault (seeds "vault_seed" and the mint): a classic token account of the config, no delegate, no close
+      // authority. Its balance is left out.
+      ...solanaAccount({ id: 'sodax-solana-vault-usdc', name: 'Sodax Solana USDC vault', address: '28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg', owner: SOLANA_TOKEN_PROGRAM, layout: 'token-account', size: 165 }),
+      fields: { mint: SOLANA_USDC, owner: SOLANA_AM_CONFIG, delegate: 'none', state: 'initialized', isNative: 'none', delegatedAmount: '0', closeAuthority: 'none' },
+    },
+    {
+      // The fee the asset manager takes from a USDC payout to a wallet with no USDC account yet
+      // (`TokenAccountCreationFee`, seeds "ta_creation_account_seed" and the mint): 0.296 USDC. Not on the deposit path;
+      // a payout to Solana is never a card today, but the multisig can change it with no upgrade, so it is compared.
+      ...solanaAccount({ id: 'sodax-solana-usdc-account-fee', name: 'Sodax Solana USDC account-creation fee', address: 'BceGH9e9ncQ6cSHfuBytk9t86nZ7xBYRZhxEdmh526Rb', owner: SOLANA_AM, layout: 'sodax-token-account-fee', size: 48 }),
+      fields: { token: SOLANA_USDC, fee: '296000', rest: 'none' },
+      sha256: '1ecdeb7fc80ad189202230ebdc4cef58611b64a9cf008aa03aed417998faba2f',
+    },
+    {
+      kind: 'solana-squads',
+      id: 'sodax-solana-multisig',
+      name: 'Sodax Solana Squads multisig',
+      network: 'solana',
+      multisig: SOLANA_MULTISIG,
+      creator: 'FzqBt4mnqcqZT736Lr55ZyHb2qC7wFDCxzvTP8Pab9H7',
+      configAuthority: null,
+      threshold: 2,
+      timeLock: 0,
+      rentCollector: null,
+      // Each with every permission (initiate, vote, execute).
+      members: [
+        { member: '5w23sWSKHvMXT7ooqjeKuQnQdDKNK1HjqBm5QZsf4xxf', permissions: 7 },
+        { member: 'CZJDHH7kp6TpUQo7U5V2inh4zeYucuwSMwNwC9UQifA5', permissions: 7 },
+        { member: 'D5VTeg8EiSc6wPWs5RU3jEqDNR7nmqiraWUNEMCv3ZBA', permissions: 7 },
+      ],
+      vaults: [{ index: 0, address: SOLANA_VAULT }],
+      transactionIndex: 42,
+    },
+    // The programs' published interfaces: nothing reads them (the record's layouts are held to the bytes, not to
+    // these), and one plain key, not the multisig, can rewrite them. A change is a notice only.
+    idl({ id: 'sodax-solana-asset-manager-interface', name: 'Sodax Solana asset manager published interface', address: '2bLSKgpPTS4r5YSzCYFUfdzDn7pG4nVxRiMKPWFJjpHC', owner: SOLANA_AM, size: 4004, length: 2139, sha256: '97e7381ae61a0471668185c0f5658eb5f5f3bf9518f8b529fa0f9a16b1463323' }),
+    idl({ id: 'sodax-solana-connection-interface', name: 'Sodax Solana connection published interface', address: 'BY4FjDeH6F2D1JAGNiJpqmp1fgBiUyXrKnrrU7EkLEzB', owner: SOLANA_CONNECTION, size: 2206, length: 1081, sha256: 'fdb0514fb79c66325c8926c3f5693ec1f3b4e308200e1dc10551f1c5ee227ae3' }),
+    idl({ id: 'sodax-solana-rate-limit-interface', name: 'Sodax Solana rate limit published interface', address: 'AzK8Wn9R1rQHsQZ4kX58hP8tVpGoqrrx3t5izPUhqq4D', owner: SOLANA_RATE_LIMIT, size: 4014, length: 1985, sha256: '709838295f76c2e2d9566f1c92861961d1a2b1544fde168fddfcf59fc219a756' }),
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub
@@ -1431,10 +1687,12 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
   // was added (20:02Z: Sonic 84,201,864, Base 71,305,190, Stellar 66,032,025, Arbitrum 533,941,660); and again, every
   // record above, when piece F4's five networks were added (the values below). Sui added 2026-12-18 (piece M5c), read
   // again about 02:57Z with the dynamic fields and linked caps, and about 03:36Z with every token's rate limit, its
-  // checkpoint the lower of the two providers'.
+  // checkpoint the lower of the two providers'. Solana added 2026-12-18 (piece M6c), about 19:15Z, and read
+  // again, every Solana record, with each token's rate limit and the USDC account-creation fee; its slot the lower of
+  // the two providers' answers.
   read: {
     date: '2026-12-16',
-    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748, sui: 357_165_550 },
+    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748, sui: 357_165_550, solana: 482_989_279 },
     by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing, the asset managers\' settings and rate limits included (2026-12-16T22:03Z)',
   },
   sources: [

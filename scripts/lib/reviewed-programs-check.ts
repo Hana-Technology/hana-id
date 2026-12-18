@@ -28,14 +28,20 @@
 //     Config's, the connection State's and the rate limits' type, owner and recorded fields (the hub, the package the
 //     SDK calls, the validators); each admin cap's owner. An object version below the record is a stale or replayed
 //     answer and fails; a cap's version above it is a notice. The multisig is checked offline, from its keys;
+//   Solana (JSON-RPC at `finalized`, piece M6c; lib/solana-program-read.ts): the genesis hash, the latest finalized
+//     slot's block age and the two providers' slot gap, every account at a slot no older than the provider's head;
+//     each program's program-data account (last-deploy slot, upgrade authority, size, the code's sha256), each
+//     recorded account's owner, size and decoded fields, the Squads multisig's threshold, members and time lock. Every
+//     address the seeds give, and the multisig's vault, is derived again offline, and the asset manager's and the
+//     connection's heads and the config's hash are held to the gate's pins (a record problem when they differ);
 //
 // and compares each with the record, and the two providers with each other. Two values are watched, not compared
 // (D1140): the owning Safe's transaction counter (`nonce`, slot 5, read at the same block) and the Stellar instance's
 // last-change ledger (`lastModifiedLedgerSeq`). When one has moved since the record, the providers disagree on it, or
 // it can't be read, the check prints a NOTICE for a person to read: never a failure, and never a pass that would
-// otherwise fail. Only `eth_chainId`,
-// `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`, `getLedgerEntries`, and Sui's
-// `GetServiceInfo` and `GetObject`:
+// otherwise fail; so is the Solana multisig's transaction index. Only `eth_chainId`,
+// `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`, `getLedgerEntries`, Sui's
+// `GetServiceInfo` and `GetObject`, and Solana's `getGenesisHash`, `getSlot`, `getBlockTime` and `getMultipleAccounts`:
 // nothing signs, nothing is sent.
 //
 // Any difference from the record, the providers disagreeing, a provider behind or stuck on an old block or ledger, or
@@ -47,12 +53,14 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork, type SodaxSuiNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxHubAsset, type SodaxNetwork, type SodaxSolanaNetwork, type SodaxSolanaProgramPin, type SodaxSuiNetwork } from '@hana-id/core/decode';
+import { sha256 } from '@noble/hashes/sha256';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { type SuiGrpcTransport, grpcWebTransport } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
+import { PROGRAM_CHECK_BODY_LIMIT, PROGRAM_CHECK_TIMEOUT_MS, ProgramReadError, type ProgramIo, ProviderDownError, providerLabel, realPause, rpc } from './program-rpc.ts';
 import {
   type EvmNetworkRecord,
   type EvmPointedCodeRecord,
@@ -63,6 +71,10 @@ import {
   type ProgramProvider,
   type ReviewedProgramRecord,
   type SafeRecord,
+  type SolanaAccountRecord,
+  type SolanaNetworkRecord,
+  type SolanaProgramRecord,
+  type SolanaSquadsRecord,
   type StellarAccountRules,
   type StellarContractRecord,
   type StellarNetworkRecord,
@@ -77,11 +89,8 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
+import { type SolanaAccountRead, SOLANA_SYSTEM_PROGRAM, SOLANA_TOKEN_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programAccountData, programDataHead, programDataOf, readSolanaAccounts, readSolanaHead, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from './solana-program-read.ts';
 import { type SuiDynamicFieldRead, type SuiObjectRead, SuiNoAnswerError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
-
-export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
-/** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
-export const PROGRAM_CHECK_BODY_LIMIT = 256 * 1024;
 
 export const EIP1967_IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 export const EIP1967_ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
@@ -105,98 +114,15 @@ const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/u;
 const QUANTITY_RE = /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/u;
 const TAG = 'reviewed-programs';
 
-export class ProgramReadError extends Error {}
-
-/** `https://rpc.example/path` → `rpc.example`: what the output names a provider by. */
-export const providerLabel = (url: string): string => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return '(not a URL)';
-  }
-};
+// The JSON-RPC call and its errors live in lib/program-rpc.ts (shared with the Solana reader); named here too for the
+// callers and tests that import them from the check.
+export { PROGRAM_CHECK_BODY_LIMIT, PROGRAM_CHECK_TIMEOUT_MS, PROGRAM_RETRY_PAUSE_MS, ProgramReadError, type ProgramIo, ProviderDownError, providerLabel } from './program-rpc.ts';
 
 /** keccak256 of runtime code. Never of nothing: an empty answer is a failure, not the hash of no code. */
 export function codeHash(code: string, what: string): string {
   if (typeof code !== 'string' || code === '' || code === '0x' || code === '0x0') throw new ProgramReadError(`no code at ${what} (an empty answer is never hashed)`);
   if (!HEX_RE.test(code)) throw new ProgramReadError(`malformed code at ${what}`);
   return `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
-}
-
-/**
- * A provider that didn't answer: it timed out, couldn't be reached, answered with an HTTP error, or refused the call
- * (a JSON-RPC error). The check couldn't run on that provider; nothing it said was compared. `askAgain`: the kinds
- * `rpc` asks once more (all but an HTTP status other than 429 and 5xx).
- */
-export class ProviderDownError extends ProgramReadError {
-  constructor(
-    message: string,
-    readonly askAgain: boolean,
-  ) {
-    super(message);
-  }
-}
-
-/** How long `rpc` waits before asking a provider again. */
-export const PROGRAM_RETRY_PAUSE_MS = 2_000;
-
-/** What the reads go through: the network, and the pause before a second ask (tests make it instant). */
-export interface ProgramIo {
-  fetch: typeof fetch;
-  pause: (ms: number) => Promise<void>;
-}
-
-const realPause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
- * A call that times out, can't reach the provider, is refused (a JSON-RPC error) or gets HTTP 429 or 5xx is asked
- * once more of the same provider with the same parameters (the same block), after a pause of
- * PROGRAM_RETRY_PAUSE_MS: one real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's
- * review), and on 2026-12-18 `rpc.soniclabs.com` timed out from one network for a while. The second answer is judged
- * exactly as the first; a second failure fails as before. A malformed, empty or oversized answer is not asked again.
- */
-async function rpc(io: ProgramIo, url: string, method: string, params: unknown): Promise<unknown> {
-  try {
-    return await rpcOnce(io, url, method, params);
-  } catch (e) {
-    if (!(e instanceof ProviderDownError) || !e.askAgain) throw e;
-    await io.pause(PROGRAM_RETRY_PAUSE_MS);
-    return rpcOnce(io, url, method, params);
-  }
-}
-
-async function rpcOnce(io: ProgramIo, url: string, method: string, params: unknown): Promise<unknown> {
-  const label = providerLabel(url);
-  let res: Response;
-  try {
-    res = await io.fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'user-agent': 'hana-deploy-scripts' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(PROGRAM_CHECK_TIMEOUT_MS),
-    });
-  } catch (e) {
-    throw new ProviderDownError(`${label} ${method}: ${(e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError' ? 'timed out' : 'unreachable'}`, true);
-  }
-  if (res.status !== 200) {
-    await res.body?.cancel().catch(() => undefined);
-    throw new ProviderDownError(`${label} ${method}: HTTP ${res.status}`, res.status === 429 || (res.status >= 500 && res.status <= 599));
-  }
-  const text = await res.text().catch(() => '');
-  if (text.length > PROGRAM_CHECK_BODY_LIMIT) throw new ProgramReadError(`${label} ${method}: answer too large`);
-  if (text.trim() === '') throw new ProgramReadError(`${label} ${method}: an empty answer`);
-  let body: { result?: unknown; error?: { code?: unknown } } | null;
-  try {
-    body = JSON.parse(text) as typeof body;
-  } catch {
-    throw new ProgramReadError(`${label} ${method}: an answer that is not JSON`);
-  }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ProgramReadError(`${label} ${method}: an empty answer`);
-  if (body.error !== undefined && body.error !== null) throw new ProviderDownError(`${label} ${method}: refused (error${typeof body.error.code === 'number' ? ` ${body.error.code}` : ''})`, true);
-  if (body.result === undefined || body.result === null || body.result === '') throw new ProgramReadError(`${label} ${method}: an empty answer`);
-  return body.result;
 }
 
 const quantity = (v: unknown, label: string, method: string): number => {
@@ -567,7 +493,8 @@ export function readingsOn(id: string): string[] {
   return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : [])];
 }
 
-const show = (v: unknown): string => (v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
+const show = (v: unknown): string =>
+  v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))).join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
 /** `v` with every object's keys sorted, so that two equal values compare equal whatever order their keys came in. */
 const canonical = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(canonical) : typeof v === 'object' && v !== null ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])])) : v;
@@ -762,7 +689,7 @@ const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): Wa
 function providersProblem(n: { name: string; kind: string; providers: readonly ProgramProvider[] }): string | null {
   const hosts = new Set(n.providers.map((p) => providerLabel(p.url)));
   const operators = new Set(n.providers.map((p) => p.operator));
-  // Three only on an EVM network (its reads leave a provider that doesn't answer out: settle); Stellar and Sui two.
+  // Three only on an EVM network (its reads leave a provider that doesn't answer out: settle); Stellar, Sui and Solana two.
   const count = n.providers.length;
   if (!(count === 2 || (count === 3 && n.kind === 'evm')) || hosts.size !== count || operators.size !== count) {
     return `${TAG}: the record must name two providers of ${n.name}${n.kind === 'evm' ? ' (or three)' : ''}, on different hosts and run by different operators`;
@@ -1336,6 +1263,328 @@ export function suiRecordProblems(record: ReviewedProgramRecord): string[] {
   return problems;
 }
 
+/** Where a person reads a Solana account's transactions. */
+const SOLSCAN_ACCOUNT = (address: string): string => `https://solscan.io/account/${address}`;
+
+/** The Solana records of a network: programs, accounts, multisigs. */
+type SolanaRecordOf = SolanaProgramRecord | SolanaAccountRecord | SolanaSquadsRecord;
+
+/** Every account one provider is asked for, each once, in the record's order: a program and its program data, an account, a multisig. */
+function solanaAddresses(programs: readonly SolanaRecordOf[]): string[] {
+  const out = new Set<string>();
+  for (const p of programs) {
+    if (p.kind === 'solana-program') out.add(p.program).add(p.programData);
+    else if (p.kind === 'solana-account') out.add(p.address);
+    else out.add(p.multisig);
+  }
+  return [...out];
+}
+
+/**
+ * A Solana record's read on one provider, in the record's shape (the fields the check compares), and for a multisig
+ * its transaction index. Throws ProgramReadError for an answer of the wrong kind: no account, a program whose program
+ * data isn't the recorded one, an account that is a program, a layout that doesn't fit the bytes.
+ */
+export function solanaRecordView(p: SolanaRecordOf, accounts: ReadonlyMap<string, SolanaAccountRead | null>): { view: object; transactionIndex?: number } {
+  const at = (a: string): SolanaAccountRead | null => {
+    if (!accounts.has(a)) throw new ProgramReadError(`${a} wasn't read`);
+    return accounts.get(a)!;
+  };
+  if (p.kind === 'solana-program') {
+    const programData = programAccountData(at(p.program), p.program);
+    if (programData !== p.programData) throw new ProgramReadError(`${p.program} names its code at ${programData}, the record says ${p.programData}`);
+    const d = programDataOf(at(programData), programData);
+    return { view: { program: p.program, programData, lastDeploySlot: d.lastDeploySlot, upgradeAuthority: d.upgradeAuthority, size: d.size, codeSha256: d.codeSha256 } };
+  }
+  if (p.kind === 'solana-account') {
+    const a = at(p.address);
+    if (a === null) throw new ProgramReadError(`${p.address}: no such account`);
+    if (a.executable) throw new ProgramReadError(`${p.address} is a program, not an account`);
+    const fields = decodeSolanaAccount(p.layout, a.data, p.address);
+    return { view: { owner: a.owner, size: a.data.length, fields, ...(p.sha256 !== undefined ? { sha256: bytesToHex(sha256(a.data)) } : {}) } };
+  }
+  const m = decodeSquadsMultisig(at(p.multisig), p.multisig);
+  return { view: { creator: m.creator, configAuthority: m.configAuthority, threshold: m.threshold, timeLock: m.timeLock, rentCollector: m.rentCollector, members: m.members }, transactionIndex: m.transactionIndex };
+}
+
+const squadsCounter = (net: SolanaNetworkRecord, p: SolanaSquadsRecord, slot: number): WatchedCounter => ({
+  id: p.id,
+  what: `the Squads multisig ${p.multisig} on ${net.name}`,
+  field: 'transaction index (one more per proposal)',
+  recorded: p.transactionIndex,
+  min: 0,
+  never: "A Squads multisig's transaction index never goes down",
+  at: `about slot ${slot}`,
+  moved: (from, to) => `${to - from} proposal${to - from === 1 ? ' has' : 's have'} been made since (index ${from + 1}${to - from === 1 ? '' : ` to ${to}`}).`,
+  look: () => `its proposals, https://app.squads.so/squads/${p.multisig}/transactions (or ${SOLSCAN_ACCOUNT(p.multisig)}), for ${UNDONE_HINT} (an upgrade, a new authority, a member or threshold, a config or connection setting)`,
+  accept: (to) => `in ${RECORD_FILE}, change \`transactionIndex: ${p.transactionIndex}\` in the ${p.id} entry to \`transactionIndex: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+});
+
+/** A `notice` account's reads: a NOTICE when it changed, the providers disagree or it couldn't be read; never a failure. */
+function solanaNoticeAccount(out: CheckState, p: SolanaAccountRecord, reads: readonly { label: string; read: object | null; why: string }[]): void {
+  const ok = reads.filter((r): r is { label: string; read: object; why: string } => r.read !== null);
+  const head = `${TAG} ${p.id}: ${p.name} ${p.address}`;
+  const why = `${p.notice ?? ''} Informational, so not a failure by itself.`;
+  if (ok.length < reads.length) {
+    out.notices.push(`${head} couldn't be read (${reads.filter((r) => r.read === null).map((r) => `${r.label}: ${r.why}`).join('; ')}). ${why}\nLook at: run the check again later.`);
+    return;
+  }
+  const diffs = ok.flatMap((r) => differences(p, r.read).map((k) => `${k} is ${show((r.read as Record<string, unknown>)[k])} on ${r.label}, the record says ${show((p as unknown as Record<string, unknown>)[k])}`));
+  if (diffs.length === 0) return;
+  out.notices.push(`${head} has changed since the record (${diffs.join('; ')}). ${why}\nLook at: ${SOLSCAN_ACCOUNT(p.address)} (its transactions), then record the new values in ${RECORD_FILE} in a reviewed PR (docs/operations.md "Sodax upgrade watch", "A notice").`);
+}
+
+async function checkSolana(out: CheckState, key: ProgramNetwork, net: SolanaNetworkRecord, programs: readonly SolanaRecordOf[], io: ProgramIo, clock: Clock): Promise<void> {
+  const problem = providersProblem(net);
+  if (problem) out.failures.push(problem);
+  // Each provider on the recorded chain, its latest finalized block fresh, the two close; then every account at the
+  // finalized commitment, no older than that provider's own latest.
+  const live: { url: string; label: string; slot: number | null }[] = [];
+  for (const p of net.providers) {
+    const label = providerLabel(p.url);
+    try {
+      const h = await readSolanaHead(io, p.url);
+      if (h.genesisHash !== net.genesisHash) throw new ProgramReadError(`${label} is on the chain of genesis ${h.genesisHash}, the record says ${net.name} (${net.genesisHash})`);
+      const age = clock() - h.blockTime;
+      if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest finalized slot ${h.slot} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+      if (age < -MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest finalized slot ${h.slot} is ${-age} s in the future: the answer is out of shape`);
+      live.push({ url: p.url, label, slot: h.slot });
+    } catch (e) {
+      readFailed(out, `${TAG} ${net.name}: ${(e as Error).message}`, e, label, net.name);
+      live.push({ url: p.url, label, slot: null });
+    }
+  }
+  const gap = (xs: readonly number[]) => (xs.length < 2 ? 0 : Math.max(...xs) - Math.min(...xs));
+  let allRead = live.every((l) => l.slot !== null);
+  const heads = live.map((l) => l.slot).filter((s): s is number => s !== null);
+  if (allRead && gap(heads) > net.maxHeightGap) {
+    out.failures.push(`${TAG} ${net.name}: the providers' latest finalized slots are ${gap(heads)} apart (${live.map((l) => `${l.slot} on ${l.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    allRead = false;
+  }
+  const addresses = solanaAddresses(programs);
+  const snapshots: { label: string; accounts: Map<string, SolanaAccountRead | null> | null; slot: number; why: string }[] = [];
+  for (const l of live) {
+    if (l.slot === null) {
+      snapshots.push({ label: l.label, accounts: null, slot: 0, why: `no slot read on ${net.name} (above)` });
+      continue;
+    }
+    try {
+      const r = await readSolanaAccounts(io, l.url, addresses, l.slot);
+      if (r.lastSlot - r.slot > net.maxHeightGap) throw new ProgramReadError(`${l.label} answered from slots ${r.lastSlot - r.slot} apart (${r.slot} to ${r.lastSlot}; at most ${net.maxHeightGap})`);
+      snapshots.push({ label: l.label, accounts: new Map(addresses.map((a, i) => [a, r.accounts[i]!])), slot: r.slot, why: '' });
+    } catch (e) {
+      // Every record rests on this read: one failure line for the provider, as for its head.
+      readFailed(out, `${TAG} ${net.name}: ${(e as Error).message}`, e, l.label, net.name);
+      snapshots.push({ label: l.label, accounts: null, slot: 0, why: (e as Error).message });
+      allRead = false;
+    }
+  }
+  const slots = snapshots.filter((s) => s.accounts !== null).map((s) => s.slot);
+  if (slots.length === 2 && gap(slots) > net.maxHeightGap) {
+    out.failures.push(`${TAG} ${net.name}: the providers answered from slots ${gap(slots)} apart (${snapshots.map((s) => `${s.slot} on ${s.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    allRead = false;
+  }
+  const at = slots.length > 0 ? Math.min(...slots) : 0;
+  for (const p of programs) {
+    const reads: { label: string; read: object | null; why: string }[] = [];
+    const counters: CounterRead[] = [];
+    for (const s of snapshots) {
+      if (s.accounts === null) {
+        reads.push({ label: s.label, read: null, why: s.why });
+        counters.push({ label: s.label, value: null, why: s.why });
+        continue;
+      }
+      try {
+        const v = solanaRecordView(p, s.accounts);
+        out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${s.label} at slot ${s.slot}: ${JSON.stringify(v.view)}${v.transactionIndex === undefined ? '' : `, transaction index ${v.transactionIndex}`}`);
+        reads.push({ label: s.label, read: v.view, why: '' });
+        counters.push({ label: s.label, value: v.transactionIndex ?? null, why: '' });
+      } catch (e) {
+        if (p.kind === 'solana-account' && p.notice !== undefined) reads.push({ label: s.label, read: null, why: (e as Error).message });
+        else {
+          readFailed(out, `${TAG} ${p.id}: ${s.label}: ${(e as Error).message}`, e, s.label, net.name);
+          reads.push({ label: s.label, read: null, why: (e as Error).message });
+          counters.push({ label: s.label, value: null, why: (e as Error).message });
+          allRead = false;
+        }
+      }
+    }
+    if (p.kind === 'solana-account' && p.notice !== undefined) solanaNoticeAccount(out, p, reads);
+    else judge(out, p.id, p, reads);
+    if (p.kind === 'solana-squads') watchCounter(out, squadsCounter(net, p, at), counters);
+  }
+  if (allRead) out.at[key] = at;
+}
+
+/** Sodax's Solana row's accounts, each re-derived offline from its program and seeds: what the record must hold them at. */
+function solanaDerived(row: SodaxSolanaNetwork): { what: string; recorded: string; derived: () => string }[] {
+  const am = row.assetManager.program;
+  return [
+    { what: "the asset manager's program data", recorded: row.assetManager.programData, derived: () => solanaProgramDataOf(am) },
+    { what: "the connection's program data", recorded: row.connection.programData, derived: () => solanaProgramDataOf(row.connection.program) },
+    { what: "the asset manager's config (seed config-seed)", recorded: row.config, derived: () => solanaPda(['config-seed'], am) },
+    { what: "the connection's config (seed config)", recorded: row.connection.config, derived: () => solanaPda(['config'], row.connection.program) },
+    { what: 'the SOL vault (seed vault_native)', recorded: row.nativeVault, derived: () => solanaPda(['vault_native'], am) },
+    ...Object.entries(row.tokenVaults).map(([mint, vault]) => ({ what: `the token vault of ${mint} (seeds vault_seed and the mint)`, recorded: vault, derived: () => solanaPda(['vault_seed', solanaKey(mint)], am) })),
+  ];
+}
+
+/**
+ * The record against core's Solana row (what the deposit reader pins) and gate 1's pins (SODAX_SOLANA_UPGRADE_PINS):
+ * the asset manager and the connection at the row's program data, each program-data head (kind, last-deploy slot,
+ * upgrade authority) and size equal to the pin; the asset manager's config at the row's address with the pin's size and
+ * sha256, naming hub 146, the hub asset manager the record watches on Sonic, the row's connection, and a recorded
+ * rate-limit program and state, and each token's limit under that program; the connection's config on relay id 1; the
+ * vaults as the row names them, and each mint's account-creation fee; every account derived again from its seeds; each
+ * upgrade authority and owner a recorded multisig's vault.
+ */
+export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, row: SodaxSolanaNetwork, pins: typeof SODAX_SOLANA_UPGRADE_PINS = SODAX_SOLANA_UPGRADE_PINS): string[] {
+  const problems: string[] = [];
+  const on = record.programs.filter((p) => p.network === key);
+  const progs = on.filter((p): p is SolanaProgramRecord => p.kind === 'solana-program');
+  const accts = on.filter((p): p is SolanaAccountRecord => p.kind === 'solana-account');
+  const vaults = new Set(on.flatMap((p) => (p.kind === 'solana-squads' ? p.vaults.map((v) => v.address) : [])));
+  const account = (address: string, layout: SolanaAccountRecord['layout'], what: string): SolanaAccountRecord | undefined => {
+    const r = accts.find((a) => a.address === address && a.layout === layout && a.notice === undefined);
+    if (!r) problems.push(`${TAG} ${row.name}: Sodax's ${what} ${address} isn't recorded (a compared solana-account of layout ${layout})`);
+    return r;
+  };
+  for (const d of solanaDerived(row)) {
+    let derived = '';
+    try {
+      derived = d.derived();
+    } catch (e) {
+      derived = `(${(e as Error).message})`;
+    }
+    if (derived !== d.recorded) problems.push(`${TAG} ${row.name}: ${d.what} derives to ${derived}, but Sodax's row names ${d.recorded}`);
+  }
+  const pinned: [string, string, SodaxSolanaProgramPin][] = [
+    [row.assetManager.program, row.assetManager.programData, pins.assetManager],
+    [row.connection.program, row.connection.programData, pins.connection],
+  ];
+  for (const [program, programData, pin] of pinned) {
+    const r = progs.find((p) => p.program === program);
+    if (!r) {
+      problems.push(`${TAG} ${row.name}: no program on it is Sodax's ${program}`);
+      continue;
+    }
+    if (r.programData !== programData) problems.push(`${TAG} ${r.id}: its program data ${r.programData} isn't the row's ${programData}`);
+    let head = '';
+    try {
+      head = programDataHead(r.lastDeploySlot, r.upgradeAuthority);
+    } catch (e) {
+      head = `(${(e as Error).message})`;
+    }
+    if (head !== pin.head || r.size !== pin.size) problems.push(`${TAG} ${r.id}: the record (last deployed in slot ${r.lastDeploySlot}, authority ${r.upgradeAuthority ?? 'none'}, ${r.size} bytes) isn't gate 1's pin (head ${pin.head}, ${pin.size} bytes): the watch and the vault's gate must hold the same reviewed code`);
+  }
+  for (const p of progs) {
+    let derived = '';
+    try {
+      derived = solanaProgramDataOf(p.program);
+    } catch (e) {
+      derived = `(${(e as Error).message})`;
+    }
+    if (derived !== p.programData) problems.push(`${TAG} ${p.id}: ${p.program}'s program data derives to ${derived}, not ${p.programData}`);
+    if (p.upgradeAuthority === null || !vaults.has(p.upgradeAuthority)) problems.push(`${TAG} ${p.id}: its upgrade authority ${p.upgradeAuthority ?? 'none'} is no recorded multisig vault on ${JSON.stringify(key)}`);
+    if (!countOk(p.lastDeploySlot, 1) || !countOk(p.size, 46) || !/^[0-9a-f]{64}$/u.test(p.codeSha256)) problems.push(`${TAG} ${p.id}: its slot, size or code hash is out of shape`);
+  }
+  const config = account(row.config, 'sodax-asset-manager-config', "asset manager's config");
+  if (config) {
+    const f = config.fields;
+    if (config.owner !== row.assetManager.program || config.size !== pins.config.size || config.sha256 !== pins.config.sha256) problems.push(`${TAG} ${config.id}: its owner, size or sha256 isn't gate 1's pin (${row.assetManager.program}, ${pins.config.size} bytes, ${pins.config.sha256})`);
+    const hubManager = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.network === HUB.key && p.words.some((w) => w.label === 'connection'))?.contract.toLowerCase();
+    if (f.hubChainId !== String(HUB.chainId) || f.hubChainId !== String(row.hub.chainId)) problems.push(`${TAG} ${config.id}: hubChainId isn't recorded as ${HUB.chainId}`);
+    if (f.hubAssetManager !== row.hub.assetManager.toLowerCase() || (hubManager !== undefined && f.hubAssetManager !== hubManager)) problems.push(`${TAG} ${config.id}: hubAssetManager ${f.hubAssetManager ?? 'missing'} isn't the row's ${row.hub.assetManager} and the hub asset manager the record watches on Sonic`);
+    if (f.connectionProgram !== row.connection.program) problems.push(`${TAG} ${config.id}: connectionProgram isn't the row's connection ${row.connection.program}`);
+    if (!vaults.has(f.owner ?? '')) problems.push(`${TAG} ${config.id}: its owner ${f.owner ?? 'missing'} is no recorded multisig vault`);
+    const limit = progs.find((p) => p.program === f.rateLimitProgram);
+    const state = accts.find((a) => a.address === f.rateLimitConfig && a.layout === 'sodax-rate-limit-state' && a.notice === undefined);
+    if (!limit || !state || state.owner !== limit.program) problems.push(`${TAG} ${config.id}: its rate-limit program ${f.rateLimitProgram ?? 'missing'} and state ${f.rateLimitConfig ?? 'missing'} aren't both recorded (the program, and its state owned by it)`);
+    else if (state.fields.assetManager !== row.assetManager.program || state.fields.connection !== row.connection.program) problems.push(`${TAG} ${state.id}: it doesn't name the row's asset manager and connection`);
+    // Each token's limit on payouts (seeds "rate_limit" and the token; SOL's is all zero bytes), under the rate-limit
+    // program the config names: recorded, owned by that program, for that token.
+    if (limit) {
+      for (const token of [SOLANA_SYSTEM_PROGRAM, ...Object.keys(row.tokenVaults)]) {
+        let address = '';
+        try {
+          address = solanaPda(['rate_limit', solanaKey(token)], limit.program);
+        } catch (e) {
+          address = `(${(e as Error).message})`;
+        }
+        const what = `rate limit of ${token === SOLANA_SYSTEM_PROGRAM ? 'SOL' : token} (seeds rate_limit and the token)`;
+        const r = account(address, 'sodax-rate-limit-config', what);
+        if (r && (r.owner !== limit.program || r.fields.tokenMint !== token || r.fields.isInitialized !== 'true')) problems.push(`${TAG} ${r.id}: it isn't recorded as the ${what}, owned by ${limit.program} and initialized`);
+      }
+    }
+  }
+  // Each listed mint's account-creation fee (seeds "ta_creation_account_seed" and the mint), the asset manager's.
+  for (const mint of Object.keys(row.tokenVaults)) {
+    let address = '';
+    try {
+      address = solanaPda(['ta_creation_account_seed', solanaKey(mint)], row.assetManager.program);
+    } catch (e) {
+      address = `(${(e as Error).message})`;
+    }
+    const fee = account(address, 'sodax-token-account-fee', `account-creation fee of ${mint}`);
+    if (fee && (fee.owner !== row.assetManager.program || fee.fields.token !== mint)) problems.push(`${TAG} ${fee.id}: it isn't recorded as the asset manager's account-creation fee of ${mint}`);
+  }
+  const conn = account(row.connection.config, 'sodax-connection-config', "connection's config");
+  if (conn) {
+    if (conn.owner !== row.connection.program) problems.push(`${TAG} ${conn.id}: its owner isn't the connection ${row.connection.program}`);
+    if (conn.fields.chainId !== String(row.relayChainId)) problems.push(`${TAG} ${conn.id}: chainId isn't recorded as Solana's relay id ${row.relayChainId}`);
+    if (!vaults.has(conn.fields.admin ?? '')) problems.push(`${TAG} ${conn.id}: its admin ${conn.fields.admin ?? 'missing'} is no recorded multisig vault`);
+  }
+  const sol = account(row.nativeVault, 'sodax-vault-native', 'SOL vault');
+  if (sol && sol.owner !== row.assetManager.program) problems.push(`${TAG} ${sol.id}: its owner isn't the asset manager ${row.assetManager.program}`);
+  for (const [mint, address] of Object.entries(row.tokenVaults)) {
+    const v = account(address, 'token-account', `token vault of ${mint}`);
+    if (v && (v.owner !== SOLANA_TOKEN_PROGRAM || v.fields.mint !== mint || v.fields.owner !== row.config || v.fields.delegate !== 'none' || v.fields.closeAuthority !== 'none')) problems.push(`${TAG} ${v.id}: it isn't recorded as a classic token account of ${mint}, owned by the config ${row.config}, with no delegate and no close authority`);
+  }
+  return problems;
+}
+
+/**
+ * The Solana records' own problems, offline: each multisig's vaults are its addresses for their indexes (derived, no
+ * provider asked); its members, threshold and counter in shape; every address a Solana address; a `notice` account
+ * says why in words.
+ */
+export function solanaRecordProblems(record: ReviewedProgramRecord): string[] {
+  const problems: string[] = [];
+  for (const p of record.programs) {
+    if (p.kind === 'solana-squads') {
+      for (const v of p.vaults) {
+        let derived = '';
+        try {
+          derived = squadsVault(p.multisig, v.index);
+        } catch (e) {
+          derived = `(${(e as Error).message})`;
+        }
+        if (derived !== v.address) problems.push(`${TAG} ${p.id}: its vault ${v.index} derives to ${derived}, not ${v.address}: the multisig or the vault is wrong`);
+      }
+      const keys = new Set(p.members.map((m) => m.member));
+      if (p.vaults.length === 0 || keys.size !== p.members.length || p.members.some((m) => !Number.isInteger(m.permissions) || m.permissions < 0 || m.permissions > 7)) problems.push(`${TAG} ${p.id}: its vaults, members or permissions are out of shape`);
+      if (!Number.isInteger(p.threshold) || p.threshold < 1 || p.threshold > p.members.length) problems.push(`${TAG} ${p.id}: threshold ${p.threshold} isn't between 1 and its ${p.members.length} members`);
+      if (!countOk(p.transactionIndex, 0)) problems.push(`${TAG} ${p.id}: the record's transactionIndex is ${JSON.stringify(p.transactionIndex)}, not a transaction count`);
+    }
+    if (p.kind === 'solana-account' && p.notice !== undefined && p.notice.trim() === '') problems.push(`${TAG} ${p.id}: a notice-only account must say why in words`);
+    // Only a published interface may be notice-only: nothing reads it, and its key can't touch the code. Any other
+    // account a deposit or payout runs through is compared, its change a failure.
+    if (p.kind === 'solana-account' && p.notice !== undefined && p.layout !== 'anchor-idl') problems.push(`${TAG} ${p.id}: only a published interface (layout anchor-idl) may be notice-only; a ${p.layout} account is compared`);
+    if (p.kind === 'solana-account' && (Object.keys(p.fields).length === 0 || (p.sha256 !== undefined && !/^[0-9a-f]{64}$/u.test(p.sha256)))) problems.push(`${TAG} ${p.id}: no field is compared, or its sha256 is out of shape`);
+    if (p.kind === 'solana-program' || p.kind === 'solana-account' || p.kind === 'solana-squads') {
+      const addresses = p.kind === 'solana-program' ? [p.program, p.programData] : p.kind === 'solana-account' ? [p.address, p.owner] : [p.multisig, ...p.vaults.map((v) => v.address)];
+      for (const a of addresses) {
+        try {
+          solanaKey(a);
+        } catch {
+          problems.push(`${TAG} ${p.id}: ${JSON.stringify(a)} is not a Solana address`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 /** Sodax's hub, as the record keys it: Sonic, chain 146. */
 const HUB = { key: 'sonic', chainId: 146 } as const;
 
@@ -1360,18 +1609,64 @@ const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowe
  *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
  */
 /**
- * A network the watch records: EVM, Stellar and, since piece M5c, Sui. For Sui the record holds the package, the
- * Config and State, the rate limits' state, the caps and the multisig, and since piece M5d (Sui's entries) the hub's
- * words for relay id 21 on Sonic (relayMode, spokeAssetManager, assets for SUI and USDC, the validator set) and Sui's
- * two hub assets, held below like every other network's. Solana became a Sodax network in piece M6b (its deposit
- * reader, with no caller and no entry); its records come with piece M6c, so until then the watch neither expects nor
- * reads them, nor the hub words of its two hub assets.
+ * A network the watch records: every Sodax network. EVM and Stellar first; Sui since piece M5c (its hub words for relay
+ * id 21 since piece M5d, once an entry names Sui); Solana since piece M6c (its programs, accounts and multisig, and its
+ * hub words for relay id 1 always).
  */
-export type WatchedSodaxNetwork = Exclude<SodaxNetwork, { readonly kind: 'solana' }>;
-/** The Sodax networks the watch records today (WatchedSodaxNetwork). */
-export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS.filter((n): n is WatchedSodaxNetwork => n.kind !== 'solana');
-/** The hub assets whose hub words the record holds: those of the networks the watch records. */
-export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS.filter((h) => WATCHED_SODAX_NETWORKS.some((n) => n.id === h.network));
+export type WatchedSodaxNetwork = SodaxNetwork;
+/** The Sodax networks the watch records: all of them. */
+export const WATCHED_SODAX_NETWORKS: readonly WatchedSodaxNetwork[] = SODAX_NETWORKS;
+/** The hub assets whose hub words the record holds: all of them. */
+export const WATCHED_SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS;
+
+/**
+ * Solana's `spokeAssetManager[1]` on the hub: a long Solidity `bytes` holding the asset manager program's 32-byte id,
+ * so the length word (2 × 32 + 1) at the slot and one data word at keccak256(slot), both held to the row's program id;
+ * no data word past it.
+ */
+function solanaSpokeWordProblems(settings: EvmStorageRecord, relay: number, n: SodaxSolanaNetwork): string[] {
+  const where = `${TAG} ${settings.id}: spokeAssetManager[${relay}]`;
+  let id: string;
+  try {
+    id = `0x${bytesToHex(solanaKey(n.assetManager.program))}`;
+  } catch {
+    return [`${where}: the row's asset manager ${n.assetManager.program} is not a Solana address`];
+  }
+  const base = mappingSlot(`0x${relay.toString(16)}`, 3);
+  const want = [
+    { label: `spokeAssetManager[${relay}]`, slot: BigInt(base), value: `0x${(65).toString(16).padStart(64, '0')}` },
+    { label: `spokeAssetManager[${relay}] data 0`, slot: BigInt(`0x${bytesToHex(keccak_256(hexToBytes(base.slice(2))))}`), value: id },
+  ];
+  const problems: string[] = [];
+  for (const w of want) {
+    const got = settings.words.find((x) => x.label === w.label);
+    if (!got || BigInt(got.slot) !== w.slot || got.value.toLowerCase() !== w.value) problems.push(`${where}: ${w.label} isn't recorded as the program id ${n.assetManager.program} (32 bytes) at its own slot`);
+  }
+  if (settings.words.some((x) => x.label.startsWith(`spokeAssetManager[${relay}] data `) && !want.some((w) => w.label === x.label))) problems.push(`${where}: data words past the id's end are recorded`);
+  return problems;
+}
+
+/**
+ * Solana's `assets[1][token]` words: each of the row's hub assets at the slot its own key makes (32 zero bytes for
+ * SOL, the mint's 32 bytes for a token: keccak256(key ‖ keccak256(pad(1) ‖ pad(4)))), naming that hub asset.
+ */
+function solanaAssetWordProblems(settings: EvmStorageRecord, relay: number, assets: readonly SodaxHubAsset[]): string[] {
+  const inner = mappingSlot(`0x${relay.toString(16)}`, 4).slice(2);
+  const problems: string[] = [];
+  for (const h of assets) {
+    let key: string;
+    try {
+      key = h.spoke === 'native' ? '00'.repeat(32) : bytesToHex(solanaKey(h.spoke));
+    } catch {
+      problems.push(`${TAG} ${settings.id}: the hub asset ${h.hubAsset}'s Solana token ${h.spoke} is not a Solana address`);
+      continue;
+    }
+    const slot = BigInt(`0x${bytesToHex(keccak_256(hexToBytes(key + inner)))}`);
+    const w = settings.words.find((x) => BigInt(x.slot) === slot);
+    if (!w || w.value.toLowerCase() !== `0x${h.hubAsset.slice(2).toLowerCase().padStart(64, '0')}`) problems.push(`${TAG} ${settings.id}: no assets[${relay}][${h.symbol}] word at its key's slot names the hub asset ${h.hubAsset}`);
+  }
+  return problems;
+}
 
 /**
  * Sui's `spokeAssetManager[relay]` on the hub: a long Solidity `bytes` holding the UTF-8 text
@@ -1431,9 +1726,16 @@ export function recordNetworkProblems(
       continue;
     }
     const same =
-      sodax.kind === 'evm' ? net.kind === 'evm' && net.chainId === sodax.chainId : sodax.kind === 'stellar' ? net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase : net.kind === 'sui' && net.chainIdentifier === sodax.chainIdentifier;
+      sodax.kind === 'evm'
+        ? net.kind === 'evm' && net.chainId === sodax.chainId
+        : sodax.kind === 'stellar'
+          ? net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase
+          : sodax.kind === 'sui'
+            ? net.kind === 'sui' && net.chainIdentifier === sodax.chainIdentifier
+            : net.kind === 'solana' && net.genesisHash === sodax.genesisHash;
     if (!same || net.name !== sodax.name) {
-      const where = (n: ProgramNetworkRecord | SodaxNetwork): string => (n.kind === 'evm' ? `chain ${n.chainId}` : n.kind === 'stellar' ? `network ${JSON.stringify(n.networkPassphrase)}` : `Sui chain ${JSON.stringify(n.kind === 'sui' && 'chainIdentifier' in n ? n.chainIdentifier : '')}`);
+      const where = (n: ProgramNetworkRecord | SodaxNetwork): string =>
+        n.kind === 'evm' ? `chain ${n.chainId}` : n.kind === 'stellar' ? `network ${JSON.stringify(n.networkPassphrase)}` : n.kind === 'solana' ? `Solana genesis ${JSON.stringify(n.genesisHash)}` : `Sui chain ${JSON.stringify(n.chainIdentifier)}`;
       const was = where(net);
       const is = where(sodax);
       problems.push(`${TAG} ${net.name}: keyed ${JSON.stringify(key)} on ${was}, but Sodax's ${JSON.stringify(key)} is ${sodax.name} on ${is}`);
@@ -1442,6 +1744,10 @@ export function recordNetworkProblems(
     good.add(key);
     if (sodax.kind === 'sui') {
       problems.push(...suiRowProblems(record, key, sodax));
+      continue;
+    }
+    if (sodax.kind === 'solana') {
+      problems.push(...solanaRowProblems(record, key, sodax));
       continue;
     }
     const manager = sodax.assetManager.toLowerCase();
@@ -1466,8 +1772,10 @@ export function recordNetworkProblems(
       const relay = n.relayChainId;
       if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
       const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
-      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.assetManager}`);
+      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.kind === 'sui' ? n.assetManager.package : n.kind === 'solana' ? n.assetManager.program : n.assetManager}`);
       else if (n.kind === 'sui') problems.push(...suiSpokeWordProblems(record, settings, relay, n));
+      else if (n.kind === 'solana') problems.push(...solanaSpokeWordProblems(settings, relay, n));
+      if (n.kind === 'solana') problems.push(...solanaAssetWordProblems(settings, relay, assetsOf(n)));
       for (const h of assetsOf(n)) {
         if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
           problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);
@@ -1531,6 +1839,7 @@ export function recordNetworkProblems(
     if (typeof settings !== 'object' || settings === null || Array.isArray(settings) || Object.values(settings).some((v) => typeof v !== 'string' || v === '')) problems.push(`${TAG} ${c.id}: the record's settings are missing or not each a value: record every value the instance stores but Admin`);
   }
   problems.push(...suiRecordProblems(record));
+  problems.push(...solanaRecordProblems(record));
   return problems;
 }
 
@@ -1571,12 +1880,12 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   out.failures.push(...recordNetworkProblems(record, opts.networks));
   // A program on a network the record doesn't have, or on one of the other kind, can't be checked: that fails.
   for (const p of record.programs) {
-    const kind = p.kind === 'stellar-contract' ? 'stellar' : p.kind.startsWith('sui-') ? 'sui' : 'evm';
-    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${kind === 'evm' ? 'EVM' : kind === 'sui' ? 'Sui' : 'Stellar'} network ${JSON.stringify(p.network)}`);
+    const kind = p.kind === 'stellar-contract' ? 'stellar' : p.kind.startsWith('sui-') ? 'sui' : p.kind.startsWith('solana-') ? 'solana' : 'evm';
+    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${({ evm: 'EVM', sui: 'Sui', stellar: 'Stellar', solana: 'Solana' } as const)[kind]} network ${JSON.stringify(p.network)}`);
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
-    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && !p.kind.startsWith('sui-') && p.network === key);
+    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind.startsWith('evm-') && p.network === key);
     if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, io, clock);
   }
   for (const [key, net] of networks) {
@@ -1589,6 +1898,11 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     if (net.kind !== 'sui') continue;
     const programs = record.programs.filter((p): p is SuiProgramRecord => p.kind.startsWith('sui-') && p.network === key);
     if (programs.length > 0) await checkSui(out, key, net, programs, suiTransport, clock);
+  }
+  for (const [key, net] of networks) {
+    if (net.kind !== 'solana') continue;
+    const programs = record.programs.filter((p): p is SolanaRecordOf => p.kind.startsWith('solana-') && p.network === key);
+    if (programs.length > 0) await checkSolana(out, key, net, programs, io, clock);
   }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   return finish(out, record);
@@ -1654,6 +1968,23 @@ export async function checkSuiPrograms(opts: { suiTransport: SuiTransportOf; now
   return finish(out, sui);
 }
 
+/**
+ * Only the Solana networks of the record, on both providers (no other network asked, no table compared): for the
+ * Solana tests (test/reviewed-programs-solana.test.ts). The full check (checkReviewedPrograms) runs the same reads.
+ */
+export async function checkSolanaPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; pause?: (ms: number) => Promise<void> }): Promise<ReviewedProgramsResult> {
+  const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
+  const out = newState();
+  const io: ProgramIo = { fetch: opts.fetch, pause: opts.pause ?? realPause };
+  const solana = { ...record, programs: record.programs.filter((p) => p.kind.startsWith('solana-')) };
+  for (const [key, net] of Object.entries(record.networks)) {
+    if (net.kind !== 'solana') continue;
+    const programs = solana.programs.filter((p): p is SolanaRecordOf => p.kind.startsWith('solana-') && p.network === key);
+    if (programs.length > 0) await checkSolana(out, key, net, programs, io, clockOf(opts.now));
+  }
+  return finish(out, solana);
+}
+
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
   env), on the recorded public providers of its network (two; or three, of which at least two must answer): EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
@@ -1662,13 +1993,15 @@ export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts 
   words of the hub asset manager's settings and the message layer's validator sets; Stellar the
   contract's Wasm hash, its Admin's signers and every other value its instance stores; Sui the package (version,
   modules, linkage), its UpgradeCap, the Config, connection State and rate limits' fields, and each admin cap's
-  owner. Any difference from the record, the providers disagreeing, a provider
+  owner; Solana each program's code (last-deploy slot, upgrade authority, size, sha256), the asset manager's and the
+  connection's configs, the rate-limit state, the vaults and the Squads multisig (members, threshold, time lock). Any difference from the record, the providers disagreeing, a provider
   behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). A provider that doesn't answer
   (a timeout, unreachable, an HTTP error or a refusal, each asked once more after a 2 s pause), when nothing else
   failed, means the check couldn't run (exit 2): run it again later. Either blocks a deploy. On a network with three
   providers, one that doesn't answer is left out (a NOTE) while the other two answer and agree. A network with no full
   check for more than 2 days since its last recorded one (.watch/, local) gets a SWITCH OFF NOW line. The owner Safe's
-  transaction counter (nonce) and the Stellar instance's last-change ledger are watched, not compared: when one has
+  transaction counter (nonce), the Stellar instance's last-change ledger and the Squads multisig's transaction
+  index are watched, not compared: when one has
   moved, the providers disagree on it or it can't be read, a NOTICE says what to look at and the one-line record edit
   that accepts it; it never fails the check. Nothing signs, nothing is sent.`;
 

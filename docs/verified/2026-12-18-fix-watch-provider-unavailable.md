@@ -1,0 +1,3 @@
+# Verified on 2026-12-18: `fix/watch-provider-unavailable`
+
+- `docs/operations.md`: "Sodax upgrade watch" (the retry of a timeout or unreachable provider after a 2 s pause at the same block, the three outcomes and exit codes 0/1/2 with their last lines, the two `affected:` wordings, item 3 "A provider down") and the deploy-check table's `reviewed-programs` row checked against scripts/lib/reviewed-programs-check.ts (`rpc`, `ProviderDownError`, `readFailed`, `tooFewAnswers`, `finish`, `checkReviewedProgramsMain`), scripts/lib/deploy-check.ts and their tests, PR 587's dynamic-field listing included; no playbook covers this alert (not merged, not deployed)

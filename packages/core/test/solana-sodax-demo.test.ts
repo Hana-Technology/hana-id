@@ -94,7 +94,7 @@ describe('the transaction rule (solanaSodaxTransaction)', () => {
 
   it('no details: needs_data, refused with the Tech Lead’s line, never a reading', () => {
     for (const d of BUILT_DEPOSITS) expect(solanaSodaxTransaction(d.message, USER_ADDRESS, 'mainnet', { sodax: sodax() })).toEqual({ ok: false, reason: 'solana_sodax_needs_data', message: SOLANA_SODAX_NEEDS_DATA });
-    expect(SOLANA_SODAX_NEEDS_DATA).toBe('This swap is missing its details.');
+    expect(SOLANA_SODAX_NEEDS_DATA).toBe('This is missing its details.');
   });
 
   it('details one byte off, short, with a trailing byte, empty, or another deposit’s: refused with the reader’s reason', () => {

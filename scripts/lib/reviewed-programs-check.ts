@@ -63,6 +63,7 @@ import {
   type StellarAccountRules,
   type StellarContractRecord,
   type StellarNetworkRecord,
+  type SuiDynamicFieldRecord,
   type SuiMultisigRecord,
   type SuiNetworkRecord,
   type SuiObjectRecord,
@@ -73,7 +74,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SuiObjectRead, SuiReadError, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
+import { type SuiDynamicFieldRead, type SuiObjectRead, SuiReadError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
@@ -981,6 +982,57 @@ const suiCounter = (net: SuiNetworkRecord, p: SuiUpgradeCapRecord | SuiObjectRec
   };
 };
 
+/** A dynamic field in a line: its id, then its name (type and BCS) and value type, and its child for an object field. */
+const showField = (f: SuiDynamicFieldRecord): string => `${f.fieldId} (${f.kind} ${f.nameType} ${f.name} -> ${f.valueType}${f.childId ? `, child ${f.childId}` : ''})`;
+/** A listed field in the record's shape (no `childId` key on a value field), for comparing. */
+const fieldView = (f: SuiDynamicFieldRecord | SuiDynamicFieldRead): SuiDynamicFieldRecord => ({ kind: f.kind, fieldId: f.fieldId, nameType: f.nameType, name: f.name, valueType: f.valueType, ...(f.childId ? { childId: f.childId } : {}) });
+
+/**
+ * One provider's listing of `p`'s dynamic fields against the record, by field id: each field added, removed or
+ * changed is a failure line naming the provider. A provider that leaves fields out reads as "removed".
+ */
+export function suiDynamicFieldChanges(p: SuiObjectRecord, listed: readonly SuiDynamicFieldRead[], label: string): string[] {
+  const want = new Map((p.dynamicFields ?? []).map((f) => [f.fieldId, fieldView(f)]));
+  const got = new Map(listed.map((f) => [f.fieldId, fieldView(f)]));
+  const lines: string[] = [];
+  for (const [id, f] of got) {
+    const w = want.get(id);
+    if (!w) lines.push(`${TAG} ${p.id}: a dynamic field ${showField(f)} on ${label} isn't in the record: one was added since (a new executor, key or setting); read its transactions, ${SUISCAN_OBJECT(p.object)}`);
+    else if (!same(w, f)) lines.push(`${TAG} ${p.id}: the dynamic field ${id} is ${showField(f)} on ${label}, the record says ${showField(w)}`);
+  }
+  for (const [id, w] of want) if (!got.has(id)) lines.push(`${TAG} ${p.id}: the recorded dynamic field ${showField(w)} isn't listed on ${label}: removed since, or the provider left it out`);
+  return lines;
+}
+
+/**
+ * Every dynamic field of a shared object `p`, on each provider whose head was read: each listing against the record,
+ * then the two against each other. Returns whether both listings were read.
+ */
+async function checkSuiDynamicFields(out: CheckState, net: SuiNetworkRecord, p: SuiObjectRecord, live: readonly { t: SuiGrpcTransport | null; label: string }[]): Promise<boolean> {
+  const listings: { label: string; fields: readonly SuiDynamicFieldRecord[] }[] = [];
+  for (const l of live) {
+    if (l.t === null) continue;
+    try {
+      const listed = await readSuiDynamicFields(l.t, p.object, PROGRAM_CHECK_TIMEOUT_MS);
+      out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: ${listed.length} dynamic field${listed.length === 1 ? '' : 's'}${listed.length > 0 ? ` (${listed.map((f) => f.fieldId).join(', ')})` : ''}`);
+      out.failures.push(...suiDynamicFieldChanges(p, listed, l.label));
+      listings.push({ label: l.label, fields: listed.map(fieldView) });
+    } catch (e) {
+      readFailed(out, `${TAG} ${p.id}: ${l.label}: its dynamic fields couldn't be listed: ${(e as Error).message}`, e, l.label, net.name);
+    }
+  }
+  if (listings.length < 2) {
+    tooFewAnswers(out, `${TAG} ${p.id}: only ${listings.length} of the 2 providers listed its dynamic fields: the check needs both`);
+    return false;
+  }
+  const [a, b] = listings as [(typeof listings)[number], (typeof listings)[number]];
+  if (!same(a.fields, b.fields)) {
+    const ids = (x: typeof a) => x.fields.map((f) => f.fieldId).join(' ') || 'none';
+    out.failures.push(`${TAG} ${p.id}: the two providers disagree on its dynamic fields (${ids(a)} on ${a.label}; ${ids(b)} on ${b.label})`);
+  }
+  return true;
+}
+
 async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRecord, programs: readonly SuiProgramRecord[], transportOf: SuiTransportOf, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
@@ -1036,6 +1088,7 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
       }
     }
     judge(out, p.id, suiRecordView(p), reads);
+    if (p.kind === 'sui-object' && p.dynamicFields !== undefined && !(await checkSuiDynamicFields(out, net, p, live))) allRead = false;
     if (watch && !moveFails && p.kind !== 'sui-package') watchCounter(out, suiCounter(net, p, at), counters);
   }
   // The checkpoint the run is recorded at only when every read answered: a partial run names none.
@@ -1080,8 +1133,9 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
   else if (pkg && cap.version !== pkg.version) problems.push(`${TAG} ${cap.id}: version ${cap.version} isn't the reviewed package's ${pkg.version}`);
   if (state && state.fields.chain_id !== String(sodax.relayChainId)) problems.push(`${TAG} ${state.id}: chain_id isn't recorded as Sui's relay id ${sodax.relayChainId}`);
   // Each line's AdminCap, owned by a recorded multisig and watched: the asset manager's, the connection's and the rate
-  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): its
-  // executor set is dynamic fields a read by id can't see whole; one executor field must be recorded.
+  // limits' (what the Config's rate_limit_state_id names). The asset manager's fails on any use (moveFails): it adds
+  // executors and switches the Config's package; the Config's listing sees a new executor too, and one executor field
+  // must be recorded.
   const rateLimits = config ? objects.find((o) => o.object === config.fields.rate_limit_state_id) : undefined;
   const lines: [SuiObjectRecord | undefined, string, string][] = [
     [config, 'asset_manager', 'the asset manager'],
@@ -1093,7 +1147,7 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
     const type = `${holder.type.split('::')[0]}::${module}::AdminCap`;
     const cap = objects.find((o) => o.type === type);
     if (!cap || cap.owner.kind !== 'address' || !cap.watch) problems.push(`${TAG} ${sodax.name}: ${what}'s AdminCap (${type}) isn't recorded as an owned, watched cap`);
-    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): the executor set it changes isn't readable whole`);
+    else if (module === 'asset_manager' && cap.moveFails !== true) problems.push(`${TAG} ${cap.id}: a use of it must fail the check (moveFails): it adds executors and switches the Config's package`);
     else if (module === 'rate_limits' && cap.moveFails !== true) {
       // The rate limits' AdminCap may stay a notice only while every token's limit is recorded: the table's recorded
       // size, each entry a dynamic field of the table. With fewer, a raised limit on an unread token would pass.
@@ -1110,6 +1164,60 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
     const c = on.find((p): p is SuiUpgradeCapRecord => p.kind === 'sui-upgrade-cap' && p.package === l.upgraded);
     if (!c) problems.push(`${TAG} ${sodax.name}: no UpgradeCap is recorded for the linked package ${l.upgraded}`);
     else if (c.version !== l.version) problems.push(`${TAG} ${c.id}: version ${c.version} isn't the linked version ${l.version}`);
+  }
+  return problems;
+}
+
+/**
+ * A shared object's recorded listing, offline: required (a shared object without one would go unlisted); each field
+ * in shape, listed once, in field id order; a value field with a struct name at the id its parent and name make;
+ * every listed field's value read by a record of its own, unless the entry waives it in words (`unread`): a value
+ * field by a dynamic-field record at its id under the same name, an object field by a record of its child (owned by
+ * the field; the field object itself holds only the child's id, which the listing compares); and every dynamic field
+ * recorded on its own (the executor) with this object as parent in the listing, by id and name.
+ */
+function suiListingProblems(p: SuiObjectRecord, sui: readonly SuiProgramRecord[]): string[] {
+  const problems: string[] = [];
+  if (p.owner.kind === 'shared' && p.dynamicFields === undefined) problems.push(`${TAG} ${p.id}: a shared object must record its dynamic fields (\`dynamicFields\`, \`[]\` for none)`);
+  if (p.dynamicFields === undefined) return problems;
+  if (p.owner.kind !== 'shared') problems.push(`${TAG} ${p.id}: only a shared object's dynamic fields are listed`);
+  const ids = p.dynamicFields.map((f) => f.fieldId);
+  if (ids.some((id, i) => i > 0 && id <= ids[i - 1]!)) problems.push(`${TAG} ${p.id}: its dynamic fields aren't in field id order, or one is there twice`);
+  for (const f of p.dynamicFields) {
+    const shape =
+      /^0x[0-9a-f]{64}$/u.test(f.fieldId) &&
+      /^(?:[0-9a-f]{2})+$/u.test(f.name) &&
+      f.nameType !== '' &&
+      f.valueType !== '' &&
+      (f.kind === 'object' ? /^0x[0-9a-f]{64}$/u.test(f.childId ?? '') : f.kind === 'field' && f.childId === undefined) &&
+      (f.unread === undefined || (typeof f.unread === 'string' && f.unread.trim() !== ''));
+    if (!shape) {
+      problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} is out of shape`);
+      continue;
+    }
+    if (f.kind === 'field' && /^0x[0-9a-f]{64}::\w+::\w+$/u.test(f.nameType)) {
+      let derived: string | null = null;
+      try {
+        derived = suiDynamicFieldId(p.object, f.nameType, f.name);
+      } catch (e) {
+        problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId}: ${(e as Error).message}`);
+      }
+      if (derived !== null && derived !== f.fieldId) problems.push(`${TAG} ${p.id}: its dynamic field's name makes the id ${derived}, not ${f.fieldId}`);
+    }
+    if (f.unread !== undefined) continue; // waived in words on the entry
+    const objects = sui.filter((c): c is SuiObjectRecord => c.kind === 'sui-object' && c.network === p.network);
+    if (f.kind === 'field') {
+      if (!objects.some((c) => c.object === f.fieldId && c.dynamicField?.parent === p.object && c.dynamicField.key === f.name && c.dynamicField.keyType === f.nameType)) {
+        problems.push(`${TAG} ${p.id}: its dynamic field ${f.fieldId} has no record reading its value (a sui-object at that id, parent ${p.object}, the same key and key type), and no \`unread\` saying why none is needed`);
+      }
+    } else if (!objects.some((c) => c.object === f.childId && c.owner.kind === 'object' && c.owner.address === f.fieldId)) {
+      problems.push(`${TAG} ${p.id}: its object field ${f.fieldId} has no record of its child ${f.childId} (owned by the field), and no \`unread\` saying why none is needed`);
+    }
+  }
+  for (const c of sui) {
+    if (c.kind !== 'sui-object' || c.network !== p.network || c.dynamicField?.parent !== p.object) continue;
+    const f = p.dynamicFields.find((x) => x.fieldId === c.object);
+    if (!f || f.name !== c.dynamicField.key || f.nameType !== c.dynamicField.keyType) problems.push(`${TAG} ${p.id}: its listing doesn't hold ${c.id} (${c.object}) under the same name`);
   }
   return problems;
 }
@@ -1147,6 +1255,7 @@ export function suiRecordProblems(record: ReviewedProgramRecord): string[] {
       if (p.owner.kind !== 'object' || p.owner.address !== p.dynamicField.parent) problems.push(`${TAG} ${p.id}: a dynamic field must be owned by its parent ${p.dynamicField.parent}`);
       if (!sui.some((x) => x.kind === 'sui-object' && x.network === p.network && (x.object === p.dynamicField!.parent || (typeof x.fields.token_configs === 'object' && (x.fields.token_configs as { id?: unknown })?.id === p.dynamicField!.parent)))) problems.push(`${TAG} ${p.id}: its parent ${p.dynamicField.parent} is no recorded object or table`);
     }
+    if (p.kind === 'sui-object') problems.push(...suiListingProblems(p, sui));
     if (p.kind === 'sui-object' && p.owner.kind === 'address' && !isAdmin(p.network, p.owner.address)) problems.push(`${TAG} ${p.id}: its owner ${p.owner.address} is no recorded multisig on ${JSON.stringify(p.network)}`);
     if (p.kind === 'sui-object' && (p.moving.some((k) => Object.hasOwn(p.fields, k)) || Object.keys(p.fields).length === 0)) problems.push(`${TAG} ${p.id}: a field is both compared and moving, or none is compared`);
     if ((p.kind === 'sui-upgrade-cap' || p.kind === 'sui-object') && !countOk(p.objectVersion, 1)) problems.push(`${TAG} ${p.id}: the record's objectVersion is ${JSON.stringify(p.objectVersion)}, not an object version`);

@@ -315,8 +315,8 @@ export interface SuiObjectRecord {
   /**
    * The object version read when recorded. A read below it fails (stale or replayed). With `watch` (an admin cap,
    * which only an admin call moves), a read above it prints a notice, or fails with `moveFails` (a cap whose powers
-   * reach state the check can't read whole, such as the asset manager's executor set); without `watch` (a shared
-   * object every deposit moves), a read above it is expected.
+   * reach state the check can't read whole, or, as the asset manager's, can switch the package or add an executor);
+   * without `watch` (a shared object every deposit moves), a read above it is expected.
    */
   readonly objectVersion: number;
   readonly watch: boolean;
@@ -326,6 +326,32 @@ export interface SuiObjectRecord {
    * offline (lib/sui-program-read.ts `suiDynamicFieldId`), so the id read is the one the parent's key names.
    */
   readonly dynamicField?: { readonly parent: string; readonly keyType: string; readonly key: string };
+  /**
+   * For a shared object: every dynamic field it has, listed whole on both providers (StateService/ListDynamicFields,
+   * every page), sorted by `fieldId`. A field added, removed or changed fails the check, so an admin can't add a
+   * second executor (or anything else) beside the recorded ones unseen. Required on every shared object (the record's
+   * own check); `[]` when it has none.
+   */
+  readonly dynamicFields?: readonly SuiDynamicFieldRecord[];
+}
+
+/**
+ * One dynamic field of a shared object as recorded: `field` (its value inside the field) or `object` (its value an
+ * object of its own, `childId`); its object id; its name's Move type and BCS bytes (hex); its value's Move type.
+ */
+export interface SuiDynamicFieldRecord {
+  readonly kind: 'field' | 'object';
+  readonly fieldId: string;
+  readonly nameType: string;
+  readonly name: string;
+  readonly valueType: string;
+  readonly childId?: string;
+  /**
+   * Why this field's value needs no record of its own. Without it, the record's own check requires one: a
+   * dynamic-field record at `fieldId` (a value field), or a record of the child (an object field), so the value is
+   * read and compared on every run, not only the field's name and type. A waiver is a reviewed sentence, never blank.
+   */
+  readonly unread?: string;
 }
 
 /**
@@ -1190,7 +1216,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // package is immutable; what can change is a new version (the UpgradeCap), the Config that names the package the
     // SDK calls and the hub it sends to, the connection's State (who signs deliveries), the rate limits' state, and the
     // caps' owners, the one executor and the SUI and USDC rate limits (dynamic fields, their ids derived offline),
-    // and the UpgradeCaps of the linked packages. Not watched yet: the hub's words for relay id 21 on Sonic (required
+    // every dynamic field of the three shared objects (listed whole on each run), and the UpgradeCaps of the linked
+    // packages. Not watched yet: the hub's words for relay id 21 on Sonic (required
     // once a Sui entry exists: recordNetworkProblems) (docs/operations.md "Sodax upgrade watch", "Not watched on Sui").
     {
       kind: 'sui-multisig',
@@ -1261,12 +1288,14 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['token_deposits.size'],
       objectVersion: 1150033502,
       watch: false,
+      // Its one dynamic field: the executor (recorded on its own below, with its value).
+      dynamicFields: [{ kind: 'field', fieldId: '0x354c79946364c263db9632b9a3076d648d47fe5c60a73e9c3f573991c79b7205', nameType: `${SUI_AM_V9}::asset_manager::ExecutorKey`, name: SUI_EXECUTOR.slice(2), valueType: 'bool' }],
     },
     {
       // The one executor (a dynamic field `ExecutorKey { executor } -> bool` on the Config, set with the AdminCap):
-      // who may relay deliveries to Sui. Listed once with StateService/ListDynamicFields (2026-12-18, read-only); its
-      // id is derived offline from the key. A new executor is a new field this read can't see: so a move of the
-      // asset manager's AdminCap fails the check (`moveFails`, below).
+      // who may relay deliveries to Sui. Its id is derived offline from the key; a new executor is a new field, which
+      // the Config's listing (`dynamicFields`, above) fails on, and a move of the asset manager's AdminCap fails the
+      // check too (`moveFails`, below).
       kind: 'sui-object',
       id: 'sodax-sui-asset-manager-executor',
       name: 'Sodax Sui asset manager executor',
@@ -1300,6 +1329,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['conn_sn', 'receipts.size'],
       objectVersion: 1150033502,
       watch: false,
+      dynamicFields: [],
     },
     {
       kind: 'sui-object',
@@ -1329,6 +1359,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       moving: ['executed_messages.size'],
       objectVersion: 1144923002,
       watch: false,
+      dynamicFields: [],
     },
     tokenLimit({ id: 'sodax-sui-rate-limit-sui', name: 'Sodax Sui rate limit: SUI', token: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', object: '0xfe7847fad9bbb3d9417e8de88564b3f0ce493a40a66eb514378d22fc6e72fd6f', limit: { max_available: '43825908585600', rate_per_second: '1217386349' }, objectVersion: 1144922998 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-usdc', name: 'Sodax Sui rate limit: USDC', token: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', object: '0xf82dca4b4744a7ea482494217d3a0d637ba2315d83031319829c1350b076cb40', limit: { max_available: '30000000000', rate_per_second: '2777777' }, objectVersion: 1144923002 }),
@@ -1351,7 +1382,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     tokenLimit({ id: 'sodax-sui-rate-limit-usdsui-44f8', name: 'Sodax Sui rate limit: USDSUI (0x44f8…)', token: '0x44f838219cf67b058f3b37907b655f226153c18e33dfcd0da559a844fea9b1c1::usdsui::USDSUI', object: '0x2092f7e200d7b2192ad88b54730ec3833bcb26b70c871775a81e78a15264501a', limit: { max_available: '10000000000', rate_per_second: '925925' }, objectVersion: 1133504222 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-yap-sui-83f1', name: 'Sodax Sui rate limit: YAP_SUI (0x83f1…)', token: '0x83f1bb8c91ecd1fd313344058b0eed94d63c54e41d8d1ae5bff1353443517d65::yap_sui::YAP_SUI', object: '0xc59d37fcdcee97b9b689d2a4ec5c2ebd656481db015a5983c5ee57951b6fed10', limit: { max_available: '11520000000000', rate_per_second: '1066666666' }, objectVersion: 1069786756 }),
     tokenLimit({ id: 'sodax-sui-rate-limit-trevin-sui-5028', name: 'Sodax Sui rate limit: TREVIN_SUI (0x5028…)', token: '0x502867b177303bf1bf226245fcdd3403c177e78d175a55a56c0602c7ff51c7fa::trevin_sui::TREVIN_SUI', object: '0x724d28ac59aa92ef5fd6ebb6fd0345d15a8d9e9a91e71109bfc4fd816f84d571', limit: { max_available: '11520000000000', rate_per_second: '1066666666' }, objectVersion: 1074007709 }),
-    // The asset manager's AdminCap reaches the executor set, which a read by id can't see whole: any use fails.
+    // The asset manager's AdminCap reaches the executor set: any use fails (kept beside the Config's listing).
+    // The connection's AdminCap reaches only the State's validators and threshold (compared) and the State's dynamic
+    // fields (listed): a use is a notice, as the rate limits' cap is.
     { ...suiCap({ id: 'sodax-sui-asset-manager-admin-cap', name: 'Sodax Sui asset manager AdminCap', object: '0xdfb3027814908203f8c7906175668005a3a613ddaea4fc14abe2f1a2a51912d6', type: `${SUI_AM_ORIGINAL}::asset_manager::AdminCap`, objectVersion: 1144922992 }), moveFails: true },
     suiCap({ id: 'sodax-sui-connection-admin-cap', name: 'Sodax Sui connection AdminCap', object: '0x980768c9b90ca2e3d8bc8b2617abda83ce1cc173a5e57d571721927c2df5af12', type: `${SUI_CONNECTION_ORIGINAL}::connectionv3::AdminCap`, objectVersion: 550343793 }),
     suiCap({ id: 'sodax-sui-rate-limits-admin-cap', name: 'Sodax Sui rate limits AdminCap', object: '0x5781a388855b379e816edd76708aab47984b0b0cc432c86f10095485651eaa97', type: `${SUI_RATE_LIMITS_ORIGINAL}::rate_limits::AdminCap`, objectVersion: 998336876 }),

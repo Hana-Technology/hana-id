@@ -247,8 +247,9 @@ export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number
  * API's own total and phases: `Gate` (the app and its origins), `Limits` (the per-IP limit), `Token` (the token's or
  * the passkey proof's check), `Budgets` (5b's chain reads and the lookup's budgets), `Chain` (NEAR `get_identity`),
  * `Reads` (D1's wallet rows), `Insert` (the `wallet_lookups` row). Overlapped with `verify` and `chain` (the lookup runs
- * beside the sign-in), so never added to the total. The port's record had no room left for them (TIMINGS_MAX_KEYS):
- * they are added only as one group, all or none, while the record has room for all of them (`timingGroupIfRoom`).
+ * beside the sign-in), so never added to the total; absent for a lookup that answered `{known: false}`. The port's
+ * record had no room left for them (TIMINGS_MAX_KEYS): the entries supplied are added as one group, all of them or
+ * none, only while the record has room for every one (`timingGroupIfRoom`).
  */
 export const LOGIN_TIMING_LOOKUP = [
   'lookupRtt',
@@ -264,8 +265,9 @@ export const LOGIN_TIMING_LOOKUP = [
 export type LookupTimingName = (typeof LOGIN_TIMING_LOOKUP)[number];
 
 /**
- * `record` with every entry of `group` added if the record has room for all of the new ones (entries it has already
- * are replaced, not counted twice); else `record` as it is. A group is never added in part: a part would be misread.
+ * `record` with every entry of `group` (of the entries supplied) added if the record has room for all of the new ones
+ * (entries it has already are replaced, not counted twice); else `record` as it is. The entries supplied are never
+ * added in part: a part would be misread.
  */
 export function timingGroupIfRoom(record: Record<string, number>, group: Partial<Record<LookupTimingName, number>>): Record<string, number> {
   const entries = Object.entries(group).filter(([k, ms]) => (LOGIN_TIMING_LOOKUP as readonly string[]).includes(k) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);

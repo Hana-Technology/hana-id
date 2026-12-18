@@ -452,6 +452,34 @@ describe('never retried: the settings read for the release starts when the token
     const at = paths.indexOf('/v1/login');
     return at < 0 ? paths : paths.slice(0, at);
   }
+  /** Holds the sign-in's key (/v1/login's answer, through `tab`'s `until`) until `go`: a slow read then isn't lost to it. */
+  function keyGate(): { wait: () => Promise<void>; go: () => void } {
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    return { wait: () => gate, go };
+  }
+  /** GET /v1/app reads since call `from`. */
+  const appReads = (b: Browser, from: number) => b.backend.calls.slice(from).filter((c) => c.path === '/v1/app').length;
+  /**
+   * Holds the next `n` GET /v1/app reads until released (each answered then from the backend's state at that moment,
+   * or with `res`); later reads go through.
+   */
+  function holdAppReads(b: Browser, n = 1): { release(i: number, res?: Response): void } {
+    const held: ((r: Response | undefined) => void)[] = [];
+    let seen = 0;
+    b.backend.overrides.set('/v1/app', () => {
+      seen += 1;
+      if (seen > n) return undefined;
+      return new Promise<Response | undefined>((r) => held.push(r));
+    });
+    return { release: (i, res) => held[i]!(res) };
+  }
+  /** The early read is on its way and the sign-in has reached its chain step (/v1/login sent): the release is waiting. */
+  async function atRelease(t: Tab, b: Browser, from: number): Promise<void> {
+    await t.waitUntil(() => appReads(b, from) >= 1, 'the early read');
+    await t.waitUntil(() => b.backend.calls.slice(from).some((c) => c.path === '/v1/login'), 'the chain step');
+    await sleepReal(50);
+  }
   /** Moves both of the vault's clocks without firing a timer (the sign-in's own timeouts stay where they were). */
   function age(t: Tab, ms: number): void {
     t.browser.timers.now += ms;
@@ -493,6 +521,183 @@ describe('never retried: the settings read for the release starts when the token
     second.catch(() => undefined);
     await popupHello(t);
     expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toHaveLength(1);
+  });
+
+  it('the early read in flight when a second sign-in starts: that sign-in reads nothing of its own beside it, and a third, 60 s later, still re-reads at its start', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const first = t.request('hana_login', { method: 'google' });
+    first.catch(() => undefined);
+    const run = await popupHello(t);
+    age(t, 10_001);
+    const hold = holdAppReads(b, 2);
+    const base = b.backend.count('/v1/app');
+    await sendToken(t, run);
+    await t.waitUntil(() => b.backend.count('/v1/app') === base + 1, 'the early read');
+    const second = t.request('hana_login', { method: 'google' });
+    second.catch(() => undefined);
+    await popupHello(t);
+    await sleepReal(30);
+    // The second sign-in's start finds the early read on its way: no re-read beside it.
+    expect(b.backend.count('/v1/app')).toBe(base + 1);
+    hold.release(0);
+    await sleepReal(30);
+    b.backend.overrides.delete('/v1/app');
+    await t.request('hana_cancelLogin');
+    await sleepReal(30);
+    age(t, 60_000);
+    const from = b.backend.calls.length;
+    const third = t.request('hana_login', { method: 'google' });
+    third.catch(() => undefined);
+    await popupHello(t);
+    await sleepReal(30);
+    expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toHaveLength(1);
+  });
+
+  it('the early read still on its way at the release, then fresh and on: sent once it lands, with that one read', async () => {
+    const { b } = world({ app: BOTH });
+    const key = keyGate();
+    const { t } = await tab(b, { ask: true, fakePerf: true, until: key.wait });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    // Stale by the token: the release has to wait for the early read.
+    age(t, 10_001);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await atRelease(t, b, from);
+    expect(pageEvents(t)).toEqual([]);
+    hold.release(0);
+    await t.waitUntil(() => pageEvents(t).length >= 1, 'the addresses');
+    expect(appReads(b, from)).toBe(1);
+    key.go();
+    await pending;
+    expect(pageEvents(t).map((e) => e.event)).toEqual(['unconfirmedAddresses', 'unconfirmedAddressesEnd']);
+    await persisted(t);
+  });
+
+  it('the early read on its way at the release lands with early addresses off: nothing sent, no second read', async () => {
+    const { b } = world({ app: BOTH });
+    const key = keyGate();
+    const { t } = await tab(b, { ask: true, fakePerf: true, until: key.wait });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 10_001);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await atRelease(t, b, from);
+    b.backend.app = { ...b.backend.app, earlyAddresses: false };
+    hold.release(0);
+    await sleepReal(50);
+    key.go();
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    expect(appReads(b, from)).toBe(1);
+    await persisted(t);
+  });
+
+  it('the early read on its way at the release fails: nothing sent (it counts as the re-read, so none follows at once)', async () => {
+    const { b } = world({ app: BOTH });
+    const key = keyGate();
+    const { t } = await tab(b, { ask: true, fakePerf: true, until: key.wait });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 10_001);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await atRelease(t, b, from);
+    hold.release(0, new Response('{}', { status: 503 }));
+    await sleepReal(50);
+    key.go();
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    expect(appReads(b, from)).toBe(1);
+    await persisted(t);
+  });
+
+  it('the early read lands after the clocks moved 10 s: 10 s old at the send, so read again first', async () => {
+    const { b } = world({ app: BOTH });
+    const key = keyGate();
+    const { t } = await tab(b, { ask: true, fakePerf: true, until: key.wait });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 10_001);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await atRelease(t, b, from);
+    age(t, 10_001);
+    hold.release(0);
+    await t.waitUntil(() => pageEvents(t).length >= 1, 'the addresses');
+    expect(appReads(b, from)).toBe(2);
+    key.go();
+    await pending;
+    await persisted(t);
+  });
+
+  it('the sign-in’s own answer has the page’s switch off: nothing is read at the token', async () => {
+    const { b } = world({ app: ENV_ONLY });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    expect(appReads(b, from)).toBe(0);
+    expect(pageEvents(t)).toEqual([]);
+    await persisted(t);
+  });
+
+  it('a sign-in’s own re-read on its way when the token arrives: no early read beside it; the release waits for it', async () => {
+    const { b } = world({ app: BOTH });
+    const key = keyGate();
+    const { t } = await tab(b, { ask: true, fakePerf: true, until: key.wait });
+    // Stale at the start: the sign-in re-reads (held here) and the token arrives while it is on its way.
+    age(t, 10_001);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    await t.waitUntil(() => appReads(b, from) === 1, 'the start re-read');
+    await sendToken(t, run);
+    await atRelease(t, b, from);
+    expect(appReads(b, from)).toBe(1);
+    hold.release(0);
+    await t.waitUntil(() => pageEvents(t).length >= 1, 'the addresses');
+    expect(appReads(b, from)).toBe(1);
+    key.go();
+    await pending;
+    await persisted(t);
+  });
+
+  it('an early read that lands after a newer read was saved is not saved: the next sign-in, 10 s later, still re-reads at its start', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const first = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    const hold = holdAppReads(b);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await t.waitUntil(() => appReads(b, from) === 1, 'the early read');
+    // A newer read (the policy's) sent and answered while the early one is held.
+    await t.vault['refreshPolicy']();
+    expect(appReads(b, from)).toBe(2);
+    hold.release(0);
+    await first;
+    await persisted(t);
+    age(t, 10_001);
+    const from2 = b.backend.calls.length;
+    const third = t.request('hana_login', { method: 'google' });
+    third.catch(() => undefined);
+    await popupHello(t);
+    await sleepReal(30);
+    expect(appReads(b, from2)).toBe(1);
   });
 
   it('an answer that stays fresh past the release: no read at all, and the addresses go at once', async () => {
@@ -616,7 +821,7 @@ describe('never retried: the lookup’s timings (pk_test_ apps)', { retry: 0 }, 
     await persisted(t);
   });
 
-  it('an API that sends none (a pk_live_ app’s, or a "no"): the round trip alone', async () => {
+  it('an API that sends none (a pk_live_ app’s wallet answer): the round trip alone', async () => {
     const { b } = world({ app: BOTH });
     const { t } = await tab(b, { ask: true });
     const { pending } = await startLogin(t);

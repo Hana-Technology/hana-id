@@ -5034,10 +5034,14 @@ sign-in's own `GET /v1/app` lets the page have early addresses, the display asks
 (`EarlyDisplay.answerReached` → `EarlyPagePort.prime` → `vault.ts` `primeEarlyAddresses`). The vault then reads
 `GET /v1/app` once, in the background, unless the port never asked (or its SDK is too old), a read is already on its
 way, or the answer in hand stays fresh for `EARLY_PRIME_LEFT_MS` (5 s) more; a read of its own, as the sign-in's start re-read
-(`reReadForSignin`: the saved answer stays what a sign-in runs on while it runs, and it is saved only on the same terms), its failure changing nothing. That read runs beside the token
+(`reReadForSignin`: the saved answer stays what a sign-in runs on while it runs, and it is saved only on the same terms;
+the two never run side by side: a sign-in starting while the early read is on its way takes that read as its fresh
+one; which answer is newest is decided by send order, never by clock). It counts as the release's re-read for
+`EARLY_REREAD_MS`, so a failed early read leaves nothing sent unless 2 s have passed by the release. That read runs beside the token
 check and the lookup, so by the release (about 2 s after the answer) it has landed. The rule at the send is unchanged:
 the answer must be under 10 s old at that moment; a read still on its way is waited for (not sent again), and if what
-it brought is 10 s old or more, or it failed, the send reads again as above and fails closed. The answer's arrival, not the
+it brought is 10 s old or more, or it failed, the send reads again as above (within `EARLY_REREAD_MS`'s limit) and
+fails closed. The answer's arrival, not the
 chain step, was chosen as the start: it is the earliest moment a release can follow, so the read is hidden behind the
 token check and the lookup, and it stays fresh until 10 s after it, which covers the release unless the lookup or the
 chain step takes longer than that. The
@@ -5266,14 +5270,15 @@ Google token, or the passkey's answer) to the early part letting a returning wal
 Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
 end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
 part took the held lookup.
-The lookup itself is measured too (core `LOGIN_TIMING_LOOKUP`, `pk_test_` apps only): `lookupRtt`, the
+The lookup itself is measured too (core `LOGIN_TIMING_LOOKUP`, `pk_test_` apps only, and only for a wallet answer: a
+`{known: false}` is never timed, not even its round trip): `lookupRtt`, the
 `POST /v1/wallets/lookup` request's round trip on the vault's clock (not its signing), and, from the API's own
 `timings` on a wallet answer, `lookupServer` (its total) and its phases grouped as `lookupServerGate` (`app`),
 `lookupServerLimits` (`ipLimit`), `lookupServerToken` (`tokenCheck`), `lookupServerBudgets` (the `budgets` lap: 5b's
 chain reads and the budgets), `lookupServerChain` (`standing`: NEAR `get_identity`), `lookupServerReads` (`rowsRead`:
 D1's wallet rows, both reads when there are two) and `lookupServerInsert` (`record`: the `wallet_lookups` row)
 (`login.ts` `LOOKUP_SERVER_GROUPS`). The port's record has no room left for them, so they follow the if-room rule as a
-group: added after `loading`, `early` and `earlyLead`, all or none, only while the record has room for every one
+group: added after `loading`, `early` and `earlyLead`, the entries supplied all or none, only while the record has room for every one
 (`timingGroupIfRoom`); a record that would pass 48 keys gets none. The API adds `timings` only to a `pk_test_` app's
 wallet answer: every "no" stays the same `{known: false}` body, so its phases never tell which step said no. Measuring
 changes nothing in the lookup: its steps, their order, its budgets and its insert are as before.

@@ -140,7 +140,7 @@ export interface EarlyLookupTiming {
   readonly server: ServerTimings | null;
 }
 
-/** The lookup's answer; `timing` is the vault's own measure of the request (`signedLookup`), never from the wire. */
+/** The lookup's answer; `timing` is the vault's own measure of the request (`signedLookup`, a wallet answer only), never from the wire. */
 export type EarlyLookupAnswer = ({ known: false } | { known: true; path: string; generation: number; entries: EarlyLookupEntry[]; memberPinRule: boolean }) & { timing?: EarlyLookupTiming };
 
 const saltOf = (hex: string): Uint8Array => {

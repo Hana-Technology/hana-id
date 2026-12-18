@@ -1285,11 +1285,17 @@ describe('the lookup’s own timings (pk_test_ diagnostics)', () => {
     expect(Object.keys(LOOKUP_SERVER_GROUPS)).toHaveLength(7);
   });
 
-  it('a malformed or absent server part is dropped (the round trip stays); a failed request has none', async () => {
+  it('a malformed or absent server part is dropped (the round trip stays); a "no" and a failed request have none', async () => {
     for (const bad of [undefined, { totalMs: -1, phases: {} }, { totalMs: 1, phases: { 'a-b': 1 } }, 'x']) {
-      const a = await timed({ known: false, ...(bad === undefined ? {} : { timings: bad }) });
-      expect(a).toEqual({ known: false, timing: { rttMs: 250, server: null } });
+      const a = await timed({ ...wireOf(lookupAnswer(pathOf(ME))), ...(bad === undefined ? {} : { timings: bad }) });
+      expect(a?.timing).toEqual({ rttMs: 250, server: null });
       expect(lookupDetail(a?.timing)).toEqual({ lookupRtt: 250 });
+    }
+    // A "no" is never timed, not even its round trip, whatever the API sent.
+    for (const extra of [{}, { timings: SERVER }]) {
+      const no = await timed({ known: false, ...extra });
+      expect(no).toEqual({ known: false });
+      expect(lookupDetail(no?.timing)).toEqual({});
     }
     expect(await timed(new Error('down'))).toBeNull();
     expect(await timed({ known: 'maybe' })).toBeNull();

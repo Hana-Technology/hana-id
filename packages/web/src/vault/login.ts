@@ -773,7 +773,8 @@ export interface LoginSuccess {
   earlyLeadMs?: number;
   /**
    * Core timings.ts LOGIN_TIMING_LOOKUP (pk_test_ apps only): the early check's lookup, its round trip and the API's
-   * own total and phases (`lookupTimings`); absent when the sign-in used no lookup or it never answered.
+   * own total and phases (`lookupTimings`); absent when the sign-in used no lookup, it never answered or it answered
+   * `{known: false}` (a "no" is never timed).
    */
   lookupTimings?: Record<string, number>;
 }

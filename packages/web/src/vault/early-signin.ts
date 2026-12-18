@@ -312,7 +312,8 @@ export async function signedLookup(r: LookupRequest, signal: AbortSignal): Promi
     const raw = await r.api.earlyLookup(body, signal);
     const back = perfOf(r.perfNow);
     const answer = parseLookupAnswer(raw);
-    if (!answer || sent === null || back === null) return answer;
+    // Timed only for a wallet answer: a "no" carries no timing at all, so nothing here tells how quickly it said no.
+    if (!answer?.known || sent === null || back === null) return answer;
     return { ...answer, timing: { rttMs: Math.max(0, back - sent), server: isServerTimings(raw.timings) ? raw.timings : null } };
   } catch {
     return null;

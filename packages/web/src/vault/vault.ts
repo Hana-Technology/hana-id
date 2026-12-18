@@ -1047,7 +1047,7 @@ export class Vault {
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
   /** The newest-sent GET /v1/app answer that settled: its promise, and when it was sent (D990's re-read, `newPending`). */
-  private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
+  private appSettled: { p: Promise<AppConfig>; at: number; sent: number; seq: number } | null = null;
   /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
   private earlyCloseRead: { on: boolean; sent: number } | null = null;
   /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
@@ -1582,7 +1582,9 @@ export class Vault {
       if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
       // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
       if (this.lateMatchRead === null || sent >= this.lateMatchRead.sent) this.lateMatchRead = { on: lateMatchOn(app), sent };
-      if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
+      // By send order (`seq`), never by clock: two reads sent in the same tick must not both count as the newest, or
+      // the saved answer and the newest settled one could part for good (the sign-in's re-read would then stop).
+      if (this.appSettled === null || seq > this.appSettled.seq) this.appSettled = { p, at, sent, seq };
       // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
       this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
       this.announceMainnetDemo();
@@ -2033,8 +2035,9 @@ export class Vault {
    * background, runs beside the token check and the lookup instead of after them. Nothing is read for a page that
    * never asked (or whose SDK can't take them), while a read is already on its way, or while the answer in hand stays
    * fresh for EARLY_PRIME_LEFT_MS more. A read of its own, as `reReadForSignin`'s: the saved answer stays what `appConfig()`
-   * gives while it runs (a sign-in started meanwhile never waits on it), and it is saved only as that read's is. A
-   * failure changes nothing (the release then reads again as before, and fails closed). Never throws, never awaited.
+   * gives while it runs (a sign-in started meanwhile never waits on it, nor starts a re-read of its own beside it), and
+   * it is saved only as that read's is. It counts as a re-read for EARLY_REREAD_MS, so a failure leaves the release
+   * with no fresh answer (nothing sent) unless that time has passed. Never throws, never awaited.
    */
   private primeEarlyAddresses(): void {
     try {
@@ -2044,6 +2047,8 @@ export class Vault {
       // As `reReadForSignin`: the answer becomes the saved one only if it succeeded, the saved answer is still the one
       // it started from and no newer answer settled (so the next sign-in's start still sees a settled, saved answer).
       const before = this.appConfigPromise;
+      // It counts as the release's re-read (EARLY_REREAD_MS): a failed early read is not followed at once by another.
+      this.earlyReadTried = this.perfNow();
       const p = this.readApp();
       this.earlyPrimeRead = p;
       void p
@@ -2543,11 +2548,15 @@ export class Vault {
    * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
    * hasn't answered; and D995's sign-in step 4 takes it the same way when Google's token arrives and again when it
    * decides (`lateMatchNow`), so staff's `late-match:off` reaches an open page too. The answer updates the vault's own state as the background read does. No re-read while a read is
-   * in flight, or when none settled (the sign-in's own read is then the fresh one).
+   * in flight (the instant sign-in's early read included), or when none settled (the sign-in's own read is then the
+   * fresh one).
    */
   private reReadForSignin(): void {
     const s = this.appSettled;
-    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead) return;
+    // Not beside the instant sign-in's early read either (`primeEarlyAddresses`): that read is this sign-in's fresh
+    // one, and two reads of their own at once could leave the newest answer unsaved, which would stop every later
+    // sign-in's re-read at the guard above.
+    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead || this.earlyPrimeRead) return;
     if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
     // A read of its own, not `refreshPolicy()`: the saved answer stays what `appConfig()` gives while it runs, so a
     // sign-in started meanwhile (a cancel and a click again, "Try signing in again") runs at once on the saved answer,

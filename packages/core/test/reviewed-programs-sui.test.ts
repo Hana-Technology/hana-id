@@ -73,9 +73,12 @@ describe('Sui’s two entries (piece M5d), unsigned', () => {
       expect(isLiveReviewedCall(e)).toBe(false);
       expect(Object.isFrozen(e) && Object.isFrozen(e.chain) && Object.isFrozen(e.code)).toBe(true);
     }
-    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1']);
-    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual([]);
-    for (const e of sui) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(e.reading === 'bridge');
+    // Both wait on piece M5f (the vault and window part), the swap on S1 too: signed, each is still absent.
+    expect(sui.find((e) => e.reading === 'swap')!.waitsOn).toEqual(['S1', 'M5f']);
+    expect(sui.find((e) => e.reading === 'bridge')!.waitsOn).toEqual(['M5f']);
+    for (const e of sui) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES), e.id).toBe(false);
+    // With the waits cleared, the signed review alone makes each live: M5f is what holds them.
+    for (const e of sui) expect(isLiveReviewedCall({ ...e, waitsOn: [], review: reviewOf(e) }, TEST_NOTES), e.id).toBe(true);
     expect(liveReviewedCalls(SUI_CHAIN, SUI_PACKAGE)).toEqual([]);
   });
 

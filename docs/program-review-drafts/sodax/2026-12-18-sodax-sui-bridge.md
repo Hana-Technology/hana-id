@@ -15,7 +15,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Program | package `0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72`, version 11, immutable |
 | Function | `asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)` |
 | Reading | `bridge`: Circle's USDC on Sui (`0xdba34672…00e7::usdc::USDC`, 6 decimals) to another sodaUSDC vault member whose own bridge entry is live |
-| Waits on | No code hold remains. The review is unsigned |
+| Waits on | M5f (the vault and window part of a Sui deposit) |
 | Upgrade-watch records (`code`) | every Sui record (`sodax-sui-*`), the hub's records, `sodax-usdc-vault`, every member's USDC hub asset, every member network's spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |

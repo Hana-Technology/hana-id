@@ -10229,7 +10229,7 @@ fails.
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
 to a new version fails the core signing rule. The demo and signer also need a live source review for the
-pinned package. Both Sui entries are unsigned and the vault has yet to opt in (M5e). The offline check can
+pinned package. Both Sui entries are unsigned and wait on M5f, the vault and window part. The offline check can
 only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
 old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:

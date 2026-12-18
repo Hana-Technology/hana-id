@@ -167,8 +167,8 @@ describe('the entries as the build pins them', () => {
     expect(liveReviewedCalls({ kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE }, AM_STELLAR)).toEqual([]);
   });
 
-  it('keeps every swap entry waiting on S1 (what happens to a swap that expires unfilled), Ethereum’s two on S5 too (its delivery hook), the other bridges on nothing', () => {
-    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : [])]])));
+  it('keeps every swap entry waiting on S1 (what happens to a swap that expires unfilled), Ethereum’s two on S5 too (its delivery hook), Sui’s two on M5f (the vault and window part), the other bridges on nothing', () => {
+    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5f'] : [])]])));
     expect(REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!.waitsOn).toEqual(['S5']);
     // Signed, Ethereum's bridge is still absent, and so is every route to Ethereum: its entry is the destination's.
     const eth = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!;

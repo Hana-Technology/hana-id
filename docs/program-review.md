@@ -55,8 +55,8 @@ and its two hub assets, and the reviewed listing has Sui as a source and a desti
 (no entry: a payout there is never a card). Since M5e the reviewed reading rechecks an explicitly decoded Sui
 swap or bridge from its transaction. A card needs the signing address, a checked receiver and live entries at
 both ends. The staff demo and signer independently require the live source entry for the exact route (D1169).
-The bridge has no remaining code hold. The swap still waits on S1. Both reviews are null and the vault and
-window have yet to opt in. The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
+Both entries wait on M5f (the vault and window part), so neither can go live before it exists; the swap
+waits on S1 too. Both reviews are null. The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet

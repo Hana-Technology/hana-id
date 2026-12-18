@@ -116,11 +116,13 @@ export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.fre
 // (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
- * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data.
+ * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data;
+ * M5f, the vault and window part of a Sui deposit (piece M5f: the opt-in setting, the user's Sui address in the
+ * window): until it exists neither Sui entry can go live, whatever its review.
  */
-export type ReviewedCallWait = 'S1' | 'S5';
+export type ReviewedCallWait = 'S1' | 'S5' | 'M5f';
 /** The questions a network's entries wait on, besides S1 for every swap. */
-const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const) });
+const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const), sui: Object.freeze(['M5f'] as const) });
 
 export interface ReviewedProgramCall {
   /** `sodax-{network}-{reading}`: one entry per source network and reading. */

@@ -460,9 +460,9 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps Ethereum’s S5 hold and every swap’s S1 hold', () => {
+  it('keeps Ethereum’s S5 hold, Sui’s M5f hold and every swap’s S1 hold', () => {
     for (const e of REVIEWED_PROGRAMS) {
-      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : [])];
+      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5f'] : [])];
       expect(e.waitsOn, e.id).toEqual(want);
       expect(e.review, e.id).toBeNull();
     }

@@ -128,8 +128,8 @@ export type SuiTransactionRefusalReason = SuiRefusalReason | SuiTokenRefusalReas
 export const SUI_TRANSACTION_REFUSALS: Readonly<Record<SuiTransactionRefusalReason, string>> = Object.freeze({
   ...SUI_REFUSALS,
   ...SUI_TOKEN_REFUSALS,
-  sui_sodax_changed: 'Sodax changed this program since Journear checked it',
-  sui_reload: 'Reload this page and try again',
+  sui_sodax_changed: 'Sodax changed this program since Journear checked it.',
+  sui_reload: 'Reload this page and try again.',
 });
 
 export type SuiTokenSendResult = { readonly ok: true; readonly send: SuiTokenSend } | Refusal<SuiTransactionRefusalReason>;

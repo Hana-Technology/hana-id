@@ -6006,7 +6006,8 @@ call, so it rests on gates that all fail closed:
   The demo reads the transaction again using its priced listing, clock and session wallets. The deposit and the
   entire SUI gas budget count toward $9.99. A stale fixed price on either blocks signing, and a swap needs at
   least 80% of the deposit value back when both prices are live. The source entry for that exact reading must
-  pass `liveReviewedCalls` on the pinned chain and package. An unsigned or waiting entry gives
+  pass `liveReviewedCalls` on the pinned chain and package. Both entries wait on M5f (the vault and window
+  part) as well as their review, so neither can go live before it. An unsigned or waiting entry gives
   `mainnet_demo_unknown_call`. A bridge review cannot enable swaps. A deposit with no hub calls has no entry.
   The signer independently checks the bytes against the key's address, rejects display-only `'shown'` receivers
   and checks the live entry again. Provider checks and valuation remain the vault's job. Both entries are unsigned.

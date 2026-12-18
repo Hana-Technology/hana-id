@@ -169,8 +169,8 @@ A Solana mainnet signature's event (`chain` `solana`, `network` `mainnet`, `kind
 made by the same key in the same derivation as the signature, not a stored one.
 
 **Sodax deposits from Sui (M5e, D1169).** Core can assess a mainnet SUI or USDC swap and a USDC bridge from
-Sui. The exact source reading must have a signed review with no outstanding hold. Both entries are unsigned
-and the swap still waits on S1. The demo counts the full deposit and the entire SUI gas budget toward $9.99,
+Sui. The exact source reading must have a signed review with no outstanding hold. Both entries are unsigned,
+both wait on M5f and the swap also waits on S1. The demo counts the full deposit and the entire SUI gas budget toward $9.99,
 applies the same price expiry and live 80% swap floor, and checks the destination against the session's wallets.
 The signer refuses display-only receivers. The vault and window do not enable this shape yet (M5f). Deposits
 of whole coins await matching balances at their exact versions from two providers (M5g). The rule and test-app

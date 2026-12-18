@@ -16,7 +16,7 @@ fails `packages/core/test/reviewed-programs.test.ts`.
 | Function | `asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)` |
 | Shared objects | `Config` `0xcb734633…8b61` (initial shared version 515,353,333), connection `State` `0x3ee76d13…69bf` (515,353,329), both `&mut` |
 | Reading | `swap`, delivers on any other network whose own swap entry is live (`destinationCovered`) |
-| Waits on | S1 (what happens to a swap that expires unfilled) |
+| Waits on | S1 (what happens to a swap that expires unfilled), M5f (the vault and window part of a Sui deposit) |
 | Upgrade-watch records (`code`) | every Sui record (`sodax-sui-*`), `sodax-intents`, the hub's records, every network's hub assets and spoke records (the entry's `code`) |
 | Signer | |
 | Date of the Tech Lead's reads | |
@@ -51,7 +51,7 @@ Journear's own reader (`packages/core/src/sodax-deposit.ts` `readSodaxSuiDeposit
    it matters for is M5e (the signing rule and the M5 plan's question 2) and whether an attacker-built transaction to
    an old version could move a user's deposit differently. To read: each earlier version's `enforce_version` constant
    and `transfer`, from their bytecode. **[NOT CHECKED]**
-6. **Core signing rule, off.** The demo and signer require this entry to be signed with S1 resolved before a
+6. **Core signing rule, off.** The demo and signer require this entry to be signed with S1 and M5f resolved before a
    Sui swap can pass. A bridge review cannot authorize one. The vault and window still omit the opt-in setting.
    A reviewed card requires both ends' entries and the user's addresses.
 

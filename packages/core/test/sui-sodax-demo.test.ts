@@ -75,8 +75,8 @@ describe('the opt-in Sui rule', () => {
     expect(() => decode({ ...bridge, context: { suiNetwork: 'testnet' } })).toThrow(SUI_REFUSALS.sui_move_call);
     expect(() => decodeApprovalRequest(bridge, { sodaxSui: { ...sodax, chainIdentifier: SUI_TESTNET_CHAIN_IDENTIFIER } })).toThrow(SUI_REFUSALS.sui_move_call);
     expect(decode(bridge)).toMatchObject({ send: 'sodax', network: 'mainnet', deposit: { kind: 'bridge' }, digest: suiTransactionDigest(bridge.bytes) });
-    expect(SUI_TRANSACTION_REFUSALS.sui_sodax_changed).toBe('Sodax changed this program since Journear checked it');
-    expect(SUI_TRANSACTION_REFUSALS.sui_reload).toBe('Reload this page and try again');
+    expect(SUI_TRANSACTION_REFUSALS.sui_sodax_changed).toBe('Sodax changed this program since Journear checked it.');
+    expect(SUI_TRANSACTION_REFUSALS.sui_reload).toBe('Reload this page and try again.');
   });
 
   it('rechecks the signer’s own address, opt-in, receivers and live entry independently of the demo', () => {
@@ -115,9 +115,25 @@ describe('demo gate and value', () => {
   it('both actual entries unsigned', () => {
     for (const s of [bridge, swap]) expect(assess(s)).toMatchObject(noEntry);
   });
-  it('a signed swap still waiting for S1', () => {
+  it('a signed swap still waiting for S1 and M5f', () => {
     enable(['sodax-sui-swap'], true);
     expect(assess(swap)).toMatchObject(noEntry);
+  });
+  it('a signed bridge still waiting for M5f', () => {
+    enable(['sodax-sui-bridge'], true);
+    expect(assess(bridge)).toMatchObject(noEntry);
+  });
+  it('refuses a deposit off mainnet, both at the network gate and inside the deposit assessment', () => {
+    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    const d = decode(bridge);
+    if (d.kind !== 'sui_tx' || d.send !== 'sodax') throw new Error('missing bridge');
+    expect(assessMainnetDemoDecoded(d, BUILT.user, nowMs, fixed, receivers).ok).toBe(true);
+    expect(assessMainnetDemoDecoded({ ...d, network: 'testnet' } as unknown as typeof d, BUILT.user, nowMs, fixed, receivers)).toMatchObject({ ok: false, reason: 'mainnet_not_allowed' });
+    // Past the gate: a request that reads as mainnet once and testnet after is refused by the deposit assessment itself.
+    let reads = 0;
+    const shifting = Object.defineProperty({ ...d }, 'network', { get: () => (reads++ === 0 ? 'mainnet' : 'testnet') }) as typeof d;
+    expect(assessMainnetDemoDecoded(shifting, BUILT.user, nowMs, fixed, receivers)).toMatchObject({ ...refused, detail: 'a Sui deposit for another network' });
+    expect(reads).toBe(2);
   });
   it('a live bridge cannot authorize a swap or vice versa', () => {
     enable(['sodax-sui-bridge']);

@@ -620,6 +620,8 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 
 /** Ignore the cached deposit. Read the transaction again with the demo's own listing, clock and receivers. */
 function assessSodaxSui(decoded: Extract<DemoSuiTx, { send: 'sodax' }>, value: Valuer, ctx: BridgeContext): DemoMovement[] {
+  // The caller's network gate already holds this; checked again here so the deposit reading never runs off mainnet.
+  if (decoded.network !== 'mainnet') return cantValue('a Sui deposit for another network');
   const gas = suiGasRule(decoded.tx, ctx.signer, 'coins_or_balance', decoded.network);
   if (!gas.ok) return cantValue(gas.reason);
   const r = readSodaxSuiDeposit(decoded.tx, SODAX_SUI.chainIdentifier, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs });

@@ -253,6 +253,11 @@ export interface MockApiOptions {
   googleKey?: () => Promise<unknown>;
   /** The mocked EVM chain (partner.ts): sponsorship's relayer broadcasts there; `/__e2e/evm-sponsor` sets accounts on it. */
   evm?: MockEvm;
+  /**
+   * The Solana and Sui wallets on (SOLANA_WALLETS and SUI_WALLETS, as gen-wrangler writes them for a manifest with the
+   * `solana` and `sui` blocks): only the Solana and Sui mainnet demo env's Worker (src/stack.ts SOLSUI_ENV).
+   */
+  chainWallets?: boolean;
 }
 
 /** The session proof's refusals (D856), counted apart for the tests. */
@@ -320,6 +325,7 @@ export class MockApi {
       // Passkey piece 6-3: GET /v1/app lists a passkey for an app whose row and scope have one (src/server/chain.ts
       // `passkeyScopes`); no other app's answer changes.
       PASSKEYS: 'on',
+      ...(opts.chainWallets ? { SOLANA_WALLETS: 'on', SUI_WALLETS: 'on' } : {}),
     };
     env.LOGIN_RELAY = new MemoryNamespace(api.LoginRelay, () => env);
     if (this.control && this.evm) env.EVM_RELAYER = new MemoryNamespace(api.EvmRelayer, () => env, { soonAlarmMs: 250 });
@@ -410,6 +416,11 @@ export class MockApi {
     const [col, v] = 'appId' in by ? ['app_id', by.appId] : ['scope_id', by.scopeId];
     const rows = this.d1.db.prepare(`SELECT kind, detail_json AS d FROM security_events WHERE ${col} = ? ORDER BY detected_at, id`).all(v) as { kind: string; d: string }[];
     return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
+  }
+
+  /** The app's `user_events` rows (the mainnet demo's signatures and key exports), oldest first. */
+  userEvents(appId: string): { kind: string; chain: string | null; network: string | null; address: string | null; usdMicros: number | null; userId: string | null }[] {
+    return this.d1.db.prepare('SELECT kind, chain, network, address, usd_micros AS usdMicros, user_id AS userId FROM user_events WHERE app_id = ? ORDER BY at, id').all(appId) as never;
   }
 
   /** D1144: the app's `app_activity_days` rows (one per period, a day or a month), their members parsed. */
@@ -1020,6 +1031,13 @@ export class MockApi {
         return json(409, { error: String((e as Error).message) });
       }
     }
+    if (p === '/__e2e/mainnet-demo' && req.method === 'POST') {
+      // Staff's switch (`apps.mainnet_demo`), as the admin portal sets it: on or off for one app.
+      const { appId, on } = (await req.json()) as { appId?: unknown; on?: unknown };
+      if (typeof appId !== 'string' || typeof on !== 'boolean') return json(400, { error: 'bad_request' });
+      return json(200, { changed: Number(this.d1.db.prepare('UPDATE apps SET mainnet_demo = ? WHERE id = ?').run(on ? 1 : 0, appId).changes) });
+    }
+    if (p === '/__e2e/user-events' && req.method === 'GET') return json(200, this.userEvents(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/activity' && req.method === 'GET') return json(200, this.activityRows(url.searchParams.get('appId') ?? ''));
     if (p === '/__e2e/security-events' && req.method === 'GET') {
       const scopeId = url.searchParams.get('scopeId');

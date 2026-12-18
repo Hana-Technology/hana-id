@@ -202,7 +202,9 @@ describe('what M3d and M3e open, and what stays shut (M2 plan, section 2; M3 pla
     expect(vault).toContain('const network = approvedSolanaNetwork(subject, request.params.network);');
     expect(vault).toContain('signSolanaTransfer(seed, bytes, network)');
     expect(vault).toContain('const network = approvedSuiNetwork(subject, request.params.network);');
-    expect(vault).toContain('signSuiTransfer(seed, bytes, network)');
+    // M5f: the Sodax option goes beside it only as the network check gave it back, and only on mainnet.
+    expect(vault).toContain('signSuiTransfer(seed, bytes, network, sodax)');
+    expect(vault).toContain("const sodax = network === 'mainnet' && suiSodax ? { sodax: suiSodax } : {};");
     expect(vault.match(/signSolanaTransfer\(/gu)?.length).toBe(1);
     expect(vault.match(/signSuiTransfer\(/gu)?.length).toBe(1);
   });

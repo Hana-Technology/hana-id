@@ -16,7 +16,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Every bare package an entry file reaches through its relative imports and re-exports (type-only ones included). */
-function packagesReachedFrom(entry: string): Set<string> {
+function packagesReachedFrom(entry: string, runtimeOnly = false): Set<string> {
   const seen = new Set<string>();
   const packages = new Set<string>();
   const visit = (file: string) => {
@@ -24,6 +24,8 @@ function packagesReachedFrom(entry: string): Set<string> {
     seen.add(file);
     const src = readFileSync(file, 'utf8');
     for (const m of src.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?\bfrom\s+'([^']+)'/gu)) {
+      // The shared Sodax reader refers to Stellar's decoded types. Its type imports are erased by the build.
+      if (runtimeOnly && /^\s*(?:import|export)\s+type\s/u.test(m[0])) continue;
       const spec = m[1] as string;
       if (spec.startsWith('.')) visit(resolve(dirname(file), spec));
       else packages.add(spec);
@@ -94,14 +96,16 @@ describe('@hana-id/core', () => {
     expect('signStellarTransaction' in core).toBe(false);
     expect(readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')).not.toMatch(/from '\.\/signers\/stellar\.ts'/u);
     expect('signEvmTransaction' in core && 'deriveAddresses' in core && 'parsePortRequest' in core).toBe(true);
-    const rootPackages = packagesReachedFrom(pkg.exports['.'] as string);
+    const rootPackages = packagesReachedFrom(pkg.exports['.'] as string, true);
     expect([...rootPackages].filter((p) => p.startsWith('@stellar/'))).toEqual([]);
     expect([...rootPackages].every((p) => p.startsWith('@noble/') || p.startsWith('@scure/'))).toBe(true);
-    // The walker does see stellar-base where it is used.
-    expect(packagesReachedFrom(pkg.exports['./decode'] as string)).toContain('@stellar/stellar-base');
-    expect(packagesReachedFrom(pkg.exports['./policy'] as string)).toContain('@stellar/stellar-base');
-    expect(packagesReachedFrom(pkg.exports['./signers/stellar'] as string)).toContain('@stellar/stellar-base');
-    expect(packagesReachedFrom(pkg.exports['./mainnet-demo'] as string)).toContain('@stellar/stellar-base');
+    // Including erased types, there is no other dependency.
+    expect([...packagesReachedFrom(pkg.exports['.'] as string)].filter((p) => !rootPackages.has(p))).toEqual(['@stellar/stellar-base']);
+    // The runtime walker does see stellar-base where it is used.
+    expect(packagesReachedFrom(pkg.exports['./decode'] as string, true)).toContain('@stellar/stellar-base');
+    expect(packagesReachedFrom(pkg.exports['./policy'] as string, true)).toContain('@stellar/stellar-base');
+    expect(packagesReachedFrom(pkg.exports['./signers/stellar'] as string, true)).toContain('@stellar/stellar-base');
+    expect(packagesReachedFrom(pkg.exports['./mainnet-demo'] as string, true)).toContain('@stellar/stellar-base');
   });
 
   it('keeps the EVM sponsor module out of the root entry and on the repo\'s own crypto (no viem, no stellar-base)', () => {

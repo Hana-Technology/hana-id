@@ -4,7 +4,9 @@
 // network), the "What changes" row, and the transaction's facts folded in the details. No jargon above the fold.
 // Phase 2a (D1112): a personal message, shown in full as personal_sign shows one, its sign-in line and site warning.
 import { decodeApprovalRequest } from '@hana-id/core/decode';
-import { suiTransactionDigest } from '@hana-id/core';
+import { SUI_MAINNET_CHAIN_IDENTIFIER, base64Decode, suiTransactionDigest } from '@hana-id/core';
+import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
+import BUILT from '../../../core/test/fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
 import { SUI_MESSAGE_DETAILS, amountHeadline, renderApproval, testAppNoteKind } from '../../src/auth/render-approval.ts';
@@ -47,6 +49,19 @@ describe('renderApproval: a Sui plain send', () => {
     expect(amountHeadline(decoded(1_234_567n))).toEqual({ value: 'about 0.001235', unit: 'SUI' });
     view(1_234_567n);
   });
+});
+
+it('keeps an explicitly decoded Sodax deposit out of both send views and shows the budget and digest', () => {
+  const bytes = base64Decode(BUILT.transactions.find((t) => t.name === 'Sui USDC → Base USDC (split)')!.transactionData);
+  const d = decodeApprovalRequest(
+    { kind: 'sui_tx', chain: 'sui', address: BUILT.user, context: { suiNetwork: 'mainnet' }, bytes },
+    { sodaxSui: { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: 'shown', nowMs: Number(BUILT.deadline) * 1000 } },
+  );
+  expect(amountHeadline(d)).toBeNull();
+  const text = shownText(renderApproval(dom(document), d, 'Partner App', { envNetwork: 'testnet', testApp: true, address: BUILT.user }));
+  expect(text).toContain('Max fee0.05 SUI (50000000 MIST)');
+  expect(text).toContain(`Transaction ID${suiTransactionDigest(bytes)}`);
+  expect(text).not.toContain('You send');
 });
 
 // ---- phase 2a: a Sui personal message ----

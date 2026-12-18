@@ -14,6 +14,8 @@ export interface Held {
   readonly kind?: number;
   /** The owner's address (default OWNER; null for none). */
   readonly owner?: string | null;
+  /** M5g: the object's BCS, given (as `Bcs { name, value }`) only when the batch's read mask asks for `bcs`. */
+  readonly bcs?: Uint8Array;
 }
 
 export interface GrpcProvider {
@@ -56,8 +58,8 @@ export const grpcStatus = (code: number): Response => new Response(null, { statu
 export const serviceInfo = (chainId: string, checkpoint: bigint | null): Uint8Array =>
   concat(lenField(1, chainId), varintField(3, 900n), ...(checkpoint === null ? [] : [varintField(4, checkpoint)]), lenField(8, 'sui-node/1.86.1'));
 /** One GetObjectResult carrying an object. */
-export const objectResult = (objectId: string, version: bigint, digest: string, kind = 1, owner: string | null = OWNER): Uint8Array =>
-  lenField(1, lenField(1, concat(lenField(2, objectId), varintField(3, version), lenField(4, digest), lenField(5, concat(varintField(1, BigInt(kind)), ...(owner === null ? [] : [lenField(2, owner)]))))));
+export const objectResult = (objectId: string, version: bigint, digest: string, kind = 1, owner: string | null = OWNER, bcs?: Uint8Array): Uint8Array =>
+  lenField(1, lenField(1, concat(...(bcs ? [lenField(1, concat(lenField(1, 'Object'), lenField(2, bcs)))] : []), lenField(2, objectId), varintField(3, version), lenField(4, digest), lenField(5, concat(varintField(1, BigInt(kind)), ...(owner === null ? [] : [lenField(2, owner)]))))));
 /** One GetObjectResult carrying an error. */
 export const errorResult = (code: number): Uint8Array => lenField(1, lenField(2, concat(varintField(1, BigInt(code)), lenField(2, 'requested data below earliest available'))));
 
@@ -103,9 +105,10 @@ export function grpcFake(per: Record<string, GrpcProvider>): { fetchFn: typeof f
     }
     if (short === 'BatchGetObjects') {
       const coins = typeof p.coins === 'function' ? p.coins(n) : (p.coins ?? new Map());
+      const withBcs = new TextDecoder().decode(request).includes('bcs');
       const results = askedOf(request).map((a) => {
         const h = coins.get(`${a.objectId}@${a.version}`);
-        return h ? objectResult(a.objectId, a.version, h.digest, h.kind ?? 1, h.owner === undefined ? OWNER : h.owner) : errorResult(p.missing ?? 5);
+        return h ? objectResult(a.objectId, a.version, h.digest, h.kind ?? 1, h.owner === undefined ? OWNER : h.owner, withBcs ? h.bcs : undefined) : errorResult(p.missing ?? 5);
       });
       return grpcOk(concat(...results));
     }

@@ -1015,6 +1015,25 @@ describe('Propose, Approve and Execute from the console (the simulated chain, te
     expect(c.startSigning('contract-execute', { env: ENV }, c.state(ENV).token)).toEqual({ ok: false, status: 409, why: `envs/${ENV}.json is not committed (git show HEAD:envs/${ENV}.json): signing uses the committed manifest only` });
   });
 
+  it('the library signs with the manifest text the gate checked, even when envs/<env>.json changes after the gate read it', async () => {
+    // One file read by both the gate and (without the console's pass-through) the library: the gate's read gets the
+    // checked text, every later read gets a mainnet copy.
+    const mainnet = JSON.stringify({ ...JSON.parse(MANIFEST), network: 'mainnet' });
+    const fileReads: string[] = [];
+    const file = (env: string) => (fileReads.push(env), fileReads.length === 1 ? MANIFEST : mainnet);
+    // A stand-in step: what the library would read as the manifest.
+    let libRead: string | null | undefined;
+    const propose: SignRunDeps['propose'] = async (_argv, d) => ((libRead = d!.readManifestText!(ENV)), 0);
+    expect(await runSigningStep('contract-propose', ENV, { member: A }, silent, { readManifestText: file, extra: { ...extra(), readManifestText: file }, propose })).toMatchObject({ exit: 0 });
+    expect(libRead).toBe(MANIFEST);
+    expect(fileReads).toEqual([ENV]);
+    // The library's own step over the simulated chain: it signs for the gated (testnet) text and sends once.
+    fileReads.length = 0;
+    expect(await runSigningStep('contract-propose', ENV, { member: A }, silent, { readManifestText: file, extra: { ...extra(), readManifestText: file } })).toMatchObject({ send: 'sent', exit: 0 });
+    expect(fileReads).toEqual([ENV]);
+    expect(chain.sent).toHaveLength(1);
+  });
+
   it('the judge runs only on a press: reading the state, however often, never starts a step', async () => {
     const ran: string[] = [];
     const c = deployController({

@@ -33,6 +33,7 @@ import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
 import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
+import { SOLANA_MAINNET_GENESIS_HASH } from '../src/solana/codec.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
 import { readSodaxDeposit } from '../src/sodax-deposit.ts';
 import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
@@ -135,18 +136,33 @@ describe('the entries as the build pins them', () => {
       ['sodax-ethereum-bridge', 'ethereum', 'bridge'],
       ['sodax-sui-swap', 'sui', 'swap'],
       ['sodax-sui-bridge', 'sui', 'bridge'],
+      ['sodax-solana-swap', 'solana', 'swap'],
+      ['sodax-solana-bridge', 'solana', 'bridge'],
     ]);
-    // A bridge entry exactly for each network with a sodaUSDC vault member (Sui's since piece M5d), Solana's aside: it
-    // has no entry until piece M6d.
-    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.filter((m) => m.network !== 'solana').map((m) => m.network));
+    // A bridge entry exactly for each network with a sodaUSDC vault member (Sui's since piece M5d, Solana's since M6d).
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.map((m) => m.network));
     // Each entry's id, chain, program and function are its network's own (sodax-networks.ts).
     for (const e of REVIEWED_PROGRAMS) {
       const n = SODAX_NETWORKS.find((x) => x.id === e.network)!;
       expect(e.id, e.id).toBe(`sodax-${n.id}-${e.reading}`);
-      expect(e.chain, e.id).toEqual(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : n.kind === 'stellar' ? { kind: 'stellar', networkPassphrase: n.networkPassphrase } : { kind: 'sui', chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER });
-      expect(e.program, e.id).toBe(n.kind === 'sui' ? n.assetManager.package : n.assetManager);
+      expect(e.chain, e.id).toEqual(
+        n.kind === 'evm'
+          ? { kind: 'evm', chainId: n.chainId }
+          : n.kind === 'stellar'
+            ? { kind: 'stellar', networkPassphrase: n.networkPassphrase }
+            : n.kind === 'sui'
+              ? { kind: 'sui', chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER }
+              : { kind: 'solana', genesisHash: SOLANA_MAINNET_GENESIS_HASH },
+      );
+      expect(e.program, e.id).toBe(n.kind === 'sui' ? n.assetManager.package : n.kind === 'solana' ? n.assetManager.program : n.assetManager);
       expect(e.function, e.id).toBe(
-        n.kind === 'evm' ? 'transfer(address,bytes,uint256,bytes)' : n.kind === 'stellar' ? 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)' : 'asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)',
+        n.kind === 'evm'
+          ? 'transfer(address,bytes,uint256,bytes)'
+          : n.kind === 'stellar'
+            ? 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)'
+            : n.kind === 'sui'
+              ? 'asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)'
+              : 'transfer(amount: u64, to: bytes, data: bytes) [signer, system_program, config, native_vault, token_vault, signer_token_account, authority, mint, connection, token_program, connection_config]',
       );
     }
     // Sui's (piece M5d): the one reviewed package, the version the reader pins, and its own sources beside the shared ones.
@@ -169,7 +185,7 @@ describe('the entries as the build pins them', () => {
   });
 
   it('keeps every swap entry waiting on S1 (what happens to a swap that expires unfilled), Ethereum’s two on S5 too (its delivery hook), the other bridges on nothing', () => {
-    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : [])]])));
+    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : []), ...(e.network === 'solana' ? ['M6h'] : [])]])));
     expect(REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!.waitsOn).toEqual(['S5']);
     // Signed, Ethereum's bridge is still absent, and so is every route to Ethereum: its entry is the destination's.
     const eth = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!;
@@ -184,7 +200,7 @@ describe('the entries as the build pins them', () => {
       expect(reading(s, WALLETS, kept)).toBeNull();
       expect(reading(s, WALLETS, kept.map((e) => ({ ...e, waitsOn: [] })))?.kind).toBe('card');
     }
-    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap')).toHaveLength(9);
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap')).toHaveLength(10);
     // Signed but still waiting: still absent.
     for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);
   });
@@ -220,8 +236,9 @@ describe('the entries as the build pins them', () => {
       avalanche: ['sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-avalanche-usdc'],
       ethereum: ['sodax-hub-asset-ethereum-eth', 'sodax-hub-asset-ethereum-usdc'],
       sui: ['sodax-hub-asset-sui-sui', 'sodax-hub-asset-sui-usdc'],
+      solana: ['sodax-hub-asset-solana-sol', 'sodax-hub-asset-solana-usdc'],
     };
-    const BRIDGED = ['base', 'stellar', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ethereum', 'sui'];
+    const BRIDGED = ['base', 'stellar', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ethereum', 'sui', 'solana'];
     const USDC = BRIDGED.map((n) => `sodax-hub-asset-${n}-usdc`);
     const evmSpoke = (n: string) => [`sodax-asset-manager-${n}`, `sodax-asset-manager-settings-${n}`, `sodax-rate-limit-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`];
     // Sui's: every record the upgrade watch keeps on Sui (piece M5c), held equal to the record in the next test.
@@ -259,7 +276,25 @@ describe('the entries as the build pins them', () => {
       'sodax-sui-dependency-upgrade-cap',
       'sodax-sui-admin',
     ];
-    const SPOKE: Record<string, string[]> = Object.fromEntries(Object.keys(ASSETS).map((n) => [n, n === 'stellar' ? ['sodax-asset-manager-stellar'] : n === 'sui' ? suiSpoke : evmSpoke(n)]));
+    // Solana's: every record the upgrade watch keeps on Solana (piece M6c), held equal to the record in the next test.
+    const solanaSpoke = [
+      'sodax-solana-asset-manager',
+      'sodax-solana-connection',
+      'sodax-solana-rate-limit',
+      'sodax-solana-asset-manager-config',
+      'sodax-solana-connection-config',
+      'sodax-solana-rate-limit-state',
+      'sodax-solana-rate-limit-sol',
+      'sodax-solana-rate-limit-usdc',
+      'sodax-solana-vault-sol',
+      'sodax-solana-vault-usdc',
+      'sodax-solana-usdc-account-fee',
+      'sodax-solana-multisig',
+      'sodax-solana-asset-manager-interface',
+      'sodax-solana-connection-interface',
+      'sodax-solana-rate-limit-interface',
+    ];
+    const SPOKE: Record<string, string[]> = Object.fromEntries(Object.keys(ASSETS).map((n) => [n, n === 'stellar' ? ['sodax-asset-manager-stellar'] : n === 'sui' ? suiSpoke : n === 'solana' ? solanaSpoke : evmSpoke(n)]));
     const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic'];
     for (const e of REVIEWED_PROGRAMS) {
       // One entry per source network, delivering on every other network: for a swap each network with tokens, for a
@@ -269,16 +304,15 @@ describe('the entries as the build pins them', () => {
       const want = [...networks.flatMap((n) => SPOKE[n]), ...hub, ...(e.reading === 'swap' ? ['sodax-intents', ...networks.flatMap((n) => ASSETS[n])] : ['sodax-usdc-vault', ...USDC])];
       expect([...e.code].sort(), e.id).toEqual([...want].sort());
       // Its own network's records first.
-      expect(e.code[0], e.id).toBe(e.network === 'sui' ? 'sodax-sui-asset-manager-package' : `sodax-asset-manager-${e.network}`);
+      expect(e.code[0], e.id).toBe(e.network === 'sui' ? 'sodax-sui-asset-manager-package' : e.network === 'solana' ? 'sodax-solana-asset-manager' : `sodax-asset-manager-${e.network}`);
     }
   });
 
   it('builds each entry’s records per destination from the tables: a network added to them is in every entry that delivers to it', async () => {
     const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
-    // Every network, Sui's since piece M5d: exactly its records are what its entries and every entry delivering there name.
-    // Solana (a Sodax network since piece M6b) has no records until piece M6c and is no entry's destination until M6d:
-    // no entry names a record of Solana's (below).
-    for (const n of SODAX_NETWORKS.filter((x) => x.kind !== 'solana')) {
+    // Every network, Sui's since piece M5d and Solana's since M6d: exactly its records are what its entries and every
+    // entry delivering there name.
+    for (const n of SODAX_NETWORKS) {
       // Every record on the network itself (its asset manager, and on EVM its message layer, validators and Safe), and
       // its hub asset tokens on Sonic, are in every entry of every other network that may deliver there.
       const own = REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.network === n.id).map((p) => p.id);
@@ -294,7 +328,6 @@ describe('the entries as the build pins them', () => {
         if (e.reading === 'swap') for (const id of assets) expect(e.code, `${e.id} → ${n.id}: ${id}`).toContain(id);
       }
     }
-    for (const e of REVIEWED_PROGRAMS) expect(e.code.filter((id) => id.includes('solana')), e.id).toEqual([]);
   });
 
 });

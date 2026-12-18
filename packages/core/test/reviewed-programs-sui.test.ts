@@ -5,7 +5,8 @@
 // - the `wrong_destination` handling with Base's entries live (a test list): a payout on Sui or Solana the user's
 //   addresses can't receive on reads as today's window (null), never red; another user's Sui or Solana address is red
 //   `someone_else` with the address whole; a chain Sodax doesn't have is still red `unchecked_chain`;
-// - the card on Sui only with Sui's own entry of the same reading live and the user's own Sui address; never on Solana.
+// - the card on Sui only with Sui's own entry of the same reading live and the user's own Sui address; on Solana only
+//   with Solana's (piece M6d: reviewed-programs-solana.test.ts).
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
@@ -122,7 +123,7 @@ describe('the reviewed listing (piece M5d): Sui from the hub-asset table, Solana
     expect(Object.isFrozen(REVIEWED_SODAX_LISTING.sui) && Object.isFrozen(REVIEWED_SODAX_LISTING.sui!.tokens)).toBe(true);
   });
 
-  it('lists Solana as the mainnet demo does (SOL, and Circle’s USDC by mint), from the hub-asset table since piece M6b, with no entry yet', () => {
+  it('lists Solana as the mainnet demo does (SOL, and Circle’s USDC by mint), from the hub-asset table since piece M6b, its entries unsigned (piece M6d)', () => {
     const solana = REVIEWED_SODAX_LISTING.solana!;
     const strip = (a: { symbol: string; decimals: number; sodaxHubAsset?: string }) => ({ symbol: a.symbol, decimals: a.decimals, sodaxHubAsset: a.sodaxHubAsset?.toLowerCase() });
     expect(strip(solana.native)).toEqual(strip(MAINNET_DEMO.solana.native));
@@ -130,7 +131,7 @@ describe('the reviewed listing (piece M5d): Sui from the hub-asset table, Solana
     for (const [mint, a] of Object.entries(MAINNET_DEMO.solana.tokens)) expect(strip(solana.tokens[mint]!)).toEqual(strip(a));
     expect(solana.native).toMatchObject({ network: 'solana', token: 'native' });
     expect(SODAX_NETWORKS.find((n) => n.id === 'solana')?.kind).toBe('solana');
-    expect(REVIEWED_PROGRAMS.some((e) => (e.network as string) === 'solana')).toBe(false);
+    expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'solana').every((e) => e.review === null && !isLiveReviewedCall(e))).toBe(true);
     expect(Object.isFrozen(solana) && Object.isFrozen(solana.tokens)).toBe(true);
   });
 
@@ -147,7 +148,7 @@ describe('the `wrong_destination` handling (piece M5d), with Base’s entries li
     for (const c of [TO_SUI_SWAP, TO_SUI_SUI, TO_SOLANA_SWAP, TO_SUI_BRIDGE, TO_SOLANA_BRIDGE]) {
       const s = subjectOf(c);
       for (const own of [WALLETS, null]) expect(read(s, own, BASE_ONLY), `${c.name} ${own ? 'own' : 'no own'}`).toBeNull();
-      // Every entry live: still no card without the user's own Sui address (or ever on Solana).
+      // Every entry live: still no card without the user's own Sui or Solana address.
       expect(read(s, WALLETS, EVERY), c.name).toBeNull();
     }
   });
@@ -166,9 +167,10 @@ describe('the `wrong_destination` handling (piece M5d), with Base’s entries li
     expect(read(subjectOf(TO_SUI_SWAP), null, BASE_AND_SUI)).toBeNull();
   });
 
-  it('a payout on Solana is never a card, whatever is live; to another user’s Solana address it is red `someone_else`', () => {
+  it('a payout on Solana is no card while Solana’s own entries aren’t live; to another user’s Solana address it is red `someone_else`', () => {
     for (const c of [TO_SOLANA_SWAP, TO_SOLANA_BRIDGE]) {
-      for (const own of [WITH_ALL, WALLETS, null]) expect(read(subjectOf(c), own, EVERY), c.name).toBeNull();
+      for (const own of [WITH_ALL, WALLETS, null]) expect(read(subjectOf(c), own, BASE_AND_SUI), c.name).toBeNull();
+      for (const own of [WALLETS, null]) expect(read(subjectOf(c), own, EVERY), c.name).toBeNull();
       expect(read(subjectOf(c), { ...WALLETS, solana: OTHER_SOLANA }, EVERY), c.name).toMatchObject({ kind: 'red', line: 'someone_else', address: SOLANA_USER });
     }
   });

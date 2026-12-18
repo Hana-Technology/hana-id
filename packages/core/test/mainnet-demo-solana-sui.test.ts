@@ -109,7 +109,7 @@ const rewrite = (o: { withdraw?: Hex; withdrawn?: bigint; deliver?: Hex; deliver
 const base = (name: string, o: Parameters<typeof rewrite>[0]) => evmSubject(baseCallsWith(named(BRIDGES, name), rewrite(o)));
 
 describe('the reviewed config for Solana and Sui as payout networks', () => {
-  it('names Solana (relay 1) and Sui (relay 21), spoke networks since pieces M6b and M5b: Sui has its two unsigned entries (piece M5d), Solana none', () => {
+  it('names Solana (relay 1) and Sui (relay 21), spoke networks since pieces M6b and M5b: each has its two unsigned entries (pieces M5d and M6d)', () => {
     // Both are spoke networks whose readers the demo doesn't call (pieces M5b and M6b): for the demo they stay payout
     // networks only (below).
     expect(SODAX_NETWORKS.find((n) => n.id === 'solana')).toMatchObject({ kind: 'solana', name: 'Solana', relayChainId: 1 });
@@ -118,11 +118,14 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
       ['SOL', SOL_HUB.toLowerCase()],
       ['USDC', SOL_USDC_HUB.toLowerCase()],
     ]);
-    // No entry names Solana (until pieces M6c and M6d); Sui has its two, unsigned (piece M5d).
-    expect(REVIEWED_PROGRAMS.some((e) => e.id.includes('solana') || e.code.some((c) => c.includes('solana')))).toBe(false);
+    // Sui has its two, unsigned (piece M5d); Solana its two, unsigned and waiting on M6h (piece M6d).
     expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'sui').map((e) => [e.id, e.review])).toEqual([
       ['sodax-sui-swap', null],
       ['sodax-sui-bridge', null],
+    ]);
+    expect(REVIEWED_PROGRAMS.filter((e) => e.network === 'solana').map((e) => [e.id, e.review, e.waitsOn])).toEqual([
+      ['sodax-solana-swap', null, ['S1', 'M6h']],
+      ['sodax-solana-bridge', null, ['M6h']],
     ]);
     // Relay ids are one network each.
     const relays = SODAX_NETWORKS.map((n) => n.relayChainId);
@@ -465,7 +468,7 @@ describe('nothing else changes', () => {
 
   it('keeps Ethereum’s S5 hold and every swap’s S1 hold', () => {
     for (const e of REVIEWED_PROGRAMS) {
-      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : [])];
+      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : []), ...(e.network === 'solana' ? ['M6h'] : [])];
       expect(e.waitsOn, e.id).toEqual(want);
       expect(e.review, e.id).toBeNull();
     }

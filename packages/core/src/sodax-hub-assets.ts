@@ -161,6 +161,17 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
  */
 export const REVIEWED_SODAX_LISTING: SodaxAssetListing<ReviewedSodaxAsset, ReviewedSodaxAsset, ReviewedSodaxAsset> = sodaxListingOf(SODAX_HUB_ASSETS);
 
+/**
+ * Whether the reviewed list takes payouts on Solana: the one switch for every route that delivers on Solana. True:
+ * Solana is a destination of every other network's entries (their upgrade-watch records name Solana's) and a card may
+ * pay out there once Solana's own entry of that reading is live too (reviewed-programs.ts destinationCovered). False:
+ * no entry delivers on Solana and no card ever pays out there, whatever is signed; a deposit made on Solana (Solana's
+ * own entries) is unchanged. Open with the Tech Lead: Solana's rate-limit program, which can pause payouts to Solana,
+ * answers to one Sodax key, not the multisig (the upgrade watch compares it daily). Flipping it changes every other
+ * entry's `code`, so an entry signed before the flip drops back to unsigned.
+ */
+export const REVIEWED_SODAX_SOLANA_PAYOUTS: boolean = true;
+
 /** A hub asset token's network, as known-tokens.ts keys it. */
 export type SodaxHubAssetNetwork =
   | { readonly kind: 'evm'; readonly chainId: number }

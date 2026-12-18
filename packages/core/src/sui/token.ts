@@ -32,7 +32,7 @@
 // coin type that only the other network's token list names is refused offline as `sui_other_network` (the twin of
 // Solana's `solana_other_network`): a testnet request naming mainnet USDC, or the reverse. A type both list passes on
 // each. Defence in depth only: it says nothing about SUI or an unlisted type.
-import { type SodaxDepositReading, type SodaxReceivers, type SodaxSuiReadOptions, type SodaxUnread, readSodaxSuiDeposit } from '../sodax-deposit.ts';
+import { SODAX_SUI, type SodaxDepositReading, type SodaxReceivers, type SodaxSuiReadOptions, type SodaxUnread, readSodaxSuiDeposit } from '../sodax-deposit.ts';
 import { toHex } from '../bytes.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import {
@@ -283,6 +283,9 @@ export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiC
     // Keep the ordinary gas and replay checks. Never forward a caller's fee-reading switch to the signing rule.
     const { chainIdentifier, listing, receivers, nowMs, wholeCoinAmount } = options.sodax;
     const deposit = readSodaxSuiDeposit(tx, chainIdentifier, me, { listing, receivers, nowMs, wholeCoinAmount });
+    // Another package given Sodax's own Config or connection State is Sodax's code after an upgrade (or before the
+    // reviewed version): refused until that version is reviewed and pinned, never re-targeted or read as ours.
+    if (deposit.kind === 'not_sodax' && chainIdentifier === SODAX_SUI.chainIdentifier && passesSodaxObjects(tx)) return { ok: false, reason: 'sui_sodax_changed', message: SUI_TRANSACTION_REFUSALS.sui_sodax_changed };
     if (deposit.kind !== 'not_sodax') {
       const gas = suiGasRule(tx, me, 'coins_or_balance', network);
       if (!gas.ok) return gas;
@@ -293,6 +296,12 @@ export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiC
     }
   }
   return suiSendTransaction(tx, me, network);
+}
+
+/** Whether a transaction with a Move call into another package passes Sodax's pinned Config or connection State. */
+function passesSodaxObjects(tx: SuiTransactionData): boolean {
+  const pinned = new Set([SODAX_SUI.config.objectId, SODAX_SUI.connection.objectId]);
+  return tx.commands.some((c) => c.kind === 'MoveCall') && tx.inputs.some((i) => i.kind === 'SharedObject' && pinned.has(i.objectId));
 }
 
 /** The default rule on its own, so the testnet add-on can leave the mainnet deposit reader out of its bundle. */

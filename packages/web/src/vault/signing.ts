@@ -53,7 +53,9 @@ import {
   isSuiAddress,
   signSuiPersonalMessage,
   signSuiTransfer,
+  SUI_MAINNET_CHAIN_IDENTIFIER,
   SUI_TOKEN_REFUSALS,
+  type SuiSodaxOptions,
   suiTransaction,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
@@ -136,6 +138,16 @@ export interface SubjectRules {
    */
   suiMainnet?: true;
   /**
+   * M5f: the staff demo's Sodax deposits from Sui. Set only by vault.ts suiSodaxRules: a demo build whose env has `sui`
+   * and Sui mainnet's view, with the build's `suiMainnet` rule, while the app's staff switch is on (sign(), read fresh)
+   * or its decision waits for sign() (the early check). `nowMs` is the server-corrected time a swap's deadline is
+   * checked against. With it, and only for a Sui mainnet request the demo's rule lets on (suiMainnetAllowed), the
+   * signing rule also reads a Sodax swap or bridge from the session's own Sui address, its payout bound to the
+   * session's own wallets (suiSodaxOptions); the demo then signs it only under a live, signed entry and its cap.
+   * Absent: the plain and token rules only, as before (a Sodax deposit is `sui_move_call`).
+   */
+  sodaxSui?: { readonly nowMs: number };
+  /**
    * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
    * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana (M3e: or Sui) mainnet request past the
    * any-app rule there, with the chain's `solanaMainnet` / `suiMainnet` still required; sign() never sets it.
@@ -162,6 +174,45 @@ function solanaMainnetAllowed(rules: SubjectRules): boolean {
 /** M3e: as solanaMainnetAllowed, for a Sui request naming mainnet, with the build's `suiMainnet` rule. */
 function suiMainnetAllowed(rules: SubjectRules): boolean {
   return rules.suiMainnet === true && demoMayGoOn(rules);
+}
+
+/**
+ * M5f: the Sodax option a Sui mainnet request is read and signed with, or undefined: only with the rules' `sodaxSui`,
+ * under the demo's Sui mainnet rule, for a session with a Sui address. The receivers are the session's own wallets
+ * (never the display-only `'shown'`, which the signer refuses); the listing is the demo's.
+ */
+export function suiSodaxOptions(rules: SubjectRules, addresses: SigningAddresses): SuiSodaxOptions | undefined {
+  if (!rules.sodaxSui || !suiMainnetAllowed(rules) || addresses.sui === undefined || !isSuiAddress(addresses.sui)) return undefined;
+  const wallets = {
+    evm: addresses.evm,
+    stellar: addresses.stellar,
+    sui: addresses.sui,
+    ...(addresses.solana !== undefined ? { solana: addresses.solana } : {}),
+  };
+  return { chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER, listing: MAINNET_DEMO, receivers: { wallets }, nowMs: rules.sodaxSui.nowMs };
+}
+
+/** What the vault's build gives suiSodaxRules (vault.ts): each must hold for the Sodax option. */
+export interface SuiSodaxBuild {
+  /** A test app in a dev testnet env (vault.ts demoBuild). */
+  readonly demoBuild: boolean;
+  /** The env has `sui`. */
+  readonly sui: boolean;
+  /** Sui mainnet's view was built (not refused at start-up). */
+  readonly suiMainnetView: boolean;
+  /** The build's Sui mainnet rule is set (vault.ts suiMainnetRules). */
+  readonly suiMainnetRule: boolean;
+}
+
+/**
+ * M5f: SubjectRules.sodaxSui for a request: only a Sui mainnet transaction, in a build where every one of `build`
+ * holds, and only with `nowMs` (sign() gives it when the staff switch was confirmed on, the early check when it defers
+ * that decision to sign(); null otherwise). Else nothing.
+ */
+export function suiSodaxRules(build: SuiSodaxBuild, request: SignRequest, nowMs: number | null): { sodaxSui?: { nowMs: number } } {
+  if (nowMs === null || request.method !== 'sui_signTransaction' || request.params.network !== 'mainnet') return {};
+  if (!build.demoBuild || !build.sui || !build.suiMainnetView || !build.suiMainnetRule) return {};
+  return { sodaxSui: { nowMs } };
 }
 
 /** The demo half of the any-app rule: a test app under the fresh staff switch (sign()), or the early check's deferral. */
@@ -304,8 +355,20 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     } catch {
       throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
     }
-    const checked = suiTransaction(tx, address, request.params.network);
-    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    // M5f: a Sodax swap or bridge from Sui only with the demo's Sodax option (suiSodaxOptions); the demo's block below
+    // then signs it only under a live, signed entry and the cap. Every other request is read exactly as before.
+    const sodax = request.params.network === 'mainnet' ? suiSodaxOptions(rules, addresses) : undefined;
+    const checked = sodax ? suiTransaction(tx, address, 'mainnet', { sodax }) : suiTransaction(tx, address, request.params.network);
+    if (!checked.ok) {
+      // A Sodax deposit the reader read but couldn't accept (a payout to another wallet, a foreign hub wallet, an
+      // unlisted asset, …) is refused in the demo's own words and reason, as its assessment maps the reading
+      // (mainnet_demo_wrong_destination, mainnet_demo_unpriced, mainnet_demo_unknown_call), not as a plain Move call.
+      if (sodax && checked.unread) {
+        const assessed = assessMainnetDemo({ kind: APPROVAL_KIND[request.method], chain, address, ...content }, sodax.nowMs, rules.mainnetDemo?.prices, sodax.receivers);
+        if (!assessed.ok) throw demoRefusal(assessed, { chain: 'sui', network: 'mainnet' });
+      }
+      throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    }
     if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
   }
   // Sui, phase 2a: only readable text, and a sign-in only for this address (D1120), refused here before any popup in
@@ -442,8 +505,10 @@ export interface DemoProofRequest {
  * Signs `request` with the key derived from `prk`. `subject` is the approved (or auto-approved) subject; the request is
  * re-checked against it, so the signature covers exactly the approved bytes and network. `demoProof` (M3d): for an
  * approved Solana or Sui mainnet transaction, the wallet proof the demo's report carries, made with the same key.
+ * `suiSodax` (M5f): the Sodax option checkSuiNetwork returned for this subject, only after both mainnet providers
+ * vouched; never built here.
  */
-export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest): PortResultMap[SignMethod] {
+export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest, suiSodax?: SuiSodaxOptions | null): PortResultMap[SignMethod] {
   const again = approvalContent(request);
   if (!bytesEqual(again.bytes, subject.bytes)) throw new Error('The request changed after approval');
   try {
@@ -526,8 +591,12 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // The network is the approved subject's (approvedSuiNetwork): it ties a reservation or an expiry to it.
         const bytes = again.bytes;
         const network = approvedSuiNetwork(subject, request.params.network);
+        // M5f: the Sodax option only as the vault's network check gave it back (chain-network.ts checkSuiNetwork: the
+        // demo's rules, then both mainnet providers vouching for every coin); the signer reads the deposit again with
+        // it and requires the live entry. Without it a Sodax deposit is refused here as before.
+        const sodax = network === 'mainnet' && suiSodax ? { sodax: suiSodax } : {};
         return withChainKey(prk, 'sui', ACCOUNT, (seed) => {
-          const signed = signSuiTransfer(seed, bytes, network);
+          const signed = signSuiTransfer(seed, bytes, network, sodax);
           // M3e: the signer checked the sender and gas owner are this key's address, the subject's: the proof is of that
           // address. A proof is a plain Ed25519 signature of a message starting with the identity domain; a Sui
           // transaction or personal message is signed only under its intent's digest, and a personal message starting

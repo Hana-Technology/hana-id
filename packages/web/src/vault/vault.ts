@@ -128,6 +128,9 @@ import {
   walletRecordEvmDigest,
   type FrameSite,
   type ActivityOutcome,
+  SUI_TRANSACTION_REFUSALS,
+  type SuiSodaxOptions,
+  isWideOwnAddresses,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
@@ -139,7 +142,7 @@ import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSh
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
 import { type ActivitySession, ActivityReporter } from './activity.ts';
-import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -191,7 +194,7 @@ import {
 } from './record.ts';
 import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
-import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
+import { MAINNET_DEMO_REFUSALS, type SignRequest, type SigningAddresses, type SubjectRules, approvalSubject, demoRefusalFlash, signRequest, suiSodaxOptions, suiSodaxRules } from './signing.ts';
 import {
   SPONSOR_PREPARE_TIMEOUT_MS,
   SPONSOR_SEND_TIMEOUT_MS,
@@ -636,7 +639,9 @@ class ConsentRegisterTimeout extends Error {
  * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
  * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
  */
-function notApproved(outcome: NotApproved): VaultError {
+function notApproved(outcome: NotApproved | 'reload'): VaultError {
+  // M5f: never shown (an older window, without the wide form a Sui deposit needs): a refusal, not the user's 4001.
+  if (outcome === 'reload') return new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
   return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
 }
 
@@ -3523,6 +3528,7 @@ export class Vault {
         ...this.solanaMainnetRules(),
         ...this.suiMainnetRules(),
         ...(deferMainnet ? { mainnetDeferred: true as const } : {}),
+        ...this.suiSodaxRules(request, deferMainnet ? this.clock.now() : null),
       });
       approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
       // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
@@ -3591,6 +3597,31 @@ export class Vault {
   private suiMainnetRules(): { suiMainnet?: true } {
     if (!this.demoBuild || this.env.suiMainnetSends !== true) return {};
     return suiTestSendWired(this.suiViews()) ? { suiMainnet: true } : {};
+  }
+
+  /**
+   * M5f: the staff demo's Sodax deposits from Sui (signing.ts SubjectRules.sodaxSui) for a Sui mainnet request: only in
+   * a demo build whose env has `sui` and whose Sui mainnet view was built, with the build's Sui mainnet rule
+   * (suiMainnetRules), and only when `nowMs` is given: sign() gives it when the app's staff switch was confirmed on
+   * (freshMainnetDemo), the early check when it defers that decision to sign(). Otherwise nothing, and a Sodax deposit
+   * on Sui is refused as before (`sui_move_call`). Whether it is then signed is the demo's: a live, signed entry and the cap.
+   */
+  private suiSodaxRules(request: SignRequest, nowMs: number | null): { sodaxSui?: { nowMs: number } } {
+    return suiSodaxRules({ demoBuild: this.demoBuild, sui: this.env.sui !== undefined, suiMainnetView: this.suiMainnet !== null, suiMainnetRule: this.suiMainnetRules().suiMainnet === true }, request, nowMs);
+  }
+
+  /**
+   * M5f: what the approval window is told of the session's own addresses beside `subject` (approvals.ts
+   * WindowOwnAddresses): today's `{evm, stellar}` reading for every window; the wide form only when the request needs
+   * it (core sodaxOwnAddresses gives the Sui or Solana key only then); and, for a Sodax deposit from Sui (`suiDeposit`:
+   * the vault's own network check read it as one), that it can't be shown without it. Never throws.
+   */
+  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean): WindowOwnAddresses {
+    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() };
+    const narrow = sodaxOwnAddresses(subject, { evm: signing.evm, stellar: signing.stellar }, options);
+    const wideWallets = { evm: signing.evm, stellar: signing.stellar, ...(signing.sui !== undefined ? { sui: signing.sui } : {}), ...(signing.solana !== undefined ? { solana: signing.solana } : {}) };
+    const read = signing.sui !== undefined || signing.solana !== undefined ? sodaxOwnAddresses(subject, wideWallets, options) : null;
+    return { narrow, wide: read && isWideOwnAddresses(read) ? read : null, needsTakes: suiDeposit };
   }
 
   /** The Sui views the network check reads (chain-network.ts). */
@@ -5025,7 +5056,8 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), {
+    const signingAddresses = this.signingAddresses(s.addresses);
+    const rules: SubjectRules = {
       rawSign,
       testApp: this.testApp,
       mainnetDemo,
@@ -5034,7 +5066,9 @@ export class Vault {
       ...this.suiTokenRules(request),
       ...this.solanaMainnetRules(),
       ...this.suiMainnetRules(),
-    });
+      ...this.suiSodaxRules(request, mainnetDemo?.nowMs ?? null),
+    };
+    const subject = this.subjectOf(request, signingAddresses, rules);
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test
@@ -5067,10 +5101,14 @@ export class Vault {
     // approvedSuiNetwork). A mainnet request gets here only under the demo's rule, after the staff switch was read
     // fresh. A Sui send has no ask again before signing: a coin at its version and digest is a fixed fact, not a
     // freshness one (a spent coin fails on chain).
+    // M5f: a Sodax deposit from Sui (the staff demo only: suiSodaxRules) is asked about with the same option the signing
+    // rule read it with, so its own coins are vouched for by both mainnet providers beside the gas coins; only the option
+    // that check gives back is passed to the signer (`suiSodax`), never one built after it.
     const suiNetwork = 'suiNetwork' in subject.context ? subject.context.suiNetwork : null;
+    let suiSodax: SuiSodaxOptions | null = null;
     if (request.method === 'sui_signTransaction') {
       if (suiNetwork === null) throw new Error('A Sui subject without its network');
-      await checkSuiNetwork(this.suiViews(), subject.bytes, subject.address, suiNetwork);
+      suiSodax = await checkSuiNetwork(this.suiViews(), subject.bytes, subject.address, suiNetwork, suiSodaxOptions(rules, signingAddresses));
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -5138,10 +5176,13 @@ export class Vault {
     // Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum), a superset of the demo's, so a network's card can
     // show once its entries are signed. What decides
     // signing is unchanged: this never refuses or allows anything.
-    const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
+    // M5f: beside that, the wide form (the session's Sui and Solana addresses where the SDK takes them), only for a
+    // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
+    // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
+    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null);
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
-    if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(subject, 'rejected');
+    if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') throw notApproved(outcome);
     await this.shareConfirmed(s);
@@ -5171,7 +5212,7 @@ export class Vault {
       demo && mainnetDemo && (solanaNetwork === 'mainnet' || suiNetwork === 'mainnet')
         ? { ctx: { signer: this.env.signer, appId: this.config.appId, sessionPublicKey: Uint8Array.from(s.sessionPk) }, take: (p: WalletProof) => void (signedProof = p) }
         : undefined;
-    const result = signRequest(s.prk, request, subject, demoProof);
+    const result = signRequest(s.prk, request, subject, demoProof, suiSodax);
     this.countActivity(subject, 'approved');
     this.maybeTouch();
     if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof);
@@ -5414,7 +5455,7 @@ export class Vault {
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
       // D1144 with D1156: every outcome that ends in a 4001 counts `rejected`.
-      if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(approval, 'rejected');
+      if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(approval, 'rejected');
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
       if (outcome !== 'approved') throw notApproved(outcome);
       await this.shareConfirmed(s);

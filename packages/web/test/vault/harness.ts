@@ -1852,9 +1852,11 @@ export async function waitLauncher(tab: Tab, label: string | null): Promise<void
 // ---- the approval popup, as the auth page would run it ----
 
 /** Clicks the launcher and connects the approval popup it opens. */
-export function openApproval(tab: Tab): FakeWindow {
+export function openApproval(tab: Tab, o: { takes?: boolean } = {}): FakeWindow {
   tab.launcher.click();
   const popup = tab.opened.at(-1)!;
+  // M5f: a current window says it takes the wide ownAddresses right before its hello; an older one doesn't.
+  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: 2 }, origin: ENV.authOrigin, source: popup });
   tab.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: popup });
   return popup;
 }
@@ -1863,8 +1865,9 @@ export function openApproval(tab: Tab): FakeWindow {
  * An approval popup the partner page opened in the user's click (D99): `/approve?from=partner&v=…`, its opener the
  * partner window, saying hello to the vault.
  */
-export function partnerApproval(tab: Tab, opener: unknown = tab.parent): FakeWindow {
+export function partnerApproval(tab: Tab, opener: unknown = tab.parent, o: { takes?: boolean } = {}): FakeWindow {
   const popup = new FakeWindow(`${ENV.authOrigin}/approve?from=partner&v=hana-vault-x`, 'hana-approve-p', 'popup,width=420,height=680', opener);
+  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: 2 }, origin: ENV.authOrigin, source: popup });
   tab.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: popup });
   return popup;
 }

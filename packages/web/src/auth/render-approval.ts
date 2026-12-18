@@ -45,6 +45,7 @@ import {
 } from '@hana-id/core/decode';
 import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
+import { base58 } from '@scure/base';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
 import { type Child, type Dom, dom, row, rows, withoutEmptyLists } from './dom.ts';
@@ -1906,8 +1907,17 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
     case 'sui_message':
       return suiMessage(d, decoded, near, appName);
     case 'solana_tx':
-      // The window never decodes a Sodax deposit on Solana yet (no `sodaxSolana` option here): its rows are piece M6h's.
-      if (decoded.send === 'sodax') return { alerts: NO_ALERTS, network: null, visible: [], details: [d.h('h3', {}, 'Solana transaction')] };
+      // A Sodax deposit (read only in the staff demo): what it does is the summary's (or the reviewed card's); the fold
+      // has the fee it may cost and the block hash, as a plain send's.
+      if (decoded.send === 'sodax') {
+        const fee = decoded.deposit.maxFee;
+        return {
+          alerts: NO_ALERTS,
+          network: null,
+          visible: [],
+          details: [d.h('h3', {}, 'Solana transaction'), facts(d, [row(d, 'Max fee', mono(d, `${formatUnits(fee, 9)} SOL (${fee} lamports)`)), row(d, 'Block hash', mono(d, base58.encode(decoded.message.recentBlockhash)))])],
+        };
+      }
       return {
         alerts: NO_ALERTS,
         network: null,

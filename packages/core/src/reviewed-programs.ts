@@ -114,22 +114,20 @@ export const SODAX_FEE_READING = Object.freeze({
 export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.freeze({});
 
 // S5 is docs/security.md open issue (u). Every route to a network needs that network's own entry live too
-// (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well, and M6h on Solana's every
-// route to Solana.
+// (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
  * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data;
  * M5f, the vault and window part of a Sui deposit (piece M5f: the opt-in setting, the user's Sui address in the
- * window): until it exists neither Sui entry can go live, whatever its review; M6h, a deposit signed on Solana read as
- * a Sodax deposit with both live checks around it (the decoded request's Sodax variant on Solana, the vault's rules and
- * the window's held test run, pieces M6f to M6h): until then Solana's entries can't be signed.
+ * window): until it exists neither Sui entry can go live, whatever its review. Solana's entries wait on nothing
+ * besides S1 for the swap: a deposit signed on Solana is read as a Sodax deposit with both live checks around it (the
+ * vault's upgrade check before the popup and before the key, and the window's held test run).
  */
-export type ReviewedCallWait = 'S1' | 'S5' | 'M5f' | 'M6h';
+export type ReviewedCallWait = 'S1' | 'S5' | 'M5f';
 /** The questions a network's entries wait on, besides S1 for every swap. */
 const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({
   ethereum: Object.freeze(['S5'] as const),
   sui: Object.freeze(['M5f'] as const),
-  solana: Object.freeze(['M6h'] as const),
 });
 
 export interface ReviewedProgramCall {
@@ -365,8 +363,8 @@ const sourcesOf = (network: SodaxNetworkId, reading: 'swap' | 'bridge'): readonl
   return [...shared, ...(kind === 'sui' ? SUI_SOURCES : kind === 'solana' ? SOLANA_SOURCES : [])];
 };
 /**
- * One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5, Sui's
- * on M5f and Solana's on M6h too.
+ * One network's entry for one reading, unsigned (`review: null`); a swap waits on S1, Ethereum's entries on S5 and
+ * Sui's on M5f too.
  */
 function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge', options: SodaxEntryOptions): ReviewedProgramCall {
   return Object.freeze({
@@ -409,9 +407,8 @@ export function sodaxEntries(options: SodaxEntryOptions): readonly ReviewedProgr
     e('ethereum', 'bridge'),
     e('sui', 'swap'),
     e('sui', 'bridge'),
-    // Piece M6d: Solana's two, unsigned and waiting on M6h. A deposit signed on Solana is not read by the reviewed
-    // reading yet (the decoded request has no Sodax deposit on Solana until piece M6f), so these name Solana only as a
-    // destination, and only while it takes payouts.
+    // Solana's two, unsigned (the swap waiting on S1): as a source, for a deposit signed on Solana that the staff
+    // demo's decoder reads whole; as a destination, only while Solana takes payouts.
     e('solana', 'swap'),
     e('solana', 'bridge'),
   ]);

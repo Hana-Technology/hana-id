@@ -95,8 +95,12 @@ const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
 // The hub wallet's code in the stub: PUSH1 0x80 PUSH1 0x40 MSTORE, a PUSH2 whose data is DELEGATECALL and SELFDESTRUCT
 // bytes (data, not opcodes), CALL, STOP. No upgrade opcode.
 const WALLET_CODE = '0x608060405261f4fff100';
+// The record's Sonic has three providers (the third, dRPC, a spare): the two-provider rule is tested on Sonic's first
+// two, the three-provider rule on all three ("three providers on a network" below).
+const SONIC_PROVIDERS = REVIEWED_PROGRAM_RECORD.networks.sonic.providers;
 const RECORD: ReviewedProgramRecord<typeof REVIEWED_PROGRAM_RECORD.networks> = {
   ...REVIEWED_PROGRAM_RECORD,
+  networks: { ...REVIEWED_PROGRAM_RECORD.networks, sonic: { ...REVIEWED_PROGRAM_RECORD.networks.sonic, providers: [SONIC_PROVIDERS[0], SONIC_PROVIDERS[1]] as never } },
   programs: REVIEWED_PROGRAM_RECORD.programs.map((p) =>
     p.kind === 'evm-proxy'
       ? { ...p, proxyCodeHash: codeHash(proxyCodeOf(p.proxyCodeHash), 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') }
@@ -1604,11 +1608,12 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
 describe('the record', () => {
   const R = REVIEWED_PROGRAM_RECORD;
 
-  it('names two https providers per network, on different hosts and run by different operators, with no key in the URL', () => {
+  it('names two https providers per network (Sonic three: dRPC the spare), on different hosts and run by different operators, with no key in the URL', () => {
     for (const n of Object.values(R.networks)) {
-      expect(n.providers).toHaveLength(2);
-      expect(new Set(n.providers.map((p) => host(p.url))).size).toBe(2);
-      expect(new Set(n.providers.map((p) => p.operator)).size).toBe(2);
+      const count = n === R.networks.sonic ? 3 : 2;
+      expect(n.providers, n.name).toHaveLength(count);
+      expect(new Set(n.providers.map((p) => host(p.url))).size).toBe(count);
+      expect(new Set(n.providers.map((p) => p.operator)).size).toBe(count);
       for (const p of n.providers) {
         const u = new URL(p.url);
         expect(u.protocol).toBe('https:');
@@ -2090,9 +2095,10 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
 // A network with three providers: at least two must answer, and every one that answers must agree with the others and
 // with the record. One that doesn't answer is left out (a NOTE); two providers keep the old rule (both).
 describe('three providers on a network: at least two answering, all agreeing', () => {
-  const THIRD = 'sonic-third.example';
+  // The record's own third Sonic provider (dRPC).
+  const THIRD = host(SONIC_PROVIDERS[2]!.url);
   const SONIC_PROGRAMS = RECORD.programs.filter((p) => p.network === 'sonic');
-  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [...RECORD.networks.sonic.providers, { url: `https://${THIRD}`, operator: 'A third operator' }] as never } } };
+  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: SONIC_PROVIDERS } } };
   const world3 = (tweak: (h: Record<string, HostStub>) => void = () => undefined) =>
     world((h) => {
       h[THIRD] = { evm: evmState('sonic') };
@@ -2200,7 +2206,7 @@ describe('three providers on a network: at least two answering, all agreeing', (
       h[THIRD]!.down = true;
     }));
     expect(code).toBe(2);
-    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic-third\.example \(Sonic\)\./u);
+    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic\.drpc\.org \(Sonic\)\./u);
     // One down at the head, another down at one program read: that program has one answer: unavailable.
     const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation;
     const split = await run3(world3((h) => {

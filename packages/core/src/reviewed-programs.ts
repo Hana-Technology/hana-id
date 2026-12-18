@@ -222,8 +222,8 @@ const depositFunction = (id: SodaxNetworkId): string => {
 /**
  * Sui's own records (scripts/lib/reviewed-programs-record.ts, piece M5c): the multisig that holds every cap, the
  * package, its UpgradeCap and AdminCap, the `Config` (the package the SDK calls, the hub it sends to, the version gate)
- * and its one executor, the connection's `State` (who signs deliveries) and its AdminCap, the rate limits' state,
- * every token's limit and the AdminCap, and the UpgradeCaps of the packages the reviewed package links to. The core
+ * and its one executor, the connection's `State` (who signs deliveries) and its AdminCap, the rate limits' state, every
+ * token's limit (SUI and USDC first) and its AdminCap, and the UpgradeCaps of the packages the reviewed package links to. The core
  * test holds this list equal to the record's Sui records.
  */
 const SUI_SPOKE_CODE = [

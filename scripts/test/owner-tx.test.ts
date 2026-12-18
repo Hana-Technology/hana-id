@@ -6,7 +6,8 @@ import { loadEnv, type Manifest } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
 import { writeCouncilKey } from '../lib/council.ts';
 import { TGAS } from '../lib/near.ts';
-import { checkOwnerTxOptions, describeOwnerCall, ownerRoute, sendOwnerCall } from '../lib/owner-tx.ts';
+import { castVoteTx, checkOwnerTxOptions, describeOwnerCall, ownerRoute, sendOwnerCall, votePlan } from '../lib/owner-tx.ts';
+import { PlanChanged } from '../lib/tx-plan.ts';
 import { councilPolicy, readPin } from '../lib/sputnik.ts';
 import { SimChain } from './sim-chain.ts';
 import { ACCOUNT_OWNER, fullEntry, keychainKey, NOW, secretFragments, tempRoots } from './sim-fixtures.ts';
@@ -175,5 +176,57 @@ describe('council backend', () => {
     expect(text).toContain(`near contract call-function as-transaction ${dao} act_proposal json-args '{"id":0,"action":"VoteApprove","memo":null}' prepaid-gas '300 Tgas' attached-deposit '0 NEAR' sign-as ${B} network-config testnet sign-with-ledger send`);
     expect(text).not.toContain('owner:vote');
     expect(text).not.toContain(k.toString());
+  });
+});
+
+describe('castVoteTx: the vote is built from a plan', () => {
+  const pk = (i: number) => secrets[i]!.getPublicKey().toString();
+  /** The sent vote as the plan's fields. */
+  const sentVote = () => {
+    const t = chain.sent.at(-1)!;
+    const f = t.actions[0]!.functionCall!;
+    return { signer: t.signer, publicKey: t.publicKey, receiver: t.receiver, actions: t.actions.map(() => ({ method: f.methodName, args: Buffer.from(f.args).toString('utf8'), gas: f.gas.toString(), deposit: f.deposit.toString() })) };
+  };
+  beforeEach(async () => {
+    await sendOwnerCall(daoOwned, watchdog, {}, deps()); // proposal #0, no vote yet
+  });
+
+  it('votePlan: one act_proposal(id, action, memo null) to the DAO, 300 Tgas, no deposit, by the member with that key', () => {
+    expect(votePlan(dao, 0, B, 'VoteReject', pk(2))).toEqual({ signer: B, publicKey: pk(2), receiver: dao, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteReject","memo":null}', gas: (300n * TGAS).toString(), deposit: '0' }] });
+  });
+
+  it('with a plan: sends exactly the plan', async () => {
+    const plan = votePlan(dao, 0, B, 'VoteApprove', pk(2));
+    const before = chain.sent.length;
+    const r = await castVoteTx(daoOwned, dao, 0, B, 'VoteApprove', deps(), plan);
+    expect(r.status).toBe('InProgress');
+    expect(chain.sent.length - before).toBe(1);
+    expect(sentVote()).toEqual(plan);
+  });
+
+  it('without a plan: the same transaction, from the plan of the key it loaded', async () => {
+    await castVoteTx(daoOwned, dao, 0, C, 'VoteReject', deps());
+    expect(sentVote()).toEqual(votePlan(dao, 0, C, 'VoteReject', pk(3)));
+  });
+
+  it.each([
+    ['another proposal', () => votePlan(dao, 1, B, 'VoteApprove', pk(2))],
+    ['another action', () => votePlan(dao, 0, B, 'VoteReject', pk(2))],
+    ['another member', () => votePlan(dao, 0, C, 'VoteApprove', pk(3))],
+    ['another DAO', () => votePlan('other-dao.testnet', 0, B, 'VoteApprove', pk(2))],
+    ['another key (the key file changed)', () => votePlan(dao, 0, B, 'VoteApprove', pk(3))],
+    ['an extra action', () => {
+      const p = votePlan(dao, 0, B, 'VoteApprove', pk(2));
+      return { ...p, actions: [...p.actions, ...p.actions] };
+    }],
+    ['more gas', () => {
+      const p = votePlan(dao, 0, B, 'VoteApprove', pk(2));
+      return { ...p, actions: [{ ...p.actions[0]!, gas: '1' }] };
+    }],
+  ])('refuses a plan with %s (PlanChanged) and sends nothing', async (_n, plan) => {
+    const before = chain.sent.length;
+    await expect(castVoteTx(daoOwned, dao, 0, B, 'VoteApprove', deps(), plan())).rejects.toThrow(PlanChanged);
+    expect(chain.sent.length).toBe(before);
+    expect(chain.daos.get(dao)!.proposals[0]!.votes).toEqual({});
   });
 });

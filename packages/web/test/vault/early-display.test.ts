@@ -3,7 +3,7 @@
 // is sent through the follow-up channel, what an opted-in page gets on the port, and what an app or SDK that didn't
 // opt in gets: nothing new at all. Every test here checks an ordering or a guard: never retried.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { type FollowNotice, ckdAppId, decryptCkd, decryptRelayValue, deriveWalletAddresses, extractPrk, followSlot, identityKey, isFollowNotice, newAppKey, shortWalletAddress } from '@hana-id/core';
+import { type FollowNotice, isTimings, ckdAppId, decryptCkd, decryptRelayValue, deriveWalletAddresses, extractPrk, followSlot, identityKey, isFollowNotice, newAppKey, shortWalletAddress } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -117,7 +117,7 @@ async function idle(works: Promise<unknown>[]): Promise<void> {
  * derivation's seconds would; with the check off nothing is held. `until`: held until that too (a test pinning more).
  * No real-time wait: a fixed 30 ms let the key in first on a loaded machine.
  */
-async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Partial<PopupWatch>; until?: () => Promise<void> } = {}): Promise<Run> {
+async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Partial<PopupWatch>; until?: () => Promise<void>; fakePerf?: boolean } = {}): Promise<Run> {
   const results: EarlyResult[] = [];
   const outcomes: EarlyOutcome[] = [];
   const works: Promise<unknown>[] = [];
@@ -139,6 +139,7 @@ async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Pa
     googleJwk: g.jwk,
     env: ENV2,
     sdk: o.sdk ?? SDK,
+    ...(o.fakePerf ? { fakePerf: true } : {}),
     options: {
       ...(o.popupWatch ? { popupWatch: o.popupWatch } : {}),
       earlyObserver: { onResult: (r) => void results.push(r), onOutcome: (x) => void outcomes.push(x) },
@@ -435,6 +436,194 @@ describe('never retried (D985): the opt-in’s answer (`hana_unconfirmedAddresse
     const { pending } = await startLogin(t);
     await pending;
     expect(pageEvents(t)).toEqual([]);
+    await persisted(t);
+  });
+});
+
+describe('never retried: the settings read for the release starts when the token reaches the vault', { retry: 0 }, () => {
+  /** The token for `run`, written to the relay (the sign-in's answer reaching the vault). */
+  async function sendToken(t: Tab, run: LoginRun): Promise<void> {
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as RelayPayload);
+  }
+  /** The API's paths from call `from` up to (not including) the sign-in's /v1/login: everything the release could wait on. */
+  function beforeLogin(t: Tab, from: number): string[] {
+    const paths = t.browser.backend.calls.slice(from).map((c) => c.path);
+    const at = paths.indexOf('/v1/login');
+    return at < 0 ? paths : paths.slice(0, at);
+  }
+  /** Moves both of the vault's clocks without firing a timer (the sign-in's own timeouts stay where they were). */
+  function age(t: Tab, ms: number): void {
+    t.browser.timers.now += ms;
+    t.browser.timers.perf += ms;
+  }
+
+  it('the user took a while at Google: the read starts with the token, before the lookup, and the release takes its answer with no read of its own', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    // The answer in hand is now 6 s old: still fresh, but less than EARLY_PRIME_LEFT_MS left.
+    age(t, 6_000);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    const paths = beforeLogin(t, from);
+    expect(paths.filter((p) => p === '/v1/app')).toHaveLength(1);
+    expect(paths.indexOf('/v1/app')).toBeLessThan(paths.indexOf('/v1/wallets/lookup'));
+    // And none after it: the release (which may come after /v1/login left) read nothing of its own.
+    expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toHaveLength(1);
+    expect(pageEvents(t).map((e) => e.event)).toEqual(['unconfirmedAddresses', 'unconfirmedAddressesEnd']);
+    expect(ends(t)).toEqual(['confirmed']);
+    await persisted(t);
+  });
+
+  it('the early read, once answered, is the saved answer: the next sign-in, 10 s later, still re-reads at its start', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const first = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    await sendToken(t, run);
+    await first;
+    await persisted(t);
+    age(t, 10_001);
+    const from = b.backend.calls.length;
+    const second = t.request('hana_login', { method: 'google' });
+    second.catch(() => undefined);
+    await popupHello(t);
+    expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toHaveLength(1);
+  });
+
+  it('an answer that stays fresh past the release: no read at all, and the addresses go at once', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toEqual([]);
+    expect(pageEvents(t).map((e) => e.event)).toEqual(['unconfirmedAddresses', 'unconfirmedAddressesEnd']);
+    await persisted(t);
+  });
+
+  it('a page that never asked: nothing is read early', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    expect(beforeLogin(t, from)).not.toContain('/v1/app');
+    expect(pageEvents(t)).toEqual([]);
+    await persisted(t);
+  });
+
+  it('the early read is 10 s old or more at the release: read again before the send, as before', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    // The lookup answers only once the test lets it, after the early read has landed and aged.
+    let letLookup!: () => void;
+    const lookupGate = new Promise<void>((r) => (letLookup = r));
+    const lookup = b.backend.overrides.get('/v1/wallets/lookup')!;
+    b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      await lookupGate;
+      return lookup(call);
+    });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    const from = b.backend.calls.length;
+    const reads = b.backend.count('/v1/app');
+    await sendToken(t, run);
+    await t.waitUntil(() => b.backend.count('/v1/wallets/lookup') === 1, 'the lookup');
+    expect(b.backend.count('/v1/app')).toBe(reads + 1);
+    await sleepReal(20);
+    age(t, 10_001);
+    letLookup();
+    // The sign-in's /v1/login has left by now (it doesn't wait for the lookup): the reads up to the send are counted.
+    await t.waitUntil(() => pageEvents(t).length >= 1, 'the addresses');
+    expect(b.backend.calls.slice(from).filter((c) => c.path === '/v1/app')).toHaveLength(2);
+    await pending;
+    expect(pageEvents(t).map((e) => e.event)).toEqual(['unconfirmedAddresses', 'unconfirmedAddressesEnd']);
+    await persisted(t);
+  });
+
+  it('the early read says the app turned early addresses off: nothing sent, and no second read', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    age(t, 6_000);
+    b.backend.app = { ...b.backend.app, earlyAddresses: false };
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    expect(beforeLogin(t, from).filter((p) => p === '/v1/app')).toHaveLength(1);
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    await persisted(t);
+  });
+
+  it('every read failing (the early one and the release’s own): nothing sent', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true, fakePerf: true });
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    // The answer in hand is stale by the token, so only a read could make it fresh.
+    age(t, 10_001);
+    b.backend.overrides.set('/v1/app', () => new Response('{}', { status: 503 }));
+    const from = b.backend.calls.length;
+    await sendToken(t, run);
+    await pending;
+    expect(beforeLogin(t, from).filter((p) => p === '/v1/app').length).toBeGreaterThanOrEqual(1);
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    await persisted(t);
+  });
+});
+
+describe('never retried: the lookup’s timings (pk_test_ apps)', { retry: 0 }, () => {
+  const LOOKUP_SERVER = { totalMs: 400, phases: { app: 10, ipLimit: 2, tokenCheck: 30, budgets: 120, standing: 200, rowsRead: 25, record: 12, checks: 40, path: 210, rows: 30 } };
+
+  it('the round trip and the API’s phases, grouped, in the reply’s timings; numbers only', async () => {
+    const { b } = world({ app: BOTH });
+    const lookup = b.backend.overrides.get('/v1/wallets/lookup')!;
+    b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      const res = (await lookup(call)) as Response;
+      return json(200, { ...((await res.json()) as object), timings: LOOKUP_SERVER });
+    });
+    const { t } = await tab(b, { ask: true });
+    const { pending } = await startLogin(t);
+    const out = await pending;
+    const timings = (out.result as { timings: Record<string, number> }).timings;
+    expect(timings).toMatchObject({
+      lookupServer: 400,
+      lookupServerGate: 10,
+      lookupServerLimits: 2,
+      lookupServerToken: 30,
+      lookupServerBudgets: 120,
+      lookupServerChain: 200,
+      lookupServerReads: 25,
+      lookupServerInsert: 12,
+    });
+    expect(timings.lookupRtt).toBeGreaterThanOrEqual(0);
+    expect(isTimings(timings)).toBe(true);
+    for (const a of traces(OWN)) expect(JSON.stringify(timings)).not.toContain(a);
+    await persisted(t);
+  });
+
+  it('an API that sends none (a pk_live_ app’s, or a "no"): the round trip alone', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    const { pending } = await startLogin(t);
+    const out = await pending;
+    const timings = (out.result as { timings: Record<string, number> }).timings;
+    expect(timings.lookupRtt).toBeGreaterThanOrEqual(0);
+    expect(Object.keys(timings).filter((k) => k.startsWith('lookupServer'))).toEqual([]);
     await persisted(t);
   });
 });

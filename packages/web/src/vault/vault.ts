@@ -121,6 +121,7 @@ import {
   apiTakesSui,
   fromHex,
   sdkAtLeast,
+  timingGroupIfRoom,
   timingIfRoom,
   toHex,
   vaultPayload,
@@ -787,6 +788,12 @@ export const SHARE_WAIT_MS = 8_000;
 export const POLICY_FRESH_MS = 10_000;
 /** Instant sign-in: the least time between two re-reads of the app's `earlyAddresses` (a failed read is off until then). */
 export const EARLY_REREAD_MS = 2_000;
+/**
+ * Instant sign-in: when a sign-in's answer (a Google token or a passkey's answer) reaches the vault, the app's
+ * `earlyAddresses` is read again at once unless the answer in hand stays fresh (POLICY_FRESH_MS) for at least this
+ * long more: the early addresses are released about 2 s after the answer, so the read is done, and still fresh, by then.
+ */
+export const EARLY_PRIME_LEFT_MS = 5_000;
 /** While the mainnet demo is on: how often GET /v1/app is re-read so the page sees live prices as they change. */
 export const DEMO_PRICE_REFRESH_MS = 5 * 60_000;
 /** The same while only the fixed table could be had: a live price may be available shortly. */
@@ -953,6 +960,12 @@ export class Vault {
   private earlyRead: { on: boolean; at: number; sent: number } | null = null;
   /** When the last re-read for it was started (perfNow): a page that keeps asking can't make reads back to back. */
   private earlyReadTried = Number.NEGATIVE_INFINITY;
+  /**
+   * Instant sign-in: the read `primeEarlyAddresses` started when a sign-in's answer reached the vault, while it runs.
+   * Like the sign-in's own re-read (`reReadForSignin`) it is a read of its own: while it runs it is never the saved
+   * answer (`appConfig()` doesn't wait on it); its answer updates the vault's state as every read does.
+   */
+  private earlyPrimeRead: Promise<AppConfig> | null = null;
   /** The EVM chains this build sponsors (HanaEnv.evmSponsor, checked: evm-sponsor.ts sponsorChains). */
   private readonly sponsorChains: readonly SponsorChain[];
   /** One sponsored action in flight per account (D855). */
@@ -1996,6 +2009,10 @@ export class Vault {
    * Fails closed: a failed or late read is off. Never rejects.
    */
   private async freshEarlyAddresses(): Promise<boolean> {
+    // A read already on its way (started when the sign-in's answer arrived, or at the sign-in's start) is waited for
+    // rather than sent again. Its answer is judged below like any other: fresh at this moment, or read again.
+    const pending = this.earlyAnswerFresh() ? null : (this.earlyPrimeRead ?? this.signinReRead);
+    if (pending) await pending.catch(() => undefined);
     if (!this.earlyAnswerFresh() && this.perfNow() - this.earlyReadTried >= EARLY_REREAD_MS) {
       this.earlyReadTried = this.perfNow();
       await this.refreshPolicy().catch(() => undefined);
@@ -2003,10 +2020,45 @@ export class Vault {
     return this.earlyAnswerFresh() && this.earlyRead?.on === true;
   }
 
-  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS, on the larger of two clocks. */
-  private earlyAnswerFresh(): boolean {
+  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS (less `leftMs`), on the larger of two clocks. */
+  private earlyAnswerFresh(leftMs = 0): boolean {
     const r = this.earlyRead;
-    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
+    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS - leftMs;
+  }
+
+  /**
+   * Instant sign-in: a sign-in's answer reached the vault (a Google token or a passkey's answer; the sign-in's own
+   * GET /v1/app said the page may get early addresses). The release, about 2 s later, needs an `earlyAddresses` answer
+   * younger than POLICY_FRESH_MS at the moment of sending (`freshEarlyAddresses`, unchanged); one read now, in the
+   * background, runs beside the token check and the lookup instead of after them. Nothing is read for a page that
+   * never asked (or whose SDK can't take them), while a read is already on its way, or while the answer in hand stays
+   * fresh for EARLY_PRIME_LEFT_MS more. A read of its own, as `reReadForSignin`'s: the saved answer stays what `appConfig()`
+   * gives while it runs (a sign-in started meanwhile never waits on it), and it is saved only as that read's is. A
+   * failure changes nothing (the release then reads again as before, and fails closed). Never throws, never awaited.
+   */
+  private primeEarlyAddresses(): void {
+    try {
+      if (!this.unconfirmedAsked || !this.sdkTakesUnconfirmed) return;
+      if (this.earlyPrimeRead || this.signinReRead || this.policyCheck) return;
+      if (this.earlyAnswerFresh(EARLY_PRIME_LEFT_MS)) return;
+      // As `reReadForSignin`: the answer becomes the saved one only if it succeeded, the saved answer is still the one
+      // it started from and no newer answer settled (so the next sign-in's start still sees a settled, saved answer).
+      const before = this.appConfigPromise;
+      const p = this.readApp();
+      this.earlyPrimeRead = p;
+      void p
+        .then(
+          () => {
+            if (this.appConfigPromise === before && this.appSettled?.p === p) this.appConfigPromise = p;
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          if (this.earlyPrimeRead === p) this.earlyPrimeRead = null;
+        });
+    } catch {
+      // Never the sign-in's problem: the release reads as before.
+    }
   }
 
   /**
@@ -2017,6 +2069,7 @@ export class Vault {
   private earlyPort(): EarlyPagePort {
     return {
       allowed: async () => this.unconfirmedAsked && this.sdkTakesUnconfirmed && (await this.freshEarlyAddresses()),
+      prime: () => this.primeEarlyAddresses(),
       send: (attempt, addresses) => this.emit('unconfirmedAddresses', { attempt, addresses }),
       end: (attempt, outcome) => this.emit('unconfirmedAddressesEnd', { attempt, outcome }),
     };
@@ -3106,7 +3159,9 @@ export class Vault {
       // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
       const withEarly = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
       // D1152: `earlyLead`, a passkey sign-in's held lookup sent this long before its check ended; likewise only with room.
-      result.timings = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
+      const withLead = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
+      // The early check's lookup (round trip and the API's phases): one group, all or none, only while it all fits.
+      result.timings = success.lookupTimings === undefined ? withLead : timingGroupIfRoom(withLead, success.lookupTimings);
     }
     return result;
   }

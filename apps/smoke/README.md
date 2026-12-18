@@ -168,7 +168,13 @@ Login stages, in order:
 
 Two more, each only while the record has room (`LOGIN_TIMING_IF_ROOM`): `loading` (D1009: the window closed to the
 wallet ready) and `early` (D1088: the sign-in's answer, a Google token or a passkey's, reaching the vault to instant
-sign-in letting a returning wallet's result through; absent when nothing was let through).
+sign-in letting a returning wallet's result through; absent when nothing was let through). And one group, added
+whole or not at all, only while the record has room for every one of them (core `LOGIN_TIMING_LOOKUP`,
+`timingGroupIfRoom`): the early check's `POST /v1/wallets/lookup`, overlapped with `verify` and `chain` (not added
+up): `lookupRtt` its round trip on the vault's clock, `lookupServer` the API's own total, and its phases
+`lookupServerGate`, `lookupServerLimits`, `lookupServerToken`, `lookupServerBudgets`, `lookupServerChain`
+(`get_identity`), `lookupServerReads` (D1's wallet rows) and `lookupServerInsert` (the `wallet_lookups` row); the
+server part only on a wallet answer.
 
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),

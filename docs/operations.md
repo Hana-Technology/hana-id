@@ -10173,7 +10173,8 @@ check tells a person when the code, or who can change it, is no longer what was 
 person, and never part of the approval window.
 
 What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
-on mainnet only), on **two public providers per network** that must both answer and agree:
+on mainnet only), on **two public providers per network** that must both answer and agree (an EVM network may record
+a third: then at least two must answer and all that answer agree, "Three providers" below, D1188):
 
 | Network | Providers | What |
 |---|---|---|
@@ -10296,8 +10297,8 @@ What to do with one:
 4. `couldn't read …`: a provider refused or left the value out. Run it again later. If the rest of that program was
    also unread, the check has failed on that already.
 
-**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
-adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
+**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (piece C; built, off in every env), and at least daily while any is switched on (a network with no
+full check for more than 2 days is switched off, "The 2-day limit" below). Until then, before each mainnet demo session. Keep the
 output with the deploy's notes.
 
 **Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
@@ -10305,7 +10306,7 @@ but exit 0.
 
 | Exit | Last line | When | What to do |
 |---|---|---|---|
-| 0 | `OK: …` | every value matches the record on both providers | nothing |
+| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
 | 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
 | 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an HTTP error or a JSON-RPC refusal, each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
@@ -10314,8 +10315,47 @@ there); a gRPC status (even 14, UNAVAILABLE) or an answer out of shape is exit 1
 never its words: anything not in that list counts as exit 1, so an unknown failure is never read as "just a
 provider".
 
+**Three providers (D1188).** An EVM network may record a third provider (`providers` in the network's record; Stellar
+and Sui keep two, and the check refuses a third there as a record problem). Then at least two must answer, and every
+provider that answers must agree with the others and with the record: each answer is compared with the record and with
+the first, the heads are compared across every provider that answered (gap and block hash), and the Safe's counter
+too. A provider that doesn't answer (the same list as for exit 2: a timeout, unreachable, an HTTP error or a refusal,
+after its retry) is left out with a line `NOTE reviewed-programs … (not needed: 2 of the 3 providers answered and are
+compared)`: the other two agreeing is a full pass (exit 0). Fewer than two answering is exit 2 (`only 1 of the 3
+providers answered: the check needs at least 2`). A disagreement or a difference is exit 1, even with one provider
+down; so is a third answering wrongly (another chain, stuck, behind, another block, an empty or malformed answer):
+only a provider not answering is left out. Every read is at the lowest head that answered; when the provider that
+named it then doesn't answer at that height, the check couldn't run (exit 2, `<provider>, whose latest block N is the
+height every read is at, didn't answer at it: run the check again`) rather than read at a height no counted provider
+named. Networks with two providers keep the rule above: both. Residual (kept, D1188): when `rpc.soniclabs.com` doesn't
+answer, a Sonic pass rests on the other two, and dRPC may route to PublicNode, as on Polygon and Ethereum (dRPC and
+PublicNode there); later the watch also runs from a second network where Sonic's own RPC answers (its runner is its own
+decision).
+
+**The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
+until a full check passes again. A full check of a network is a run in which it has no failure of its own and none of
+its programs is affected (with three providers, one may be down), and the run has no failure it can't place on a
+network. The check keeps each network's last full pass in `.watch/reviewed-programs-last-pass.json` in the checkout it
+runs from (gitignored, not a secret: network keys and times only; `check-reviewed-programs` and `deploy-check --only
+reviewed-programs` both read and write it), written only for a network that fully passed. When a network's last full
+pass is more than 2 days old and this run didn't fully pass it, the check prints, before its last line (deploy-check
+prints the same line under its group, after `  reviewed-programs  `):
+
+```
+SWITCH OFF NOW: Sonic has had no full check for more than 2 days (the last full pass was 2026-12-18T09:00:00.000Z): switch the reviewed calls off now: set `approvalWindow.reviewedPrograms` to `false` in every env's manifest and deploy the pages (docs/operations.md "Sodax upgrade watch", "The 2-day limit"); on again only after a full check passes
+```
+
+The exit code stays what it would be (2, or 1). A network with no record yet (a new checkout, or a network never fully
+passed there) gets no line: the limit counts from the first full pass this checkout saw. A record that can't be read
+prints a `NOTE` naming the file and isn't rewritten: fix or delete it. A network's recorded time that isn't a time, or
+is later than now, counts as no record (no line for it) and prints a `NOTE` saying so. A record that can't be written
+prints a `NOTE` (this run's full pass isn't kept); the `FAIL` lines, the last line and the exit code are as without it.
+The switch is a person's step, and for now the only one there is covers every network, so one network past the limit
+turns off every network's reviewed calls; a per-network switch comes when more than one network's reviewed calls are
+live (D1189). The check never writes anything outside the checkout.
+
 **It fails (exit 1, or 2 as above)** when any value differs from the record, when the two providers disagree, when a provider is
-down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old when its answer arrives; each head is aged then, as a run can take minutes) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
@@ -10335,8 +10375,9 @@ and both owner Safes; so every record carries at least one reading.
    new hub wallet code, an upgrade opcode in that code, the MPC relay switched on, a token re-pointed, another
    validator set or threshold). What was reviewed no
    longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
-   `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
-   exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
+   `false` in every env's manifest and deploy the pages (the switch, piece C, is built and off in every env: while it
+   is off, no reviewed call is live, and the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and
+   bridges). Tell the Tech Lead either way. Then
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
@@ -10346,6 +10387,10 @@ and both owner Safes; so every record carries at least one reading.
    reviewed change in its own PR. A provider on another chain, stuck, behind or answering empty is exit 1, not this
    case: its last line says to switch the reviewed calls off, so do as item 1 says (switch them off, tell the Tech
    Lead), then run the check again. Never deploy reviewed Sodax calls on a check that didn't pass.
+4. **`SWITCH OFF NOW: <network> …`** (the 2-day limit, D1189): that network has had no full check for more than 2
+   days. Switch the reviewed calls off now, as the line says (who: whoever runs the check; tell the Tech Lead), even
+   though nothing was found changed. Keep running the check (an hour apart, then daily); switch them back on only
+   after a run in which that network fully passes, and say which run in the deploy's notes.
 
 **Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
 fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
@@ -10408,11 +10453,22 @@ Config's `dynamicFields`), and accepts the new version in a reviewed PR. A lower
 State, rate limits) and the dynamic fields move with deposits, deliveries or payouts: only a version below the record
 fails.
 
+### Release note: M5f and M5g ship together
+
+**M5f must never deploy without M5g.** The vault and window part of Sodax deposits from Sui (M5f) and the whole-coin
+amount (M5g) go to each environment in the same deploy. M5g's vault sends a whole coin's amount to the window as
+`suiWholeCoin`, and an M5f window's validator refuses that unknown field, dropping the request (it would wait until the
+timeout). Shipping both at once means no window says `hana:approve-takes { own: 2 }` without also taking
+`suiWholeCoin`, so there is no `own: 3` version bump.
+
 ### When Sodax upgrades its Sui package
 
 Sui deposits are refused after a Sodax upgrade (D1169): the reader accepts only the reviewed package id, so a deposit
-to a new version fails the core signing rule. The demo and signer also need a live source review for the
-pinned package. Both Sui entries are unsigned and wait on M5f, the vault and window part. The offline check can
+to a new version fails the core signing rule; in the staff demo (M5f) a call into another package that is given
+Sodax's pinned Config or connection State is refused with "Sodax changed this program since Journear checked it."
+(`sui_sodax_changed`). The demo and signer also need a live source review for the pinned package. Both Sui entries
+are unsigned and still wait on M5f in the build (the vault and window part, now built: the wait is lifted when an
+entry is signed). The offline check can
 only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
 old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
@@ -11395,8 +11451,9 @@ This table only says what each kind means:
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
 | `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| `code_hash_unread` | The signer's code hash (`view_account`) failed while its views read: every protective step still ran on the views, but new code wasn't checked this run. The stored hash is kept, so the next run that reads the hash compares with it (`governance_change`, `code_hash`, if the code changed meanwhile). Raised at the first such run, like `passkey_config_unavailable`; resolved by the next run that reads the hash. Persisting while other reads work: the RPC is failing (or refusing) that one read | [`governance-change`](playbooks.md#governance-change) |
 | info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
-| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
+| info `code_hash_baseline` | The stored snapshot had no signer code hash (written by a watchdog build before it read one, or no run since it was first stored read the hash): this run's hash is the baseline, nothing compared. Expected once after the deploy of the build that reads it | [`code-hash-baseline`](playbooks.md#code-hash-baseline) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,

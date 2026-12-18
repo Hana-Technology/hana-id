@@ -55,7 +55,7 @@ and its two hub assets, and the reviewed listing has Sui as a source and a desti
 (no entry: a payout there is never a card). Since M5e the reviewed reading rechecks an explicitly decoded Sui
 swap or bridge from its transaction. A card needs the signing address, a checked receiver and live entries at
 both ends. The staff demo and signer independently require the live source entry for the exact route (D1169).
-Both entries wait on M5f (the vault and window part), so neither can go live before it exists; the swap
+Both entries wait on M5f (the vault and window part) in the build. M5f is built: the Tech Lead removes that wait in the same release that signs an entry; the swap
 waits on S1 too. Both reviews are null. The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
 A Solana network (piece M6b, stage A3 of D1137) is a row of its own kind (`SodaxSolanaNetwork`): Solana mainnet's

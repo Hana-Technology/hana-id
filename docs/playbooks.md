@@ -27,7 +27,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Pending removal of a key Google still publishes](#published-key-removal) | critical | `published_key_removal` |
 | [Pending key change for an issuer the watchdog cannot check](#unverifiable-key-change) | critical | `unverifiable_key_change` |
 | [First run: an active key not in Google's JWKS](#unknown-active-key-first-run) | critical | `unknown_active_key_first_run` |
-| [Governance change](#governance-change) | critical | `governance_change`, `passkey_config_unavailable` |
+| [Governance change](#governance-change) | critical | `governance_change`, `passkey_config_unavailable`, `code_hash_unread` |
 | [The watchdog acted again for an open incident](#watchdog-acted-again) | critical | `automatic_action` |
 | [A cancel, pause or updater-key deletion the watchdog sent failed](#protective-action-failed) | critical | `protective_action_failed` |
 | [The watchdog can't act](#watchdog-cannot-act) | critical | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` |
@@ -403,7 +403,7 @@ At its first run (empty D1) the watchdog found an active kid that Google doesn't
 
 ### Governance change
 
-`governance-change` · critical · alert kinds: `governance_change`, `passkey_config_unavailable`
+`governance-change` · critical · alert kinds: `governance_change`, `passkey_config_unavailable`, `code_hash_unread`
 
 An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, new code on the signer, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.
 
@@ -413,6 +413,7 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
 - Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`, `code_hash`.
 - `code_hash`: the signer's code hash differs from the last run's. Normally the run after an executed upgrade; on a dev env whose `governance_delay_ms` is under 5 min it can be the first sign of the upgrade (its `pending_upgrade` came and went between two runs). With no council upgrade at all it was a `DeployContract` signed with the signer's full-access key (sandbox-dev only). `details.views: "unread"`: the hash was read but the views failed (new code that broke one), so nothing else was diffed this run. Not seen: code swapped and swapped back between two runs, or an RPC that keeps answering the old hash.
 - Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.
+- Critical `code_hash_unread`: the signer's code hash (`view_account`) failed while its views read. Every protective step still ran on the views; only the code was not checked. The last stored hash is kept, so the next run that reads it compares with it (and pages `code_hash` if the code changed meanwhile).
 
 **Impact**
 
@@ -451,7 +452,7 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    ```
 
-5. **New code on the signer** (who: the Tech Lead). `code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow [unexpected-owner-action](#unexpected-owner-action). With `details.views: "unread"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again.
+5. **New code on the signer** (who: the Tech Lead). `code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow [unexpected-owner-action](#unexpected-owner-action). With `details.views: "unread"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again. `code_hash_unread`: read the signer's `view_account` code hash yourself (`governance:status`, `contract:verify`) and match it as above; one that persists while other reads work is the RPC failing (or lying about) that one read, so check the watchdog's RPC.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -976,7 +977,7 @@ The watchdog's last stored snapshot had no signer code hash, so this run's hash 
 
 **Steps**
 
-1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer".
+1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer". If it follows a `code_hash_unread`, no earlier hash was compared, so check this one by hand before trusting it.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status

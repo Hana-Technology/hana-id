@@ -27,6 +27,11 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    without `get_passkey_config` (before v6) as no passkey addresses. The passkey read is isolated like the link stats:
    failing, of another shape, or missing on a contract whose `state_version` is 6 or more → critical
    `passkey_config_unavailable` (check `governance_diff`), the addresses not diffed and the last good read kept. The
+   code hash is isolated the same way: when it fails but the views read, the run still builds its snapshot from the
+   views and every protective step runs on it; critical `code_hash_unread` (check `governance_diff`, at the first such
+   run) says the code wasn't checked, and the stored hash is kept (never overwritten by a missing one), so the next run
+   that reads it compares with it. It resolves at the next run that reads the hash; a run that reads neither the views
+   nor the hash leaves it open. The
    link-stats read is isolated: a malformed or failing answer leaves the rest of the snapshot (and every protective
    step) intact and only marks the `links` check.
 3. **Google's JWKS**, fetched directly with no cache; every kid's first-seen time and key material go to D1
@@ -140,7 +145,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    the run after it sees a code hash that differs from the last run's. The code-hash diff's own limits: code swapped
    and swapped back between two runs (5 min) leaves the same hash; an RPC that keeps answering the old hash (stale or
    lying; the fallback is asked only when the first fails) hides the change; a run that can't read the hash at all
-   compares nothing, and the next run that reads it compares with the last stored hash. Its own pause and updater-key deletions
+   compares nothing (`code_hash_unread` when its views read), and the next run that reads it compares with the last
+   stored hash. Its own pause and updater-key deletions
    are not alerted twice. At the first run anything already pending is alerted.
    The email issuer's immediate owner actions are diffed the same way: `email_issuer` (`set_issuer("email")`),
    `email_issuer_keys` (an active email kid gone without a queued removal), `email_signer_policy` (`mark_self_issued`,

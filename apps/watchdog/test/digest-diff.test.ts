@@ -23,7 +23,7 @@ const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Pa
   owner: over.owner !== undefined ? over.owner : { account_id: OWNER, code_hash: DAO_CODE, policy: councilPolicy() },
   signerCodeHash: over.signerCodeHash ?? SIGNER_CODE,
 });
-const stored = (s: ChainSnapshot): StoredSnapshot => ({ at: T0, config: s.config, governance: s.governance, keyChanges: [], owner: s.owner, signerCodeHash: s.signerCodeHash });
+const stored = (s: ChainSnapshot): StoredSnapshot => ({ at: T0, config: s.config, governance: s.governance, keyChanges: [], owner: s.owner, signerCodeHash: s.signerCodeHash ?? undefined });
 const none = { paused: false, deletedUpdaterKeys: [] };
 
 describe('diffChain', () => {

@@ -157,6 +157,8 @@ export class StubChain implements ChainReader {
   codeHash = 'SignerCode11111111111111111111111111111111111';
   /** The views fail (new code broke one) while the code hash still reads. */
   failViews = false;
+  /** The code hash read fails while the views still read (an RPC that drops only that call). */
+  failCodeHash = false;
   /** The owner account: a council DAO with the 2-of-3 policy. */
   owner: { code_hash: string; policy: unknown } = { code_hash: 'DAOcode1111111111111111111111111111111111111', policy: councilPolicy() };
   /** Contract v3 (false: v2, no get_self_issued and no `unrecorded_wallets` in get_config). */
@@ -194,7 +196,7 @@ export class StubChain implements ChainReader {
   }
 
   async signerCodeHash(): Promise<string> {
-    if (this.failReads) throw new Error('rpc down');
+    if (this.failReads || this.failCodeHash) throw new Error('rpc down');
     return this.codeHash;
   }
 

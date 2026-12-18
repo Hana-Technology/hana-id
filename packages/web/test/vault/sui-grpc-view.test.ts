@@ -5,6 +5,7 @@ import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiObj
 import { SUI_MAX_CHECKPOINT_GAP, batchGetObjectsRequest } from '@hana-id/core/sui-preview';
 import { base58 } from '@scure/base';
 import { describe, expect, it, vi } from 'vitest';
+import { coin } from '../../../core/test/sui-coin-object.ts';
 import { SUI_GRPC_CHECK_BUDGET_MS, SUI_GRPC_MAX_BYTES, SUI_GRPC_TIMEOUT_MS, SUI_MAINNET_REASK_MS, type SuiGrpcRead, SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { SuiRpcUnavailable } from '../../src/vault/sui.ts';
 import { type GrpcProvider, MYSTEN, OWNER, SUISCAN, errorResult, grpcFake, grpcOk, grpcStatus, held, objectResult, serviceInfo } from './sui-grpc-fake.ts';
@@ -519,5 +520,38 @@ describe('SuiGrpcView.anyCoinOn (the test-send check)', () => {
     const before = new AbortController();
     before.abort();
     await unavailable(view({ [A]: {}, [B]: {} }).v.anyCoinOn([GAS], before.signal));
+  });
+});
+
+describe('SuiGrpcView.wholeCoinTotal (M5g): one provider’s total (totalOf)', () => {
+  const c = coin({ objectId: `0x${'31'.repeat(32)}`, version: 12n, owner: OWNER, balance: 1_000_000n });
+  const zero = coin({ objectId: `0x${'32'.repeat(32)}`, version: 12n, owner: OWNER, balance: 0n });
+  const holding = (x: { ref: SuiObjectRef; bcs: Uint8Array }, digest = x.ref.digest) => new Map([[`${x.ref.objectId}@${x.ref.version}`, { digest, bcs: x.bcs }]]);
+  const USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+  it('both providers giving the coin’s own bytes: its balance', async () => {
+    const { v } = view({ [A]: { coins: holding(c) }, [B]: { coins: holding(c) } });
+    expect(await v.wholeCoinTotal([c.ref], OWNER, USDC)).toBe(1_000_000n);
+  });
+  it('H a provider naming another digest for the coin (its bytes the same): not_valid after the one re-ask', async () => {
+    const { v, calls, waits } = view({ [A]: { coins: holding(c) }, [B]: { coins: holding(c, base58.encode(new Uint8Array(32).fill(9))) } });
+    expect(await v.wholeCoinTotal([c.ref], OWNER, USDC)).toBe('not_valid');
+    expect(waits).toEqual([SUI_MAINNET_REASK_MS]);
+    expect(asked(calls, B, 'BatchGetObjects')).toBe(2);
+  });
+  it('H both providers naming another digest: not_valid at once, never re-asked', async () => {
+    const other = base58.encode(new Uint8Array(32).fill(9));
+    const { v, waits } = view({ [A]: { coins: holding(c, other) }, [B]: { coins: holding(c, other) } });
+    expect(await v.wholeCoinTotal([c.ref], OWNER, USDC)).toBe('not_valid');
+    expect(waits).toEqual([]);
+  });
+  it('H a total of 0 (both agreeing on a coin of no balance): not_valid', async () => {
+    const { v } = view({ [A]: { coins: holding(zero) }, [B]: { coins: holding(zero) } });
+    expect(await v.wholeCoinTotal([zero.ref], OWNER, USDC)).toBe('not_valid');
+  });
+  it('H no coins, or a coin named twice: unavailable, nothing asked', async () => {
+    const { v, calls } = view({ [A]: { coins: holding(c) }, [B]: { coins: holding(c) } });
+    await unavailable(v.wholeCoinTotal([], OWNER, USDC));
+    await unavailable(v.wholeCoinTotal([c.ref, c.ref], OWNER, USDC));
+    expect(calls).toEqual([]);
   });
 });

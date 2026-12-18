@@ -12,7 +12,9 @@
 //   (base58, the transaction's id) and the signed transaction (base64), ready for `sendTransaction` on that network's
 //   RPC. `'mainnet'` is passed on as it is: the SDK is never the gate. The vault signs mainnet only in Journear's staff
 //   mainnet demo (a test app with the staff switch on, in a build with that rule); every other app gets 4100
-//   `mainnet_not_allowed` before any window.
+//   `mainnet_not_allowed` before any window. An optional `sodaxData` (`0x` and lowercase hex, at most 8 KiB) carries a
+//   Sodax deposit's details, sent only when given; the vault refuses it beside anything but a call to Sodax's asset
+//   manager on mainnet (4100 `solana_other_program`), and signs no Sodax deposit yet.
 // - tokenSend({ mint, to, amount, decimals, recentBlockhash }) (D1113 point 9): builds that token send for the app
 //   (core buildSolanaTokenSend), so it needs no Solana library: the unsigned transaction to pass to signTransaction.
 //   An optional `network`, `'devnet'` (the default) or `'mainnet'`, picks the network whose listed tokens and rule it
@@ -45,12 +47,14 @@ import {
   SOLANA_MAX_TRANSACTION_BYTES,
   SOLANA_MESSAGE_MAX_BYTES,
   SOLANA_TOKEN_SEND_ERRORS,
+  SODAX_DATA_MAX_BYTES,
   base64Decode,
   base64Encode,
   buildSolanaTokenSend,
   TEST_APP_HASH_RULE,
   encodeSolanaOffchainMessageV1,
   isSolanaHashMessage,
+  isSodaxDataHex,
   parseSolanaAddress,
 } from '@hana-id/core';
 import { base58 } from '@scure/base';
@@ -71,12 +75,20 @@ export type SolanaBytes = Uint8Array | string;
 
 /** `hana.solana`'s words for a network it doesn't take. */
 const SOLANA_NETWORK_MESSAGE = "network must be 'devnet' or 'mainnet'";
+/** `hana.solana`'s words for details it doesn't take (the port's one spelling). */
+const SODAX_DATA_MESSAGE = `sodaxData must be 0x and lowercase hex of at most ${SODAX_DATA_MAX_BYTES} bytes`;
 
 export interface SolanaSignTransactionParams {
   /** `'devnet'`, or `'mainnet'` (signed only in Journear's staff mainnet demo: any other app gets 4100 `mainnet_not_allowed`). */
   network: 'devnet' | 'mainnet';
   /** A serialized transaction (signature slots, then a legacy or v0 message), or its base64. */
   transaction: SolanaBytes;
+  /**
+   * Only for a Sodax deposit from Solana: the deposit's details (the hub calls whose keccak256 it signs), as Sodax's SDK
+   * gives them: `0x`, then lowercase hex, at most 8 KiB of bytes. Sent only when given. Journear refuses details beside
+   * any other transaction (4100 `solana_other_program`).
+   */
+  sodaxData?: `0x${string}`;
 }
 
 export type SolanaSignTransactionResult = PortResultMap['solana_signTransaction'];
@@ -192,6 +204,7 @@ export class HanaSolana {
   /**
    * Signs a plain SOL send, or a token send (tokenSend builds it), on `network` after the user approves it in Journear's
    * window. Mainnet is passed on to the vault, which refuses it (4100 `mainnet_not_allowed`) outside the staff demo.
+   * `sodaxData`, when given, must be in the port's one spelling (else -32602 here) and is sent as it is.
    */
   async signTransaction(p: SolanaSignTransactionParams): Promise<SolanaSignTransactionResult> {
     return this.#afterWallet(() => {
@@ -199,7 +212,10 @@ export class HanaSolana {
       if (typeof p !== 'object' || p === null) throw invalid('signTransaction takes { network, transaction }');
       const { network } = p;
       if (network !== 'devnet' && network !== 'mainnet') throw invalid(SOLANA_NETWORK_MESSAGE);
-      return this.#host.request('solana_signTransaction', { network, transaction: toBase64(p.transaction) });
+      const { sodaxData } = p;
+      if (sodaxData !== undefined && !isSodaxDataHex(sodaxData)) throw invalid(SODAX_DATA_MESSAGE);
+      // Only when given: every request without it is the same as before.
+      return this.#host.request('solana_signTransaction', { network, transaction: toBase64(p.transaction), ...(sodaxData !== undefined ? { sodaxData } : {}) });
     });
   }
 

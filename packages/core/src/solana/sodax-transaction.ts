@@ -8,7 +8,7 @@
 // SECURITY: the options are trusted build and session data only, never a request's or a page's. The details
 // (`data`) are the app's, but only their keccak256 is trusted, against the hash the signed bytes hold.
 import type { SolanaTokenNetwork } from '../known-tokens.ts';
-import { SODAX_SOLANA, type SodaxAssetListing, type SodaxListedAsset, type SodaxReceivers, type SodaxSolanaDepositReading, type SodaxUnread, readSodaxSolanaDeposit } from '../sodax-deposit.ts';
+import { SODAX_SOLANA, type SodaxAssetListing, callsSodaxSolana, type SodaxListedAsset, type SodaxReceivers, type SodaxSolanaDepositReading, type SodaxUnread, readSodaxSolanaDeposit } from '../sodax-deposit.ts';
 import { SOLANA_REFUSALS, type SolanaMessage } from './codec.ts';
 import { type SolanaTransactionRefusalReason, type SolanaTransactionResult, solanaTransaction } from './token.ts';
 
@@ -42,14 +42,23 @@ export type SolanaSodaxTransactionResult =
 const otherProgram = (unread?: SodaxUnread): SolanaSodaxTransactionResult => ({ ok: false, reason: 'solana_other_program', message: SOLANA_REFUSALS.solana_other_program, ...(unread ? { unread } : {}) });
 
 /**
+ * Whether a Sodax deposit's details may travel beside `message` on `network` at all: only beside a call to Sodax's
+ * pinned asset manager on mainnet. Details beside anything else are refused (`solana_other_program`), by this rule and
+ * by the vault before it reads further: a field nothing reads is never accepted. True says nothing about signing.
+ */
+export const solanaSodaxDataAllowed = (message: SolanaMessage, network: SolanaTokenNetwork): boolean => network === 'mainnet' && callsSodaxSolana(message);
+
+/**
  * solanaTransaction, plus the opt-in Sodax deposit on mainnet (see the file's head). Details given beside a message
  * that isn't a Sodax deposit are refused (`solana_other_program`): a field nothing reads is never accepted.
  */
 export function solanaSodaxTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork, options: SolanaTransactionOptions = {}): SolanaSodaxTransactionResult {
   const sodax = Object.hasOwn(options, 'sodax') ? options.sodax : undefined;
   if (!sodax) return solanaTransaction(message, me, network);
-  // Off mainnet nothing is Sodax's: details beside it are refused, and anything else reads as before.
-  if (network !== 'mainnet') return sodax.data !== undefined ? otherProgram() : solanaTransaction(message, me, network);
+  // Details beside anything but a call to Sodax's asset manager on mainnet are refused (solanaSodaxDataAllowed).
+  if (sodax.data !== undefined && !solanaSodaxDataAllowed(message, network)) return otherProgram();
+  // Off mainnet nothing is Sodax's: anything else reads as before.
+  if (network !== 'mainnet') return solanaTransaction(message, me, network);
   const { listing, receivers, nowMs, data } = sodax;
   const r = readSodaxSolanaDeposit(message, SODAX_SOLANA.genesisHash, me, { listing, receivers, nowMs, ...(data !== undefined ? { data } : {}) });
   if (r.kind === 'not_sodax') {

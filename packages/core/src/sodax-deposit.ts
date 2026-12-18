@@ -1163,6 +1163,19 @@ const solanaCodecWhy = (part: 'budget' | 'transfer', reason: SodaxSolanaCodecRea
 const solanaBytes = (address: string): Uint8Array => base58.decode(address);
 
 /**
+ * Whether some instruction of `message` runs Sodax's pinned Solana asset manager: what readSodaxSolanaDeposit reads
+ * (on Solana mainnet) rather than calling `not_sodax`, and so the only messages a deposit's details may travel beside.
+ * It says nothing about whether the call is a deposit Journear signs.
+ */
+export function callsSodaxSolana(message: SolanaMessage): boolean {
+  const assetManager = solanaBytes(SOLANA_NETWORK.assetManager.program);
+  return message.instructions.some((ix) => {
+    const p = message.accountKeys[ix.programIndex];
+    return p !== undefined && bytesEqual(p, assetManager);
+  });
+}
+
+/**
  * A Solana message as a Sodax deposit on Solana mainnet (piece M6b; called only behind the opt-in `sodax` option of
  * solana/sodax-transaction.ts, and by the demo), read from the signed
  * message and the details handed over. `not_sodax` unless `genesisHash` is Solana mainnet's and some instruction's
@@ -1191,7 +1204,7 @@ export function readSodaxSolanaDeposit<L extends SodaxListedAsset>(message: Sola
   const network = SOLANA_NETWORK;
   return reading((): SodaxSolanaDepositReading<L> => {
     const assetManager = solanaBytes(network.assetManager.program);
-    if (genesisHash !== network.genesisHash || !message.instructions.some((ix) => { const p = message.accountKeys[ix.programIndex]; return p !== undefined && bytesEqual(p, assetManager); })) return { kind: 'not_sodax' };
+    if (genesisHash !== network.genesisHash || !callsSodaxSolana(message)) return { kind: 'not_sodax' };
     const listing = Object.hasOwn(options.listing, 'solana') ? options.listing.solana : undefined;
     if (!listing) return unknownCall('a Sodax deposit on a chain Journear doesn’t list');
 

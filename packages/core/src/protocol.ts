@@ -246,6 +246,15 @@ const isChain = (v: unknown): v is 'stellar' | 'evm' => v === 'stellar' || v ===
 /** Every wallet chain (approval requests, exports): Stellar, EVM, NEAR, Solana and Sui. */
 export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
 const isWalletChain = (v: unknown): v is WalletChain => v === 'stellar' || v === 'evm' || v === 'near' || v === 'solana' || v === 'sui';
+/** The most bytes of a Sodax deposit's details (`sodaxData`) a request may carry. */
+export const SODAX_DATA_MAX_BYTES = 8 * 1024;
+/** A Sodax deposit's details as the port takes them: `0x`, then lowercase hex. */
+export type SodaxDataHex = `0x${string}`;
+/**
+ * `0x`, then 0 to SODAX_DATA_MAX_BYTES bytes as lowercase hex: the one spelling the port takes (no uppercase, no
+ * missing prefix, no odd length), so one set of details has exactly one request.
+ */
+export const isSodaxDataHex = (v: unknown): v is SodaxDataHex => typeof v === 'string' && v.length <= 2 + 2 * SODAX_DATA_MAX_BYTES && /^0x(?:[0-9a-f]{2})*$/u.test(v);
 const isHex = (v: unknown): v is `0x${string}` => typeof v === 'string' && /^0x(?:[0-9a-fA-F]{2})*$/u.test(v);
 
 /** `scheme://host[:port]` exactly as URL.origin prints it. */
@@ -460,7 +469,12 @@ export interface PortParamsMap {
    * `transaction`: base64 of a Solana wire transaction (signature slots, then a legacy or v0 message) whose fee payer
    * and only signer is the user's address. `network`: `devnet`, the only one phase 1 signs for.
    */
-  solana_signTransaction: { network: SolanaNetwork; transaction: string };
+  /**
+   * `sodaxData` (optional, sent only when the app gives it): the details of a Sodax deposit from Solana (the hub calls
+   * whose keccak256 the deposit signs), as `0x` and lowercase hex of at most SODAX_DATA_MAX_BYTES bytes: one spelling
+   * only. The vault refuses it beside anything that isn't a call to Sodax's asset manager on mainnet.
+   */
+  solana_signTransaction: { network: SolanaNetwork; transaction: string; sodaxData?: SodaxDataHex };
   /**
    * `transaction`: base64 of BCS `TransactionData` (unsigned, as `@mysten/sui` `tx.build()` makes it) whose sender
    * and gas owner is the user's address. `network`: `testnet`, the only one phase 1 signs for.
@@ -625,8 +639,13 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       ? { chainId: p.chainId, calls: (p.calls as SponsoredCallRequest[]).map((c) => ({ to: c.to, value: c.value, data: c.data })) }
       : null,
   solana_signTransaction: (p) =>
-    isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSolanaNetwork(p.network) && isBase64(p.transaction, SOLANA_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES
-      ? { network: p.network, transaction: p.transaction }
+    isPlainObject(p) &&
+    exactKeys(p, ['network', 'transaction'], ['sodaxData']) &&
+    isSolanaNetwork(p.network) &&
+    isBase64(p.transaction, SOLANA_TX_BASE64_MAX) &&
+    base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES &&
+    (p.sodaxData === undefined || isSodaxDataHex(p.sodaxData))
+      ? { network: p.network, transaction: p.transaction, ...(p.sodaxData !== undefined ? { sodaxData: p.sodaxData as SodaxDataHex } : {}) }
       : null,
   sui_signTransaction: (p) =>
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSuiNetwork(p.network) && isBase64(p.transaction, SUI_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SUI_MAX_TRANSACTION_BYTES

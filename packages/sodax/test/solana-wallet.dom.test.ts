@@ -11,7 +11,7 @@ import { StandardWalletAdapter } from '@solana/wallet-standard-wallet-adapter-ba
 import { type Connection, Transaction, VersionedTransaction } from '@solana/web3.js';
 import { getWallets } from '@wallet-standard/app';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { registerSodaxSolanaWallet } from '../src/solana.ts';
+import { SODAX_DEPOSIT_NEEDS_RAW_MODE, registerSodaxSolanaWallet } from '../src/solana.ts';
 import { FakeHana, SOLANA, legacy, sodaxDepositIxs, transfer, v0 } from './solana-helpers.ts';
 
 // The adapter package carries its own copy of @solana/wallet-adapter-base, so its errors are matched by name.
@@ -86,7 +86,7 @@ describe('through StandardWalletAdapter (Sodax’s kit)', () => {
     expect(vault.calls).toEqual([]);
   });
 
-  it('refuses a Sodax deposit before any request, carrying the rule’s words and reason', async () => {
+  it('refuses a Sodax deposit before any request, carrying the rule’s reason in words that name the raw-mode member', async () => {
     const { adapter, vault } = adapterFor();
     await adapter.connect();
     adapter.on('error', () => {});
@@ -95,7 +95,7 @@ describe('through StandardWalletAdapter (Sodax’s kit)', () => {
       (err: unknown) => err as WalletSignTransactionError,
     );
     expect(e).toEqual(named('WalletSignTransactionError'));
-    expect(e?.message).toBe(SOLANA_TRANSACTION_REFUSALS.solana_not_one_instruction);
+    expect(e?.message).toBe(SODAX_DEPOSIT_NEEDS_RAW_MODE);
     expect((e?.error as { code: number; data: unknown }).code).toBe(4100);
     expect((e?.error as { data: unknown }).data).toEqual({ reason: 'solana_not_one_instruction', chain: 'solana' });
     expect(vault.calls).toEqual([]);

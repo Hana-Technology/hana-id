@@ -10836,6 +10836,11 @@ HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # only to pick
   and an API with the Solana and Sui wallets on are served on base + 46 to base + 48, as if at the e2e origins, and
   every Solana and Sui provider is a route of the test's browser (`apps/e2e/src/solsui-providers.ts`), never the real
   network. No manifest sets `demoSends`.
+- A Sodax deposit from Solana in the staff mainnet demo (`tests/mainnet-demo-solana-deposit.spec.ts`, on
+  `SOLSUI_ENV`'s stack, no ports of its own): as built (every Solana entry unsigned) the session's own bridge with its
+  details is refused before any popup, with nothing signed and no row; and a deposit posted to the real approval window
+  as the vault posts one (its details beside the wide `ownAddresses`) whose test run would fail shows "This would fail
+  if sent now. Check your balance, then check again." with "Check again", and Approve stays off.
 
 ### Trying the gas-free check-in by hand on the local stack (D867)
 

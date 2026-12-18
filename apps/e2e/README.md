@@ -343,7 +343,9 @@ table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock
 CoinGecko down for them: a day before the table's end the fixed table values and signs, a day after it every request is
 refused (`mainnet_demo_prices_stale`).
 
-Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts`. Its env, `SOLSUI_ENV`
+Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts` (and, on the same stack, a
+Sodax deposit from Solana: `tests/mainnet-demo-solana-deposit.spec.ts`, refused as built and held in the real window
+when its test run would fail). Its env, `SOLSUI_ENV`
 (`src/stack.ts`), is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers (Solana's one, Sui's pair), the
 window's mainnet test run and balance on the same providers, and both `demoSends` flags on: this test env only. Its
 vault and auth pages, and an API Worker with the Solana and Sui wallets on (the API records a chain's mainnet signature

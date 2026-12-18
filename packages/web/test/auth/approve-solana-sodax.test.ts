@@ -294,6 +294,15 @@ describe('gate 2: Approve held until the test run is exactly the deposit', () =>
     expect(await tryApprove(r)).toBe(true);
   });
 
+  it('with reject-first on and the card shown: an exact run keeps the plain buttons; a run that isn’t exact turns them red', async () => {
+    const RED_ON: HanaEnv = Object.freeze({ ...ON, rejectMainOnRed: true as const });
+    await show(RED_ON, USDC_BRIDGE, { source: scripted(EXACT) });
+    expect(title()).toBe('Move USDC to Base');
+    expect(document.querySelector('.actions.decide')?.getAttribute('data-form')).not.toBe('red');
+    await show(RED_ON, USDC_BRIDGE, { source: scripted({ kind: 'not_exact' }) });
+    expect(document.querySelector('.actions.decide')?.getAttribute('data-form')).toBe('red');
+  });
+
   it('not exact: the red "more leaving" line, Approve off, no "Check again"', async () => {
     const r = await show(ON, USDC_BRIDGE, { source: scripted({ kind: 'not_exact' }) });
     expect(slot()?.textContent).toContain(PREVIEW_TEXT.lines.more_leaving.lead);

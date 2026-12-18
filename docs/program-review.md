@@ -210,6 +210,18 @@ The record watches each of them:
   only if what the person reads changed a reviewed program. The Stellar asset manager's other instance values
   (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`) are compared like any setting: a change fails.
 
+- Sui (piece M5c): Sodax's asset manager package is immutable, so its code can't change under the same id; an
+  upgrade publishes a new id, which the deposit reader refuses (D1169). The record holds the package itself (version,
+  object digest, each module's sha256, its linkage table: `sui-package`), its `UpgradeCap` (owner, `package`,
+  `version`, `policy`: `sui-upgrade-cap`, whose new `version` fails the check before Sodax switches the Config), the
+  shared Config, the connection's State and the rate limits' state (type, owner, the recorded fields of the Move
+  value: `sui-object`; fields that move with every message are named and left out, any other field fails), the three
+  admin caps' owners, and the 2-of-4 multisig (`sui-multisig`, its address recomputed offline from its keys). Each
+  cap's object version is watched like the Safe's counter: higher is a notice, lower fails (a stale or replayed
+  answer). When the check fails on a new Sui version, `scripts/sui-package-diff.ts` compares the two packages and
+  prints the disassembly commands; docs/operations.md "When Sodax upgrades its Sui package" says which size of
+  re-review follows.
+
 A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
 from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin
 (`SODAX_FEE_READING`) holds the same implementation and code hash as the record (a test), so recording new code
@@ -226,7 +238,8 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
   message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
   Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
-  the message layer's executors, and Stellar's message layer. The Tech Lead weighs these in question 7.
+  the message layer's executors, Stellar's message layer, and on Sui the values kept in dynamic fields and the hub's
+  words for relay id 21. The Tech Lead weighs these in question 7.
 
 ## Removal
 

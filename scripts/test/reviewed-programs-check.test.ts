@@ -13,8 +13,9 @@ import { type Manifest, loadEnv } from '@hana-id/env';
 import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
 import { REVIEWED_PROGRAMS, SODAX_FEE_READING, type SodaxNetwork } from '@hana-id/core/decode';
-// The watch records EVM and Stellar networks only until Sui's records come (piece M5c): these are its tables.
+// The watch's tables: every Sodax network (Sui since piece M5c), and the hub assets whose hub words it records.
 import { WATCHED_SODAX_HUB_ASSETS as SODAX_HUB_ASSETS, WATCHED_SODAX_NETWORKS as SODAX_NETWORKS } from '../lib/reviewed-programs-check.ts';
+import { grpcWebResponse, suiReplay } from './sui-programs-fixture.ts';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import {
@@ -109,6 +110,10 @@ const BLOCKS: Record<string, number> = { sonic: 84_106_936, base: 70_631_196, ar
 const AHEAD: Record<string, number> = { sonic: 3, base: 2, arbitrum: 5 };
 const ALL_HOSTS = [...Object.values(EVM_HOSTS).flat(), XLM_A, XLM_B];
 const STELLAR_LEDGER = 66_005_064;
+const SUI_HOSTS = RECORD.networks.sui.providers.map((p) => host(p.url));
+const SUI_REPLAY = suiReplay(NOW_S);
+/** The Sui checkpoint the check reads at: the lower of the two recorded providers'. */
+const SUI_CHECKPOINT = 357_149_451;
 /** Every reviewed entry, every swap entry, every bridge entry, as the check names them. */
 const ALL_IDS = REVIEWED_PROGRAMS.map((e) => e.id);
 const SWAP_IDS = REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap').map((e) => e.id);
@@ -279,6 +284,12 @@ function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefine
     const h = host(String(url));
     const stub = hosts[h];
     if (init?.method !== 'POST') throw new Error('only POST');
+    // Sui (piece M5c): the recorded answers, over gRPC-web (sui-programs-fixture.ts; its own tests are in
+    // reviewed-programs-sui.test.ts).
+    if (SUI_HOSTS.includes(h)) {
+      const u = new URL(String(url));
+      return grpcWebResponse(await SUI_REPLAY.transportOf(u.origin).unary(u.pathname.slice(1), (init.body as Uint8Array).subarray(5), new AbortController().signal));
+    }
     const { method, params } = JSON.parse(String(init.body)) as { method: string; params: unknown };
     seen.push({ host: h, method, params });
     if (!stub || stub.down) throw new TypeError('fetch failed');
@@ -327,7 +338,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     expect(r.affects).toEqual([]);
     // The Safe's counter and the Stellar instance's last change as recorded: no notice.
     expect(r.notices).toEqual([]);
-    expect(r.at).toEqual({ ...BLOCKS, stellar: STELLAR_LEDGER });
+    expect(r.at).toEqual({ ...BLOCKS, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT });
     // Each program read from both providers.
     for (const p of proxies) for (const h of EVM_HOSTS[p.network]!) expect(r.lines.some((l) => l.includes(p.proxy) && l.includes(`via ${h} `))).toBe(true);
     for (const h of [XLM_A, XLM_B]) expect(r.lines.some((l) => l.includes(stellar.contract) && l.includes(`via ${h} `))).toBe(true);
@@ -754,8 +765,9 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
       for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL);
     }
     for (const id of ['sodax-asset-manager-bnb', 'sodax-owner-safe-bnb', 'sodax-message-layer-bnb', 'sodax-message-validators-bnb', 'sodax-hub-asset-bnb-bnb', 'sodax-hub-asset-optimism-eth', 'sodax-hub-asset-polygon-pol', 'sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-ethereum-eth']) expect(readingsOn(id), id).toEqual(SWAP_IDS);
-    // Every record carries at least one reading: none is watched for nothing.
-    for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
+    // Every record carries at least one reading: none is watched for nothing. Sui's records carry none until its two
+    // entries come (piece M5d names them in their `code`).
+    for (const p of REVIEWED_PROGRAM_RECORD.programs) if (!p.kind.startsWith('sui-')) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
     expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
   });
@@ -1452,7 +1464,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
     const w = world3();
     const r = await check3(w);
     expect(r.failures).toEqual([]);
-    expect(r.at).toEqual({ ...BLOCKS, testchain: BLOCKS.base, stellar: STELLAR_LEDGER });
+    expect(r.at).toEqual({ ...BLOCKS, testchain: BLOCKS.base, stellar: STELLAR_LEDGER, sui: SUI_CHECKPOINT });
     for (const h of [T_A, T_B]) expect(r.lines.some((l) => l.includes(testProxy.proxy) && l.includes(`on Testchain via ${h} `))).toBe(true);
     expect(r.lines.some((l) => l.includes(`singleton ${OTHER_SINGLETON}`) && l.includes('on Testchain'))).toBe(true);
     const order = ['on Sonic via', 'on Base via', 'on Testchain via', 'on Stellar via'].map((k) => r.lines.findIndex((l) => l.includes(k)));
@@ -1506,7 +1518,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
       'reviewed-programs sodax-message-validators-sonic: no validator set for Sodax\'s Testchain (perChain[91])',
     ]);
     // The network's asset manager not among its programs (another proxy recorded on it).
-    const other = await check3(world3(), R3, TABLE3.map((n) => (n.id === ('testchain' as never) ? { ...n, assetManager: '0x0000000000000000000000000000000000000abc' } : n)));
+    const other = await check3(world3(), R3, TABLE3.map((n) => (n.id === ('testchain' as never) && n.kind === 'evm' ? { ...n, assetManager: '0x0000000000000000000000000000000000000abc' } : n)));
     expect(other.failures).toEqual([
       'reviewed-programs Testchain: no program on it is Sodax\'s asset manager 0x0000000000000000000000000000000000000abc',
       // The hub's record of Testchain's asset manager names the old one too.
@@ -1559,9 +1571,10 @@ describe('the record', () => {
     const inner = (p: (typeof R.programs)[number]) =>
       p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
     for (const p of R.programs) {
-      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || inner(p)) continue;
+      // Sui's records join the verified list with its entries (piece M5d).
+      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
-        p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
+        p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
       expect(on?.name, p.id).toBe(p.name);
     }
@@ -1584,7 +1597,7 @@ describe('the record', () => {
     const factory = R.programs.find((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && p.proxy === MAINNET_DEMO.sodaxBridge.hubWalletFactory.toLowerCase())!;
     expect(R.programs.find((p) => p.id === 'sodax-hub-wallet')).toMatchObject({ kind: 'evm-pointed-code', network: 'sonic', holder: factory.proxy, slot: '0x0' });
     expect(R.programs.find((p) => p.id === 'sodax-usdc-vault')).toMatchObject({ kind: 'evm-proxy', network: 'sonic', proxy: MAINNET_DEMO.sodaxBridge.vault.toLowerCase() });
-    const ids = (p: (typeof R.programs)[number]) => (p.kind === 'evm-proxy' ? p.proxy : p.kind === 'stellar-contract' ? p.contract : p.kind === 'evm-safe' ? p.address : p.kind === 'evm-storage' ? p.contract : p.implementation);
+    const ids = (p: (typeof R.programs)[number]) => (p.kind === 'evm-proxy' ? p.proxy : p.kind === 'stellar-contract' ? p.contract : p.kind === 'evm-safe' ? p.address : p.kind === 'evm-storage' ? p.contract : p.kind === 'evm-pointed-code' ? p.implementation : '');
     const all = R.programs.map(ids);
     expect(all).toContain(MAINNET_DEMO.sodaxIntents.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubAssetManager.toLowerCase());
@@ -1607,7 +1620,8 @@ describe('the record', () => {
     expect(slot(ham, 'connection')).toBe(0n);
     expect(slot(ham, 'walletFactory')).toBe(1n);
     expect(value(ham, 'walletFactory')).toBe(addrWord(MAINNET_DEMO.sodaxBridge.hubWalletFactory));
-    for (const n of SODAX_NETWORKS) expect(slot(ham, `relayMode[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 8)));
+    // Sui's hub words (relay id 21) are not recorded yet (WATCHED_SODAX_NETWORKS).
+    for (const n of SODAX_NETWORKS.filter((x) => x.kind !== 'sui')) expect(slot(ham, `relayMode[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 8)));
     expect(slot(ham, 'spokeAssetManager[30]')).toBe(BigInt(map(30, 3)));
     expect(value(ham, 'spokeAssetManager[30]')).toBe(`${MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase()}${'0'.repeat(22)}28`);
     // Every other EVM network's (20 bytes, short): Arbitrum's 23.
@@ -1656,7 +1670,7 @@ describe('the record', () => {
       expect(Number(BigInt(value(v, 'validatorsThreshold')))).toBeLessThanOrEqual(n);
       if (v.network === 'sonic') {
         expect(value(v, 'chainId')).toBe(`0x${pad(146)}`);
-        for (const c of SODAX_NETWORKS.map((n) => n.relayChainId)) {
+        for (const c of SODAX_NETWORKS.filter((n) => n.kind !== 'sui').map((n) => n.relayChainId)) {
           const m = arr(`perChain[${c}] `, map(c, 5));
           expect(slot(v, `perChain[${c}] threshold`)).toBe(BigInt(at(map(c, 5), 1)));
           expect(Number(BigInt(value(v, `perChain[${c}] threshold`)))).toBeLessThanOrEqual(m);
@@ -1707,7 +1721,11 @@ describe('the record', () => {
         expect(p.threshold).toBeLessThanOrEqual(p.owners.length);
         // The watched counter (D1140): a transaction count.
         expect(Number.isSafeInteger(p.nonce) && p.nonce >= 0, `${p.id} nonce`).toBe(true);
-      } else {
+      } else if (p.kind.startsWith('sui-')) {
+        // Sui (piece M5c): ids canonical; its own rules are in reviewed-programs-sui.test.ts.
+        const id = p.kind === 'sui-package' ? p.package : p.kind === 'sui-upgrade-cap' ? p.cap : p.kind === 'sui-object' ? p.object : p.kind === 'sui-multisig' ? p.address : '';
+        expect(id, p.id).toMatch(/^0x[0-9a-f]{64}$/u);
+      } else if (p.kind === 'stellar-contract') {
         expect(StrKey.isValidContract(p.contract)).toBe(true);
         expect(p.wasmHash).toMatch(/^[0-9a-f]{64}$/u);
         expect(StrKey.isValidEd25519PublicKey(p.admin) || StrKey.isValidContract(p.admin)).toBe(true);

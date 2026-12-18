@@ -8473,7 +8473,9 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   wait is over by the chain's clock, and sends the bytes it hashed just before. Each send is built from the step's
   transaction plan (`scripts/lib/tx-plan.ts`: signer, the key file's public key, receiver, actions; the wasm by its
   hash), and a code of that plan, worked out again after the answer, must be unchanged before any key is loaded ("The
-  plan changed. Read it again."); the key loaded must be the plan's. The build deletes any wasm an earlier
+  plan changed. Read it again."), compared in full after the answer and again just before the send; the key loaded must
+  be the plan's, and before the question a full-access key of the signer on chain. The key file is opened for its
+  `public_key`; the secret key is parsed only inside the send. The console's hook gets a frozen copy of the plan. The build deletes any wasm an earlier
   build left and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an old file is never recorded as this commit's.
   What it does not give: an independent check of the code (on sandbox-dev the approver checks against the proposer's own
   record and wasm on the same machine; on another machine the non-reproducible build gives another hash, the approval

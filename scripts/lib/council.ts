@@ -35,14 +35,14 @@ export function readCouncilKey(env: string, account: string, root?: string): Loa
 /**
  * The public key of the member's key file in .secrets/<env>/council/, from its `public_key` field: the secret key in it
  * is never parsed or kept (the plan of a signing step names the key it will load). Null when there is no file;
- * `publicKey` null when the file names none, or names another account.
+ * `accountId` is the file's account_id; `publicKey` null when the file names none, or names another account.
  */
-export function councilPublicKey(env: string, account: string, root?: string): { file: string; publicKey: string | null } | null {
+export function councilPublicKey(env: string, account: string, root?: string): { file: string; accountId: unknown; publicKey: string | null } | null {
   const file = councilKeyFile(env, account, root);
   const raw = readSecretJson<{ account_id?: unknown; public_key?: unknown }>(file);
   if (!raw) return null;
   const pk = raw.public_key;
-  return { file, publicKey: raw.account_id === account && typeof pk === 'string' && PUBLIC_KEY_TEXT.test(pk) ? pk : null };
+  return { file, accountId: raw.account_id, publicKey: raw.account_id === account && typeof pk === 'string' && PUBLIC_KEY_TEXT.test(pk) ? pk : null };
 }
 
 export function writeCouncilKey(env: string, account: string, keyPair: KeyPair, root?: string): void {

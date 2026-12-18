@@ -47,6 +47,18 @@ export const TX_CODE_HEX = 6;
 /** Thrown before any transaction is sent, when what would be sent is no longer the plan (nothing was sent). */
 export class PlanChanged extends Error {}
 
+/** A deep copy of `plan` that nothing can change (what hooks and sends are given). */
+export function frozenPlan(plan: TxPlan): TxPlan {
+  const deepFreeze = <T>(v: T): T => {
+    if (v && typeof v === 'object') {
+      for (const x of Object.values(v)) deepFreeze(x);
+      Object.freeze(v);
+    }
+    return v;
+  };
+  return deepFreeze(structuredClone(plan));
+}
+
 const isCodeCall = (a: TxPlanAction): a is TxPlanCodeCall => 'argsCodeHash' in a;
 
 /**

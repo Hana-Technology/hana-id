@@ -60,7 +60,7 @@ import {
   type SputnikPolicy,
   votesNeeded,
 } from './sputnik.ts';
-import { assertPlanKey, jsonCall, PlanChanged, type TxPlan, txActions, txCode } from './tx-plan.ts';
+import { assertPlanKey, canonicalTx, frozenPlan, jsonCall, PlanChanged, type TxPlan, txActions, txCode } from './tx-plan.ts';
 import { signerWasmProblem } from './wasm-imports.ts';
 
 export const CONTRACT_UPGRADE_USAGE = `Usage (testnet dev envs only; docs/operations.md "Upgrading the contract"):
@@ -203,8 +203,9 @@ export interface UpgradeDeps {
   confirmWith?: 'env' | 'code';
   /**
    * Called once the first reading passes, before the question (and on --dry-run), with exactly what would be signed:
-   * the plan, its code and the key file's path. Public values only. A hook that throws stops the step before the
-   * question (nothing is sent).
+   * a deep-frozen copy of the plan, its code and the key file's path. Public values only. It can't change what is
+   * signed (the send is compared in full with the plan at the question); a hook that throws, or tries to change its
+   * frozen argument, stops the step before the question (nothing is sent).
    */
   onPlan?: (p: ShownTx) => void;
 }
@@ -794,6 +795,7 @@ function memberKey(m: Manifest, member: string, secretsRoot?: string): { publicK
   const keyPath = memberKeyPath(m, member, secretsRoot);
   const k = councilPublicKey(m.name, member, secretsRoot);
   if (!k) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}` };
+  if (k.accountId !== member) return { refusal: `the key file ${rel(keyPath)} is for ${typeof k.accountId === 'string' ? k.accountId : 'no account'} (its account_id), not ${member}` };
   if (!k.publicKey) return { refusal: `the key file ${rel(keyPath)} names no public_key for ${member}: the step shows the key it signs with before it asks` };
   return { publicKey: k.publicKey };
 }
@@ -841,8 +843,12 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     return 1;
   }
   if (!first.tx || first.keyFile === undefined) throw new Error(`contract:${st.step}: the reading passed with no transaction plan`);
-  const code = txCode(env, m.network, first.tx);
-  deps.onPlan?.({ step: st.step, tx: first.tx, code, keyFile: first.keyFile });
+  // The transaction as the question shows it, in full: what is compared after the answer and just before the send.
+  const shown = frozenPlan(first.tx);
+  const canonicalAtQuestion = canonicalTx(env, m.network, shown);
+  const code = txCode(env, m.network, shown);
+  // The hook gets its own frozen copy: it can't change what is signed.
+  deps.onPlan?.(Object.freeze({ step: st.step, tx: frozenPlan(shown), code, keyFile: first.keyFile }));
   log('');
   for (const l of first.plan) log(l);
   if (st.dryRun) {
@@ -861,7 +867,7 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
   const checkedAgain = ev.step('check-again', 'read', 'the chain, read and judged again after the answer');
   const again = await judge();
   // The transaction it would send now must be the one shown before the question, by its code.
-  const changed = !again.refusal && (!again.tx || txCode(env, m.network, again.tx) !== code);
+  const changed = !again.refusal && (!again.tx || canonicalTx(env, m.network, again.tx) !== canonicalAtQuestion);
   const refusal = again.refusal ?? (changed ? 'The plan changed. Read it again.' : null);
   checkedAgain(refusal ? 'fail' : 'pass', refusal ?? undefined);
   if (refusal) {
@@ -873,7 +879,9 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
   }
   const sending = ev.step('send', 'send', 'one transaction');
   try {
-    const exit = await send(first.tx);
+    const planToSend = frozenPlan(shown);
+    if (canonicalTx(env, m.network, planToSend) !== canonicalAtQuestion) throw new PlanChanged('the transaction to send is not the one shown at the question');
+    const exit = await send(planToSend);
     const o = st.outcome ?? (exit === 0 ? { verdict: 'pass' as const, why: '' } : { verdict: 'fail' as const, why: 'see the terminal' });
     sending(exit === 0 ? 'pass' : 'fail', o.why || undefined);
     ev.end({ verdict: o.verdict, exit, ...(o.why ? { why: o.why } : {}) });
@@ -924,6 +932,24 @@ function settledProblem(st: Started, s: ChainState): Judged | null {
   return null;
 }
 
+/**
+ * Why the plan's key can't sign for `account`, or null: the public key must be a full-access key of that account on
+ * chain (the key file's `public_key` field is what the plan shows; this checks the chain agrees before the question).
+ */
+async function keyOnChainProblem(rpc: UpgradeRpc, account: string, publicKey: string, keyFile: string, keys?: readonly AccessKeyListEntry[]): Promise<string | null> {
+  let list: readonly AccessKeyListEntry[];
+  try {
+    list = keys ?? (await rpc.accessKeys(account));
+  } catch (e) {
+    return `could not read ${account}'s access keys: ${(e as Error).message.slice(0, 200)}`;
+  }
+  if (list.some((k) => k.public_key === publicKey && k.access_key.permission === 'FullAccess')) return null;
+  return `the key file ${rel(keyFile)} names ${publicKey}, which is not a full-access key of ${account} on chain`;
+}
+
+/** The council's proposal bond in contracts/sputnik/policy.json (what the console accepts to send). */
+const pinnedBond = (deps: UpgradeDeps): string => (deps.sputnikPolicy ?? readPolicyTemplate()).proposal_bond;
+
 // ---- contract:propose ----
 
 export async function contractPropose(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
@@ -942,7 +968,7 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
   const description = `${descriptionPrefix(m)}propose_upgrade(${JSON.stringify({ code_hash: hash })}) on ${m.signer}`;
   let need = 2;
   const judge = () =>
-    judged(st, deps, (s) => {
+    judged(st, deps, async (s) => {
       const settled = settledProblem(st, s);
       if (settled) return settled;
       const { ours, others } = openUpgradeProposals(m, s, hash);
@@ -950,7 +976,11 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
       if (others.length) return { refusal: otherUpgradeRefusal(env, others), plan: [] };
       const key = memberKey(m, member, deps.secretsRoot);
       if ('refusal' in key) return { refusal: key.refusal, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, member, key.publicKey, keyPath);
+      if (onChain) return { refusal: onChain, plan: [] };
       const bond = s.policy!.proposal_bond;
+      // The console (asked for the code) sends no bond but the pinned policy's; the CLI shows the bond and goes on.
+      if (deps.confirmWith === 'code' && bond !== pinnedBond(deps)) return { refusal: `the council's proposal bond is ${bond} yocto, not ${pinnedBond(deps)} as contracts/sputnik/policy.json says`, plan: [] };
       need = needed(s);
       const proposal = { description, kind: functionCallKind(m.signer, 'propose_upgrade', { code_hash: hash }, PROPOSAL_CALL_GAS) };
       return {
@@ -1081,6 +1111,8 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
       if (voted) return { refusal: `${member} already voted on #${id} (${voted}): each member votes once, and the next approval must come from a different person`, after: nextStep(m, s, hash), plan: [] };
       const key = memberKey(m, member, deps.secretsRoot);
       if ('refusal' in key) return { refusal: key.refusal, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, member, key.publicKey, keyPath);
+      if (onChain) return { refusal: onChain, plan: [] };
       const have = approvers(p);
       const need = needed(s);
       const passes = have.length + 1 >= need;
@@ -1143,7 +1175,7 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
   const hash = record.wasm.codeHash;
   const relayerKey = relayerKeyPath(m, deps.home);
   const judge = () =>
-    judged(st, deps, (s) => {
+    judged(st, deps, async (s) => {
       if (s.signer?.code_hash === hash) return { refusal: `${m.signer} already runs this build (${hash})`, after: nextStep(m, s, hash), plan: [] };
       const pending = s.gov!.pending_upgrade;
       if (!pending) return { refusal: 'no upgrade is pending: the council has not approved this build yet', after: nextStep(m, s, hash), plan: [] };
@@ -1165,6 +1197,8 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
       const rk = legacyCredentialPublicKey(m.relayer, m.network, deps.home);
       if (!rk) return { refusal: `there is no key for ${m.relayer} at ${relayerKey.shown}`, plan: [] };
       if (!rk.publicKey) return { refusal: `the key file ${rk.file} names no public_key for ${m.relayer}: the step shows the key it signs with before it asks`, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, m.relayer, rk.publicKey, rk.file, s.relayerKeys);
+      if (onChain) return { refusal: onChain, plan: [] };
       return {
         refusal: null,
         // The wasm by its code hash: the send reads the file again and sends it only if it still has this hash.

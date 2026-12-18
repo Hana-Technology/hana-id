@@ -1301,6 +1301,20 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     for (const q of plain.asked.flat()) expect(codeInQuestion(q)).toBeNull();
   });
 
+  it('the CLI’s refusals are unchanged too: an already proposed build, another build’s proposal, an execute with nothing pending', async () => {
+    const want = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'test', 'fixtures', 'contract-upgrade-cli-refusals.json'), 'utf8')) as Record<string, unknown>;
+    const p = (t: string) => t.split(roots.dir).join('<tmp>');
+    await prepare();
+    await propose(A);
+    const again = await propose(B);
+    addProposal({ args: { code_hash: LIVE } });
+    const other = await approve(1, B);
+    await approve(0, A);
+    await approve(0, B);
+    const early = await execute();
+    expect({ outs: [p(again.out), p(other.out), p(early.out)], codes: [again.code, other.code, early.code], asked: [again.asked, other.asked, early.asked] }).toEqual(want);
+  });
+
   it('each step’s plan names the signer, the key file’s public key, the receiver and each action; the wasm by its code hash', async () => {
     const h = planHook();
     const o: Opts = { deps: h.deps };
@@ -1417,11 +1431,11 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(r.sent).toEqual([]);
   });
 
-  it('confirmWith code: a plan that changed after the question (the bond) is refused, "The plan changed. Read it again.", before any key is loaded', async () => {
+  it('confirmWith code: a plan that changed after the question (the key file) is refused, "The plan changed. Read it again.", before any key is loaded', async () => {
     await prepare();
     const r = await propose(A, {
       answer: (q) => {
-        chain.daos.get(DAO)!.policy.proposal_bond = (BigInt(chain.daos.get(DAO)!.policy.proposal_bond) * 2n).toString();
+        newMemberKey(A);
         // Loading the key now would throw: the refusal must come first.
         spoilSecret(councilFile(A));
         return codeInQuestion(q)!;
@@ -1434,6 +1448,19 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(r.out).not.toContain('does not hold a NEAR secret key');
     expect(r.sent).toEqual([]);
     expect(proposals()).toEqual([]);
+  });
+
+  it('confirmWith code: a council bond other than contracts/sputnik/policy.json says is refused before the question; the CLI shows it and goes on', async () => {
+    await prepare();
+    chain.daos.get(DAO)!.policy.proposal_bond = '7';
+    const r = await propose(A, byCode());
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`the council's proposal bond is 7 yocto, not ${councilPolicy(council.members).proposal_bond} as contracts/sputnik/policy.json says`);
+    expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+    const cli = await propose(A);
+    expect(cli.code).toBe(0);
+    expect(chain.sent[0]!.actions[0]!.functionCall!.deposit).toBe(7n);
   });
 
   it('confirmWith code: a key file replaced while the question waited changes the code, and is refused before the key is loaded', async () => {
@@ -1458,7 +1485,7 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     let first = '';
     const r1 = await propose(A, { answer: (q) => ((first = codeInQuestion(q)!), 'no'), deps: { confirmWith: 'code' } });
     expect(r1.code).toBe(1);
-    chain.daos.get(DAO)!.policy.proposal_bond = '1';
+    newMemberKey(A);
     const r2 = await propose(A, { answer: first, deps: { confirmWith: 'code' } });
     expect(r2.code).toBe(1);
     expect(r2.out).toContain('Stopped: nothing was sent.');
@@ -1508,6 +1535,103 @@ describe('the transaction plan and its code (deploy console phase 3, P2)', () =>
     expect(r.out).not.toContain('may have been sent');
     expect(r.sent).toEqual([]);
     expect(proposals()).toEqual([]);
+  });
+
+  it.each([
+    ['propose', 0],
+    ['approve', 1],
+    ['execute', 2],
+  ] as const)('%s: onPlan cannot change what is signed: a hook that mutates its argument stops the step, and nothing is sent', async (which) => {
+    await prepare();
+    if (which !== 'propose') await propose(A);
+    if (which === 'execute') {
+      await approve(0, A);
+      await approve(0, B);
+      chain.now += DELAY + EXECUTE_MARGIN_MS;
+    }
+    const before = chain.sent.length;
+    const onPlan = (p: ShownTx) => {
+      const a = p.tx.actions[0] as { args?: string; gas: string; deposit: string };
+      a.gas = '1';
+      a.deposit = '999';
+      if (a.args !== undefined) a.args = '{}';
+      (p.tx as { receiver: string }).receiver = 'attacker.testnet';
+    };
+    const run = which === 'propose' ? propose(A, byCode({ onPlan })) : which === 'approve' ? approve(0, B, byCode({ onPlan })) : execute(byCode({ onPlan }));
+    await expect(run).rejects.toThrow(TypeError);
+    expect(chain.sent.length).toBe(before);
+  });
+
+  it.each([['propose'], ['approve'], ['execute']] as const)('%s: a hook whose mutation is swallowed changes nothing: the send is the plan shown', async (which) => {
+    await prepare();
+    if (which !== 'propose') await propose(A);
+    if (which === 'execute') {
+      await approve(0, A);
+      await approve(0, B);
+      chain.now += DELAY + EXECUTE_MARGIN_MS;
+    }
+    const before = chain.sent.length;
+    let shown: TxPlan | null = null;
+    const onPlan = (p: ShownTx) => {
+      shown = structuredClone(p.tx);
+      try {
+        (p.tx.actions[0] as { gas: string }).gas = '1';
+      } catch {
+        // frozen
+      }
+      try {
+        p.tx.actions.push(p.tx.actions[0]!);
+      } catch {
+        // frozen
+      }
+    };
+    const r = which === 'propose' ? await propose(A, byCode({ onPlan })) : which === 'approve' ? await approve(0, B, byCode({ onPlan })) : await execute(byCode({ onPlan }));
+    expect(r.code).toBe(0);
+    expect(chain.sent.length).toBe(before + 1);
+    expect(sentAsPlan(before)).toEqual(shown);
+    expect(shown!.actions).toHaveLength(1);
+    expect(shown!.actions[0]!.gas).not.toBe('1');
+  });
+
+  it('refuses, before the question, a key file whose public key is not a full-access key of the signer on chain', async () => {
+    await prepare();
+    // A council key file replaced with a key the account doesn't have.
+    writeCouncilKey(ENV, A, KeyPair.fromRandom('ed25519'), roots.secretsRoot);
+    const r = await propose(A);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`which is not a full-access key of ${A} on chain`);
+    expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+    // A function-call key of the account is not enough.
+    const fc = KeyPair.fromRandom('ed25519');
+    writeCouncilKey(ENV, B, fc, roots.secretsRoot);
+    chain.accounts.get(B)!.keys = [fcEntry(fc.getPublicKey().toString(), DAO, ['act_proposal'], '1')];
+    await propose(C);
+    const a = await approve(0, B);
+    expect(a.code).toBe(1);
+    expect(a.out).toContain(`which is not a full-access key of ${B} on chain`);
+    expect(a.sent).toEqual([]);
+  });
+
+  it('refuses execute when the relayer’s keychain key is not a full-access key of the relayer on chain', async () => {
+    await toPending();
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    keychainKey(roots.home, m.relayer);
+    const r = await execute();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`which is not a full-access key of ${m.relayer} on chain`);
+    expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+
+  it('refuses a council key file whose account_id names another account, saying so', async () => {
+    await prepare();
+    const j = JSON.parse(readFileSync(councilFile(A), 'utf8')) as Record<string, string>;
+    writeFileSync(councilFile(A), JSON.stringify({ ...j, account_id: B }), { mode: 0o600 });
+    const r = await propose(A);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`is for ${B} (its account_id), not ${A}`);
+    expect(r.sent).toEqual([]);
   });
 
   it('refuses a key file that names no public_key, before the question', async () => {
@@ -1601,3 +1725,4 @@ describe('contract:approve reads the proposal on two providers (the pinned Sputn
     expect(r.sent).toEqual([]);
   });
 });
+

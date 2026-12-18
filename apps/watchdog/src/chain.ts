@@ -230,12 +230,18 @@ export interface ChainSnapshot {
   governance: GovernanceView;
   /** The owner account (null when `get_config` names none). */
   owner: OwnerAccount | null;
+  /**
+   * The signer account's own `view_account` code hash: the contract code running now. It changes on every code
+   * deployment, also one that left no `pending_upgrade` the watchdog saw (a proposal executed between two runs) or that
+   * never had one (a `DeployContract` with a full-access key, sandbox-dev only).
+   */
+  signerCodeHash: string;
 }
 
 export interface ChainReader {
   /** The RPC's `chain_id` (`testnet`). */
   chainId(): Promise<string>;
-  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, the passkey addresses, governance, the owner. */
+  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, the passkey addresses, governance, the signer's code hash, the owner. */
   snapshot(): Promise<ChainSnapshot>;
   /**
    * The relayer account's balance and its pool keys' allowances (`view_account`, `view_access_key_list`; read-only).

@@ -178,13 +178,16 @@ export class NearChain implements ChainReader {
   }
 
   async snapshot(): Promise<ChainSnapshot> {
-    const [keyChanges, issuer, config, governance, emailIssuer] = await Promise.all([
+    const [keyChanges, issuer, config, governance, emailIssuer, signerAccount] = await Promise.all([
       this.rpc.view<KeyChange[]>(this.signer, 'get_key_changes', {}),
       this.rpc.view<IssuerView | null>(this.signer, 'get_issuer', { provider: GOOGLE_PROVIDER }),
       this.rpc.view<ConfigView>(this.signer, 'get_config', {}),
       this.rpc.view<GovernanceView>(this.signer, 'get_governance', {}),
       this.rpc.view<IssuerView | null>(this.signer, 'get_issuer', { provider: EMAIL_PROVIDER }),
+      // The signer's own code: an upgrade shows here even when its pending_upgrade came and went between two runs.
+      this.rpc.call<{ code_hash?: unknown }>('query', { request_type: 'view_account', finality: 'final', account_id: this.signer }),
     ]);
+    if (typeof signerAccount?.code_hash !== 'string' || signerAccount.code_hash === '') throw new RpcError('Unexpected view_account shape', false);
     const issuerKeys = await this.optionalView<IssuerKey[] | null>('get_issuer_keys', { provider: GOOGLE_PROVIDER });
     // A pre-v3 contract has no get_self_issued: it reads as "no email issuer is self-issued", never as an error.
     const selfIssued = await this.optionalView<SelfIssuedView | null>('get_self_issued', { provider: EMAIL_PROVIDER });
@@ -223,7 +226,7 @@ export class NearChain implements ChainReader {
     }
     const owner = typeof config.owner === 'string' ? await this.ownerAccount(config.owner) : null;
     const email = { issuer: emailIssuer, issuerKeys: emailKeys.value, selfIssued: selfIssued.value, hasSelfIssuedView: selfIssued.exists };
-    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, passkey, passkeyProblem, config, governance, owner };
+    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, passkey, passkeyProblem, config, governance, owner, signerCodeHash: signerAccount.code_hash };
   }
 
   /** A view that older contract code may not have: `exists: false` (value null) on MethodNotFound; other errors throw. */

@@ -595,6 +595,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
         governance: s.governance,
         keyChanges: s.keyChanges,
         owner: s.owner,
+        signerCodeHash: s.signerCodeHash,
         issuer: s.issuer,
         email: { issuer: s.email.issuer, selfIssued: s.email.selfIssued },
         linkStats: linkThresholdsOf(s.linkStats),

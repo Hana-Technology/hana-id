@@ -19,7 +19,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
 1. **Config**: is `WATCHDOG_KEY` usable, is each channel (paging app, Slack, email) and the heartbeat configured.
 2. **Chain** (`src/near.ts`): `status` (`chain_id`), `get_key_changes`, `get_issuer` and `get_issuer_keys` for
    `google` and `email` (the email keys only when the email issuer exists), `get_self_issued("email")`,
-   `get_link_stats()` (D200), `get_config`, `get_passkey_config()` (v6), `get_governance`, and the owner account (`get_config().owner`): `view_account` (code hash) and, when it runs a
+   `get_link_stats()` (D200), `get_config`, `get_passkey_config()` (v6), `get_governance`, the signer account's own
+   `view_account` (its code hash: the code running now), and the owner account (`get_config().owner`): `view_account` (code hash) and, when it runs a
    contract, the DAO's `get_policy` (null for a contract without one), at final finality. A contract without
    `get_self_issued` (v2, sandbox-dev today) reads as "no email issuer is self-issued", never as an error; v2's
    `get_issuer("email")` answers null. Likewise a contract without `get_link_stats` reads as "no link stats", and one
@@ -114,7 +115,12 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    touching hana-signer), the owner's immediate issuer actions, which leave no pending state (`issuer`: `set_issuer`
    changed Google's iss values; `issuer_keys`: an active kid gone without a pending removal of it leaving the queue,
    i.e. `remove_issuer_key`; the snapshot keeps `get_issuer("google")` for this), and `mpc`, `ckd_domain_id`,
-   `state_version` → critical; the passkey removal wait (contract v7, D1013: `retire_delay_ms`, and a decrease waiting
+   `state_version` → critical; the signer's own code (`code_hash`, its `view_account`) → critical: every code
+   deployment changes it, also an upgrade whose `pending_upgrade` was proposed and executed between two runs (a dev
+   env's `governance_delay_ms` under 5 min; `state_version` stays the same when the new code keeps the layout) and a
+   `DeployContract` signed with the signer's full-access key, which never makes a `pending_upgrade` (sandbox-dev only,
+   `allowSignerFullAccessKey`). A snapshot stored before the watchdog read it has none: that run's hash is the
+   baseline, so the first run after the deploy raises nothing; the passkey removal wait (contract v7, D1013: `retire_delay_ms`, and a decrease waiting
    in `pending_retire_delay`; a shorter wait lets a stolen backup remove a user's passkey sooner) and the passkey
    addresses (contract v6, D998: `passkey_origins`, `pending_passkey_origins` from `get_passkey_config`) → critical;
    shared clients, sponsors, public registration → warning; a scheduled delay decrease or audience, client or
@@ -125,7 +131,10 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    `state_version`), and a change made since it, also one made before this build was deployed, is critical at the
    first run that judges it (never only `config_matured`). Limit: a change that takes force and is undone between
    two runs (5 min) is invisible only where `governance_delay_ms` is under 5 min (dev envs): a delay decrease or an
-   address addition waits it in the views first; a pending change cancelled before the next run never took force. Its own pause and updater-key deletions
+   address addition waits it in the views first; a pending change cancelled before the next run never took force.
+   New contract code is always seen at the next run (`code_hash`), but on those dev envs the upgrade's pending phase
+   can still fall wholly between two runs, so no `pending_upgrade` alert comes before the code changes (on
+   sandbox-dev's 2-min delay it did: an upgrade 2026-12-18 03:04:47 UTC, pending from 03:02:47). Its own pause and updater-key deletions
    are not alerted twice. At the first run anything already pending is alerted.
    The email issuer's immediate owner actions are diffed the same way: `email_issuer` (`set_issuer("email")`),
    `email_issuer_keys` (an active email kid gone without a queued removal), `email_signer_policy` (`mark_self_issued`,

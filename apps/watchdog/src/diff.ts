@@ -2,7 +2,9 @@
 //   critical: an upgrade proposal (and its cancel or execution), owner or pending owner, withdrawal, watchdog,
 //             updater-key, delay or console-audience change, pause and unpause (also one between two runs:
 //             unpaused_at_ms), the session floor; also mpc, ckd_domain_id and state_version, which only an upgrade
-//             can change; and the owner account's code or policy (the council DAO's members and vote rules, D81).
+//             can change; the signer account's own code (`code_hash`, `view_account`: every code deployment, also one
+//             whose pending_upgrade came and went between two runs, or a full-access key's DeployContract with none);
+//             and the owner account's code or policy (the council DAO's members and vote rules, D81).
 //             Also the owner's immediate issuer actions, which leave no pending state: `set_issuer` (the watched
 //             issuer created, dropped or its iss values changed: field `issuer`) and `remove_issuer_key` (an active
 //             kid gone without a pending removal of it leaving the queue: field `issuer_keys`); the same for the email
@@ -33,6 +35,8 @@ export interface StoredSnapshot {
   keyChanges: KeyChange[];
   /** Absent in a snapshot stored before the watchdog read the owner account: that run's owner becomes the baseline. */
   owner?: OwnerAccount | null;
+  /** The signer account's code hash. Absent in a snapshot stored before the watchdog read it: that run's is the baseline. */
+  signerCodeHash?: string;
   /** The watched issuer (Google) as `get_issuer` showed it. Absent in older snapshots: that run's issuer is the baseline. */
   issuer?: IssuerView | null;
   /** The email issuer and its signer policy. Absent in snapshots stored before the email checks: that run's is the baseline. */
@@ -154,6 +158,7 @@ function emptyBaseline(cur: ChainSnapshot): StoredSnapshot {
     governance: { ...cur.governance, pending_upgrade: null, pending_owner: null, pending_withdrawal: null, ...(cur.governance.pending_updater_keys ? { pending_updater_keys: [] } : {}) },
     keyChanges: [],
     owner: cur.owner,
+    signerCodeHash: cur.signerCodeHash,
     issuer: cur.issuer,
     email: { issuer: cur.email.issuer, selfIssued: cur.email.selfIssued },
     linkStats: cur.linkStats ? { thresholds: cur.linkStats.thresholds, pending_thresholds: null } : null,
@@ -280,6 +285,10 @@ export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now
     const after = cg[f] === undefined ? GOVERNANCE_ABSENT[f] : cg[f];
     if (!handled.has(f) && !same(before, after)) out.critical.push({ field: f, before, after });
   }
+  // New code on the signer, whatever led to it: a pending_upgrade proposed and executed between two runs (a dev env's
+  // governance delay under 5 min) leaves state_version and pending_upgrade as they were, and so does a DeployContract
+  // signed with a full-access key, which never makes one.
+  if (prev.signerCodeHash !== undefined && prev.signerCodeHash !== cur.signerCodeHash) out.critical.push({ field: 'code_hash', before: prev.signerCodeHash, after: cur.signerCodeHash });
   // A ChangePolicy, AddMember or RemoveMember on the council DAO (or new DAO code) changes who acts as the owner.
   if (prev.owner !== undefined) {
     for (const [field, pick] of CRITICAL_OWNER) {

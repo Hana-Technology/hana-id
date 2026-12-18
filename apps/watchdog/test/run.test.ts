@@ -788,6 +788,33 @@ describe('governance diff (step 6): alert only', () => {
     expect(channelsOf(w, 'governance_change')).toEqual(['email', 'pager', 'slack']);
   });
 
+  it('alerts critical on new signer code whose pending_upgrade came and went between two runs, and calls nothing', async () => {
+    const w = await initialized();
+    // Proposed and executed between two runs: pending_upgrade null both times, state_version unchanged.
+    const before = w.chain.signerCodeHash;
+    w.chain.signerCodeHash = 'FU7KVxU2111111111111111111111111111111111111';
+    await w.run();
+    expect(w.writer.calls).toEqual([]);
+    const [g] = await alertsOf(w.store, 'governance_change');
+    expect(g?.severity).toBe('critical');
+    expect(g?.title).toBe('Governance change: code_hash');
+    expect(g?.details.changes).toEqual([{ field: 'code_hash', before, after: 'FU7KVxU2111111111111111111111111111111111111' }]);
+    expect(channelsOf(w, 'governance_change')).toEqual(['email', 'pager', 'slack']);
+    // The snapshot now holds the new code: no second alert.
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
+  });
+
+  it('takes the code hash of a snapshot stored before it was recorded as the baseline', async () => {
+    const w = await initialized();
+    const { signerCodeHash: _c, ...older } = (await w.store.getMeta<Record<string, unknown>>('snapshot'))!;
+    await w.store.setMeta('snapshot', older);
+    w.chain.signerCodeHash = 'FU7KVxU2111111111111111111111111111111111111';
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    expect((await w.store.getMeta<Record<string, unknown>>('snapshot'))?.signerCodeHash).toBe('FU7KVxU2111111111111111111111111111111111111');
+  });
+
   it("alerts critical on the owner's immediate remove_issuer_key, which leaves no pending state", async () => {
     const w = await initialized({ active: [jwk('k1', 1), jwk('k2', 2)] });
     w.chain.active.delete('k2');

@@ -70,6 +70,7 @@ describe('NearChain', () => {
   const POLICY = { provider: 'email', signers: [{ id: 'hana', kids: ['tp1'] }], required: 1, overlap_until_ms: null };
   const WINDOW = { window_start_ms: 3_600_000, total: 3, total_threshold_reached: false, flagged_scopes: [] };
   const PASSKEY = { origins: [['auth.journear.test', 'https://auth.journear.test']], pending_origins: [{ rp_id: 'b.test', origin: 'https://b.test', effective_at_ms: 9 }] };
+  const SIGNER_CODE = 'SignerCode11111111111111111111111111111111111';
   const STATS = { window_ms: 3_600_000, thresholds: { per_scope_per_hour: 50, total_per_hour: 500 }, pending_thresholds: null, links_total: 9, current: WINDOW, previous: null };
   /**
    * hana-signer's views by provider. `v3: false` is today's sandbox-dev contract: no get_self_issued, and
@@ -77,6 +78,7 @@ describe('NearChain', () => {
    */
   const contract = (o: { v3?: boolean; v6?: boolean; email?: boolean; over?: Record<string, unknown> } = {}): Handler => (_u, method, p) => {
     if (method === 'status') return { result: { chain_id: 'testnet' } };
+    if (p.request_type === 'view_account' && p.account_id === SIGNER) return o.over && 'view_account' in o.over ? o.over.view_account : { result: { amount: '1', code_hash: SIGNER_CODE } };
     const name = p.method_name as string;
     const provider = (viewArgs(p) as { provider?: string }).provider;
     if (o.over && name in o.over) return o.over[name] instanceof Error ? o.over[name] : viewResult(o.over[name]);
@@ -173,6 +175,18 @@ describe('NearChain', () => {
     await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).rejects.toBeInstanceOf(RpcError);
   });
 
+  it("reads the signer account's own code hash at final finality; an unreadable one fails the snapshot", async () => {
+    const calls = stubRpc(contract());
+    const s = await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot();
+    expect(s.signerCodeHash).toBe(SIGNER_CODE);
+    expect(calls.filter((c) => c.params.request_type === 'view_account').map((c) => c.params)).toEqual([{ request_type: 'view_account', finality: 'final', account_id: SIGNER }]);
+    for (const bad of [{ result: { amount: '1' } }, { result: { amount: '1', code_hash: '' } }, { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_ACCOUNT' } } }]) {
+      vi.restoreAllMocks();
+      stubRpc(contract({ over: { view_account: bad } }));
+      await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot(), JSON.stringify(bad)).rejects.toBeInstanceOf(RpcError);
+    }
+  });
+
   it("reads the owner account's code hash and, for a DAO, its get_policy", async () => {
     const DAO = 'council.sputnikv2.testnet';
     const policy = { roles: [{ name: 'council', kind: { Group: ['a', 'b', 'c'] } }], default_vote_policy: { threshold: [1, 2] } };
@@ -184,7 +198,7 @@ describe('NearChain', () => {
     const calls = stubRpc(handler('DAOcode1111111111111111111111111111111111111', policy));
     const s = await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot();
     expect(s.owner).toEqual({ account_id: DAO, code_hash: 'DAOcode1111111111111111111111111111111111111', policy });
-    expect(calls.find((c) => c.params.request_type === 'view_account')?.params).toMatchObject({ account_id: DAO, finality: 'final' });
+    expect(calls.find((c) => c.params.request_type === 'view_account' && c.params.account_id === DAO)?.params).toMatchObject({ account_id: DAO, finality: 'final' });
     expect(calls.find((c) => c.params.method_name === 'get_policy')?.params).toMatchObject({ account_id: DAO, finality: 'final' });
     // A plain account (no contract): no get_policy call. A contract without get_policy: policy null.
     vi.restoreAllMocks();

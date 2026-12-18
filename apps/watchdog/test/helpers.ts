@@ -153,6 +153,8 @@ export class StubChain implements ChainReader {
   hasIssuerKeys = true;
   config = baseConfig();
   governance = baseGovernance();
+  /** The signer account's own code hash (`view_account`): a new deployment changes it. */
+  signerCodeHash = 'SignerCode11111111111111111111111111111111111';
   /** The owner account: a council DAO with the 2-of-3 policy. */
   owner: { code_hash: string; policy: unknown } = { code_hash: 'DAOcode1111111111111111111111111111111111111', policy: councilPolicy() };
   /** Contract v3 (false: v2, no get_self_issued and no `unrecorded_wallets` in get_config). */
@@ -217,6 +219,7 @@ export class StubChain implements ChainReader {
       config,
       governance: clone(this.governance),
       owner: { account_id: this.config.owner, ...clone(this.owner) },
+      signerCodeHash: this.signerCodeHash,
     };
   }
 

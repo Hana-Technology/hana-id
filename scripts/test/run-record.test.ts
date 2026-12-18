@@ -501,10 +501,13 @@ describe('the records of deploy:prepare, deploy:migrate and the contract steps (
     }
     expect([...CONTRACT_COMMANDS]).toEqual(['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify']);
     expect(RUN_ID_RE.test('20261216T000000Z-contract-sign-abcdef')).toBe(false);
-    // The COOP check (the deploy console's) is its own group: its runs never push out a deploy's.
-    expect([...RELEASE_COMMANDS]).toEqual(['coop-canary']);
-    expect(runGroup('coop-canary')).toBe('release');
+    // The release steps (the deploy console's COOP check, SDK tag and tarballs) are their own group: their runs never
+    // push out a deploy's.
+    expect([...RELEASE_COMMANDS]).toEqual(['coop-canary', 'sdk-tag', 'sdk-tarballs']);
+    for (const c of RELEASE_COMMANDS) expect(runGroup(c)).toBe('release');
     expect(RUN_ID_RE.test('20261216T000000Z-coop-canaryx-abcdef')).toBe(false);
+    expect(RUN_ID_RE.test('20261216T000000Z-sdk-tagx-abcdef')).toBe(false);
+    expect(RUN_ID_RE.test('20261216T000000Z-sdk-tarballs-abcdef')).toBe(true);
   });
 
   it('the upgrade event: a code hash, the proposal, the member, the layout, and nothing else', () => {

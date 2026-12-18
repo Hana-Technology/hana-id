@@ -549,12 +549,14 @@ export function renderHistory(r) {
 const PR_STATE = { OPEN: ['info', 'open'], MERGED: ['success', 'merged'], CLOSED: ['neutral', 'closed'] };
 const PR_MERGEABLE = { MERGEABLE: 'can merge', CONFLICTING: 'has conflicts', UNKNOWN: 'merge state unknown' };
 const count = (l) => (Array.isArray(l) ? l.length : 0);
+/** The real count when the server sent one (the list is cut), else the list's length. */
+const real = (n, l) => (Number.isInteger(n) && n >= count(l) ? n : count(l));
 /** What a pass carries besides the pass, as deploy:env lists it: skipped steps, retried tests, earlier failures. */
 function stampExtras(s) {
   const parts = [];
-  if (count(s.skipped)) parts.push(`${count(s.skipped)} skipped`);
-  if (count(s.flaky)) parts.push(`${count(s.flaky)} passed only on a retry`);
-  if (count(s.earlierFailures)) parts.push(`${count(s.earlierFailures)} failed in an earlier run`);
+  if (real(s.skippedCount, s.skipped)) parts.push(`${real(s.skippedCount, s.skipped)} skipped`);
+  if (real(s.flakyCount, s.flaky)) parts.push(`${real(s.flakyCount, s.flaky)} passed only on a retry`);
+  if (real(s.earlierFailuresCount, s.earlierFailures)) parts.push(`${real(s.earlierFailuresCount, s.earlierFailures)} failed in an earlier run`);
   if (!parts.length) return { text: '', details: '' };
   const items = [...(s.skipped ?? []).map((x) => `Skipped: ${x}`), ...(s.flaky ?? []).map((x) => `Retry: ${x}`), ...(s.earlierFailures ?? []).map((x) => `Earlier failure: ${x}`)];
   return { text: `, with ${parts.join(', ')}`, details: `<details><summary>Details</summary><ul class="held">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` };

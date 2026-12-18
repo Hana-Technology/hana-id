@@ -34,7 +34,7 @@ import { tempDir } from './temp.ts';
 
 const REPO = 'github.com/Hana-Technology/hana-id';
 const OURS = { isCrossRepository: false, headRepositoryOwner: { login: 'Hana-Technology' } };
-const NONE = { runs: 0, skipped: [], flaky: [], earlierFailures: [] };
+const NONE = { runs: 0, skipped: [], flaky: [], earlierFailures: [], skippedCount: 0, flakyCount: 0, earlierFailuresCount: 0 };
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const NEXT = '1'.repeat(40);
 const HEAD = '2'.repeat(40);
@@ -76,7 +76,7 @@ describe('gh: env refusals', () => {
 describe('gh: fixed argv', () => {
   it('the three reads, the repository pinned', () => {
     expect(heldArgv()).toEqual(['pr', 'list', '--repo', REPO, '--label', 'hold', '--state', 'open', '--json', 'number,title', '--limit', '100']);
-    expect(releasePrListArgv('release/2026-12-18')).toEqual(['pr', 'list', '--repo', REPO, '--head', 'release/2026-12-18', '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '10']);
+    expect(releasePrListArgv('release/2026-12-18')).toEqual(['pr', 'list', '--repo', REPO, '--head', 'release/2026-12-18', '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '100']);
     expect(prViewArgv(563)).toEqual(['pr', 'view', '563', '--repo', REPO, '--json', 'state,headRefOid,baseRefName,mergeable']);
   });
   it('refuses to build an argv from anything but a release branch or a PR number', () => {
@@ -235,7 +235,7 @@ describe('nothing written', () => {
     const p = await readReleasePanel({ git, gh, cwd: common, now: () => now });
     expect(p.next).toEqual({ commit: NEXT, ahead: 7, stamp: { tree: NEXT_TREE, status: 'none', finishedAt: null, ...NONE } });
     expect(p.fetchedAt).toBe(statSync(join(common, 'FETCH_HEAD')).mtime.toISOString());
-    expect(p.release).toEqual({ branch: 'release/2026-12-18', local: HEAD, headMatches: true, pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE', intoDevelop: true }, stamp: { tree: HEAD_TREE, status: 'pass', finishedAt: '2026-12-18T09:00:00Z', runs: 1, skipped: [], flaky: [], earlierFailures: [] } });
+    expect(p.release).toEqual({ branch: 'release/2026-12-18', local: HEAD, headMatches: true, pr: { number: 563, state: 'OPEN', head: HEAD, base: 'develop', mergeable: 'MERGEABLE', intoDevelop: true }, stamp: { tree: HEAD_TREE, status: 'pass', finishedAt: '2026-12-18T09:00:00Z', runs: 1, skipped: [], flaky: [], earlierFailures: [], skippedCount: 0, flakyCount: 0, earlierFailuresCount: 0 } });
     expect(p.held).toEqual({ prs: [{ number: 547, title: EVIL }], more: 0 });
     expect(new Set(gitCalls.map((a) => a[0]))).toEqual(new Set(['rev-parse', 'rev-list', 'for-each-ref']));
     for (const a of gitCalls) expect(a.join(' ')).not.toMatch(/--write|fetch|push|update-ref|tag |branch |checkout|reset|config/u);
@@ -293,7 +293,21 @@ describe('review follow-ups', () => {
     expect(html(m)).toContain('with 2 skipped, 1 passed only on a retry, 1 failed in an earlier run.');
     expect(html(f)).toContain('Full check dated in the future');
     expect(html(f)).not.toContain('too old');
-    expect(html({ ...m, skipped: [], flaky: [], earlierFailures: [] })).not.toContain(', with');
+    expect(html({ ...m, skipped: [], flaky: [], earlierFailures: [], skippedCount: 0, flakyCount: 0, earlierFailuresCount: 0 })).not.toContain(', with');
+  });
+  it('counts the real number of skipped steps when the list is cut, and shows no full check for a base other than develop', () => {
+    const now = Date.parse('2026-12-18T10:00:00Z');
+    const eight = Array.from({ length: 8 }, (_, i) => `step ${i}`);
+    const fx = stampFixture({ finishedAt: '2026-12-18T09:00:00Z', skipped: eight });
+    const v = stampFor(fx.git, HEAD, { cwd: fx.common, now })!;
+    expect(v.skipped).toHaveLength(5);
+    expect(v.skippedCount).toBe(8);
+    const next = { commit: NEXT, ahead: 0, stamp: v };
+    expect(renderReleasePanel({ next, held: { prs: [], more: 0 }, release: null })).toContain('with 8 skipped');
+    const pr = { number: 563, state: 'OPEN', head: HEAD, base: 'main', mergeable: 'MERGEABLE', intoDevelop: false };
+    const out = renderReleasePanel({ next: { commit: NEXT, ahead: 0, stamp: null }, held: { prs: [], more: 0 }, release: { branch: 'release/2026-12-18', local: HEAD, headMatches: true, pr, stamp: v } });
+    expect(out).toContain('not into develop');
+    expect(out.slice(out.indexOf('release/2026-12-18'))).not.toMatch(/full check/i);
   });
   it('cleanText never cuts a surrogate pair', () => {
     const t = cleanText(`${'a'.repeat(TITLE_MAX - 2)}😀😀😀`);

@@ -65,7 +65,7 @@ export function releaseBranch(name: unknown): string | null {
 /** gh's argv to find the PR of a release branch (any state). Throws on anything but a release branch. */
 export function releasePrListArgv(branch: string): string[] {
   if (releaseBranch(branch) === null) throw new Error('not a release branch');
-  return ['pr', 'list', '--repo', GH_REPO_ARG, '--head', branch, '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '10'];
+  return ['pr', 'list', '--repo', GH_REPO_ARG, '--head', branch, '--state', 'all', '--json', 'number,headRefName,isCrossRepository,headRepositoryOwner', '--limit', '100'];
 }
 
 /** A PR number: a positive safe integer, or null. */
@@ -224,6 +224,10 @@ export interface StampView {
   skipped: string[];
   flaky: string[];
   earlierFailures: string[];
+  /** The real sizes of the three lists (each list above is cut to STAMP_LIST_MAX). */
+  skippedCount: number;
+  flakyCount: number;
+  earlierFailuresCount: number;
 }
 /** The most of each list shown. */
 export const STAMP_LIST_MAX = 5;
@@ -237,10 +241,10 @@ export function stampFor(git: GitRun, commit: string, o: { cwd: string; now: num
   if (!tree || !HEX40.test(tree) || !common) return null;
   const dir = join(isAbsolute(common) ? common : resolve(o.cwd, common), STAMP_FOLDER);
   const stamp = readStamp(dir, tree);
-  if (!stamp) return { tree, status: 'none', finishedAt: null, runs: 0, skipped: [], flaky: [], earlierFailures: [] };
+  if (!stamp) return { tree, status: 'none', finishedAt: null, runs: 0, skipped: [], flaky: [], earlierFailures: [], skippedCount: 0, flakyCount: 0, earlierFailuresCount: 0 };
   const status = Date.parse(stamp.finishedAt) - o.now > FUTURE_SLACK_MS ? 'future' : stampProblem(stamp, { tree, now: o.now }) === null ? 'pass' : 'old';
   const list = (l: string[]) => l.slice(0, STAMP_LIST_MAX).map((x) => cleanText(x, 200));
-  return { tree, status, finishedAt: stamp.finishedAt, runs: stamp.runs, skipped: list(stamp.skipped), flaky: list(stamp.flaky), earlierFailures: list(stamp.earlierFailures) };
+  return { tree, status, finishedAt: stamp.finishedAt, runs: stamp.runs, skipped: list(stamp.skipped), flaky: list(stamp.flaky), earlierFailures: list(stamp.earlierFailures), skippedCount: stamp.skipped.length, flakyCount: stamp.flaky.length, earlierFailuresCount: stamp.earlierFailures.length };
 }
 
 /** When this checkout last fetched (FETCH_HEAD's time, ISO), or null. Reads the file's time only. */

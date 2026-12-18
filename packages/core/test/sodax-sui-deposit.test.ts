@@ -1,4 +1,4 @@
-// The Sodax Sui deposit reader (piece M5b, readSodaxSuiDeposit; nothing calls it yet). Two fixture sets:
+// The Sodax Sui deposit reader (piece M5b, readSodaxSuiDeposit). Two fixture sets:
 // - sodax-sui-deposits.json: real Sui mainnet deposits (capture-sodax-sui-deposits.mjs, two providers, public chain
 //   data): three SUI, one bnUSD with a merge, all to the reviewed package (version 11), and one to version 9. They pay
 //   out where the demo doesn't list, or carry a partner fee: they pin the shape and the binding, and read as refusals;
@@ -143,7 +143,7 @@ describe('real deposits on Sui mainnet', () => {
     }
   });
 
-  it('readSodaxDeposit (the whole request) still reads nothing signed on Sui', () => {
+  it('readSodaxDeposit ignores a Sui request without the explicit deposit variant', () => {
     const tx = real('5AUmRHrQ');
     expect(readSodaxDeposit({ kind: 'sui_tx', tx } as never, tx.sender, OPTIONS)).toEqual({ kind: 'not_sodax' });
   });

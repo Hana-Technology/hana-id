@@ -449,11 +449,10 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
     };
   };
 
-  it('pins sodaUSDC, the hub asset manager and the two USDC hub assets with their decimals (@sodax/sdk 2.2.0’s packaged config)', () => {
+  it('pins sodaUSDC, the hub asset manager and every USDC spoke member with its decimals', () => {
     expect(MAINNET_DEMO.sodaxBridge.vault).toBe('0xAbbb91c0617090F0028BDC27597Cd0D038F3A833');
     expect(MAINNET_DEMO.sodaxBridge.hubAssetManager).toBe('0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0');
-    // The vault's members (Arbitrum's since piece F2, four more since F4): the demo bridges only between those its
-    // listing has (Base, Arbitrum and Stellar).
+    // Bridge routes also need a listed network. A deposit from Sui needs a live bridge entry.
     expect(MAINNET_DEMO.sodaxBridge.usdc).toEqual([
       { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
       { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
@@ -462,6 +461,7 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
       { hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6, chain: 'evm', chainName: 'Polygon', relayChainId: 5 },
       { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
       { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
+      { hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6, chain: 'sui', chainName: 'Sui', relayChainId: 21 },
     ]);
     expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
     expect(MAINNET_DEMO.sodaxBridge.hubWalletFactory).toBe('0xA0ed3047D358648F2C0583B415CffCA571FDB544');

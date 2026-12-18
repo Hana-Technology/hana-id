@@ -3,7 +3,8 @@
   recommended" on the plan's nine questions) · Branch: `docs/decisions-console-p2-chains` · Continues D976 (the EVM
   preview's six phases) and D1076 · Built: phase 5 with phase 6's first candidate, OP Sepolia (PR 455, with D1100
   and D1101), and Arbitrum Sepolia as a second probe-only candidate (PR 465, D1107), both merged into `next`
-  2026-12-16, not deployed
+  2026-12-16 and deployed to sandbox-dev on 2026-12-17 (tag `sandbox-dev-2026-12-17`); phase 5's after-deploy browser check
+  is not yet recorded
 - **Decision, phase 5 ("double-check every approval").** On windows whose card already says exactly what moves (a plain
   coin send, a listed token's transfer or approval, a collectible send), the preview's test run happens silently.
   1. Only on a mismatch the existing red line shows ("more leaving" / "also lets someone take"), **with the test run's

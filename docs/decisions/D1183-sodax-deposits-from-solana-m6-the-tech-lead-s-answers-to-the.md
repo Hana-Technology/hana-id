@@ -18,3 +18,5 @@
 - **Why.** Sodax's Solana programs are replaceable and their source isn't public, so the signing note says plainly what was and wasn't read. The app is the only party that holds the swap's details, so it must pass them. One recorded real deposit per kind ties the fixtures to what Sodax's own app sends. All three programs sit under one 2-of-3 multisig with no time lock, which the live upgrade check and the daily watch cover.
 - **Rejected.** No signed entry (demo lines only): leaves Solana unusable for the demo. Waiting for Sodax's source or wallet kit: no date. A second live source through our Worker: more moving parts for a staff demo. Signing bridge entries now and again after M6b: double work. A $50 cap: about 40 more turns for a bound the staff demo already has. SDK-built fixtures only: they miss what real wallets add (priority fees, extra instructions). The parent plan's longer refusal line: the shorter one says the same.
 - Address impact: **none**.
+
+Superseded by: D1190: signing waits for M6d (not M6b), one round for all entries

@@ -29,7 +29,7 @@
 // for any fee the reader doesn't read whole, the swap reads as today (red).
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
-import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
+import { SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
@@ -117,12 +117,12 @@ export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.fre
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
  * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data;
- * M5e, a deposit signed on Sui read as a Sodax deposit (the decoded request's Sodax variant on Sui and its signing
- * rule, piece M5e): until it exists Sui's entries can't be signed, whatever their review.
+ * M5f, the vault and window part of a Sui deposit (piece M5f: the opt-in setting, the user's Sui address in the
+ * window): until it exists neither Sui entry can go live, whatever its review.
  */
-export type ReviewedCallWait = 'S1' | 'S5' | 'M5e';
+export type ReviewedCallWait = 'S1' | 'S5' | 'M5f';
 /** The questions a network's entries wait on, besides S1 for every swap. */
-const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const), sui: Object.freeze(['M5e'] as const) });
+const NETWORK_WAITS: Readonly<Partial<Record<SodaxNetworkId, readonly ReviewedCallWait[]>>> = Object.freeze({ ethereum: Object.freeze(['S5'] as const), sui: Object.freeze(['M5f'] as const) });
 
 export interface ReviewedProgramCall {
   /** `sodax-{network}-{reading}`: one entry per source network and reading. */
@@ -349,8 +349,6 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   entryOf('avalanche', 'bridge'),
   entryOf('ethereum', 'swap'),
   entryOf('ethereum', 'bridge'),
-  // Piece M5d: Sui's two, as unsigned as every other. A deposit signed on Sui is not read by the reviewed reading yet
-  // (the decoded request has no Sodax deposit on Sui until a later piece), so these name Sui only as a destination.
   entryOf('sui', 'swap'),
   entryOf('sui', 'bridge'),
 ]);
@@ -509,10 +507,13 @@ const NOT_YOURS_WHY = 'a recipient that isn’t yours';
 
 /**
  * The chain and program a decoded request calls, for the entries' lookup: an EVM transaction's `to`, a Stellar
- * transaction's one contract call. A Sui transaction is none yet: the decoded request carries no Sodax deposit on Sui
- * until a later piece, and the shared reader reads none from it, so Sui's entries match nothing as a source today.
+ * transaction's one contract call, or a mainnet Sodax deposit's last Move call on Sui.
  */
 const chainOf = (decoded: DecodedApproval): { chain: ContractChain; program: string | null } | null => {
+  if (decoded.kind === 'sui_tx' && decoded.network === 'mainnet' && decoded.send === 'sodax') {
+    const call = decoded.tx.commands.at(-1);
+    return { chain: { kind: 'sui', chainIdentifier: SODAX_SUI.chainIdentifier }, program: call?.kind === 'MoveCall' ? call.package : null };
+  }
   if (decoded.kind === 'evm_tx') return { chain: { kind: 'evm', chainId: decoded.chainId }, program: decoded.tx.to };
   if (decoded.kind === 'stellar_tx') {
     const ops = decoded.envelope.tx.operations;

@@ -34,7 +34,7 @@ const ROWS = [
   // with `latest_package_id` the package below (version 11, immutable), `hub_nid` 146 and `hub_asset_manager` the hub
   // asset manager on Sonic; the connection State is shared at 515,353,329. Every recorded deposit (sodax-sui-deposits.json)
   // passes exactly these two objects, mutable. @sodax/sdk 2.4.0's config names the same Config and State; its package id
-  // there (`0xa17a…f922`) is version 1's, where the types live, which no deposit calls. Nothing calls the Sui reader yet.
+  // there (`0xa17a…f922`) is version 1's, where the types live, which no deposit calls.
   {
     id: 'sui',
     name: 'Sui',

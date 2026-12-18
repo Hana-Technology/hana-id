@@ -1,5 +1,5 @@
 ### D1107. EVM preview: Arbitrum Sepolia as a probe-only candidate, its reader and checks
-- Date 2026-12-16 · Status: **built on `feat/evm-preview-arbitrum-sepolia`, merged into `next` 2026-12-16 (PR 465) after its independent security review; not deployed, a probe-only candidate** (the builder's choices within D1102's answers) · Branch: `feat/evm-preview-arbitrum-sepolia` · Continues D976, D1096, D1101, D1102
+- Date 2026-12-16 · Status: **built on `feat/evm-preview-arbitrum-sepolia`, merged into `next` 2026-12-16 (PR 465) after its independent security review; deployed to sandbox-dev on 2026-12-17 as a probe-only candidate** (the builder's choices within D1102's answers) · Branch: `feat/evm-preview-arbitrum-sepolia` · Continues D976, D1096, D1101, D1102
 - **Decision.**
   1. **Arbitrum Sepolia (421614) is a candidate chain, probe only**, as OP Sepolia: in core's `PREVIEW_CANDIDATE_CHAINS`
      with `blockSeconds: 1` (about 0.33 s a block, whole-second timestamps), `maxTxGas` 32,000,000 (D1102) and a new

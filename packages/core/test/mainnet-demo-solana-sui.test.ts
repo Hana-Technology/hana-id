@@ -1,6 +1,6 @@
 // The mainnet demo paying out on Solana (Sodax relay 1) and Sui (relay 21), stage A1 of Solana and Sui mainnet: a swap
 // or the USDC bridge from Base, Arbitrum or Stellar may deliver SOL, SUI or USDC there, only to the session's own Solana
-// or Sui address, under the same cap and checks. Nothing is signed on Solana or Sui. Requests are @sodax/sdk 2.4.0's own
+// or Sui address, under the same cap and checks. These requests all originate elsewhere. Requests are @sodax/sdk 2.4.0's own
 // (fixtures/sodax-sdk-requests.json `solsuiSwaps`, `solsuiBridges`), changed one field at a time. A session without a
 // Solana or Sui address (that chain's switch off, or an SDK that doesn't take it) reads every request exactly as before.
 import { base58 } from '@scure/base';
@@ -156,11 +156,10 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
     }
     expect(MAINNET_DEMO.sodaxBridge.payoutUsdc.map((m) => [m.chainName, m.relayChainId, m.hubAsset])).toEqual([
       ['Solana', 1, SOL_USDC_HUB],
-      ['Sui', 21, SUI_USDC_HUB],
     ]);
   });
 
-  it('signs on Base, Arbitrum and Stellar only: Solana and Sui are no signing network, so the demo’s rule and its SDK events are unchanged (SOL and SUI priced in the vault’s book, never the page’s)', () => {
+  it('keeps the demo’s rule and SDK events unchanged for these payouts (SOL and SUI priced in the vault’s book, never the page’s)', () => {
     expect(MAINNET_DEMO_RULE).toBe('Journear’s mainnet demo signs at most $9.99 per transaction, on Base, Arbitrum and Stellar only');
     for (const sdk of [undefined, '0.8.0', '0.9.0', '1.0.0']) {
       const state = mainnetDemoState(sdk);
@@ -463,9 +462,9 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps Ethereum’s S5 hold and every swap’s S1 hold', () => {
+  it('keeps Ethereum’s S5 hold, Sui’s M5f hold and every swap’s S1 hold', () => {
     for (const e of REVIEWED_PROGRAMS) {
-      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5e'] : [])];
+      const want = [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : []), ...(e.network === 'sui' ? ['M5f'] : [])];
       expect(e.waitsOn, e.id).toEqual(want);
       expect(e.review, e.id).toBeNull();
     }
@@ -482,8 +481,9 @@ describe('nothing else changes', () => {
     }
   });
 
-  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b) and Solana’s (piece M6b); the demo’s sources without either', () => {
+  it('keeps SODAX.bridge.usdc as it was: the seven spoke members, then Sui’s (piece M5b) and Solana’s (piece M6b); the demo’s sources add Sui’s, not Solana’s', () => {
     expect(SODAX.bridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21, 1]);
-    expect(MAINNET_DEMO.sodaxBridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
+    expect(MAINNET_DEMO.sodaxBridge.usdc.map((m) => m.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    expect(MAINNET_DEMO.sodaxBridge.payoutUsdc.map((m) => m.relayChainId)).toEqual([1]);
   });
 });

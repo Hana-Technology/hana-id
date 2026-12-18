@@ -52,8 +52,11 @@ package id (on the verified list as "Sodax Asset Manager" on Sui mainnet, compar
 records every Sui record of the upgrade watch (the package, the caps, the Config and its executor, the State, the rate
 limits and the multisig). Since then Sui is a destination of every entry, so every entry's `code` names Sui's records
 and its two hub assets, and the reviewed listing has Sui as a source and a destination and Solana as a payout network
-(no entry: a payout there is never a card). Nothing signed on Sui is read by the reviewed reading yet: that comes with
-the decoded Sodax deposit on Sui (piece M5e). The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
+(no entry: a payout there is never a card). Since M5e the reviewed reading rechecks an explicitly decoded Sui
+swap or bridge from its transaction. A card needs the signing address, a checked receiver and live entries at
+both ends. The staff demo and signer independently require the live source entry for the exact route (D1169).
+Both entries wait on M5f (the vault and window part), so neither can go live before it exists; the swap
+waits on S1 too. Both reviews are null. The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
 
 A Solana network (piece M6b, stage A3 of D1137) is a row of its own kind (`SodaxSolanaNetwork`): Solana mainnet's
 genesis hash, relay id 1, the asset manager and the connection programs with their program-data accounts, and every

@@ -8470,13 +8470,17 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   `approve` also refuse while another upgrade proposal is open; `approve` refuses unless the proposal is exactly one
   `propose_upgrade(<the recorded hash>)` call on the signer with the scripts' gas, no deposit and their description
   prefix, open, and not yet voted on by that member. `execute` refuses unless this build is the pending upgrade and the
-  wait is over by the chain's clock, and sends the bytes it hashed just before. The build deletes any wasm an earlier
+  wait is over by the chain's clock, and sends the bytes it hashed just before. Each send is built from the step's
+  transaction plan (`scripts/lib/tx-plan.ts`: signer, the key file's public key, receiver, actions; the wasm by its
+  hash), and a code of that plan, worked out again after the answer, must be unchanged before any key is loaded ("The
+  plan changed. Read it again."); the key loaded must be the plan's. The build deletes any wasm an earlier
   build left and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an old file is never recorded as this commit's.
   What it does not give: an independent check of the code (on sandbox-dev the approver checks against the proposer's own
   record and wasm on the same machine; on another machine the non-reproducible build gives another hash, the approval
   is refused, and `admin owner:vote` checks no code); a vote tied on chain to the checked content (the pinned Sputnik's
-  `act_proposal(id, action, memo)` takes no proposal kind, so one RPC, the env's `rpc`, is trusted for the proposal;
-  its content can't change after it is added); and proof that a person answered (the check is `process.stdin.isTTY`,
+  `act_proposal(id, action, memo)` takes no proposal kind; its content can't change after it is added, and since
+  2026-12-18 contract:approve reads it on the env's `rpc` and `rpcFallback` and refuses unless they agree, so two
+  providers lying alike are trusted, not one); and proof that a person answered (the check is `process.stdin.isTTY`,
   which stops accidents, not a pseudo-terminal wrapper). On sandbox-dev every council key is on one machine, so two
   different people approving is a rule the people keep, not one the tool can check (`operations.md` "Upgrading the
   contract", "Four eyes").

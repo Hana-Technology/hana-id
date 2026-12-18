@@ -1984,6 +1984,19 @@ file it signs with (by its path only), asks you to type the env name, reads the 
 sends **one** transaction. There is no `--yes`: without a terminal (an assistant's shell, a pipe) a step refuses before
 it reads anything. `--dry-run` does every check and shows the plan, asks nothing and sends nothing (no terminal needed).
 
+**The transaction's plan and its code** (deploy console phase 3, 2026-12-18). Each step that signs works out, beside
+the lines it prints, a plan of the one transaction (`TxPlan`, `scripts/lib/tx-plan.ts`): the signer account, the public
+key of the key file it will load (that file's `public_key` field; the secret key is read only when sending), the
+receiver, and each action's method, arguments as JSON, gas and deposit; for `execute_upgrade` the wasm by its code
+hash, not its bytes. The send builds its transaction from that plan, so what is shown is what is sent. The plan's code
+is `<env>-<6 hex>` (as `deploy:all`'s code) of a SHA-256 of only those fields (`txCode`): no balance or other line
+that moves between readings. After your answer the chain is read and judged again and the code worked out again; if it
+differs (the bond changed, the key file was replaced), the step refuses, "The plan changed. Read it again.", before any
+key is loaded. The key it then loads must be the plan's public key, and execute's wasm must still hash to the plan's,
+else the same refusal and nothing is sent. The CLI is unchanged: it asks for the env name, as before, and prints no
+code. The deploy console will ask for the code instead (the lib's `confirmWith: 'code'`; `onPlan` gives it the plan,
+the code and the key file's path, never a key).
+
 **Only sandbox envs owned by their council** (`sandbox*`, testnet, `ownerKind: "sputnik"`). Any other env is refused:
 outside dev envs new code is only a published reproducible build (D86, D457), which these commands don't make; use
 "Upgrading the governance contract" below with `--wasm`. A manifest that isn't testnet is refused before anything else,
@@ -2027,7 +2040,8 @@ is picked for you. Proposing is not an approval. It prints the proposal's number
 **One run casts one vote, as one member**: there is no way to approve as two members in one run (no `--approve-with`;
 a flag given twice is refused). The second approval is the same command, run by a different person with their own
 `--member`. Before it asks, it shows the proposal (who proposed it, who approved so far) and checks that the code hash
-it proposes is the one in this checkout's record. On sandbox-dev that is the same machine, record and wasm the proposer
+it proposes is the one in this checkout's record. It reads the proposal on two providers, the env's `rpc` and
+`rpcFallback`, and refuses unless both say testnet and show the same proposal (proposer, description, call, time). On sandbox-dev that is the same machine, record and wasm the proposer
 used, so it checks that the proposal is the one `contract:propose` made, **not** that a second person looked at the code
 independently. An approver on another machine builds a different hash (the build isn't reproducible: see "Four eyes"),
 is refused, and would fall back to `admin owner:vote`, which checks no code at all. It also refuses while another
@@ -2082,6 +2096,9 @@ env whose live code was never noted (sandbox-dev's v7 upgrade predates the recor
 | the relayer's keychain key missing | | | ✓ |
 | the wasm changed while the question waited (read and hashed again just before sending) | | | ✓ |
 | a wrong or empty answer to the question; a state that changed while it waited | ✓ | ✓ | ✓ |
+| the transaction changed while the question waited (its code differs), or the key loaded isn't the plan's key | ✓ | ✓ | ✓ |
+| a key file that names no `public_key` | ✓ | ✓ | ✓ |
+| the second provider (`rpcFallback`) shows another proposal, can't be read, isn't testnet, or the manifest has none | | ✓ | |
 
 **Four eyes.** The council needs two approvals from two different members, and the DAO refuses a second vote by the
 same member. These commands keep it so: one vote per run, the member named each time, never a default. On sandbox-dev
@@ -2096,10 +2113,11 @@ the fallback. What the tool does **not** give, plainly:
   On one machine that is the proposer's own build; on another machine the build isn't reproducible, so the hash differs
   and the approval is refused (that approver could still vote with `admin owner:vote`, which checks no code). Real
   four eyes on the code across machines needs `cargo near build reproducible-wasm` (D86, D457); this doesn't add it.
-- **One RPC is trusted for the proposal.** `contract:approve` reads the proposal from the env's `rpc` only. The vote it
-  sends is `act_proposal(id, VoteApprove, memo)`: the pinned Sputnik (3.31, `7764926c`, `sputnikdao2/src/proposals.rs`)
-  takes no proposal-kind argument, so the vote isn't tied on chain to the content that was checked. A proposal's content
-  can't change after it is added and ids aren't reused, so the risk is an RPC that lies about it, not the DAO.
+- **The vote isn't tied on chain to the proposal it checked.** The vote it sends is `act_proposal(id, VoteApprove,
+  memo)`: the pinned Sputnik (3.31, `7764926c`, `sputnikdao2/src/proposals.rs`) takes no proposal-kind argument
+  (checked again 2026-12-18). A proposal's content can't change after it is added and ids aren't reused, so the risk is
+  a provider that lies about it: since 2026-12-18 `contract:approve` reads it on `rpc` and `rpcFallback` and refuses
+  unless they agree, so it takes both lying the same way.
 - **The terminal check stops accidents, not people.** It reads `process.stdin.isTTY`; a pseudo-terminal wrapper passes.
   It keeps a script or an assistant's shell from signing by mistake; it doesn't prove a person typed the answer.
 

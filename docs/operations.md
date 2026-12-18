@@ -4826,7 +4826,7 @@ today's token_first, in every env. It changes the auth pages only: no Worker var
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
 second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
 
-### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
+### Before switching it on (the go-live steps, D1057 answer 4; step 1 done 2026-12-18)
 
 All four, in this order, before the constant changes on a branch that real users' pages are built from:
 
@@ -4835,7 +4835,8 @@ All four, in this order, before the constant changes on a branch that real users
    account. B is this order exactly; C must still give `tokenHasPiiLockout: false` (a plain openid sign-in of an
    account that granted `email` carries no `email` claim: if it ever does, every swapped sign-in stops with
    `token_has_pii`); D must still answer silently (`silentAccessToken: true`). Record the summary in
-   `docs/context.md`. Any failure: stop, the constant stays off.
+   `docs/context.md`. Any failure: stop, the constant stays off. **Done 2026-12-18:** every leg passed for all three
+   accounts (`docs/context.md` "Sign-in first: legs B, C and D re-run").
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
    failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
 3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an

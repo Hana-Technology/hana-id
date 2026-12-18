@@ -20,7 +20,7 @@
 // and the vault builds the mainnet view only in a demo build whose env has `suiMainnet` (no manifest has it). In such a build each testnet
 // request asks it the reverse question, anyCoinOn (M2g, the test-send check in chain-network.ts): any coin on mainnet,
 // on either provider, refuses the request. The probe (scripts/lib/sui-vault-probe.ts) runs coinsOn on either network.
-import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, type SuiObjectRef, isSuiCheckNetwork } from '@hana-id/core';
+import { SUI_CHAIN_IDENTIFIER_OF, type SuiCheckNetwork, type SuiObjectRef, isSuiCheckNetwork, suiCoinObjectBalance } from '@hana-id/core';
 import {
   GRPC,
   GrpcStatusError,
@@ -175,7 +175,7 @@ export class SuiGrpcView {
    * mid-page, or between the first ask and the re-ask, is caught, not trusted from an earlier answer), and nothing
    * else is asked of one that isn't on the view's network; then, when `refs` isn't empty, one batch for them all.
    */
-  private async read(t: SuiGrpcTransport, refs: readonly SuiVersionedId[], deadline: number, round: AbortSignal): Promise<SuiGrpcRead> {
+  private async read(t: SuiGrpcTransport, refs: readonly SuiVersionedId[], deadline: number, round: AbortSignal, withBcs = false): Promise<SuiGrpcRead> {
     const infoBytes = await this.call(t, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), deadline, round);
     let info: ReturnType<typeof parseServiceInfo>;
     try {
@@ -188,14 +188,14 @@ export class SuiGrpcView {
     if (refs.length > 0) {
       let request: Uint8Array;
       try {
-        request = batchGetObjectsRequest(refs);
+        request = batchGetObjectsRequest(refs, withBcs);
       } catch {
         // A coin core's batch can't ask about (an id that isn't canonical, say): no answer, so no check.
         throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: a coin the batch can't ask about`);
       }
       const bytes = await this.call(t, SUI_BATCH_GET_OBJECTS_METHOD, request, deadline, round);
       try {
-        objects = parseBatchGetObjects(bytes, refs);
+        objects = parseBatchGetObjects(bytes, refs, withBcs);
       } catch {
         throw new SuiRpcUnavailable(`Sui gRPC ${t.name}: BatchGetObjects answered out of shape`);
       }
@@ -237,14 +237,14 @@ export class SuiGrpcView {
    * provider's own word: the gap stops an honest node that lags, not a lying one (a liar can give any height); the
    * defence against a liar is that both of two providers must prove the network and vouch.
    */
-  private async reads(refs: readonly SuiVersionedId[], deadline: number, signal?: AbortSignal): Promise<[SuiGrpcRead, SuiGrpcRead]> {
+  private async reads(refs: readonly SuiVersionedId[], deadline: number, signal?: AbortSignal, withBcs = false): Promise<[SuiGrpcRead, SuiGrpcRead]> {
     // One controller per round: the first provider to fail stops the other's calls (in flight, and any not yet sent);
     // so does the caller's `signal` (the test-send check's, when the testnet check has already refused).
     const round = new AbortController();
     if (signal?.aborted) round.abort();
     else signal?.addEventListener('abort', () => round.abort(), { once: true });
     const reads = this.transports.map((t) =>
-      this.read(t, refs, deadline, round.signal).catch((e: unknown) => {
+      this.read(t, refs, deadline, round.signal, withBcs).catch((e: unknown) => {
         round.abort();
         throw e;
       }),
@@ -299,6 +299,52 @@ export class SuiGrpcView {
     const [c, d] = await this.round(refs, coins, tokenCoins, owner, deadline);
     if (c === 'valid' && d === 'valid') return 'valid';
     return stricter(stricter(a, b), stricter(c, d));
+  }
+
+  /**
+   * One provider's total for a whole-coin deposit's coins (`coins`, each named once): each at exactly its version, its
+   * BCS hashing to the digest the transaction names and reading as a `Coin<coinType>` of `owner` (core
+   * suiCoinObjectBalance); null when any coin isn't so, or the total is 0 or past a u64.
+   */
+  private static totalOf(read: SuiGrpcRead, coins: readonly SuiObjectRef[], coinType: string, owner: string): bigint | null {
+    let total = 0n;
+    for (const [i, c] of coins.entries()) {
+      const o = read.objects[i];
+      if (!o || !o.there || o.version !== c.version || o.digest !== c.digest || o.bcs === undefined) return null;
+      const balance = suiCoinObjectBalance(o.bcs, c, coinType, owner);
+      if (balance === null) return null;
+      total += balance;
+    }
+    return total === 0n || total > 0xffff_ffff_ffff_ffffn ? null : total;
+  }
+
+  /**
+   * M5g: the amount of a Sodax deposit that hands over whole coins (its amount isn't in the signed bytes): the coins'
+   * balances at exactly the versions the transaction names, read from both providers, which must agree. Each provider
+   * gives each coin's BCS (SUI_COIN_BCS_READ_MASK), and a balance counts only when those bytes hash to the coin's
+   * digest in the transaction, are a `Coin<coinType>` at that version and are owned by `owner`: so a provider can't
+   * change the amount, only fail to give it. A number only when both providers give the same total; 'not_valid' when
+   * either doesn't vouch for a coin (not there at that version, another digest, type or owner) or the two totals
+   * differ. As coinsOn: exactly one vouching is asked once more after SUI_MAINNET_REASK_MS, and then only two agreeing
+   * totals pass. Throws SuiRpcUnavailable as coinsOn does, and when `coins` is empty, names a coin twice or is more
+   * than one batch.
+   */
+  async wholeCoinTotal(coins: readonly SuiObjectRef[], owner: string, coinType: string): Promise<bigint | 'not_valid'> {
+    const deadline = performance.now() + SUI_GRPC_CHECK_BUDGET_MS;
+    const refs = SuiGrpcView.refsOf(coins);
+    if (refs.length === 0 || refs.length !== coins.length || refs.length > SUI_MAX_BATCH_OBJECTS) throw new SuiRpcUnavailable('Sui gRPC: a whole coin’s coins can’t be asked about');
+    const round = async (): Promise<[bigint | null, bigint | null]> => {
+      const [a, b] = await this.reads(refs, deadline, undefined, true);
+      return [SuiGrpcView.totalOf(a, coins, coinType, owner), SuiGrpcView.totalOf(b, coins, coinType, owner)];
+    };
+    const agreed = ([a, b]: [bigint | null, bigint | null]): bigint | null => (a !== null && a === b ? a : null);
+    const first = await round();
+    const one = agreed(first);
+    if (one !== null) return one;
+    // Two that vouch and differ can't be: each total is bound to the same digests. Refused, never re-asked.
+    if ((first[0] === null) === (first[1] === null)) return 'not_valid';
+    await this.sleep(SUI_MAINNET_REASK_MS);
+    return agreed(await round()) ?? 'not_valid';
   }
 
   /**

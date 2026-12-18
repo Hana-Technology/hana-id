@@ -191,16 +191,6 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
     expect(popups(s.t)).toHaveLength(0);
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });
-
-  it('H a whole-coin deposit (no amount in its bytes): refused before any provider or popup', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
-    const s = await session();
-    const bytes = depositFor(s, 'Sui USDC → Base USDC (whole coin)');
-    holds(s, bytes);
-    const reply = await s.t.request('sui_signTransaction', params(bytes));
-    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'sui_move_call', chain: 'sui' } });
-    expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
-  });
 });
 
 describe('a Sodax deposit from Sui, every other case refused before any popup', () => {

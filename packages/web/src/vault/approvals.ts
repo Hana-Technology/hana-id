@@ -69,6 +69,8 @@ import {
   type OwnAddresses,
   parseWindowMessage,
   type FrameSite,
+  type SodaxSuiWholeCoinAmount,
+  suiWholeCoinField,
 } from '@hana-id/core';
 import type { MainnetDemoPriceBook } from '@hana-id/core/mainnet-demo-prices';
 import type { AutoApprovePolicyV1 } from '@hana-id/core/policy';
@@ -156,6 +158,8 @@ interface SignItem extends BaseItem {
   ownAddressesWide?: OwnAddresses;
   /** A Sui-signed Sodax deposit: a window that didn't say it takes the wide form never gets it (`reload`). */
   needsTakes?: true;
+  /** M5g: a whole coin's amount as both providers gave it, sent only beside the wide form (WindowOwnAddresses). */
+  suiWholeCoin?: SodaxSuiWholeCoinAmount;
   /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
   labelsRead?: true;
   /** D1144: counted as shown (only once per request). */
@@ -173,6 +177,11 @@ export interface WindowOwnAddresses {
   readonly wide: OwnAddresses | null;
   /** A Sui-signed Sodax deposit: refused (`reload`) rather than sent to a window without the wide form. */
   readonly needsTakes: boolean;
+  /**
+   * M5g: a Sui deposit of whole coins, the amount the vault read for exactly its coins from both mainnet providers:
+   * sent as `suiWholeCoin` only with the wide form, to a window that takes it (`needsTakes` keeps it from any other).
+   */
+  readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
 }
 
 const copyOwn = (o: OwnAddresses): OwnAddresses => ({ evm: o.evm, stellar: o.stellar, ...(o.sui !== undefined ? { sui: o.sui } : {}), ...(o.solana !== undefined ? { solana: o.solana } : {}) });
@@ -341,6 +350,7 @@ export class Approvals {
       ...(narrow ? { ownAddresses: narrow } : {}),
       ...(own?.wide ? { ownAddressesWide: copyOwn(own.wide) } : {}),
       ...(own?.needsTakes ? { needsTakes: true as const } : {}),
+      ...(own?.needsTakes && own.wide && own.suiWholeCoin ? { suiWholeCoin: own.suiWholeCoin } : {}),
     }));
   }
 
@@ -832,6 +842,8 @@ export class Approvals {
       // Sodax rows piece B: the session's own addresses, only beside a Sodax swap or bridge the vault read itself; the
       // wide form only to a window that said it takes it (hana:approve-takes).
       ...(own ? { ownAddresses: copyOwn(own) } : {}),
+      // M5g: a whole coin's amount, only with the wide form (the window reads the deposit with it, bound to its coins).
+      ...(wide && item.ownAddressesWide && item.suiWholeCoin ? { suiWholeCoin: suiWholeCoinField(item.suiWholeCoin) } : {}),
       // D896: only when there are fresh labels for this request's chain, so every other request is the older message.
       ...(labels.texts.length > 0 ? { partnerLabels: [...labels.texts] } : {}),
       // D900: a NEAR receiver's code hash as both of the vault's providers agreed on it, only beside its labels.

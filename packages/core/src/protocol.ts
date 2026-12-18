@@ -1558,6 +1558,14 @@ export interface WindowMessageMap {
      * digest, the bytes and the Approve button are the same with it or without it. Only the reviewed program calls read it (with the window's switch `reviewedPrograms` on).
      */
     ownAddresses?: OwnAddresses;
+    /**
+     * M5g: a Sodax deposit from Sui that hands over whole coins, in the staff mainnet demo: the coins and their total as
+     * both of the vault's mainnet providers gave it (SuiWholeCoinField), so the window can read the deposit with its
+     * amount, show it and value it against the cap. Only beside the wide `ownAddresses` (a window that said it takes
+     * them), on a Sui transaction. The window's reader uses it only when its coins are exactly the deposit's (id,
+     * version and digest); like `ownAddresses` it is no part of what is approved.
+     */
+    suiWholeCoin?: SuiWholeCoinField;
   };
   'hana:approve-result': { id: string; approved: boolean; digest: Uint8Array };
   'hana:approve-bye': Record<string, never>;
@@ -1852,8 +1860,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && m.own === 2,
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin'])) return false;
     if (!otherAppsFields(m)) return false;
+    if (m.suiWholeCoin !== undefined && (m.kind !== 'sui_tx' || m.chain !== 'sui' || m.ownAddresses === undefined || !isSuiWholeCoinField(m.suiWholeCoin))) return false;
     if (m.ownAddresses !== undefined && !isOwnAddresses(m.ownAddresses, m.kind, m.chain, m.address)) return false;
     if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
     if (m.autoApprovePaused !== undefined && (m.autoApprovePaused !== true || m.autoApprove !== undefined)) return false;
@@ -2031,6 +2040,57 @@ export function ownAddressesOf(msg: Pick<WindowMessage<'hana:approve-request'>, 
   const own = msg.ownAddresses;
   if (own === undefined || !isOwnAddresses(own, msg.kind, msg.chain, msg.address)) return null;
   return { evm: own.evm, stellar: own.stellar, ...(own.sui !== undefined ? { sui: own.sui } : {}), ...(own.solana !== undefined ? { solana: own.solana } : {}) };
+}
+
+/** `suiWholeCoin` on an approve request: decimal strings for the u64s, so the message stays plain data. */
+export interface SuiWholeCoinField {
+  readonly coins: readonly { readonly objectId: string; readonly version: string; readonly digest: string }[];
+  readonly amount: string;
+}
+
+/** The most coins one whole-coin deposit can name (a merge of every token coin a batch may ask about). */
+const SUI_WHOLE_COIN_MAX_COINS = 64;
+const U64_TEXT = /^(?:0|[1-9]\d{0,19})$/u;
+const isU64Text = (v: unknown): v is string => typeof v === 'string' && U64_TEXT.test(v) && BigInt(v) <= 0xffff_ffff_ffff_ffffn;
+const isSuiDigestText = (v: unknown): boolean => {
+  if (typeof v !== 'string' || v.length > 44) return false;
+  try {
+    return base58.decode(v).length === 32;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * `suiWholeCoin`: exactly `{coins, amount}`; 1 to 64 coins, each exactly `{objectId, version, digest}` with a canonical
+ * Sui object id, a u64 version and a digest of 32 bytes in base58, no id twice; an amount above 0 that fits a u64.
+ */
+export function isSuiWholeCoinField(v: unknown): v is SuiWholeCoinField {
+  if (!isPlainObject(v) || !exactKeys(v, ['coins', 'amount'])) return false;
+  if (!isU64Text(v.amount) || v.amount === '0' || !Array.isArray(v.coins) || v.coins.length === 0 || v.coins.length > SUI_WHOLE_COIN_MAX_COINS) return false;
+  const ids = new Set<string>();
+  for (const c of v.coins as unknown[]) {
+    if (!isPlainObject(c) || !exactKeys(c, ['objectId', 'version', 'digest'])) return false;
+    if (typeof c.objectId !== 'string' || !isSuiAddress(c.objectId) || !isU64Text(c.version) || !isSuiDigestText(c.digest) || ids.has(c.objectId)) return false;
+    ids.add(c.objectId);
+  }
+  return true;
+}
+
+/** A whole coin's amount for the wire (the vault's side of SuiWholeCoinField). */
+export function suiWholeCoinField(w: { readonly coins: readonly { readonly objectId: string; readonly version: bigint; readonly digest: string }[]; readonly amount: bigint }): SuiWholeCoinField {
+  return { coins: w.coins.map((c) => ({ objectId: c.objectId, version: c.version.toString(), digest: c.digest })), amount: w.amount.toString() };
+}
+
+/**
+ * The window's one way to read `suiWholeCoin`: the coins and amount as the deposit reader takes them
+ * (SodaxSuiReadOptions.wholeCoin), only when the message carries a field that passes isSuiWholeCoinField again on a
+ * Sui transaction; null otherwise (the deposit then reads as unread, with no Approve, as before).
+ */
+export function suiWholeCoinOf(msg: Pick<WindowMessage<'hana:approve-request'>, 'kind' | 'chain' | 'suiWholeCoin'>): { coins: { objectId: string; version: bigint; digest: string }[]; amount: bigint } | null {
+  const w = msg.suiWholeCoin;
+  if (w === undefined || msg.kind !== 'sui_tx' || msg.chain !== 'sui' || !isSuiWholeCoinField(w)) return null;
+  return { coins: w.coins.map((c) => ({ objectId: c.objectId, version: BigInt(c.version), digest: c.digest })), amount: BigInt(w.amount) };
 }
 
 /** Whether `own` is the wide form (hana:approve-takes): it carries a Sui or a Solana address. */

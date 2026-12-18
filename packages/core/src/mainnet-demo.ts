@@ -52,6 +52,7 @@ import {
   type SodaxDestinationName,
   type SodaxPayoutListing,
   type SodaxSuiListing,
+  type SodaxSuiWholeCoinAmount,
   type SodaxReceivers,
   type SodaxRoute,
   type SodaxSpokeDeposit,
@@ -497,6 +498,8 @@ interface BridgeContext {
   found: DemoRoute | null;
   /** The swap `found` is, if it is one. */
   swap: SwapTerms | null;
+  /** A Sui deposit of whole coins: their amount as the caller read it, bound to exactly those coins (M5g). */
+  readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
 }
 
 /** A read deposit, or the demo's refusal; at most one bridge or swap per request, so the popup can describe all of it. */
@@ -624,7 +627,9 @@ function assessSodaxSui(decoded: Extract<DemoSuiTx, { send: 'sodax' }>, value: V
   if (decoded.network !== 'mainnet') return cantValue('a Sui deposit for another network');
   const gas = suiGasRule(decoded.tx, ctx.signer, 'coins_or_balance', decoded.network);
   if (!gas.ok) return cantValue(gas.reason);
-  const r = readSodaxSuiDeposit(decoded.tx, SODAX_SUI.chainIdentifier, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs });
+  // M5g: a deposit of whole coins only with the amount read for exactly its coins (the reader compares each ref).
+  const whole = ctx.suiWholeCoin ? { wholeCoin: ctx.suiWholeCoin } : {};
+  const r = readSodaxSuiDeposit(decoded.tx, SODAX_SUI.chainIdentifier, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs, ...whole });
   if (r.kind === 'unread') return refuse(r);
   if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSuiDeposit(r.kind)) return cantValue('no live review for this Sui deposit');
   const { amount, asset, maxFee } = readDeposit(ctx, r);
@@ -724,11 +729,14 @@ export function demoNetworkOf(decoded: DemoDecoded): DemoNetwork | null {
  * valued with any expired fixed price is refused (`mainnet_demo_prices_stale`), one valued only with live prices is
  * not. Never throws: anything that doesn't decode is refused. `prices` is a book parseMainnetDemoPrices accepted.
  * `recipients` is who a Sodax bridge or swap may deliver to (DemoBridgeRecipients); without it both are refused.
+ * `suiWholeCoin` (M5g): for a Sodax deposit from Sui that hands over whole coins, their amount as the vault read it from
+ * both mainnet providers (never from the request); used only when it names exactly the deposit's coins.
  */
-export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients): DemoAssessment {
+export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients, suiWholeCoin?: SodaxSuiWholeCoinAmount): DemoAssessment {
   let decoded: DecodedApproval;
   try {
-    decoded = decodeApprovalRequest(subject, subject.kind === 'sui_tx' && recipients ? { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: MAINNET_DEMO, receivers: recipients, nowMs } } : {});
+    const whole = suiWholeCoin ? { wholeCoin: suiWholeCoin } : {};
+    decoded = decodeApprovalRequest(subject, subject.kind === 'sui_tx' && recipients ? { sodaxSui: { chainIdentifier: SODAX_SUI.chainIdentifier, listing: MAINNET_DEMO, receivers: recipients, nowMs, ...whole } } : {});
   } catch (e) {
     if (e instanceof UnreadSuiDeposit) {
       try {
@@ -739,14 +747,14 @@ export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, price
     }
     return { ok: false, reason: 'mainnet_demo_unknown_call', network: null, message: `Journear can’t read this request (${e instanceof DecodeError ? e.message : 'malformed'})` };
   }
-  return assessMainnetDemoDecoded(decoded, subject.address, nowMs, prices, recipients);
+  return assessMainnetDemoDecoded(decoded, subject.address, nowMs, prices, recipients, suiWholeCoin);
 }
 
 /**
  * assessMainnetDemo on a request already decoded (by decodeApprovalRequest, or for Solana and Sui mainnet the same rules
  * on mainnet's token list): `signer` is the subject's address. The same checks, in the same order. Never throws.
  */
-export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients): DemoAssessment {
+export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, nowMs: number, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), recipients?: DemoBridgeRecipients, suiWholeCoin?: SodaxSuiWholeCoinAmount): DemoAssessment {
   const network = demoNetworkOf(decoded);
   if (!network) return { ok: false, reason: 'mainnet_not_allowed', network: null, message: MAINNET_DEMO_RULE };
   const expired = !(nowMs < MAINNET_DEMO.validUntilMs);
@@ -759,7 +767,7 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
   // With the whole table in use nothing is asked of the request first, as before live prices.
   if (expired && MAINNET_DEMO_ASSETS.every((a) => prices.assets[a].source === 'fixed')) return stale;
   const value: Valuer = (amount, asset) => usdOf(amount, pricedDemoAsset(asset, prices));
-  const ctx: BridgeContext = { recipients, signer, nowMs, found: null, swap: null };
+  const ctx: BridgeContext = { recipients, signer, nowMs, found: null, swap: null, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
   let movements: DemoMovement[];
   try {
     if (decoded.kind === 'evm_tx') movements = assessEvm(decoded.tx, MAINNET_DEMO.evm[decoded.chainId] as DemoEvmChain, value, ctx);

@@ -33,6 +33,11 @@ export const SUI_GET_OBJECT_READ_MASK: readonly string[] = Object.freeze(['objec
 
 /** What BatchGetObjects is asked to return of each coin: what a transaction's object reference names, and its owner. */
 export const SUI_COIN_REF_READ_MASK: readonly string[] = Object.freeze(['object_id', 'version', 'digest', 'owner']);
+/**
+ * The same, and the object's own BCS (`bcs`): what a whole coin's balance is read from (core suiCoinObjectBalance,
+ * which trusts the bytes only when they hash to the transaction's digest for the coin).
+ */
+export const SUI_COIN_BCS_READ_MASK: readonly string[] = Object.freeze([...SUI_COIN_REF_READ_MASK, 'bcs']);
 /** The most objects one batch asks about: every coin a token send may name (its gas coins and its token coins). */
 export const SUI_MAX_BATCH_OBJECTS = SUI_MAX_GAS_COINS + SUI_MAX_TOKEN_COINS;
 
@@ -369,7 +374,15 @@ export interface SuiVersionedId {
  *   - read any other code as that provider failing (unavailable), never as "not there" or "there".
  */
 export type SuiBatchObject =
-  | { readonly there: true; readonly version: bigint; readonly digest: string; readonly ownerKind: number; readonly ownerAddress: string | null }
+  | {
+      readonly there: true;
+      readonly version: bigint;
+      readonly digest: string;
+      readonly ownerKind: number;
+      readonly ownerAddress: string | null;
+      /** The object's BCS (`Bcs.value`), only when the batch asked for it (SUI_COIN_BCS_READ_MASK). */
+      readonly bcs?: Uint8Array;
+    }
   | { readonly there: false; readonly code: number };
 
 const U64_LIMIT = 1n << 64n;
@@ -387,10 +400,13 @@ function batchRefs(refs: readonly SuiVersionedId[]): readonly SuiVersionedId[] {
   return refs;
 }
 
-/** BatchGetObjects' request: each object at its version, in order, with SUI_COIN_REF_READ_MASK for the whole batch. */
-export function batchGetObjectsRequest(refs: readonly SuiVersionedId[]): Bytes {
+/**
+ * BatchGetObjects' request: each object at its version, in order, with SUI_COIN_REF_READ_MASK for the whole batch, or
+ * SUI_COIN_BCS_READ_MASK with `withBcs`.
+ */
+export function batchGetObjectsRequest(refs: readonly SuiVersionedId[], withBcs = false): Bytes {
   const asked = batchRefs(refs).map((r) => lenField(1, concatBytes(lenField(1, r.objectId), varintField(2, r.version))));
-  const mask = concatBytes(...SUI_COIN_REF_READ_MASK.map((p) => lenField(1, p)));
+  const mask = concatBytes(...(withBcs ? SUI_COIN_BCS_READ_MASK : SUI_COIN_REF_READ_MASK).map((p) => lenField(1, p)));
   return concatBytes(...asked, lenField(2, mask));
 }
 
@@ -410,9 +426,10 @@ function isSuiDigest(v: string): boolean {
  * object without its version, digest or owner (the read mask asks for them), an object at another version than the
  * one asked, a digest that isn't base58 of 32 bytes, and an error whose code is OK or not a gRPC code (outside 1 to
  * 16) are SuiAnswerError, never a guessed value. Throws TypeError for a bad `refs`. See SuiBatchObject for what the
- * caller must still check.
+ * caller must still check. With `withBcs` (the request asked for SUI_COIN_BCS_READ_MASK) an object without its BCS
+ * (`Bcs.value`) is out of shape too; the bytes are given as the provider sent them, for the caller to hash and read.
  */
-export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedId[]): readonly SuiBatchObject[] {
+export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedId[], withBcs = false): readonly SuiBatchObject[] {
   batchRefs(refs);
   const results = all<Uint8Array>(read(b, { 1: { kind: 'message', repeated: true } }, 'BatchGetObjectsResponse'), 1);
   if (results.length !== refs.length) return bad(`BatchGetObjects: ${results.length} results for ${refs.length} objects`);
@@ -428,7 +445,7 @@ export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedI
       if (code === undefined || code < 1n || code > 16n) return bad('BatchGetObjects: an error without a gRPC code');
       return { there: false, code: Number(code) };
     }
-    const o = read(ob as Uint8Array, { 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'string' }, 5: { kind: 'message' } }, 'Object');
+    const o = read(ob as Uint8Array, { 1: { kind: 'message' }, 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'string' }, 5: { kind: 'message' } }, 'Object');
     const id = one<string>(o, 2);
     const objectId = id === undefined ? null : canonicalSuiAddress(id);
     if (objectId === null || named.has(objectId)) return bad('BatchGetObjects: an object named twice or without its id');
@@ -440,6 +457,10 @@ export function parseBatchGetObjects(b: Uint8Array, refs: readonly SuiVersionedI
     if (version === undefined || digest === undefined || who === null) return bad('BatchGetObjects: an object without its version, digest or owner');
     if (version !== ref.version) return bad('BatchGetObjects: an object at another version than asked');
     if (!isSuiDigest(digest)) return bad('BatchGetObjects: a digest that is not one');
-    return { there: true, version, digest, ownerKind: who.kind, ownerAddress: who.address };
+    if (!withBcs) return { there: true, version, digest, ownerKind: who.kind, ownerAddress: who.address };
+    const bb = one<Uint8Array>(o, 1);
+    const bcs = bb === undefined ? undefined : one<Uint8Array>(read(bb, { 2: { kind: 'bytes' } }, 'Bcs'), 2);
+    if (bcs === undefined) return bad('BatchGetObjects: an object without its BCS');
+    return { there: true, version, digest, ownerKind: who.kind, ownerAddress: who.address, bcs: Uint8Array.from(bcs) };
   });
 }

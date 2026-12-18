@@ -7,7 +7,7 @@
 // - The validator refuses a message whose `sui` isn't the request's address, whole.
 import { newRequestId } from '@hana-id/core';
 import { REVIEWED_PROGRAMS, type ReviewedProgramCall, reviewNotePath } from '@hana-id/core/decode';
-import { base64Decode } from '@hana-id/core';
+import { base64Decode, decodeSuiTransactionData } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -128,6 +128,31 @@ describe('a Sodax deposit from Sui in the window', () => {
     ['in a production build', { ...ON, devEnv: false } as HanaEnv, {}],
   ])('H %s: unreadable, no Approve', (_name, env, over) => {
     show(env, BRIDGE, over);
+    expect(approve()).toBeNull();
+    expect(title()).not.toBe('Move USDC to Base');
+  });
+
+  // M5g: a whole coin's amount, as the vault read it from both providers for exactly the deposit's coins.
+  const WHOLE = bytesOf('Sui USDC → Base USDC (whole coin)');
+  const wholeCoins = decodeSuiTransactionData(WHOLE).inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
+  const field = (amount = '1000000', coins = wholeCoins) => ({ coins: coins.map((c) => ({ objectId: c.objectId, version: c.version.toString(), digest: c.digest })), amount });
+  it('a whole coin with the vault’s suiWholeCoin: the card, its amount shown, the demo banner, Approve', () => {
+    show(ON, WHOLE, { suiWholeCoin: field() });
+    expect(page.state).toBe('request');
+    expect(title()).toBe('Move USDC to Base');
+    const text = pageText();
+    // The amount the vault read (1 USDC), sent and received; the demo's limit beside it.
+    expect(text).toContain('You sendUUSDCReal USDC, checked by Journear−1Program');
+    expect(text).toContain('You getUUSDCReal USDC, checked by Journear+1On Base');
+    expect(text).toContain(MAINNET_DEMO_BANNER);
+    expect(approve()).not.toBeNull();
+  });
+  it.each<[string, Record<string, unknown>]>([
+    ['without suiWholeCoin (an older vault)', {}],
+    ['with an amount for another coin', { suiWholeCoin: field('1000000', [{ ...wholeCoins[0]!, digest: '11111111111111111111111111111112' }]) }],
+    ['with an amount the hub calls don’t carry', { suiWholeCoin: field('2000000') }],
+  ])('H a whole coin %s: unreadable, no Approve', (_name, over) => {
+    show(ON, WHOLE, over);
     expect(approve()).toBeNull();
     expect(title()).not.toBe('Move USDC to Base');
   });

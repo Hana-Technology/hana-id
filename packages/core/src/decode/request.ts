@@ -8,7 +8,7 @@ import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
 import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
 import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiTransactionDigest } from '../sui/codec.ts';
 import { type SuiSodaxOptions, type SuiSodaxDeposit, type SuiTokenSend, suiTransaction } from '../sui/token.ts';
-import type { SodaxUnread } from '../sodax-deposit.ts';
+import type { SodaxSuiWholeCoinAmount, SodaxUnread } from '../sodax-deposit.ts';
 import { classifySuiMessage } from '../sui/message.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
@@ -65,7 +65,19 @@ export type DecodedApproval =
   /**
    * The plain send, token send and opt-in mainnet deposit have different approval and signing rules.
    */
-  | { readonly kind: 'sui_tx'; readonly send: 'sodax'; readonly network: 'mainnet'; readonly deposit: SuiSodaxDeposit; readonly tx: SuiTransactionData; readonly digest: string }
+  | {
+      readonly kind: 'sui_tx';
+      readonly send: 'sodax';
+      readonly network: 'mainnet';
+      readonly deposit: SuiSodaxDeposit;
+      readonly tx: SuiTransactionData;
+      readonly digest: string;
+      /**
+       * M5g: a deposit of whole coins, the amount it was read with (the option's `wholeCoin`, bound to exactly its coins),
+       * so a later reading of the same request (readSodaxDeposit) reads it alike. The demo never takes it from here.
+       */
+      readonly wholeCoin?: SodaxSuiWholeCoinAmount;
+    }
   | { readonly kind: 'sui_tx'; readonly send: 'sui'; readonly network: SuiNetwork; readonly transfer: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string }
   | { readonly kind: 'sui_tx'; readonly send: 'token'; readonly network: SuiNetwork; readonly tokenSend: SuiTokenSend; readonly tx: SuiTransactionData; readonly digest: string }
   /** A Sui personal message the message rule accepts: always readable text (anything else was refused). */
@@ -207,7 +219,12 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
         fail('unsupported', checked.message);
       }
       const digest = suiTransactionDigest(s.bytes);
-      if (checked.send === 'sodax') return { kind: s.kind, send: 'sodax', network: 'mainnet', deposit: checked.deposit, tx, digest };
+      if (checked.send === 'sodax') {
+        const whole = options.sodaxSui?.wholeCoin;
+        // Only when the deposit is a whole coin's (no split): a split's amount is its own bytes'.
+        const wholeCoin = whole && !tx.commands.some((c) => c.kind === 'SplitCoins') ? { wholeCoin: whole } : {};
+        return { kind: s.kind, send: 'sodax', network: 'mainnet', deposit: checked.deposit, tx, digest, ...wholeCoin };
+      }
       return checked.send === 'sui' ? { kind: s.kind, send: 'sui', network, transfer: checked.transfer, tx, digest } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, tx, digest };
     }
     case 'sui_message': {

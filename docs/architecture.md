@@ -2546,7 +2546,16 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
-   caller must treat as refused until piece M5g reads the balances from two providers and reads it again.
+   caller must treat as refused until it reads the balances and reads it again with `wholeCoin: { coins, amount }`,
+   used only when `coins` is exactly the deposit's (id, version, digest, in order). Since M5g the vault does (below).
+   M5g: in `sign()`, under the demo's Sodax option only, `readSuiWholeCoin` (chain-network.ts) asks both mainnet
+   providers for the coins at their versions with the `bcs` read mask; `SuiGrpcView.wholeCoinTotal` counts a balance
+   only from bytes that hash to the coin's digest in the transaction (core `suiCoinObjectBalance`) and needs both
+   totals equal (one re-ask when exactly one vouches). The amount goes into `SubjectRules.sodaxSui.wholeCoin`, so the
+   subject, the demo's value and cap, the coin check, the window's `ownAddresses` and the signer all read the deposit
+   with it; the window gets it as `suiWholeCoin` (protocol.ts `SuiWholeCoinField`, decimal strings) beside the wide
+   `ownAddresses`. The decoded request carries it (`wholeCoin`) so `readSodaxDeposit` reads it alike; the demo's
+   assessment never takes it from there, only from its own parameter.
    In M5e, core's `suiTransaction` accepts a third shape only with a trusted `sodax` option on mainnet. The
    approval decoder's `sodaxSui` option produces `sui_tx` with `send: 'sodax'` for a swap or bridge. The
    whole-request reader and the demo read the transaction again with their own listings and receivers. Each

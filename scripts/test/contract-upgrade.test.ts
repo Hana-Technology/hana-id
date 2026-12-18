@@ -30,6 +30,7 @@ import {
   sizeProblem,
   STATE_MARGIN_BYTES,
   stateVersionOf,
+  type ShownTx,
   type UpgradeDeps,
   type UpgradeRecord,
   UPGRADE_RECORD_FORMAT,
@@ -39,10 +40,12 @@ import {
   verifiedProblem,
 } from '../lib/contract-upgrade.ts';
 import { writeCouncilKey } from '../lib/council.ts';
+import { codeInQuestion } from '../lib/deploy-all.ts';
 import { type GitRun, NO_DOTENV_SCAN, preflight } from '../lib/deploy-env.ts';
 import { codeHashOf, NearRpc, STORAGE_YOCTO_PER_BYTE } from '../lib/near.ts';
 import { councilPolicy, functionCallKind, readPin } from '../lib/sputnik.ts';
 import { createRecorder, listRuns, type OnEvent, readRunEvents, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
+import { canonicalTx, codeCall, jsonCall, PlanChanged, type TxPlan, txActions, txCode } from '../lib/tx-plan.ts';
 import { SimChain } from './sim-chain.ts';
 import { fcEntry, fullEntry, keychainKey, NEAR, NOW, secretFragments, tempRoots } from './sim-fixtures.ts';
 import { testTempDir } from './temp.ts';
@@ -1239,5 +1242,362 @@ describe('the run record of each step (D1093): it only observes', () => {
     const h = hook();
     await expect(contractApprove([ENV, '--member', A], depsFor([], [], withHook(h)))).rejects.toThrow(CliError);
     expect(h.end()).toMatchObject({ verdict: 'error', exit: 1, why: expect.stringContaining('--proposal <id> is required') });
+  });
+});
+
+
+describe('the transaction plan and its code (deploy console phase 3, P2)', () => {
+  /** onPlan's plans, by step, in the order given. */
+  const planHook = () => {
+    const shown: ShownTx[] = [];
+    return { shown, deps: { onPlan: (p: ShownTx) => shown.push(structuredClone(p)) } satisfies Partial<UpgradeDeps> };
+  };
+  /** Answers each question with the code in it (the console's way, confirmWith 'code'). */
+  const byCode = (extra: Partial<UpgradeDeps> = {}): Opts => ({ answer: (q) => codeInQuestion(q) ?? 'no code in the question', deps: { confirmWith: 'code', ...extra } });
+  const councilFile = (member: string) => join(roots.secretsRoot, '.secrets', ENV, 'council', `${member}.json`);
+  const relayerFile = () => join(roots.home, '.near-credentials', 'testnet', `${m.relayer}.json`);
+  /** The key file keeps its public_key and account, and its secret key no longer parses: loading it would throw. */
+  const spoilSecret = (file: string) => {
+    const j = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+    writeFileSync(file, JSON.stringify({ ...j, private_key: 'not a key' }), { mode: 0o600 });
+  };
+  /** A new key for `member` on disk and on chain (as if the key file were replaced). */
+  const newMemberKey = (member: string): KeyPair => {
+    const k = KeyPair.fromRandom('ed25519');
+    writeCouncilKey(ENV, member, k, roots.secretsRoot);
+    chain.accounts.get(member)!.keys.push(fullEntry(k));
+    secrets.push(k);
+    return k;
+  };
+
+  /** The sent transaction, as fields comparable with a plan: what the chain received. */
+  const sentAsPlan = (i: number) => {
+    const t = chain.sent[i]!;
+    return {
+      signer: t.signer,
+      publicKey: t.publicKey,
+      receiver: t.receiver,
+      actions: t.actions.map((a) => {
+        const f = a.functionCall!;
+        const bytes = Buffer.from(f.args);
+        return f.methodName === 'execute_upgrade'
+          ? { method: f.methodName, argsCodeHash: codeHashOf(bytes), gas: f.gas.toString(), deposit: f.deposit.toString() }
+          : { method: f.methodName, args: bytes.toString('utf8'), gas: f.gas.toString(), deposit: f.deposit.toString() };
+      }),
+    };
+  };
+
+  it('the CLI is unchanged: output, questions and transactions of propose, two approvals and execute, byte for byte as before the plan', async () => {
+    const want = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'test', 'fixtures', 'contract-upgrade-cli.json'), 'utf8')) as Record<string, unknown>;
+    const plain = await fullPath({ prepare: null, propose: null, approve1: null, approve2: null, execute: null, verify: null });
+    setup();
+    const dry = [await prepare(), await propose(A, { tty: false }, ['--dry-run'])];
+    expect((await propose(A)).code).toBe(0);
+    dry.push(await approve(0, B, { tty: false }, ['--dry-run']));
+    const wrong = await approve(0, B, { answer: 'nope' });
+    const p = (t: string) => t.split(roots.dir).join('<tmp>');
+    expect({ outs: plain.outs.slice(1, 5), asked: plain.asked.slice(1, 5), sent: plain.sent, dry: dry.slice(1).map((r) => p(r.out)), wrong: p(wrong.out), wrongAsked: wrong.asked }).toEqual(want);
+    // The CLI asks for the env name, never a code.
+    for (const q of plain.asked.flat()) expect(codeInQuestion(q)).toBeNull();
+  });
+
+  it('each step’s plan names the signer, the key file’s public key, the receiver and each action; the wasm by its code hash', async () => {
+    const h = planHook();
+    const o: Opts = { deps: h.deps };
+    await prepare();
+    expect((await propose(A, o)).code).toBe(0);
+    expect((await approve(0, A, o)).code).toBe(0);
+    expect((await approve(0, B, o)).code).toBe(0);
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    expect((await execute(o)).code).toBe(0);
+    const pk = (i: number) => secrets[i]!.getPublicKey().toString();
+    const bond = councilPolicy(council.members).proposal_bond;
+    const proposal = { description: `hana-id ${ENV}: propose_upgrade({"code_hash":"${hash}"}) on ${m.signer}`, kind: upgradeKind() };
+    expect(h.shown.map((x) => x.step)).toEqual(['propose', 'approve', 'approve', 'execute']);
+    expect(h.shown[0]!.tx).toEqual({ signer: A, publicKey: pk(1), receiver: DAO, actions: [{ method: 'add_proposal', args: JSON.stringify({ proposal }), gas: '100000000000000', deposit: bond }] });
+    expect(h.shown[1]!.tx).toEqual({ signer: A, publicKey: pk(1), receiver: DAO, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteApprove","memo":null}', gas: '300000000000000', deposit: '0' }] });
+    expect(h.shown[2]!.tx).toEqual({ signer: B, publicKey: pk(2), receiver: DAO, actions: [{ method: 'act_proposal', args: '{"id":0,"action":"VoteApprove","memo":null}', gas: '300000000000000', deposit: '0' }] });
+    expect(h.shown[3]!.tx).toEqual({ signer: m.relayer, publicKey: pk(0), receiver: m.signer, actions: [{ method: 'execute_upgrade', argsCodeHash: hash, gas: '300000000000000', deposit: '0' }] });
+    expect(h.shown.map((x) => x.keyFile)).toEqual([councilFile(A), councilFile(A), councilFile(B), relayerFile()]);
+    expect(h.shown.map((x) => x.code)).toEqual(h.shown.map((x) => txCode(ENV, 'testnet', x.tx)));
+    // No secret key, and not the wasm's bytes, in anything shown.
+    const all = JSON.stringify(h.shown);
+    for (const x of secretFragments(secrets)) expect(all).not.toContain(x);
+    expect(all).not.toContain('private_key');
+    expect(all).not.toContain(wasm.toString('base64').slice(0, 40));
+  });
+
+  it('each send equals its plan: signer, public key, receiver, method, args, gas and deposit (and the wasm hashes to the plan’s)', async () => {
+    const h = planHook();
+    await prepare();
+    await propose(A, { deps: h.deps });
+    await approve(0, A, { deps: h.deps });
+    await approve(0, B, { deps: h.deps });
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    await execute({ deps: h.deps });
+    expect(chain.sent).toHaveLength(4);
+    for (let i = 0; i < 4; i++) expect(sentAsPlan(i)).toEqual(h.shown[i]!.tx);
+    expect(Buffer.from(chain.sent[3]!.actions[0]!.functionCall!.args).equals(wasm)).toBe(true);
+    // txActions builds exactly those actions from the plan.
+    const built = txActions(h.shown[0]!.tx)[0]!.functionCall!;
+    const sent = chain.sent[0]!.actions[0]!.functionCall!;
+    expect([built.methodName, Buffer.from(built.args).toString(), built.gas, built.deposit]).toEqual([sent.methodName, Buffer.from(sent.args).toString(), sent.gas, sent.deposit]);
+  });
+
+  it('txCode: <env>-<6 hex>, read by codeInQuestion; the same plan gives the same code', () => {
+    const plan: TxPlan = { signer: A, publicKey: secrets[1]!.getPublicKey().toString(), receiver: DAO, actions: [jsonCall('act_proposal', { id: 0, action: 'VoteApprove', memo: null }, 300n * 10n ** 12n, 0n)] };
+    const code = txCode(ENV, 'testnet', plan);
+    expect(code).toMatch(/^sandbox-dev-[0-9a-f]{6}$/u);
+    expect(codeInQuestion(`Type the code (${code}) to send it: `)).toBe(code);
+    expect(txCode(ENV, 'testnet', structuredClone(plan))).toBe(code);
+    // Only the transaction's fields: the canonical text is exactly them.
+    expect(JSON.parse(canonicalTx(ENV, 'testnet', plan))).toEqual(['hana-id/tx-plan/v1', ENV, 'testnet', A, plan.publicKey, DAO, [['json', 'act_proposal', '{"id":0,"action":"VoteApprove","memo":null}', '300000000000000', '0']]]);
+  });
+
+  it('txCode: every field changes the code', () => {
+    const base: TxPlan = { signer: A, publicKey: secrets[1]!.getPublicKey().toString(), receiver: DAO, actions: [jsonCall('add_proposal', { proposal: 1 }, 100n, 5n)] };
+    const wasmPlan: TxPlan = { signer: m.relayer, publicKey: secrets[0]!.getPublicKey().toString(), receiver: m.signer, actions: [codeCall('execute_upgrade', wasm, 300n, 0n)] };
+    const variants: [string, string, string, TxPlan][] = [
+      ['env', 'sandbox-other', 'testnet', base],
+      ['network', ENV, 'mainnet', base],
+      ['signer', ENV, 'testnet', { ...base, signer: B }],
+      ['public key', ENV, 'testnet', { ...base, publicKey: secrets[2]!.getPublicKey().toString() }],
+      ['receiver', ENV, 'testnet', { ...base, receiver: m.signer }],
+      ['method', ENV, 'testnet', { ...base, actions: [{ ...base.actions[0]!, method: 'act_proposal' }] }],
+      ['args', ENV, 'testnet', { ...base, actions: [jsonCall('add_proposal', { proposal: 2 }, 100n, 5n)] }],
+      ['gas', ENV, 'testnet', { ...base, actions: [jsonCall('add_proposal', { proposal: 1 }, 101n, 5n)] }],
+      ['deposit', ENV, 'testnet', { ...base, actions: [jsonCall('add_proposal', { proposal: 1 }, 100n, 6n)] }],
+      ['one more action', ENV, 'testnet', { ...base, actions: [...base.actions, ...base.actions] }],
+      ['no action', ENV, 'testnet', { ...base, actions: [] }],
+    ];
+    const code = txCode(ENV, 'testnet', base);
+    for (const [what, env, network, plan] of variants) expect(txCode(env, network, plan), what).not.toBe(code);
+    // The wasm by its code hash: other code, another code; the same hash as JSON args is not the same action.
+    const wcode = txCode(ENV, 'testnet', wasmPlan);
+    expect(txCode(ENV, 'testnet', { ...wasmPlan, actions: [codeCall('execute_upgrade', fakeSignerWasm('another build'), 300n, 0n)] })).not.toBe(wcode);
+    const asJson = { method: 'execute_upgrade', args: (wasmPlan.actions[0] as { argsCodeHash: string }).argsCodeHash, gas: '300', deposit: '0' };
+    expect(txCode(ENV, 'testnet', { ...wasmPlan, actions: [asJson] })).not.toBe(wcode);
+    // Every code differs from every other here.
+    expect(new Set(variants.map(([, e, n, p]) => txCode(e, n, p))).size).toBe(variants.length);
+  });
+
+  it('txActions refuses code that is not the plan’s (PlanChanged), and a code call with no code', () => {
+    const plan: TxPlan = { signer: m.relayer, publicKey: secrets[0]!.getPublicKey().toString(), receiver: m.signer, actions: [codeCall('execute_upgrade', wasm, 300n, 0n)] };
+    expect(() => txActions(plan, () => fakeSignerWasm('rebuilt'))).toThrow(PlanChanged);
+    expect(() => txActions(plan)).toThrow('none was given');
+    expect(Buffer.from(txActions(plan, () => wasm)[0]!.functionCall!.args).equals(wasm)).toBe(true);
+  });
+
+  it('confirmWith code: the question asks for the code; the right code sends one transaction per answer, through the whole upgrade', async () => {
+    const h = planHook();
+    await prepare();
+    const runs = [await propose(A, byCode(h.deps)), await approve(0, A, byCode(h.deps)), await approve(0, B, byCode(h.deps))];
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    runs.push(await execute(byCode(h.deps)));
+    expect(runs.map((r) => r.code)).toEqual([0, 0, 0, 0]);
+    expect(runs.map((r) => r.sent.length)).toEqual([1, 1, 1, 1]);
+    expect(runs.map((r) => r.asked.length)).toEqual([1, 1, 1, 1]);
+    runs.forEach((r, i) => {
+      expect(r.asked[0]).toBe(`\nThis sends one transaction on ${ENV}. Type the code (${h.shown[i]!.code}) to send it: `);
+      expect(r.out).not.toContain(h.shown[i]!.code); // shown in the question only
+    });
+    expect(chain.accounts.get(m.signer)!.codeHash).toBe(hash);
+  });
+
+  it.each([
+    ['the env name', ENV],
+    ['another code', 'sandbox-dev-000000'],
+    ['nothing', ''],
+  ])('confirmWith code: answering %s stops with nothing sent', async (_n, answer) => {
+    await prepare();
+    const r = await propose(A, { answer, deps: { confirmWith: 'code' } });
+    expect(r.code).toBe(1);
+    expect(r.asked).toHaveLength(1);
+    expect(r.out).toContain('Stopped: nothing was sent.');
+    expect(r.sent).toEqual([]);
+  });
+
+  it('confirmWith code: a plan that changed after the question (the bond) is refused, "The plan changed. Read it again.", before any key is loaded', async () => {
+    await prepare();
+    const r = await propose(A, {
+      answer: (q) => {
+        chain.daos.get(DAO)!.policy.proposal_bond = (BigInt(chain.daos.get(DAO)!.policy.proposal_bond) * 2n).toString();
+        // Loading the key now would throw: the refusal must come first.
+        spoilSecret(councilFile(A));
+        return codeInQuestion(q)!;
+      },
+      deps: { confirmWith: 'code' },
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED after the question: The plan changed. Read it again.');
+    expect(r.out).toContain('Nothing was sent.');
+    expect(r.out).not.toContain('does not hold a NEAR secret key');
+    expect(r.sent).toEqual([]);
+    expect(proposals()).toEqual([]);
+  });
+
+  it('confirmWith code: a key file replaced while the question waited changes the code, and is refused before the key is loaded', async () => {
+    await prepare();
+    await propose(A);
+    const r = await approve(0, B, {
+      answer: (q) => {
+        newMemberKey(B);
+        spoilSecret(councilFile(B));
+        return codeInQuestion(q)!;
+      },
+      deps: { confirmWith: 'code' },
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED after the question: The plan changed. Read it again.');
+    expect(r.sent).toEqual([]);
+    expect(proposals()[0]!.votes).toEqual({});
+  });
+
+  it('a stale answer from an earlier plan is refused: the code of a first reading does not send a later one', async () => {
+    await prepare();
+    let first = '';
+    const r1 = await propose(A, { answer: (q) => ((first = codeInQuestion(q)!), 'no'), deps: { confirmWith: 'code' } });
+    expect(r1.code).toBe(1);
+    chain.daos.get(DAO)!.policy.proposal_bond = '1';
+    const r2 = await propose(A, { answer: first, deps: { confirmWith: 'code' } });
+    expect(r2.code).toBe(1);
+    expect(r2.out).toContain('Stopped: nothing was sent.');
+    expect(r2.sent).toEqual([]);
+  });
+
+  it('the CLI (env name) refuses a plan that changed after the question as well, and sends nothing', async () => {
+    await prepare();
+    const r = await propose(A, {
+      answer: () => {
+        chain.daos.get(DAO)!.policy.proposal_bond = '7';
+        return ENV;
+      },
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED after the question: The plan changed. Read it again.');
+    expect(r.sent).toEqual([]);
+  });
+
+  it('another approval landing during the question is caught by the judge (already passed), not by the code', async () => {
+    await prepare();
+    await propose(A);
+    await approve(0, A);
+    const r = await approve(0, B, {
+      answer: (q) => {
+        proposals()[0]!.votes[C] = 'Approve';
+        proposals()[0]!.status = 'Approved';
+        return codeInQuestion(q)!;
+      },
+      deps: { confirmWith: 'code' },
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED after the question: proposal #0 is Approved, not open for approval');
+    expect(r.sent).toEqual([]);
+  });
+
+  it('a key file whose key is not the plan’s at the send: refused (PlanChanged), nothing sent, never "may have been sent"', async () => {
+    await prepare();
+    // The key file is replaced after the second reading and before the send loads it (the record's hook runs between).
+    const onEvent: OnEvent = (e) => {
+      if (e.type === 'step-ended' && e.step === 'check-again') newMemberKey(A);
+    };
+    const r = await propose(A, { deps: { onEvent } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: The plan changed. Read it again. (the key loaded for');
+    expect(r.out).toContain('Nothing was sent.');
+    expect(r.out).not.toContain('may have been sent');
+    expect(r.sent).toEqual([]);
+    expect(proposals()).toEqual([]);
+  });
+
+  it('refuses a key file that names no public_key, before the question', async () => {
+    await prepare();
+    const j = JSON.parse(readFileSync(councilFile(A), 'utf8')) as Record<string, string>;
+    delete j.public_key;
+    writeFileSync(councilFile(A), JSON.stringify(j), { mode: 0o600 });
+    const r = await propose(A);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('names no public_key');
+    expect(r.asked).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+});
+
+describe('contract:approve reads the proposal on two providers (the pinned Sputnik’s act_proposal takes no proposal kind)', () => {
+  /** rpc for the manifest's rpc, and `second` for its rpcFallback. */
+  const twoProviders = (second: (sim: ReturnType<SimChain['rpc']>) => ReturnType<SimChain['rpc']>): Partial<UpgradeDeps> => ({
+    rpc: (url) => (url === m.rpcFallback ? second(chain.rpc()) : chain.rpc()),
+  });
+  const withProposal = (f: (p: Record<string, unknown>) => unknown) => (sim: ReturnType<SimChain['rpc']>) => ({
+    ...sim,
+    view: (async (account: string, method: string, args?: unknown) => {
+      const v = await sim.view(account, method, args as Record<string, unknown>);
+      return method === 'get_proposal' ? f(v as Record<string, unknown>) : v;
+    }) as typeof sim.view,
+  });
+
+  beforeEach(async () => {
+    await prepare();
+    await propose(A);
+  });
+
+  it('reads both: they agree, it approves', async () => {
+    const urls: string[] = [];
+    const r = await approve(0, B, { deps: { rpc: (u) => (urls.push(u), chain.rpc()) } });
+    expect(r.code).toBe(0);
+    expect(urls).toEqual([m.rpc, m.rpcFallback]);
+    expect(m.rpcFallback).not.toBe(m.rpc);
+  });
+
+  it.each([
+    ['another build', (p: Record<string, unknown>) => ({ ...p, kind: functionCallKind(m.signer, 'propose_upgrade', { code_hash: LIVE }) }), 'the two NEAR providers disagree about proposal #0'],
+    ['another description', (p: Record<string, unknown>) => ({ ...p, description: 'x' }), 'the two NEAR providers disagree about proposal #0'],
+    ['another proposer', (p: Record<string, unknown>) => ({ ...p, proposer: C }), 'the two NEAR providers disagree'],
+    ['another time', (p: Record<string, unknown>) => ({ ...p, submission_time: '1' }), 'the two NEAR providers disagree'],
+    ['nothing', () => null, 'the two NEAR providers disagree'],
+  ])('refuses when the second provider shows %s', async (_n, f, why) => {
+    const r = await approve(0, B, { deps: twoProviders(withProposal(f)) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(why);
+    expect(r.sent).toEqual([]);
+    expect(r.asked).toEqual([]);
+  });
+
+  it('refuses when the first provider lies (shows this build for a proposal that is not), as the second tells the truth', async () => {
+    // The chain's proposal #1 is another call; the env's rpc says it is this build's.
+    addProposal({ method: 'unpause', args: {} });
+    const lie = withProposal((p) => ({ ...p, kind: upgradeKind(), description: `hana-id ${ENV}: propose_upgrade(${JSON.stringify({ code_hash: hash })}) on ${m.signer}` }));
+    const r = await approve(1, B, { deps: { rpc: (url) => (url === m.rpcFallback ? chain.rpc() : lie(chain.rpc())) } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('the two NEAR providers disagree about proposal #1');
+    expect(r.sent).toEqual([]);
+  });
+
+  it('a vote landing between the two reads does not matter (votes and status are not compared)', async () => {
+    const r = await approve(0, B, { deps: twoProviders(withProposal((p) => ({ ...p, votes: { [C]: 'Approve' } }))) });
+    expect(r.code).toBe(0);
+  });
+
+  it.each([
+    ['cannot be read', (sim: ReturnType<SimChain['rpc']>) => ({ ...sim, view: (async () => { throw new Error('HTTP 503'); }) as typeof sim.view }), 'could not read proposal #0 on the second provider'],
+    ['is not testnet', (sim: ReturnType<SimChain['rpc']>) => ({ ...sim, chainId: async () => 'mainnet' }), 'says it is "mainnet", not testnet'],
+  ])('refuses when the second provider %s', async (_n, second, why) => {
+    const r = await approve(0, B, { deps: twoProviders(second) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(why);
+    expect(r.sent).toEqual([]);
+  });
+
+  it('refuses an env with no rpcFallback', async () => {
+    const j = JSON.parse(MANIFEST) as Record<string, unknown>;
+    // (The schema asks for rpcFallback with passkeys and an email issuer: a manifest without those.)
+    delete j.rpcFallback;
+    delete j.rpcFallbackOperator;
+    delete j.passkey;
+    delete j.emailIssuer;
+    const r = await approve(0, B, { manifest: JSON.stringify(j) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('has no rpcFallback: an approval reads the proposal on two NEAR providers');
+    expect(r.sent).toEqual([]);
   });
 });

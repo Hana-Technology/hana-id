@@ -30,6 +30,7 @@ import {
   VOTE_GAS,
   votesNeeded,
 } from './sputnik.ts';
+import { assertPlanKey, jsonCall, PlanChanged, type TxPlan, txActions } from './tx-plan.ts';
 
 export type OwnerTxRpc = Pick<NearRpc, 'view' | 'sendTx'>;
 
@@ -170,15 +171,33 @@ export async function findOpenProposal(
   return { match, mismatched };
 }
 
+/** The plan of one vote by `member` on proposal `id` of `dao`, signed with the key whose public key is `publicKey`. */
+export function votePlan(dao: string, id: number, member: string, action: VoteAction, publicKey: string): TxPlan {
+  return { signer: member, publicKey, receiver: dao, actions: [jsonCall('act_proposal', { id, action, memo: null }, VOTE_GAS, 0n)] };
+}
+
 /**
  * One vote by `member` on proposal `id` (key per `loadMemberKey`): the proposal's status afterwards, and the vote
- * transaction's logs (the executed call's events when this vote passed it).
+ * transaction's logs (the executed call's events when this vote passed it). The transaction is built from a plan: the
+ * one given (a signing step's, shown and confirmed; it must be exactly this vote, and the key loaded must be its key,
+ * else PlanChanged before anything is sent), or else this vote's plan with the key loaded.
  */
-export async function castVoteTx(m: Manifest, dao: string, id: number, member: string, action: VoteAction, deps: OwnerTxDeps): Promise<{ status: string; logs: ReceiptLogs[] }> {
+export async function castVoteTx(
+  m: Manifest,
+  dao: string,
+  id: number,
+  member: string,
+  action: VoteAction,
+  deps: OwnerTxDeps,
+  plan?: TxPlan,
+): Promise<{ status: string; logs: ReceiptLogs[] }> {
+  if (plan && JSON.stringify(plan) !== JSON.stringify(votePlan(dao, id, member, action, plan.publicKey))) {
+    throw new PlanChanged(`the plan given is not ${member}'s ${action} on #${id} of ${dao}`);
+  }
   const key = loadMemberKey(m, member, deps);
-  const { hash, receiptLogs } = await deps.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, dao, [
-    actionCreators.functionCall('act_proposal', { id, action, memo: null }, VOTE_GAS, 0n),
-  ]);
+  const tx = plan ?? votePlan(dao, id, member, action, key.publicKey);
+  assertPlanKey(tx, key);
+  const { hash, receiptLogs } = await deps.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, tx.receiver, txActions(tx));
   deps.log(`    ${member} ${action === 'VoteApprove' ? 'approved' : 'rejected'} #${id}: ${explorerTx(hash)}`);
   const p = await deps.rpc.view<DaoProposal>(dao, 'get_proposal', { id });
   return { status: p.status, logs: receiptLogs ?? [] };

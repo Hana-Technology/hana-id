@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { isDevEnv, type Manifest } from '@hana-id/env';
 import type { KeyPair } from '@near-js/crypto';
 import { CliError } from './cli.ts';
-import { findLegacyCredential, type LoadedKey, parseKeyPair } from './keys.ts';
+import { findLegacyCredential, type LoadedKey, PUBLIC_KEY_TEXT, parseKeyPair } from './keys.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 const ACCOUNT = /^(?=.{2,64}$)(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/u;
@@ -30,6 +30,19 @@ export function readCouncilKey(env: string, account: string, root?: string): Loa
   const publicKey = keyPair.getPublicKey().toString();
   if (raw.public_key && raw.public_key !== publicKey) throw new Error(`${file}: public_key does not match private_key`);
   return { accountId: account, keyPair, publicKey, source: file };
+}
+
+/**
+ * The public key of the member's key file in .secrets/<env>/council/, from its `public_key` field: the secret key in it
+ * is never parsed or kept (the plan of a signing step names the key it will load). Null when there is no file;
+ * `publicKey` null when the file names none, or names another account.
+ */
+export function councilPublicKey(env: string, account: string, root?: string): { file: string; publicKey: string | null } | null {
+  const file = councilKeyFile(env, account, root);
+  const raw = readSecretJson<{ account_id?: unknown; public_key?: unknown }>(file);
+  if (!raw) return null;
+  const pk = raw.public_key;
+  return { file, publicKey: raw.account_id === account && typeof pk === 'string' && PUBLIC_KEY_TEXT.test(pk) ? pk : null };
 }
 
 export function writeCouncilKey(env: string, account: string, keyPair: KeyPair, root?: string): void {

@@ -1490,11 +1490,12 @@ export interface WindowMessageMap {
   'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left' };
   /**
    * Approval popup → vault, immediately before its hana:approve-hello (messages from one window arrive in order): this
-   * window takes `ownAddresses` with the `sui` and `solana` keys (`own: 2`). The vault sends that wide form only to a
-   * window that said so, and only beside a request that needs it; an older vault ignores the message (a type it
+   * window takes `ownAddresses` with the `sui` and `solana` keys (`own: 2`), and also a Sodax deposit from Solana with
+   * its details, `sodaxData` (`own: 3`). The vault sends the wide form only to a window that said so, and the details
+   * only to one that said 3, each only beside a request that needs it; an older vault ignores the message (a type it
    * doesn't list), and an older window never sends it, so it gets exactly the older message.
    */
-  'hana:approve-takes': { own: 2 };
+  'hana:approve-takes': { own: 2 | 3 };
   'hana:approve-hello': Record<string, never>;
   'hana:approve-request': {
     id: string;
@@ -1586,6 +1587,14 @@ export interface WindowMessageMap {
      * version and digest); like `ownAddresses` it is no part of what is approved.
      */
     suiWholeCoin?: SuiWholeCoinField;
+    /**
+     * A Sodax deposit from Solana in the staff mainnet demo: the details the app handed over with it (the request's
+     * `sodaxData`, as the port took it), so the window can read the deposit. Only beside the wide `ownAddresses` (a
+     * window that said `own: 3`), on a Solana transaction. Only their keccak256 is trusted, against the hash the signed
+     * bytes hold: the window must not show or value anything from them before that check passes. Like `ownAddresses`
+     * it is no part of what is approved (the bytes bind its hash).
+     */
+    sodaxData?: SodaxDataHex;
   };
   'hana:approve-result': { id: string; approved: boolean; digest: Uint8Array };
   'hana:approve-bye': Record<string, never>;
@@ -1877,13 +1886,14 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isBytes(m.relayKey, 32, 32),
   'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
-  'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && m.own === 2,
+  'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && (m.own === 2 || m.own === 3),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin', 'sodaxData'])) return false;
     if (!otherAppsFields(m)) return false;
     if (m.suiWholeCoin !== undefined && (m.kind !== 'sui_tx' || m.chain !== 'sui' || m.ownAddresses === undefined || !isSuiWholeCoinField(m.suiWholeCoin))) return false;
     if (m.ownAddresses !== undefined && !isOwnAddresses(m.ownAddresses, m.kind, m.chain, m.address)) return false;
+    if (m.sodaxData !== undefined && (m.kind !== 'solana_tx' || m.chain !== 'solana' || m.ownAddresses === undefined || !isSodaxDataHex(m.sodaxData))) return false;
     if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
     if (m.autoApprovePaused !== undefined && (m.autoApprovePaused !== true || m.autoApprove !== undefined)) return false;
     if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
@@ -2034,9 +2044,9 @@ export interface OwnAddresses {
 /**
  * `ownAddresses` on an approve request: `{evm, stellar}` with optional `sui` and `solana`, nothing else; the EVM address
  * in its EIP-55 form only (no lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or
- * muxed address), a canonical Sui address, a Solana address; on an EVM, Stellar or Sui transaction only, and the
+ * muxed address), a canonical Sui address, a Solana address; on an EVM, Stellar, Sui or Solana transaction only, and the
  * signing chain's own equal to the request's `address`, which the digest binds (so the field can't disagree with what
- * is approved): a Sui transaction must carry `sui`. Anything else and the whole message is refused: a window drops a
+ * is approved): a Sui transaction must carry `sui`, a Solana one `solana`. Anything else and the whole message is refused: a window drops a
  * request it can't parse, so nothing is approved from it.
  */
 export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, address: unknown): v is OwnAddresses {
@@ -2048,6 +2058,7 @@ export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, addres
   if (kind === 'evm_tx' && chain === 'evm') return v.evm === address;
   if (kind === 'stellar_tx' && chain === 'stellar') return v.stellar === address;
   if (kind === 'sui_tx' && chain === 'sui') return v.sui !== undefined && v.sui === address;
+  if (kind === 'solana_tx' && chain === 'solana') return v.solana !== undefined && v.solana === address;
   return false;
 }
 

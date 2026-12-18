@@ -11,4 +11,5 @@ export * from './token.ts';
 export * from './token-build.ts';
 export * from './sodax.ts';
 export * from './sodax-gate.ts';
-export { solanaSodaxDataAllowed } from './sodax-transaction.ts';
+export { SOLANA_SODAX_NEEDS_DATA, type SolanaSodaxOptions, type SolanaSodaxRefusalReason, type SolanaTransactionOptions, solanaSodaxDataAllowed, solanaSodaxTransaction } from './sodax-transaction.ts';
+export { liveSolanaDeposit, liveSolanaRoute } from './sodax-entry.ts';

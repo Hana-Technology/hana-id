@@ -13,7 +13,7 @@
 // transaction): for Solana to a timing race (security.md "Solana, phase 1"), for Sui to a point in time. A build
 // whose manifest names mainnet's providers but whose view refused them at start-up (`mainnetRefused`) fails closed:
 // every test-network request that would be asked is refused as `<chain>_mainnet_check_unavailable`.
-import { ErrorCode, type SodaxSuiWholeCoinAmount, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, liveSuiDeposit, suiTransaction, suiTypeText } from '@hana-id/core';
+import { ErrorCode, SUI_TRANSACTION_REFUSALS, type SodaxSuiWholeCoinAmount, type SuiObjectRef, type SuiSodaxOptions, type SuiTransactionData, decodeSolanaMessage, decodeSuiTransactionData, isSuiCoinReservation, liveSuiDeposit, suiTransaction, suiTypeText } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { REQUEST_NOT_SIGNED, VaultError } from './errors.ts';
 import { SolanaRpcUnavailable, type SolanaView } from './solana.ts';
@@ -170,6 +170,34 @@ export async function recheckSolanaMainnet(views: SolanaViews, messageBytes: Uin
   if (network !== 'devnet' || (!views.mainnet && views.mainnetRefused !== true)) return;
   const blockhash = base58.encode(decodeSolanaMessage(messageBytes).recentBlockhash);
   await withMainnetCheck(async () => undefined, solanaTestSend(views, blockhash, network));
+}
+
+/** Gate 1's refusal: the words already signed off for a Sodax program changed since the review (Sui's, the same line). */
+export const SOLANA_SODAX_CHANGED: string = SUI_TRANSACTION_REFUSALS.sui_sodax_changed;
+
+/**
+ * The Sodax upgrade check (M6g; the first of a Solana Sodax deposit's two gates): asked before the popup and again just
+ * before the key is used, beside the mainnet blockhash check (the vault, sign()). The mainnet view's providers must all
+ * read Sodax's two programs, their code's head and size, and the asset manager's config exactly as pinned (core
+ * SODAX_SOLANA_UPGRADE_PINS; SolanaView.sodaxUpgradeCheck). Throws:
+ * - `api_unavailable`, reason `solana_mainnet_check_unavailable`, in a build whose mainnet view was refused at start-up;
+ * - `unsupportedMethod` with no mainnet view (nothing is fetched);
+ * - 4100, reason `solana_sodax_changed`, when any provider reads a change (the words already used for Sui's);
+ * - `api_unavailable`, reason `solana_rpc_unavailable`, when it can't answer: the mainnet check's own words and data.
+ * Only 'unchanged' returns. Read only.
+ */
+export async function checkSodaxSolanaUpgrade(views: SolanaViews): Promise<void> {
+  const view = views.mainnet;
+  if (!view && views.mainnetRefused === true) throw new VaultError('api_unavailable', REQUEST_NOT_SIGNED, { reason: 'solana_mainnet_check_unavailable', chain: 'solana', network: 'mainnet' });
+  if (!view) throw new VaultError(ErrorCode.unsupportedMethod, 'Solana mainnet is off in this Journear Passport environment');
+  let verdict: 'unchanged' | 'changed';
+  try {
+    verdict = await view.sodaxUpgradeCheck();
+  } catch (e) {
+    if (!(e instanceof SolanaRpcUnavailable)) throw e;
+    throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Solana mainnet, try again', { reason: 'solana_rpc_unavailable', network: 'mainnet' });
+  }
+  if (verdict !== 'unchanged') throw new VaultError(ErrorCode.unauthorized, SOLANA_SODAX_CHANGED, { reason: 'solana_sodax_changed', chain: 'solana', network: 'mainnet' });
 }
 
 /** A network a Sui transaction can be checked for (core's SuiCheckNetwork, by name here). */

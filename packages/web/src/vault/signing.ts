@@ -42,6 +42,8 @@ import {
   decodeSolanaMessage,
   isSolanaAddress,
   solanaSodaxDataAllowed,
+  solanaSodaxTransaction,
+  type SolanaSodaxOptions,
   SOLANA_REFUSALS,
   SOLANA_TOKEN_REFUSALS,
   signSolanaMessage,
@@ -156,6 +158,17 @@ export interface SubjectRules {
    */
   sodaxSui?: { readonly nowMs: number; readonly wholeCoin?: SodaxSuiWholeCoinAmount };
   /**
+   * M6g: the staff demo's Sodax deposits from Solana. Set only by vault.ts solanaSodaxRules: a demo build whose env has
+   * `solana`, Solana mainnet's view, the build's `solanaMainnet` rule and the window's mainnet check
+   * (`solanaMainnetPreview`), while the app's staff switch is on (sign(), read fresh) or its decision waits for sign()
+   * (the early check). `nowMs` is the server-corrected time a swap's deadline is checked against. With it, and only for
+   * a Solana mainnet request the demo's rule lets on (solanaMainnetAllowed), the signing rule also reads a Sodax swap or
+   * bridge from the session's own Solana address with the request's details (`sodaxData`), its payout bound to the
+   * session's own wallets (solanaSodaxOptions); the demo then signs it only under live, signed entries and its cap.
+   * Absent: the plain and token rules only, as before (a Sodax deposit is refused as another program's).
+   */
+  sodaxSolana?: { readonly nowMs: number };
+  /**
    * M3d: the early check (vault.ts refuseEarly) of a demo build's mainnet request, whose demo decision waits for sign()
    * (which reads the staff switch fresh and passes `mainnetDemo`). Lets a Solana (M3e: or Sui) mainnet request past the
    * any-app rule there, with the chain's `solanaMainnet` / `suiMainnet` still required; sign() never sets it.
@@ -222,6 +235,77 @@ export function suiSodaxRules(build: SuiSodaxBuild, request: SignRequest, nowMs:
   if (nowMs === null || request.method !== 'sui_signTransaction' || request.params.network !== 'mainnet') return {};
   if (!build.demoBuild || !build.sui || !build.suiMainnetView || !build.suiMainnetRule) return {};
   return { sodaxSui: { nowMs } };
+}
+
+/**
+ * M6g: a Solana request's details (`sodaxData`), converted once from the port's hex (lowercase, at most 8 KiB, the
+ * port's check), or undefined when the request carries none. Presence is `!== undefined`: `0x` (empty details) is
+ * present. Every reader in the vault (the rule, the demo, the window's field, the signer) takes these same bytes.
+ */
+export function requestSodaxData(request: SignRequest): Uint8Array | undefined {
+  if (request.method !== 'solana_signTransaction') return undefined;
+  const hex = request.params.sodaxData;
+  return hex !== undefined ? from0xHex(hex) : undefined;
+}
+
+/**
+ * M6g: the Sodax option a Solana mainnet request is read with, or undefined: only with the rules' `sodaxSolana`, under
+ * the demo's Solana mainnet rule, for a session with a Solana address. The receivers are the session's own wallets
+ * (never the display-only `'shown'`, which the signer refuses); the listing is the demo's; `data` the request's details.
+ */
+export function solanaSodaxOptions(rules: SubjectRules, addresses: SigningAddresses, data: Uint8Array | undefined): SolanaSodaxOptions | undefined {
+  if (!rules.sodaxSolana || !solanaMainnetAllowed(rules) || addresses.solana === undefined || !isSolanaAddress(addresses.solana)) return undefined;
+  const wallets = {
+    evm: addresses.evm,
+    stellar: addresses.stellar,
+    solana: addresses.solana,
+    ...(addresses.sui !== undefined ? { sui: addresses.sui } : {}),
+  };
+  return { listing: MAINNET_DEMO, receivers: { wallets }, nowMs: rules.sodaxSolana.nowMs, ...(data !== undefined ? { data } : {}) };
+}
+
+/** What the vault's build gives solanaSodaxRules (vault.ts): each must hold for the Sodax option. */
+export interface SolanaSodaxBuild {
+  /** A test app in a dev testnet env (vault.ts demoBuild). */
+  readonly demoBuild: boolean;
+  /** The env has `solana`. */
+  readonly solana: boolean;
+  /** Solana mainnet's view was built (not refused at start-up). */
+  readonly solanaMainnetView: boolean;
+  /** The build's Solana mainnet rule is set (vault.ts solanaMainnetRules). */
+  readonly solanaMainnetRule: boolean;
+  /** The window's mainnet check (the env's `solanaMainnetPreview`): the test run that holds Approve. */
+  readonly solanaMainnetPreview: boolean;
+}
+
+/**
+ * M6g: SubjectRules.sodaxSolana for a request: only a Solana mainnet transaction, in a build where every one of `build`
+ * holds, and only with `nowMs` (sign() gives it when the staff switch was confirmed on, the early check when it defers
+ * that decision to sign(); null otherwise). Else nothing.
+ */
+export function solanaSodaxRules(build: SolanaSodaxBuild, request: SignRequest, nowMs: number | null): { sodaxSolana?: { nowMs: number } } {
+  if (nowMs === null || request.method !== 'solana_signTransaction' || request.params.network !== 'mainnet') return {};
+  if (build.demoBuild !== true || build.solana !== true || build.solanaMainnetView !== true || build.solanaMainnetRule !== true || build.solanaMainnetPreview !== true) return {};
+  return { sodaxSolana: { nowMs } };
+}
+
+/**
+ * M6g: the Sodax option when `request` reads, with it, as a Sodax swap or bridge from the session's own Solana address
+ * (the same rule approvalSubject ran); null for anything else (a plain or token send, any other request). The vault
+ * asks gate 1 and sends the details to the window only then.
+ */
+export function solanaSodaxDeposit(request: SignRequest, subject: ApprovalSubject, rules: SubjectRules, addresses: SigningAddresses): SolanaSodaxOptions | null {
+  if (request.method !== 'solana_signTransaction' || subject.kind !== 'solana_tx' || subject.address !== addresses.solana) return null;
+  const network = 'solanaNetwork' in subject.context ? subject.context.solanaNetwork : undefined;
+  if (network !== 'mainnet') return null;
+  const sodax = solanaSodaxOptions(rules, addresses, requestSodaxData(request));
+  if (!sodax) return null;
+  try {
+    const r = solanaSodaxTransaction(decodeSolanaMessage(subject.bytes), subject.address, 'mainnet', { sodax });
+    return r.ok && r.send === 'sodax' ? sodax : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The demo half of the any-app rule: a test app under the fresh staff switch (sign()), or the early check's deferral. */
@@ -337,14 +421,28 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
       throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
     }
     const message = decodeSolanaMessage(content.bytes);
+    // The details, converted once (requestSodaxData): what this rule, the demo below and the signer all read.
+    const data = requestSodaxData(request);
     // A Sodax deposit's details (`sodaxData`) beside anything but a call to Sodax's asset manager on mainnet: refused in
-    // the rule's words (core solanaSodaxDataAllowed, the rule's own test), whatever else the message is. Beside such a
-    // call they are read by nothing yet: the rule below refuses the deposit as before, and the signer is never given them.
-    if (request.params.sodaxData !== undefined && !solanaSodaxDataAllowed(message, request.params.network)) {
+    // the rule's words (core solanaSodaxDataAllowed, the rule's own test), whatever else the message is.
+    if (data !== undefined && !solanaSodaxDataAllowed(message, request.params.network)) {
       throw new VaultError(ErrorCode.unauthorized, SOLANA_REFUSALS.solana_other_program, { reason: 'solana_other_program', chain: 'solana' });
     }
-    const checked = solanaTransaction(message, address, request.params.network);
-    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    // M6g: a Sodax swap or bridge from Solana only with the demo's Sodax option (solanaSodaxOptions), read whole with the
+    // details; the demo's block below then signs it only under live, signed entries and the cap. Without the option every
+    // request is read exactly as before (a deposit is another program's, with or without its details). No details:
+    // `solana_sodax_needs_data`, the Tech Lead's line, before any popup.
+    const sodax = request.params.network === 'mainnet' ? solanaSodaxOptions(rules, addresses, data) : undefined;
+    const checked = sodax ? solanaSodaxTransaction(message, address, 'mainnet', { sodax }) : solanaTransaction(message, address, request.params.network);
+    if (!checked.ok) {
+      // A Sodax deposit the reader read but couldn't accept (a payout to another wallet, a foreign hub wallet, an
+      // unlisted asset, …) is refused in the demo's own words and reason, as its assessment maps the reading.
+      if (sodax && 'unread' in checked && checked.unread) {
+        const assessed = assessMainnetDemo({ kind: APPROVAL_KIND[request.method], chain, address, ...content }, sodax.nowMs, rules.mainnetDemo?.prices, sodax.receivers, undefined, data);
+        if (!assessed.ok) throw demoRefusal(assessed, { chain: 'solana', network: 'mainnet' });
+      }
+      throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    }
     if (checked.send === 'token' && rules.solanaTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
   }
   // Solana, phase 2a: only readable text or an off-chain message for this address alone, refused here before any popup
@@ -435,7 +533,8 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet.chain), { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       // M5g: a Sui deposit of whole coins is valued with the amount both providers gave for exactly its coins.
-      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin);
+      // M6g: a Solana deposit is valued with the request's details (the same bytes the rule read above).
+      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request));
       if (!assessed.ok) throw demoRefusal(assessed, mainnet);
     }
   }
@@ -525,9 +624,21 @@ export interface DemoProofRequest {
  * re-checked against it, so the signature covers exactly the approved bytes and network. `demoProof` (M3d): for an
  * approved Solana or Sui mainnet transaction, the wallet proof the demo's report carries, made with the same key.
  * `suiSodax` (M5f): the Sodax option checkSuiNetwork returned for this subject, only after both mainnet providers
- * vouched; never built here.
+ * vouched; never built here. `solanaSodax` (M6g): for a Sodax deposit from Solana, after gate 1 passed twice; the demo's
+ * assessment then runs again here on the same bytes and details before the key is derived.
  */
-export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest, suiSodax?: SuiSodaxOptions | null): PortResultMap[SignMethod] {
+/**
+ * M6g: what the vault gives the signer for a Sodax deposit from Solana: the receivers of the option its rule and gate 1
+ * ran with (the session's own wallets, never `'shown'`), and the demo's time and prices read fresh after the popup, the
+ * cap's inputs. Never the details: the signer takes them from the request itself (requestSodaxData).
+ */
+export interface SolanaSodaxSigning {
+  readonly receivers: SolanaSodaxOptions['receivers'];
+  readonly nowMs: number;
+  readonly prices: MainnetDemoPriceBook;
+}
+
+export function signRequest(prk: Uint8Array, request: SignRequest, subject: ApprovalSubject, demoProof?: DemoProofRequest, suiSodax?: SuiSodaxOptions | null, solanaSodax?: SolanaSodaxSigning | null): PortResultMap[SignMethod] {
   const again = approvalContent(request);
   if (!bytesEqual(again.bytes, subject.bytes)) throw new Error('The request changed after approval');
   try {
@@ -588,11 +699,23 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // other-network refusal; the binding to a cluster was the provider check before the popup.
         const bytes = again.bytes;
         const network = approvedSolanaNetwork(subject, request.params.network);
-        // A request carrying a Sodax deposit's details is never signed here: this signer is not given them (nor the
-        // Sodax option), and without them no Sodax deposit is signed. Refused before the key is derived.
-        if (request.params.sodaxData !== undefined) throw new Error(SOLANA_REFUSALS.solana_other_program);
+        // M6g: the details from this same request, converted once; the cap below and the signer read these bytes.
+        const data = requestSodaxData(request);
+        let options: { sodax?: SolanaSodaxOptions } = {};
+        if (data !== undefined || solanaSodax) {
+          // Details, or the Sodax option, only for a mainnet request with the option the vault built from the session's
+          // own wallets: anything else (details without the option, the option off mainnet, display-only receivers) is
+          // refused before the key is derived, as before M6g.
+          if (!solanaSodax || network !== 'mainnet' || solanaSodax.receivers === 'shown') throw new Error(SOLANA_REFUSALS.solana_other_program);
+          const sodax: SolanaSodaxOptions = { listing: MAINNET_DEMO, receivers: solanaSodax.receivers, nowMs: solanaSodax.nowMs, ...(data !== undefined ? { data } : {}) };
+          // The demo's whole assessment (its reading, live entries, the cap with the fee, a swap's floor) on these bytes
+          // and these details, with the session's wallets, immediately before the signer: the signer itself has no cap.
+          const assessed = assessMainnetDemo(subject, solanaSodax.nowMs, solanaSodax.prices, solanaSodax.receivers, undefined, data);
+          if (!assessed.ok) throw demoRefusal(assessed, { chain: 'solana', network: 'mainnet' });
+          options = { sodax };
+        }
         return withChainKey(prk, 'solana', ACCOUNT, (seed) => {
-          const signed = signSolanaTransfer(seed, bytes, network);
+          const signed = signSolanaTransfer(seed, bytes, network, options);
           // The signer checked the fee payer is this key's address, the subject's: the proof is of that address. A proof
           // starts with the identity domain, which no Solana transaction message can (its first byte is the header).
           if (demoProof && network === 'mainnet') demoProof.take({ address: subject.address, signature: signWalletProof('solana', seed, walletProofMessage(demoProof.ctx, 'solana', subject.address)) });

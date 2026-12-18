@@ -41,6 +41,13 @@ import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud,
 import { identityKey as linkIdentityKey, linkAccountNonce, sessionMessage as signedSessionMessage, signupBackupNonceFor, verifyEd25519 as verifySessionEd25519 } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { type GrpcProvider, grpcFake } from './sui-grpc-fake.ts';
+import SODAX_SOLANA_GATE_RUNS from '../../../core/test/fixtures/sodax-solana-gate-runs.json' with { type: 'json' };
+
+/**
+ * M6g: the Sodax upgrade check's recorded answer (core's fixture: a real `getMultipleAccounts` of the pinned accounts,
+ * read only), which the fake Solana mainnet providers give by default: Sodax's programs and config as pinned.
+ */
+export const SODAX_SOLANA_UPGRADE_RESULT: unknown = (JSON.parse(SODAX_SOLANA_GATE_RUNS.upgradeCheck[0]!.answer) as { result: unknown }).result;
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
@@ -335,6 +342,12 @@ export class FakeBackend {
   /** M2g: the finalized block time (unix seconds) each Solana provider answers; default the API's clock less 13 s. */
   readonly solanaBlockTime = new Map<string, number>();
   readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
+  /**
+   * M6g: what each Solana provider answers to the Sodax upgrade check (`getMultipleAccounts`), keyed by origin: a
+   * `result` in place of the recorded one (SODAX_SOLANA_UPGRADE_RESULT), or `error` for a JSON-RPC error answer, or
+   * a function of how many times it was asked (1 first) giving either.
+   */
+  readonly solanaUpgrade = new Map<string, unknown>();
   /**
    * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
    * genesis checkpoint's digest (testnet's unless a test sets another), the providers that fail, and every call made.
@@ -866,6 +879,13 @@ export class FakeBackend {
       if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 100 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
       if (b.method === 'getSlot') return json(200, { jsonrpc: '2.0', id: b.id, result: 68 });
       if (b.method === 'getBlockTime') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaBlockTime.get(url.origin) ?? Math.floor(this.serverNow() / 1000) - 13 });
+      if (b.method === 'getMultipleAccounts') {
+        const asked = this.solanaCalls.filter((c) => c.endpoint === url.origin && c.method === 'getMultipleAccounts').length;
+        const set = this.solanaUpgrade.get(url.origin);
+        const given = typeof set === 'function' ? (set as (n: number) => unknown)(asked) : set;
+        if (given === 'error') return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32005, message: 'unavailable' } });
+        return json(200, { jsonrpc: '2.0', id: b.id, result: given ?? SODAX_SOLANA_UPGRADE_RESULT });
+      }
       return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
     }
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
@@ -1852,11 +1872,12 @@ export async function waitLauncher(tab: Tab, label: string | null): Promise<void
 // ---- the approval popup, as the auth page would run it ----
 
 /** Clicks the launcher and connects the approval popup it opens. */
-export function openApproval(tab: Tab, o: { takes?: boolean } = {}): FakeWindow {
+export function openApproval(tab: Tab, o: { takes?: boolean | 2 | 3 } = {}): FakeWindow {
   tab.launcher.click();
   const popup = tab.opened.at(-1)!;
-  // M5f: a current window says it takes the wide ownAddresses right before its hello; an older one doesn't.
-  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: 2 }, origin: ENV.authOrigin, source: popup });
+  // M5f: a current window says it takes the wide ownAddresses right before its hello; an older one doesn't. M6g: `3`,
+  // a window that also takes a Solana deposit's details.
+  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: o.takes === true ? 2 : o.takes }, origin: ENV.authOrigin, source: popup });
   tab.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: popup });
   return popup;
 }
@@ -1865,9 +1886,9 @@ export function openApproval(tab: Tab, o: { takes?: boolean } = {}): FakeWindow 
  * An approval popup the partner page opened in the user's click (D99): `/approve?from=partner&v=…`, its opener the
  * partner window, saying hello to the vault.
  */
-export function partnerApproval(tab: Tab, opener: unknown = tab.parent, o: { takes?: boolean } = {}): FakeWindow {
+export function partnerApproval(tab: Tab, opener: unknown = tab.parent, o: { takes?: boolean | 2 | 3 } = {}): FakeWindow {
   const popup = new FakeWindow(`${ENV.authOrigin}/approve?from=partner&v=hana-vault-x`, 'hana-approve-p', 'popup,width=420,height=680', opener);
-  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: 2 }, origin: ENV.authOrigin, source: popup });
+  if (o.takes) tab.dispatch({ data: { v: 1, t: 'hana:approve-takes', own: o.takes === true ? 2 : o.takes }, origin: ENV.authOrigin, source: popup });
   tab.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: popup });
   return popup;
 }

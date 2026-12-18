@@ -16,7 +16,11 @@
 // - the test-send check (M2g, chain-network.ts): in a demo build a devnet request's blockhash is also asked of the
 //   mainnet view, the reverse question (blockhashOnAny): refused if any mainnet provider calls it current, or if the
 //   view can't answer. One provider (the demo) or two, within SOLANA_MAINNET_CHECK_BUDGET_MS.
-import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, isSolanaCheckNetwork } from '@hana-id/core';
+// - the Sodax upgrade check (M6g, chain-network.ts checkSodaxSolanaUpgrade): before a Sodax deposit's popup and again
+//   just before its key is used, every mainnet provider must prove mainnet, read the reviewed programs and the asset
+//   manager's config (one sliced getMultipleAccounts, core sodaxSolanaUpgradeParams) as exactly the pins, at a slot it
+//   proves fresh; one provider (the demo) or two, within SOLANA_MAINNET_CHECK_BUDGET_MS.
+import { SOLANA_GENESIS_HASH_OF, type SodaxSolanaUpgradeVerdict, type SolanaCheckNetwork, isSolanaCheckNetwork, parseSodaxSolanaUpgradeAnswer, sodaxSolanaUpgradeCheck, sodaxSolanaUpgradeParams } from '@hana-id/core';
 
 type Fetch = typeof fetch;
 
@@ -403,6 +407,51 @@ export class SolanaView {
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
+  }
+
+  /**
+   * The Sodax upgrade check (the first of a Solana Sodax deposit's two gates) on one provider: it proves mainnet by its
+   * genesis hash, answers the sliced getMultipleAccounts (core sodaxSolanaUpgradeParams) at a context slot in shape,
+   * and proves that slot fresh (freshOn: its finalized slot no later, that block under SOLANA_MAINNET_MAX_STATE_AGE_MS
+   * old), so a node stuck before an upgrade can't vouch for the old code. Its verdict is core's
+   * (sodaxSolanaUpgradeCheck). Throws SolanaRpcUnavailable when it can't answer.
+   */
+  private async upgradeOn(url: string, limits: CallLimits): Promise<{ verdict: SodaxSolanaUpgradeVerdict; slot: number }> {
+    const genesis = await this.call(url, 'getGenesisHash', [], limits);
+    if (genesis !== this.genesisHash) throw new SolanaRpcUnavailable(`Solana RPC: the provider is not on ${this.network}`);
+    const result = await this.call(url, 'getMultipleAccounts', sodaxSolanaUpgradeParams(), limits);
+    const slot = isObj(result) && isObj(result.context) ? result.context.slot : undefined;
+    if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) throw new SolanaRpcUnavailable('Solana RPC: getMultipleAccounts answered no slot');
+    const verdict = sodaxSolanaUpgradeCheck(parseSodaxSolanaUpgradeAnswer(result));
+    if (verdict === 'unavailable') throw new SolanaRpcUnavailable('Solana RPC: getMultipleAccounts answered out of shape');
+    await this.freshOn(url, slot, limits);
+    return { verdict, slot };
+  }
+
+  /**
+   * The Sodax upgrade check (M6g) on the mainnet view: 'unchanged' only when every provider (one in the staff demo,
+   * D1173, else both) proved mainnet and a fresh state and read every pinned account exactly as pinned, the two within
+   * SOLANA_MAX_SLOT_GAP slots of each other; 'changed' as soon as any provider that proved mainnet read any account
+   * otherwise (whatever the other answered: no answer can soften a change). Throws SolanaRpcUnavailable (fail closed)
+   * otherwise: a provider that failed, timed out, answered out of shape or over the size cap, isn't on mainnet, or
+   * whose state isn't fresh, or the two too far apart; the whole check within SOLANA_MAINNET_CHECK_BUDGET_MS. Asked of a
+   * devnet view, a plain Error (a caller's mistake). Read only: nothing is signed or sent.
+   */
+  async sodaxUpgradeCheck(): Promise<'unchanged' | 'changed'> {
+    if (this.network !== 'mainnet') throw new Error('Solana: the Sodax upgrade check asks a mainnet view');
+    const limits = { deadline: performance.now() + SOLANA_MAINNET_CHECK_BUDGET_MS, signal: new AbortController().signal };
+    const settled = await Promise.allSettled(this.endpoints.map((url) => this.upgradeOn(url, limits)));
+    if (settled.some((r) => r.status === 'fulfilled' && r.value.verdict === 'changed')) return 'changed';
+    const answers: { verdict: SodaxSolanaUpgradeVerdict; slot: number }[] = [];
+    for (const r of settled) {
+      if (r.status === 'rejected') throw r.reason instanceof SolanaRpcUnavailable ? r.reason : new SolanaRpcUnavailable('Solana RPC: the Sodax upgrade check failed');
+      answers.push(r.value);
+    }
+    if (answers.length === 2 && Math.abs((answers[0] as { slot: number }).slot - (answers[1] as { slot: number }).slot) > SOLANA_MAX_SLOT_GAP) {
+      throw new SolanaRpcUnavailable('Solana RPC: the two providers are too many slots apart');
+    }
+    if (answers.length === 0 || !answers.every((a) => a.verdict === 'unchanged')) throw new SolanaRpcUnavailable('Solana RPC: the Sodax upgrade check has no answer');
+    return 'unchanged';
   }
 
   /**

@@ -13,7 +13,7 @@ import { base58 } from '@scure/base';
 import { parseSolanaAddress, solanaAddress } from '../addresses.ts';
 import { base64Encode, bytesEqual, toBytes } from '../bytes.ts';
 import { SOLANA_REFUSALS, type SolanaCheckNetwork, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, isSolanaCheckNetwork } from './codec.ts';
-import { liveSolanaDeposit } from './sodax-entry.ts';
+import { liveSolanaRoute, solanaRouteTo } from './sodax-entry.ts';
 import { type SolanaTransactionOptions, solanaSodaxTransaction } from './sodax-transaction.ts';
 import { classifySolanaMessage } from './message.ts';
 
@@ -39,9 +39,10 @@ export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array, n
   const checked = solanaSodaxTransaction(decodeSolanaMessage(messageBytes), me, network, options);
   if (!checked.ok) throw new Error(checked.message);
   if (checked.send === 'sodax') {
-    // Only the session's own receivers (never the window's display-only mode) and the route's own live review.
     const receivers = options.sodax?.receivers;
-    if (!receivers || receivers === 'shown' || !liveSolanaDeposit(checked.deposit.kind)) throw new Error(SOLANA_REFUSALS.solana_other_program);
+    // Only the session's own receivers (never the window's display-only mode), and both ends of the route reviewed:
+    // the source entry and the payout network's own (sodax-entry.ts liveSolanaRoute).
+    if (!receivers || receivers === 'shown' || !liveSolanaRoute(checked.deposit.kind, solanaRouteTo(checked.deposit))) throw new Error(SOLANA_REFUSALS.solana_other_program);
   }
   const sig = toBytes(ed25519.sign(messageBytes, seed));
   return { signature: base58.encode(sig), signedTransaction: base64Encode(encodeSolanaTransaction([sig], messageBytes)) };

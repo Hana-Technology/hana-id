@@ -6110,8 +6110,11 @@ call, so it rests on gates that all fail closed:
   run that fails is `would_fail`; no inner instructions, no start state or an answer out of shape is `unavailable`
   (never exact). Two providers must agree on the verdict and read the signer's own accounts byte for byte the same,
   after one retry `disagree`; one unavailable is unavailable; one provider only under the staff demo's switch
-  (`oneProvider`, mainnet), as for the token check. `sameDepositCheck` is the re-check at Approve (same kind, an exact
-  one at the same fee). Providers give inner instructions as they parse them: the System and Token transfers as parsed
+  (`oneProvider`, mainnet), as for the token check. Only `exact` lets Approve on (`solanaDepositCheckHolds`; D1191):
+  unlike the token send's check, a deposit that would fail holds Approve too, since a failed run shows none of the
+  changes that stand for the unread code, and a page could ask for a little more than the balance and have the person
+  top up after signing; the person tops up and asks again. `sameDepositCheck` is the re-check at Approve (same kind, an
+  exact one at the same fee). Providers give inner instructions as they parse them: the System and Token transfers as parsed
   objects, read with exactly their fields (any other parsed instruction, a multisig authority or Token-2022, is
   "something else"), other programs' calls as accounts and base58 data. The probe (2026-12-18, read-only, unsigned,
   recorded in that fixture): PublicNode and the Solana Foundation both answer with inner instructions, and three
@@ -6123,8 +6126,8 @@ call, so it rests on gates that all fail closed:
   pointing elsewhere, answers swapped; a lamport more or less, the fee, the token account's delegate, owner, close
   authority, state and closing, the signer assigned or given data, a third inner instruction, the transfer elsewhere,
   each field of `send_message` and every byte of its frame, it missing, no inner instructions, would fail, the
-  re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 43 mutations of the two
-  rules (the loader-owner check, the full frame, the request's signer, lookup table, vault and token account, and the
+  re-check, two providers disagreeing, one unavailable, one provider outside the switch); and 44 mutations of the two
+  rules (the loader-owner check, the full frame, letting a deposit that would fail through, the request's signer, lookup table, vault and token account, and the
   fee compared between two exact readings among them), each caught.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env

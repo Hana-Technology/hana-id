@@ -2612,7 +2612,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    amounts measured from the run's own start, the token account's other bytes, exactly the transfer and `send_message`
    with its whole frame, `sodaxSolanaSendMessageData`) and gives `exact` (with the fee), `not_exact`, `would_fail`,
    `disagree` or `unavailable`; `sameDepositCheck` is Approve's re-check and `solanaDepositCheckHolds` what holds
-   Approve. The request is the reader's `solana`, amount and `maxFee` with the message bytes, held to the bytes and the
+   Approve (on only for `exact`: a deposit that would fail holds it too, unlike a token send; D1191). The request is the reader's `solana`, amount and `maxFee` with the message bytes, held to the bytes and the
    row (`solanaDepositKeys`: no lookup table, the one writable signer at key 0, the amount, `maxFee` and hub message,
    the vault the row's pin, the token account the signer's derived one; not the seats or the details, which are the
    reader's). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;

@@ -24,7 +24,8 @@
 //                                 hash]). Each at stack height 2 when the provider gives it
 //   the run's fee, when given     at most `maxFee`
 //
-// Anything else is `not_exact` (red, Approve off). A run that fails is `would_fail`. No inner instructions in the answer
+// Anything else is `not_exact` (red, Approve off). A run that fails is `would_fail` (Approve off as well: unlike a token
+// send, a deposit that would fail can't be approved; solanaDepositCheckHolds). No inner instructions in the answer
 // (a node that doesn't give them), no start state, or an answer out of shape: the reading can't be held to the rule,
 // so the check is `unavailable` and never `exact`.
 //
@@ -487,7 +488,10 @@ export function sameDepositCheck(a: SolanaDepositCheck, b: SolanaDepositCheck): 
 }
 
 /**
- * Whether Approve stays off for this result (null: no result yet), as for the token send's check: on only when exact,
- * or when both say it would fail (the amber line; nothing leaves). Off for not exact, disagree and unavailable.
+ * Whether Approve stays off for this result (null: no result yet): on only when exact. Unlike the token send's check, a
+ * deposit that would fail holds Approve too: a failed run shows none of the changes the rule must see, so nothing
+ * proves the deposit does only what the card says (a page could ask for a little more than the balance and the person
+ * top up after signing). Nothing is lost by holding: the person tops up and asks again. Off for would fail, not exact,
+ * disagree and unavailable.
  */
-export const solanaDepositCheckHolds = (check: SolanaDepositCheck | null): boolean => check === null || (check.kind !== 'exact' && check.kind !== 'would_fail');
+export const solanaDepositCheckHolds = (check: SolanaDepositCheck | null): boolean => check === null || check.kind !== 'exact';

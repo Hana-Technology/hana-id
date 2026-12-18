@@ -381,7 +381,8 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
           codeHash = null;
         }
         const views = await d.chain.snapshot();
-        if (codeHash === null) throw new Error('signer code hash unread');
+        // Views without the hash still make a snapshot: every protective step runs on them (an RPC that fails only
+        // this read must not leave the watchdog alert-only). Nothing is compared with the stored hash this run.
         const s: ChainSnapshot = { ...views, signerCodeHash: codeHash };
         failures = 0;
         run.evaluate('wrong_network');
@@ -400,6 +401,13 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
       await store.setMeta(META.rpcFailures, failures);
       run.evaluate('rpc_failing');
       if (failures >= FAILING_RUNS) await run.condition('rpc_failing', 'rpc_failing', `Chain reads failed ${failures} runs in a row`, { failures });
+      // Judged when the hash read on the right chain, or the views did; a run that read neither keeps the alert open.
+      if (snap || (codeHash !== null && chainId === cfg.network)) run.evaluate('code_hash_unread');
+      if (snap && codeHash === null) {
+        await run.condition('code_hash_unread', 'code_hash_unread', "The signer's code hash (view_account) failed while its views read: new code isn't checked this run", { signer: cfg.signer });
+        run.check('governance_diff', 'alert', 'signer code hash unread: code_hash not compared');
+        log({ event: 'code_hash_read', outcome: 'error', runId }, 'warn');
+      }
     }
 
     // ---- step 1: Google's JWKS ----
@@ -583,7 +591,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
       // ---- step 6: governance diff (alert only) ----
       run.check('governance_diff', 'ok');
       await passkeyConfigRead(run, s);
-      if (prev && prev.signerCodeHash === undefined) await codeHashBaseline(run, runId, s.signerCodeHash);
+      if (prev && prev.signerCodeHash === undefined && s.signerCodeHash !== null) await codeHashBaseline(run, runId, s.signerCodeHash);
       const diff = diffChain(prev, s, d.now(), selfPrev);
       if (diff.critical.length) {
         await run.event('governance_change', `governance_change:${runId}`, `Governance change: ${diff.critical.map((c) => c.field).join(', ')}`, { changes: diff.critical });
@@ -605,7 +613,8 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
         governance: s.governance,
         keyChanges: s.keyChanges,
         owner: s.owner,
-        signerCodeHash: s.signerCodeHash,
+        // An unread hash keeps the stored one (absent stays absent), so the next read is compared with it.
+        signerCodeHash: s.signerCodeHash ?? prev?.signerCodeHash,
         issuer: s.issuer,
         email: { issuer: s.email.issuer, selfIssued: s.email.selfIssued },
         linkStats: linkThresholdsOf(s.linkStats),

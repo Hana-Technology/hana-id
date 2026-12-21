@@ -159,6 +159,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | `USER_ID_KEY` (batch C4) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/user-id-key` (0600) with an offline backup | Hana | `usage-setup <env> user-id-key` (wrangler stdin, never printed, file never replaced). Not rotated within a contract term; never logged; the uid is `HMAC(key, scope ‖ provider ‖ sub)[0..16]` |
 | `FINGERPRINT_SALT_KEY` (D982; optional) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/fingerprint-salt-key` (0600) with an offline backup | Hana | A person, once: `openssl rand -base64 32` into the file under `umask 077` (never printed), uploaded with `env-secrets <env> --secret FINGERPRINT_SALT_KEY --yes`. Never replaced; never logged; a salt is `HMAC-SHA256(key, domain ‖ 0x00 ‖ signer ‖ path ‖ generation ‖ derivation version ‖ chain)` |
 | Cloudflare account / `wrangler login` | account credentials | operator's machine | the user | Deploys the Worker: a trust root |
+| Live smoke test inbox key | AgentMail API key, read-only, one inbox | `.secrets/<env>/live-smoke/mailbox.json` (0600, with the inbox address); never a Worker secret | Hana (the Tech Lead) | Reads that one test inbox's messages and nothing else (inbox info 403, inbox list 401). A leak gives sign-in as that one test address on any env that mails it: its testnet wallet and that inbox's mail, no other user. Rotate in AgentMail and rewrite the file |
 
 Rule (CLAUDE.md): derived keys, CKD secrets, relayer keys, owner keys and Google tokens are never logged, printed,
 written outside `.secrets/` (gitignored, 0600) or committed; a gitleaks pre-commit hook blocks secrets. Its config
@@ -1764,6 +1765,39 @@ actor only, its input can't even name a platform actor), and staff never confirm
 | **The mail logo is not a tracker** (D685): the designed mails' one image is the Journear lockup PNG at `{files.origin}/brand/journear-mail-logo-<sha16>.png` (148 × 44 CSS px, drawn at 296 × 88; `Content-Disposition: inline; filename="journear-passport.png"`; on a light plate), the same URL for every recipient and mail (no query, no token; a query string is ignored), served by the files Worker from bytes built into it, with no cookie, a year's immutable caching and cross-origin CORP. The Worker writes no log line for it and its platform invocation logs are off, so Hana keeps no IP, user agent or URL of a fetch. What an open reveals: to Hana, nothing per recipient or message (Cloudflare's dashboard counts requests in aggregate); to a mail client's image proxy (Gmail, Apple Mail Privacy Protection, Outlook), that the mail was rendered, which it knows anyway; proxies and caches mean one fetch can serve many opens. With images blocked the mail shows its `alt`, "Journear Passport", as text, the same words | `apps/files/src/index.ts`, `rules.ts`, `scripts/gen-wrangler.ts`; `apps/files/test/files.test.ts` (headers, no cookie, no log, no bucket read, query ignored), `apps/files/scripts/test/files.test.ts` (invocation logs off) |
 | **The support links (D866)**: an unlock or confirm token works only (a) as a POST from `authOrigin` (CORS, `Origin` required, JSON), after the page's one button: a GET, a link scanner or a mail preview changes nothing; (b) for its own action: its prefix, its record's name (`g:` / `u:` + sha256) and the record's `action` must agree, so an unlock token is refused by `/confirm` and the reverse (`link_invalid`); (c) within 24 h (`link_expired`), once (a confirm is used up atomically in its object; an unlock's grant by the one start it lets through: `link_used`); (d) for the exact address it was mailed to (the grant holds the address's K_sup key; a `+tag` of the same mailbox gets nothing); (e) within 10 presses per 10 min per IP and 10 an hour per token. A token is 32 random bytes, compared only through the hash that names its records (an unknown token finds no record; nothing is compared byte by byte). The unlock clears no lock and no counter: it lets that one start through as D198 designed (≤ 2 checks of its own past the ceiling); with a device ticket in the same start, the active grant decides, so the bound is the same. Every press writes its audit row before the grant changes, until one was written (no simultaneous first presses can skip it). A staff mail's place in the cap comes back only when the provider clearly refused it. Known limit: a mail scanner that runs scripts and presses buttons could press Confirm; accepted, since it only resumes mail to the address the link was mailed to (the suppression protects sending reputation, and that address's holder asked support for it). Each record holds the address only encrypted under a key derived from the token; the answer names that address, which only the token's holder can ask for. The press is audited (`staff` `email-link`, the staff row's ticket), never the token or the address | `src/handlers.ts` `handleUnlockLink`, `handleConfirm`, `linkPress`; `src/support-link.ts`; `src/challenge.ts`; `src/rate-limiter.ts` `activateGrant`; `test/support-links.test.ts` |
 | The issuer's token layouts are checked in the real contract: tokens minted by the issuer's code (session, auto_link case A and B, link_account) pass `hana-signer`'s unit tests | `scripts/gen-contract-fixture.ts`, `contracts/hana-signer/src/tests/email/issuer_tokens.rs` |
+
+### The live smoke test's sign-in (`apps/live-smoke/runner/signin/`; built, not run yet)
+
+The live smoke test signs in with the ordinary email login: no sign-in code of its own in the product, no test path in
+the issuer. It types a dedicated test inbox's address in the sign-in window, reads the code mail through the inbox
+provider's API and types the code, as a person would.
+
+- **The inbox.** One AgentMail address used for nothing else: not a staff address, not in `admin.staffEmails`, not a
+  council, owner or console contact, never used for a mainnet or production login. Its key is read-only and limited to
+  that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows) and sends nothing
+  but the key and the query (`limit`, `after`).
+- **The secret file**, `.secrets/<env>/live-smoke/mailbox.json`, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
+  read at run time through one file handle (a symlink is refused) and refused unless it is a regular file of this user
+  at mode 0600. No error quotes its contents. `.secrets/` is gitignored and gitleaks scans every commit.
+- **Which mail is taken.** Only a mail not in the inbox when the attempt began, stamped after the code was asked for
+  (5 s allowed for clock difference), from the manifest's `emailIssuer.from` address exactly, addressed to the inbox, with
+  the sign-in subject ("Your sign-in code for …" or "Your sign-in code"; every other purpose has its own subject and is
+  never taken), not spam. The code is the one 6-digit run in the mail's preview; none or two is a failure.
+- **Bounded reads.** One read before the code is asked for (a refused key fails there, before a code is spent), then
+  one every 3 s for up to 60 s, one "Resend code" at most, at most 41 reads a sign-in, and the runner's budget is asked
+  before each. A 401 or 403 is "the inbox key was refused"; a 429 is "provider: quota": either stops at once, never
+  retried.
+- **Nothing records the code or the address.** The helper refuses a page or sign-in window that records video, and a
+  Playwright trace in progress is stopped without a path (discarded, never written) and the sign-in refused; both are
+  checked again just before the code is typed. It takes no screenshot. The runner must start tracing, video or HAR
+  only after sign-in returns.
+- **What it says.** Progress lines in fixed words, and a result whose only text is "signed in in N s", "already signed
+  in" or a failure reason. The key, the address and the code are redacted from every line and error (plain, URL-encoded
+  and escaped forms, any case, any bearer token, and any 6-digit run in an error). Tests run every failure with a canary
+  key, address and code and search everything said; a mutant with redaction off shows the search catches a leak
+  (`runner/signin/test/canary*.test.ts`).
+- **No address changes.** It signs in as that one address on the env's test app; nothing here touches how a path or key
+  is derived.
 
 ### Per-app User IDs (D919; partner-platform spec piece P6; migration 0030; deployed on sandbox-dev since 2026-12-01)
 

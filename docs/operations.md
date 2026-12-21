@@ -11357,7 +11357,17 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
-- **The test app, the runner, the sign-in helper**: not built yet.
+- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): signs in with the ordinary email
+  login into the env's test inbox. It reads `.secrets/<env>/live-smoke/mailbox.json` (0600, `{ "provider":
+  "agentmail", "inbox", "apiKey" }`; refused at any other mode), clicks Sign in on the test calls page, types the inbox
+  address in the sign-in window, reads the inbox's message list every 3 s for up to 60 s (one "Resend code" at most) for
+  the new code mail from the manifest's `emailIssuer.from`, types the code and waits for the page to say signed in. A
+  kept session is reported "already signed in" with no mail. It reports "signed in in N s" or a reason: "the inbox key
+  was refused" (401/403: check the key in the file), "provider: quota" (429), "provider: mail" (no mail in time or the
+  service down), "not run: budget", or a refused secret file or recording. Each sign-in spends one code of the
+  mailbox's limits (5 per 15 min on sandbox-dev). Tracing, video and HAR must stay off until it returns; it refuses
+  otherwise. `docs/security.md` "The live smoke test's sign-in" has what it accepts and what it never says.
+- **The test app, the runner**: not built yet.
 
 ## Browser tests (`apps/e2e`, Playwright)
 

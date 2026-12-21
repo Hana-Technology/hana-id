@@ -203,13 +203,15 @@ export const SODAX_HUB_DESTINATION = Object.freeze({ name: 'Sonic', relayChainId
 /** A destination's name ("On {name}", "Receiver on {name}"): a spoke network's, or Sonic, the hub's own. */
 export type SodaxDestinationName = SodaxNetworkName | typeof SODAX_HUB_DESTINATION.name;
 
-/** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
-export interface SodaxUsdcVaultMember {
+/** One spoke member of a Sodax bridge vault: a network's hub asset for the vault's token, and that token's decimals there. */
+export interface SodaxVaultMember {
   readonly network: SodaxNetworkId;
   readonly hubAsset: string;
   /** The spoke token's decimals: what an amount on that network is in. */
   readonly decimals: number;
 }
+/** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
+export type SodaxUsdcVaultMember = SodaxVaultMember;
 
 /**
  * The sodaUSDC vault's members the USDC bridge may move between (from @sodax/sdk 2.2.0's packaged config; the vault's
@@ -236,12 +238,14 @@ export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.
   Object.freeze({ network: 'solana', hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6 }),
 ] as const);
 
-/** The sodaUSDC vault's member on the hub itself: a token on Sonic that the vault takes as it is, and its decimals. */
-export interface SodaxUsdcVaultHubMember {
+/** A Sodax bridge vault's member on the hub itself: a token on Sonic that the vault takes as it is, and its decimals. */
+export interface SodaxVaultHubMember {
   /** The token's own address on Sonic, EIP-55: what the vault's `withdraw` names and what pays out. */
   readonly hubAsset: string;
   readonly decimals: number;
 }
+/** The sodaUSDC vault's member on the hub itself: a token on Sonic that the vault takes as it is, and its decimals. */
+export type SodaxUsdcVaultHubMember = SodaxVaultHubMember;
 
 /**
  * The sodaUSDC vault's member on Sonic itself: Sonic's own USDC (Circle's; sodax-sonic.ts SODAX_SONIC_TOKENS lists it),
@@ -252,3 +256,45 @@ export interface SodaxUsdcVaultHubMember {
  * 1,000,000 USDC on what the vault holds of it in total (not on one deposit; about 962,957 USDC of room then).
  */
 export const SODAX_USDC_VAULT_HUB_MEMBER: SodaxUsdcVaultHubMember = Object.freeze({ hubAsset: '0x29219dd400f2Bf60E5a23d13Be72B486D4038894', decimals: 6 });
+
+/**
+ * The sodaUSDT vault's members the USDT bridge may move between: Base's and Arbitrum's USDT hub assets, 6 decimals each.
+ * Read 2026-12-21 at Sonic block 84,405,578 from both Sonic providers (test/fixtures/sodax-usdt-vault-reads.json): the
+ * vault's `tokenInfo` lists each as supported with no deposit or withdrawal fee, and the hub asset manager's
+ * `assetInfo` names Base's USDT (relay 30, 0xfde4C96c…9bb2) and Arbitrum's (relay 23, 0xFd086bC7…Cbb9) back; each as
+ * @sodax/types 2.4.0 lists it. The vault has 16 more members; none is listed: not networks the bridge reads USDT on
+ * (BNB Chain's is 18 decimals), and a member not listed here is no bridge destination. Stellar has none.
+ */
+export const SODAX_USDT_VAULT_MEMBERS: readonly SodaxVaultMember[] = Object.freeze([
+  Object.freeze({ network: 'base', hubAsset: '0x23889bD0e8E718D47a72FdD8B82DA39ec856240F', decimals: 6 }),
+  Object.freeze({ network: 'arbitrum', hubAsset: '0x3C0a80C6a1110fC80309382b3989eC626c135eE9', decimals: 6 }),
+] as const);
+
+/**
+ * The sodaUSDT vault's member on Sonic itself: Sonic's USDT (sodax-sonic.ts SODAX_SONIC_TOKENS lists it; bridged, who
+ * issues it is not established), which the vault holds directly. As for USDC, a bridge delivers it only for a caller
+ * whose listing's `hub` member lists it, and that same listing is what lets any USDT bridge be read
+ * (sodax-deposit.ts). The vault's `tokenInfo` for it, read 2026-12-21 (the same reads): 6 decimals, supported, no fee,
+ * and a cap of 500,000 USDT on what the vault holds of it in total (about 493,739 USDT of room then).
+ */
+export const SODAX_USDT_VAULT_HUB_MEMBER: SodaxVaultHubMember = Object.freeze({ hubAsset: '0x6047828dc181963ba44974801FF68e538dA5eaF9', decimals: 6 });
+
+/** One of Sodax's bridge vaults on Sonic: the token it bridges, the vault, its spoke members and its member on Sonic. */
+export interface SodaxBridgeVault {
+  readonly symbol: 'USDC' | 'USDT';
+  /** The vault's proxy on Sonic, EIP-55: the spender, `deposit` target and `withdraw` target of every one of its bridges. */
+  readonly vault: string;
+  readonly members: readonly SodaxVaultMember[];
+  readonly hubMember: SodaxVaultHubMember;
+}
+
+/**
+ * Sodax's bridge vaults, one row each. Both run the same implementation (0xba5208c1…bbee8) under the same owner
+ * (Sodax's Safe on Sonic), at their own proxies. A bridge's source member picks its row, and every later call is
+ * bound to that row's vault and members: nothing crosses vaults. The USDC row is read for every caller; the USDT row
+ * only for a caller whose listing's `hub` member lists Sonic's USDT (sodax-deposit.ts).
+ */
+export const SODAX_BRIDGE_VAULTS: readonly SodaxBridgeVault[] = Object.freeze([
+  Object.freeze({ symbol: 'USDC', vault: '0xAbbb91c0617090F0028BDC27597Cd0D038F3A833', members: SODAX_USDC_VAULT_MEMBERS, hubMember: SODAX_USDC_VAULT_HUB_MEMBER }),
+  Object.freeze({ symbol: 'USDT', vault: '0xbDf1F453FCB61424011BBDDCB96cFDB30f3Fe876', members: SODAX_USDT_VAULT_MEMBERS, hubMember: SODAX_USDT_VAULT_HUB_MEMBER }),
+] as const);

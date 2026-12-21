@@ -9,7 +9,7 @@
 // A deposit is either read completely or not read: `readSodaxDeposit` and the per-chain readers never throw, and
 // return `not_sodax` (not a call to Sodax's asset manager), `unread` (a Sodax call this reader can't vouch for, with the
 // reason and the words), or one of `deposit` (no hub calls), `swap` (exactly Sodax's two swap hub calls) and `bridge`
-// (exactly the four calls of the USDC bridge between two members of the sodaUSDC vault). The decoders are the approval
+// (exactly the four calls of a bridge between two members of one Sodax bridge vault). The decoders are the approval
 // page's own (decode/), which accept only canonical encodings, so what is read here is what the chain executes. Nothing
 // here reads a key or the network: the hub wallet is derived offline.
 //
@@ -30,6 +30,12 @@
 // (sonicBridgeDelivery). Without the member, a swap or bridge to Sonic is to a chain the caller doesn't list, or a
 // withdrawal of no listed member, as before.
 //
+// The USDT bridge (sodax-networks.ts SODAX_BRIDGE_VAULTS, its USDT row: the sodaUSDT vault, Base's and Arbitrum's USDT
+// and Sonic's USDT) is read only for a caller whose `hub` member lists Sonic's USDT; for every other caller a USDT
+// deposit with bridge calls reads as before, a bridge of an asset other than USDC. The deposited hub asset picks the
+// vault, and every later call is bound to it: a call that names the other vault, or a withdrawal of the other vault's
+// member, is not read. Stellar, Sui and Solana have no USDT member, so no USDT bridge starts or ends there.
+//
 // Solana and Sui (stage A1) are destinations: a swap or bridge from Base, Arbitrum or Stellar may pay out there, to the
 // user's own Solana or Sui address, when the caller's listing has that network and its wallets name that address.
 // A deposit signed on Sui mainnet is read by readSodaxSuiDeposit (piece M5b); the whole-request reader only takes a Sui
@@ -49,10 +55,11 @@ import { type SodaxSolanaCodecReason, SOLANA_COMPUTE_BUDGET_PROGRAM, sodaxSolana
 import { SOLANA_TOKEN_PROGRAM, solanaTokenAccountBytes } from './solana/token.ts';
 import { type SuiArgument, type SuiCallArg, type SuiObjectRef, type SuiPureBytesRefusal, type SuiTransactionData, SUI_MAX_GAS_COINS, isSuiCoinReservation, suiPureBytes } from './sui/codec.ts';
 import {
+  SODAX_BRIDGE_VAULTS,
   SODAX_HUB_DESTINATION,
   SODAX_NETWORKS,
-  SODAX_USDC_VAULT_HUB_MEMBER,
   SODAX_USDC_VAULT_MEMBERS,
+  type SodaxBridgeVault,
   type SodaxDestination,
   type SodaxDestinationName,
   type SodaxEvmNetwork,
@@ -63,6 +70,7 @@ import {
   type SodaxStellarNetwork,
   type SodaxSuiNetwork,
   type SodaxUsdcVaultMember,
+  type SodaxVaultMember,
 } from './sodax-networks.ts';
 
 export {
@@ -161,7 +169,7 @@ function checkedNetworks(): { readonly stellar: SodaxStellarNetwork; readonly su
   ) {
     throw new Error('Sodax networks: the reader reads exactly one Solana network, named exactly');
   }
-  checkSodaxVaultMembers(SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_HUB_MEMBER);
+  checkSodaxBridgeVaults(SODAX_BRIDGE_VAULTS);
   return { stellar: stellar[0] as SodaxStellarNetwork, sui: sui[0] as SodaxSuiNetwork, solana: solana[0] as SodaxSolanaNetwork };
 }
 /**
@@ -169,16 +177,32 @@ function checkedNetworks(): { readonly stellar: SodaxStellarNetwork; readonly su
  * rule): each spoke member on a Sodax network, one per network, and every hub asset once, the hub member's (Sonic's
  * USDC) included, so a withdrawal names one member or the other, never both. Throws for anything else.
  */
-export function checkSodaxVaultMembers(members: readonly SodaxUsdcVaultMember[], hubMember: { readonly hubAsset: string }): void {
+export function checkSodaxVaultMembers(members: readonly SodaxVaultMember[], hubMember: { readonly hubAsset: string }): void {
   const unique = (values: readonly unknown[]): boolean => new Set(values).size === values.length;
   if (!members.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique([...members, hubMember].map((m) => m.hubAsset.toLowerCase())) || !unique(members.map((m) => m.network))) {
     throw new Error('Sodax networks: a vault member on no network, or listed twice');
   }
 }
+/**
+ * The bridge vaults as the bridge needs them, checked when this module loads (and by test, with tables that break each
+ * rule): each vault's members by checkSodaxVaultMembers; each vault, each symbol and each hub asset (spoke and hub
+ * members alike) in exactly one row, so a deposited hub asset picks one vault and a withdrawal can name a member of
+ * that vault only; a vault is never also a member; and USDC's row first (the one every caller reads). Throws for
+ * anything else.
+ */
+export function checkSodaxBridgeVaults(vaults: readonly SodaxBridgeVault[]): void {
+  const unique = (values: readonly unknown[]): boolean => new Set(values).size === values.length;
+  for (const v of vaults) checkSodaxVaultMembers(v.members, v.hubMember);
+  const assets = vaults.flatMap((v) => [...v.members, v.hubMember].map((m) => m.hubAsset.toLowerCase()));
+  const addresses = vaults.map((v) => v.vault.toLowerCase());
+  if (vaults[0]?.symbol !== 'USDC' || !unique(vaults.map((v) => v.symbol)) || !unique(addresses) || !unique(assets) || assets.some((a) => addresses.includes(a))) {
+    throw new Error('Sodax networks: a bridge vault, its token or a member in more than one row');
+  }
+}
 const { stellar: STELLAR_NETWORK, sui: SUI_NETWORK, solana: SOLANA_NETWORK } = checkedNetworks();
 export { SUI_NETWORK as SODAX_SUI, SOLANA_NETWORK as SODAX_SOLANA };
 
-const networkOf = (m: SodaxUsdcVaultMember): SodaxNetwork => sodaxNetworkById(m.network) as SodaxNetwork;
+const networkOf = (m: SodaxVaultMember): SodaxNetwork => sodaxNetworkById(m.network) as SodaxNetwork;
 const bridgeAsset = (m: SodaxUsdcVaultMember): SodaxBridgeAsset => {
   const n = networkOf(m);
   return Object.freeze({ hubAsset: m.hubAsset, decimals: m.decimals, chain: n.kind, chainName: n.name, relayChainId: n.relayChainId });
@@ -206,7 +230,8 @@ export const SODAX = Object.freeze({
   /** Sodax's hub wallet factory on Sonic, which a user's hub wallet derives from (sodaxHubWallet). */
   hubWalletFactory: '0xA0ed3047D358648F2C0583B415CffCA571FDB544',
   bridge: Object.freeze({
-    vault: '0xAbbb91c0617090F0028BDC27597Cd0D038F3A833',
+    /** The sodaUSDC vault (sodax-networks.ts SODAX_BRIDGE_VAULTS, its USDC row). */
+    vault: (SODAX_BRIDGE_VAULTS[0] as SodaxBridgeVault).vault,
     hubAssetManager: '0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0',
     /** The sodaUSDC vault's members (sodax-networks.ts SODAX_USDC_VAULT_MEMBERS), each with its network's facts. */
     usdc: Object.freeze(SODAX_USDC_VAULT_MEMBERS.map(bridgeAsset)) as readonly SodaxBridgeAsset[],
@@ -321,7 +346,8 @@ export interface SodaxSpokeDeposit {
 
 /** A read Sodax bridge (always 1:1). */
 export interface SodaxBridge {
-  readonly symbol: 'USDC';
+  /** The token bridged: its vault's (sodax-networks.ts SODAX_BRIDGE_VAULTS), the same on both ends. */
+  readonly symbol: SodaxBridgeVault['symbol'];
   /** The amount as a decimal number ("1", "0.25"): what leaves the source chain and arrives on the destination. */
   readonly amount: string;
   readonly fromChain: SodaxBridgeAsset['chainName'];
@@ -752,32 +778,47 @@ function swapFeeEntry(data: Uint8Array): SodaxSwapFee {
 }
 
 /**
- * Whether a bridge's withdrawal names the vault's member on Sonic itself (SODAX_USDC_VAULT_HUB_MEMBER, Sonic's USDC)
- * and the caller takes it there: its listing has a `hub` member (an own property, its `tokens` one too) that lists Sonic's USDC, and the
- * source isn't that member (a bridge from Sonic back to Sonic is not read, as a bridge back to any source's own
- * network isn't).
+ * Whether a bridge's withdrawal names the source vault's member on Sonic itself (its row's `hubMember`: Sonic's USDC
+ * or Sonic's USDT) and the caller takes it there: its listing has a `hub` member (an own property, its `tokens` one too) that
+ * lists that token, and the source isn't that member (a bridge from Sonic back to Sonic is not read, as a bridge back to any
+ * source's own network isn't).
  */
-function deliversOnSonic(listing: SodaxAssetListing, src: { readonly hubAsset: string }, withdrawAsset: string): boolean {
-  const member = SODAX_USDC_VAULT_HUB_MEMBER.hubAsset;
+function deliversOnSonic(listing: SodaxAssetListing, src: BridgeSource, withdrawAsset: string): boolean {
+  const member = src.vault.hubMember.hubAsset;
   const hub = Object.hasOwn(listing, 'hub') ? listing.hub : undefined;
   return hub !== undefined && Object.hasOwn(hub, 'tokens') && eq(withdrawAsset, member) && !eq(src.hubAsset, member) && Object.keys(hub.tokens).some((a) => eq(a, member));
 }
 
 /**
- * The end of a USDC bridge to Sonic itself, after its approval and deposit: the withdrawal of exactly w = amount ×
- * 10^(18−srcDecimals) of Sonic's USDC from the vault, then, as the fourth call, a plain `transfer(recipient,
- * delivered)` on Sonic's USDC token itself (the vault's member there: no hub asset manager and no hub asset in
- * between), with no value, delivered = w / 10^12 exactly (no dust either way), to the user's one EVM address
- * (ownRecipient's EVM rule). Every other target, function, value, amount or recipient is not read, with the spoke
- * bridge's words. Nothing on Sonic is signed by the user: the hub wallet runs these calls.
+ * The bridge vaults `listing` reads (SODAX_BRIDGE_VAULTS, in its order): the USDC vault for every caller; the USDT vault
+ * only when the listing has its own `hub` member whose own `tokens` list Sonic's USDT (that vault's member there). For
+ * every other caller a USDT deposit with the bridge's four calls reads as a bridge of an asset other than USDC, as
+ * before the USDT vault was read.
  */
-function sonicBridgeDelivery(withdraw: readonly AbiValue[], transferCall: AbiValue, withdrawn: bigint, src: { readonly decimals: number }, amount: bigint, receivers: SodaxReceivers): Omit<SodaxBridge, 'fromChain'> {
-  const member = SODAX_USDC_VAULT_HUB_MEMBER;
+function bridgeVaultsOf(listing: SodaxAssetListing): readonly SodaxBridgeVault[] {
+  const hub = Object.hasOwn(listing, 'hub') ? listing.hub : undefined;
+  const takes = (v: SodaxBridgeVault): boolean => v.symbol === 'USDC' || (hub !== undefined && Object.hasOwn(hub, 'tokens') && Object.keys(hub.tokens).some((a) => eq(a, v.hubMember.hubAsset)));
+  return SODAX_BRIDGE_VAULTS.filter(takes);
+}
+/** The words for a bridge of a token no vault `vaults` lists: "a bridge of an asset other than USDC" (or "USDC or USDT"). */
+const otherAsset = (vaults: readonly SodaxBridgeVault[]): string => `a bridge of an asset other than ${vaults.map((v) => v.symbol).join(' or ')}`;
+
+/**
+ * The end of a bridge to Sonic itself, after its approval and deposit: the withdrawal of exactly w = amount ×
+ * 10^(18−srcDecimals) of the source vault's member on Sonic (Sonic's USDC, or Sonic's USDT) from that vault, then, as
+ * the fourth call, a plain `transfer(recipient, delivered)` on that token itself (the vault's member there: no hub asset
+ * manager and no hub asset in between), with no value, delivered = w / 10^12 exactly (no dust either way), to the
+ * user's one EVM address (ownRecipient's EVM rule). Every other target (the other vault's member on Sonic included),
+ * function, value, amount or recipient is not read, with the spoke bridge's words. Nothing on Sonic is signed by the
+ * user: the hub wallet runs these calls.
+ */
+function sonicBridgeDelivery(withdraw: readonly AbiValue[], transferCall: AbiValue, withdrawn: bigint, src: BridgeSource, amount: bigint, receivers: SodaxReceivers): Omit<SodaxBridge, 'fromChain'> {
+  const member = src.vault.hubMember;
   if (uintOf(withdraw[1]) !== withdrawn) unknownCall('a bridge withdrawal that differs from the deposit');
   const [to, delivered] = bridgeCall(transferCall, member.hubAsset, ERC20_TRANSFER, 'transfer');
   if (uintOf(delivered) * 10n ** BigInt(18 - member.decimals) !== withdrawn) unknownCall('a bridge delivering a different amount');
   const recipient = ownRecipient(addressOf(to), 'evm', receivers);
-  return { symbol: 'USDC', amount: decimalAmount(amount, src.decimals), toChain: SODAX_HUB_DESTINATION.name, recipient };
+  return { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: SODAX_HUB_DESTINATION.name, recipient };
 }
 
 /** One hub call of the bridge: on exactly `target`, with no value, its calldata decoded as exactly `what`. */
@@ -801,36 +842,50 @@ function bridgeCall(item: AbiValue, target: string, what: ReturnType<typeof fn>,
 function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: bigint, receivers: SodaxReceivers | undefined, listing: SodaxAssetListing, source: SodaxNetwork): SodaxBridge {
   // The source is the deposit's own network's member (a spoke member: the entry points have already required the
   // listing to have that network, so for EVM and Stellar this is the listed member it always was; Sui as a source
-  // or Solana as a source doesn't need the receivers to name it).
-  const src = SODAX_USDC_VAULT_MEMBERS.find((m) => eq(m.hubAsset, hubAsset) && m.network === source.id);
-  if (!src) return unknownCall('a bridge of an asset other than USDC');
+  // or Solana as a source doesn't need the receivers to name it), in a vault the caller reads (bridgeVaultsOf). That
+  // member's vault is the only one the four calls may name.
+  const vaults = bridgeVaultsOf(listing);
+  const vault = vaults.find((v) => v.members.some((m) => eq(m.hubAsset, hubAsset) && m.network === source.id));
+  const member = vault?.members.find((m) => eq(m.hubAsset, hubAsset) && m.network === source.id);
+  if (!vault || !member) return unknownCall(otherAsset(vaults));
   if (!receivers) return unknownCall('a bridge whose recipient can’t be checked');
   if (amount <= 0n) return unknownCall('a bridge of nothing');
-  const read = checkBridgeVaultCalls(items, src, amount, receivers, listing);
+  const read = checkBridgeVaultCalls(items, { hubAsset: member.hubAsset, decimals: member.decimals, network: member.network, vault }, amount, receivers, listing);
   return { symbol: read.symbol, amount: read.amount, fromChain: source.name, toChain: read.toChain, recipient: read.recipient };
 }
 
-/** The source of a bridge's vault calls: a vault member's USDC hub asset, its decimals and its network's id. */
+/**
+ * The source of a bridge's vault calls: a vault member's hub asset (or, from Sonic, the vault's member there), its
+ * decimals, its network's id, and its vault's row, which every call is bound to.
+ */
 interface BridgeSource {
   readonly hubAsset: string;
   readonly decimals: number;
   readonly network: string;
+  readonly vault: SodaxBridgeVault;
 }
 
 /**
- * The four calls of the USDC bridge from `src` (checkBridgeCalls's, in its order, with the same words):
+ * The four calls of the bridge from `src` (checkBridgeCalls's, in its order, with the same words):
  * `[approve(vault, amount) on src, deposit(src, amount) on vault, withdraw(dstHub, w) on vault, transfer(dstHub,
- * recipient, delivered, 0x) on the hub asset manager]`. The destination is a vault member on a network the caller
- * lists (listedNetworks) other than the source's, delivered to the user's own wallet there (ownRecipient). Throws Unread
- * for anything else. The caller has already pinned the source and the amount (above 0) and required the receivers.
+ * recipient, delivered, 0x) on the hub asset manager]`, where the vault is the source's own (`src.vault`: the sodaUSDC
+ * or the sodaUSDT vault) in all three places and the destination is a member of that same vault, on a network the
+ * caller lists (listedNetworks) other than the source's, delivered to the user's own wallet there (ownRecipient). Any
+ * spoke member of the vault may be the destination (Base to Arbitrum directly, as Sonic to Base). Throws Unread for
+ * anything else, a call naming the other vault or the other vault's members included. The caller has already pinned
+ * the source and the amount (above 0) and required the receivers.
  */
 function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing): Omit<SodaxBridge, 'fromChain'> {
   // Exactly the four calls, whatever the caller has counted.
   if (items.length !== 4) unknownCall('Sodax hub calls of an unexpected shape');
-  const b = SODAX.bridge;
-  const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
-  // The destination is a member on a listed network.
-  const destinations = SODAX_USDC_VAULT_MEMBERS.filter((m) => listed.has(m.network));
+  const b = { vault: src.vault.vault, hubAssetManager: SODAX.bridge.hubAssetManager };
+  const listed = listedNetworks(listing, receivers);
+  // The destination is a member of the source's own vault on a listed network whose token there the listing lists (by
+  // its hub asset): a network listed without that token is no destination of this vault's bridge.
+  const destinations = src.vault.members.filter((m) => {
+    const to = listed.find((n) => n.id === m.network);
+    return to !== undefined && outputAsset(listing, to, m.hubAsset) !== undefined;
+  });
 
   const [approveCall, depositCall, withdrawCall, transferCall] = items as [AbiValue, AbiValue, AbiValue, AbiValue];
   const approve = bridgeCall(approveCall, src.hubAsset, ERC20_APPROVE, 'approve');
@@ -842,8 +897,8 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   const withdraw = bridgeCall(withdrawCall, b.vault, VAULT_WITHDRAW, 'withdraw');
   const withdrawn = amount * 10n ** BigInt(18 - src.decimals);
   const withdrawAsset = addressOf(withdraw[0]);
-  // Sonic itself: only for a listing whose `hub` member lists Sonic's USDC (sonicBridgeDelivery); otherwise a
-  // withdrawal of it matches no member below, as before.
+  // Sonic itself: only for a listing whose `hub` member lists the vault's member there (sonicBridgeDelivery);
+  // otherwise a withdrawal of it matches no member below, as before.
   if (deliversOnSonic(listing, src, withdrawAsset)) return sonicBridgeDelivery(withdraw, transferCall, withdrawn, src, amount, receivers);
   // Another listed member, on another network: a bridge back to the source's own network is not read.
   const dst = destinations.find((m) => m.network !== src.network && eq(m.hubAsset, withdrawAsset));
@@ -857,7 +912,7 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   if (from0xHex(bytesOf(transfer[3])).length !== 0) unknownCall('a bridge transfer carrying data');
 
   const to = networkOf(dst);
-  return { symbol: 'USDC', amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
+  return { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
 }
 
 // ---- shared with the reader of a bridge that starts on Sonic (sodax-sonic-bridge.ts) ----
@@ -866,6 +921,8 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
 // run the bridge's vault calls without a reader's own contract, network and source checks before them.
 export {
   addressOf as bridgeAddressOf,
+  bridgeVaultsOf,
+  otherAsset as bridgeOtherAsset,
   bytesOf as bridgeBytesOf,
   checkBridgeVaultCalls,
   decodeOr as bridgeDecodeOr,

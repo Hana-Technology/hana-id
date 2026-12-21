@@ -49,6 +49,8 @@ const RED_FIRST: HanaEnv = Object.freeze({ ...ON, rejectMainOnRed: true as const
 let win: FakeWindow;
 let vault: RemoteWindow;
 let page: ReturnType<typeof startApprovePage>;
+/** The window's clock, when a test gives one; NOW otherwise. */
+let clock: (() => number) | null = null;
 
 function start(env: HanaEnv): void {
   page?.stop();
@@ -56,7 +58,7 @@ function start(env: HanaEnv): void {
   win = new FakeWindow('/approve');
   vault = remoteWindow();
   win.opener = asWindow(vault);
-  page = startApprovePage({ win, env, isGesture: () => true, now: () => NOW, fetch: async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x0' }), { status: 200 }) });
+  page = startApprovePage({ win, env, isGesture: () => true, now: clock ?? (() => NOW), fetch: async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x0' }), { status: 200 }) });
   win.dispatch('focus');
 }
 
@@ -97,6 +99,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   page?.stop();
+  clock = null;
   list.current = null;
   list.notes = null;
   vi.useRealTimers();
@@ -332,6 +335,22 @@ describe('the mainnet demo’s banner (D1078: its two lines move into the card)'
     expect(document.querySelector('.demo-swap-minimum')).not.toBeNull();
     shown(ON, BASE_SWAP, demo);
     expect(document.querySelector('.demo-swap')).not.toBeNull();
+  });
+
+  it('reads the clock once for the card and the view: the lines go only with the card, whenever the deadline comes', () => {
+    // A clock a second later at every read, started at each second before the swap's deadline (the fixtures' NOW + 10
+    // minutes): if the card check and the view read it apart, the deadline could come between them.
+    const deadlineMs = NOW + 600_000;
+    const seen = new Set<boolean>();
+    for (let before = 1; before <= 40; before++) {
+      let t = deadlineMs - before * 1000;
+      clock = () => (t += 1000) - 1000;
+      shown(ON, BASE_SWAP, demo, SIGNED);
+      const card = title() === 'Swap on Sodax';
+      seen.add(card);
+      expect(document.querySelector('.demo-swap') === null, `${before} s before`).toBe(card);
+    }
+    expect([...seen].sort()).toEqual([false, true]);
   });
 
   it('drops the bridge’s line the same way', () => {

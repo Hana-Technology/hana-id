@@ -17,7 +17,7 @@
 // (its relay id; checked before the hub calls are read); a swap's intent must be the user's own (creator, source chain
 // and address), with no named solver, no intent data (no partner fee, no delivery hook; a caller that passes
 // `fees: 'read'` also takes exactly one partner fee entry, read whole, and nothing else), not partly fillable, and a
-// deadline that exists and, unless the caller only shows the receiver, is at most an hour away; a bridge spends exactly
+// deadline that exists and, unless the caller only shows the receiver, is still ahead and at most an hour away; a bridge spends exactly
 // the deposit. A swap or bridge may deliver only to a network the caller's listing has, and a swap's output is a listed
 // asset of that destination network, never another network's. What comes out goes to the user's own wallet when the
 // caller passes the user's wallets, and is only read (canonically) when it passes 'shown'.
@@ -252,7 +252,8 @@ export interface SodaxPayoutListing {
  * the encoded form the hub receives). This is the only mode that checks where the output goes.
  *
  * `'shown'` is NOT a safety check: it skips two checks. The recipient is only read (canonically, so it can be shown),
- * never bound to the user's wallets, and a swap's deadline isn't held to the hour (the device's clock could disagree).
+ * never bound to the user's wallets, and a swap's deadline isn't held to be still ahead and within the hour (the
+ * device's clock could disagree).
  * It is only for a caller that shows the recipient and the deadline to the user after another party (the vault) has
  * read the same bytes with `wallets` and refused anything else. Omitted: a bridge or a swap is `unread`. In every mode
  * the deposit's spoke `to` must be the signing address's own hub wallet (checked offline from the signing address).
@@ -540,7 +541,7 @@ function outputAsset(listing: SodaxAssetListing, to: SodaxDestination, hubAsset:
  * own hub wallet, from the signing address on the deposit's chain, for a listed asset on a Sodax chain, delivered to the
  * user's own wallet there, with no named solver and no intent data (with `fees: 'read'`: none, or exactly one partner
  * fee entry, swapFeeEntry, whose fee and the input together are at most the approval), not partly fillable (so the
- * minimum is a total), and with a deadline that exists and is at most an hour away (an intent must expire: nothing here
+ * minimum is a total), and with a deadline that exists, is still ahead and is at most an hour away (an intent must expire: nothing here
  * reads a cancel). The intent's id, minimum output and fee aren't checked against a value; they are returned to be shown.
  */
 function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: SodaxSpokeDeposit, listing: SodaxAssetListing, receivers: SodaxReceivers | undefined, fees?: 'read'): SodaxSwap {
@@ -565,10 +566,14 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   const partial = items[7];
   if (!partial || partial.kind !== 'bool' || partial.value) unknownCall('a swap that can be partly filled');
   const deadline = uintOf(items[6]);
-  // The popup's clock is the device's: it could disagree with the vault's and hide a swap's details, so only the vault
-  // applies the upper limit (it has already done so by the time the popup shows the request). 'shown' skips it: it is
-  // not a check (SodaxReceivers).
-  if (deadline === 0n || (receivers !== 'shown' && deadline > BigInt(Math.floor(spoke.nowMs / 1000) + SWAP_DEADLINE_LIMIT_SECONDS))) unknownCall('a swap with no deadline, or one more than an hour away');
+  // The deadline must be after now (one that has come leaves no time to fill the intent, and the deposit would only sit
+  // in the user's hub wallet) and at most an hour away. No margin: Sodax's SDK sets a deadline 5 minutes after the hub's
+  // latest block and Hana's sample 10 minutes after the device's clock, far more than the server-corrected clock is
+  // off from either. The popup's clock is the device's: it could disagree with the vault's and hide a swap's details,
+  // so only the vault applies both limits (it has already done so by the time the popup shows the request). 'shown'
+  // skips them: it is not a check (SodaxReceivers).
+  const nowSeconds = BigInt(Math.floor(spoke.nowMs / 1000));
+  if (deadline === 0n || (receivers !== 'shown' && (deadline <= nowSeconds || deadline > nowSeconds + BigInt(SWAP_DEADLINE_LIMIT_SECONDS)))) unknownCall('a swap with no deadline, a past one, or one more than an hour away');
   const minOutputAmount = uintOf(items[5]);
   return {
     toChain: dst.name,

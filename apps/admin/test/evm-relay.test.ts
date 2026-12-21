@@ -7,7 +7,7 @@ import { type EvmRelayChainView, type EvmRelayDetail, type EvmRelayRecordView, S
 import { PLAYBOOKS } from '@hana-id/playbooks';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STATE_LABELS, actWords, evmRelayActRoute, evmRelayDetailRoute, explainChain, haltExplained, recordPlain, refusalWords, testEth, toolsOffered } from '../src/evm-relay.ts';
+import { STATE_LABELS, actWords, evmRelayActRoute, evmRelayDetailRoute, explainChain, haltExplained, recordPlain, refusalWords, SONIC_COIN, SONIC_TEST_COIN, SONIC_TESTNET_EXPLORER, testCoin, testCoinUp, toolsOffered } from '../src/evm-relay.ts';
 import type { RouteCtx } from '../src/routes.ts';
 import { SECURITY_EVENT_PLAYBOOKS, withWords } from '../src/security.ts';
 import { STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, overrideBinding, stubNetwork, uid } from './helpers.ts';
@@ -43,6 +43,32 @@ function view(over: Partial<EvmRelayChainView> = {}, relayer: Record<string, unk
 }
 const record = (slot: number, over: Partial<EvmRelayRecordView> = {}): EvmRelayRecordView => ({ slot, kind: 'action', onChain: false, taken: true, cancelling: false, sentAt: NOW - 600_000, deadlineAt: NOW - 86_400_000, copies: [{ hash: HASH, kind: 'action' }], refusedCode: null, app: { id: 'app_demo', name: 'Journear demo' }, ...over });
 const halt = (reason: string, slot: number | null = 7, code: string | null = null) => ({ halted: { reason, since: NOW - 600_000, slot, code } });
+
+describe('Sonic testnet (14601): the chain’s own coin and explorer', () => {
+  it('the tile’s title, every amount in test S, SonicScan links; Base Sepolia keeps test ETH', () => {
+    const sonic = explainChain(view({ chainId: 14601 }), NOW);
+    expect(sonic.title).toBe('Gas sponsorship (Sonic testnet)');
+    expect([SONIC_TEST_COIN, SONIC_COIN, SONIC_TESTNET_EXPLORER]).toEqual(['test S', 'S', 'SonicScan (testnet)']);
+    expect(sonic.lines.find((l) => l.label === 'Money in the wallet')?.detail).toBe('0.112 test S · low below 0.05 test S');
+    expect(sonic.lines.find((l) => l.label === 'Spent today')?.detail).toBe('0.003 test S of the 0.02 test S daily budget (15%), counting the most each waiting one can cost');
+    expect(sonic.walletUrl).toBe(`https://testnet.sonicscan.org/address/${RELAYER}`);
+    const low = explainChain(view({ chainId: 14601, balance: { ok: true, wei: (10n * MILLI).toString() } }), NOW);
+    expect(low.explained!.steps[0]).toBe('Send at least 0.07 test S to the relayer wallet (its address is below) from the Sonic testnet faucet (testnet.soniclabs.com/account).');
+    const money = explainChain(view({ chainId: 14601, balance: { ok: true, wei: '0' } }, halt('relayer_cannot_send', 42, 'insufficient_funds')), NOW);
+    const stuck = explainChain(view({ chainId: 14601 }, halt('stuck_past_deadline', 7)), NOW);
+    for (const p of [sonic, low, money, stuck]) expect(JSON.stringify(p), p.state).not.toMatch(/\bETH\b/u);
+    expect(stuck.explained!.steps[0]).toBe('Check the wallet’s balance below. If it is low, send test S to the relayer wallet.');
+    expect(explainChain(view(), NOW).lines.find((l) => l.label === 'Money in the wallet')?.detail).toBe('0.112 test ETH · low below 0.05 test ETH');
+    expect(explainChain(view(), NOW, undefined).title).toBe('Gas sponsorship (Base Sepolia)');
+    expect(explainChain(view({ chainId: 84532 }, halt('stuck_past_deadline', 7)), NOW).explained!.steps[0]).toBe('Check the wallet’s balance below. If it is low, send test ETH to the relayer wallet.');
+  });
+
+  it('a tool’s answer and the amounts on Sonic say test S', () => {
+    const w = actWords('resume', null, { done: false, refused: 'relayer_cannot_send' }, 14601, { reason: 'stuck_past_deadline', slot: 7, code: null });
+    expect(w.steps[0]).toBe('Check the wallet’s balance below. If it is low, send test S to the relayer wallet.');
+    expect([testCoin(10n ** 18n, SONIC_TEST_COIN), testCoinUp(1n, SONIC_TEST_COIN), testCoin(2n * 10n ** 13n, 'test ETH')]).toEqual(['1 test S', '0.0001 test S', '0.00002 test ETH']);
+  });
+});
 
 describe('the words of each state', () => {
   it('working, not set up, low on money, paused: a plain label, a sentence and numbered steps, the code for engineers apart', () => {
@@ -86,7 +112,7 @@ describe('the words of each state', () => {
     const paused = explainChain(local, NOW);
     expect(paused.explained!.steps[0]).toBe('Check the relayer wallet’s recent transactions (ask an engineer if you can’t). If money went out in transfers nobody at Journear made, stop: tell an engineer now and don’t send money.');
     expect(paused.walletUrl).toBeNull();
-    const none = { chain: 'the local test network', faucet: 'a faucet', explorer: null, refill: '0.07 test ETH' };
+    const none = { chain: 'the local test network', coin: 'test ETH', faucet: 'a faucet', explorer: null, refill: '0.07 test ETH' };
     const all = [haltExplained({ reason: 'relayer_cannot_send', slot: 3, code: 'nonce_too_low' }, none), haltExplained({ reason: 'relayer_cannot_send', slot: 3, code: 'insufficient_funds', leakSeen: true }, none)];
     expect(all[0]!.steps).toContain('After that, the engineer checks the relayer wallet’s recent transactions for any nobody at Journear sent.');
     for (const e of all) for (const step of e.steps) expect(step).not.toMatch(/explorer/iu);
@@ -98,8 +124,8 @@ describe('the words of each state', () => {
   it('every halt reason and refusal code has its own sentence and steps, and none uses a protocol word outside the code', () => {
     // A refusal's words keep to the same rule.
     for (const code of ['not_halted', 'incomplete_check', 'rpc_unavailable', 'no_record', 'nonce_not_consumed_at_confirmed_depth', 'receipt_found', 'key_mismatch', 'nonce_mined', 'no_valid_replacement', 'fee_cap_too_low', 'record_exists', 'not_below_next_nonce', 'not_the_chains_next_nonce', 'below_next_nonce', 'unmined_records', 'chain_count_differs', 'no_state', 'not_past_deadline', 'key_confirmation_required', 'invalid_request', 'relayer_unbound', 'relayer_unavailable', 'relayer_timeout', 'internal'])
-      expect(refusalWords(code, 7, { chain: 'Base Sepolia', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' }), code).not.toMatch(STAFF_JARGON);
-    const w = { chain: 'Base Sepolia', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' };
+      expect(refusalWords(code, 7, { chain: 'Base Sepolia', coin: 'test ETH', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' }), code).not.toMatch(STAFF_JARGON);
+    const w = { chain: 'Base Sepolia', coin: 'test ETH', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' };
     const cases: [string, string | null][] = [
       ['relayer_cannot_send', 'insufficient_funds'],
       ['relayer_cannot_send', 'fee_cap_too_low'],
@@ -135,7 +161,7 @@ describe('the words of each state', () => {
   });
 
   it('every halt that means the key may be someone else’s: the engineer first, slot tools are the engineer’s, never a refill, Resume only on the engineer’s word', () => {
-    const w = { chain: 'Base Sepolia', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' };
+    const w = { chain: 'Base Sepolia', coin: 'test ETH', faucet: 'a faucet', explorer: 'Basescan', refill: '0.07 test ETH' };
     const leaks: [string, string | null][] = [['nonce_consumed_elsewhere', null], ['nonce_gap', null], ['foreign_transactions', null], ['relayer_cannot_send', 'replacement_underpriced'], ['relayer_cannot_send', 'sender_restricted'], ['relayer_cannot_send', 'nonce_too_low'], ['relayer_cannot_send', 'nonce_too_high']];
     for (const [reason, code] of leaks) {
       const e = haltExplained({ reason, slot: 7, code }, w);
@@ -211,7 +237,7 @@ describe('the words of each state', () => {
   });
 
   it('amounts in test ETH, small ones not hidden', () => {
-    expect([testEth(0n), testEth(10n ** 18n), testEth(1234n * 10n ** 14n), testEth(2n * 10n ** 13n), testEth(1n)]).toEqual(['0 test ETH', '1 test ETH', '0.1234 test ETH', '0.00002 test ETH', '0.00000001 test ETH']);
+    expect([testCoin(0n, 'test ETH'), testCoin(10n ** 18n, 'test ETH'), testCoin(1234n * 10n ** 14n, 'test ETH'), testCoin(2n * 10n ** 13n, 'test ETH'), testCoin(1n, 'test ETH')]).toEqual(['0 test ETH', '1 test ETH', '0.1234 test ETH', '0.00002 test ETH', '0.00000001 test ETH']);
   });
 });
 
@@ -249,7 +275,7 @@ describe('D890: a pause for money that restarts by itself after a refill, in wor
     for (const b of [5021n * 10n ** 13n, W]) {
       const p = money(b);
       expect([p.state, p.label, p.severity]).toEqual(['restarting', 'Restarting by itself', 'warning']);
-      expect(p.explained!.why).toBe(`The relayer wallet has money again (${testEth(b)}). Gas sponsorship restarts by itself within 2 minutes.`);
+      expect(p.explained!.why).toBe(`The relayer wallet has money again (${testCoin(b, 'test ETH')}). Gas sponsorship restarts by itself within 2 minutes.`);
       expect(p.explained!.steps).toEqual(['Nothing to do: don’t send more money, and you don’t need to press Resume.', 'If it still says this after 2 minutes, press Check again. If it is still paused then, press Resume on the Gas sponsorship page.']);
       expect([p.explained!.why, ...p.explained!.steps].join(' ')).not.toMatch(/Send at least|faucet/u);
     }

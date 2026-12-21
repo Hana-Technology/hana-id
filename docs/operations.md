@@ -14407,7 +14407,9 @@ with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 2
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
-**The GitHub pre-release (D1195, the way a partner gets an SDK now).** After the tag exists and the tarballs are built
+**The GitHub pre-release (D1195, the way a partner gets an SDK; D1202: for 0.10.0 only, so it waits).** The 2026-12-21 release
+tags `sdk-v0.9.0` on the deployed commit but does **not** make a 0.9.0 pre-release: SDK 0.10.0 is held so it ships with Sonic
+(D1202), and the first pre-release is that one; Sodax gets no new SDK until then. After the tag exists and the tarballs are built
 as above (so `pack:check` has passed), the files go on a GitHub pre-release of the public repository
 `Hana-Technology/hana-id`, tag `sdk-v<x>`. The pre-release is a publication on GitHub, so **the Tech Lead approves each
 one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
@@ -14478,8 +14480,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
 **State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
-**public npm under `@hana-id`**, from this one manual workflow, with provenance. CI stays off. Nothing is on npm yet;
-until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above).
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. Nothing is on npm yet;
+until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above), which
+D1202 moved to SDK 0.10.0: no pre-release exists until then. This workflow is manual, so it doesn't depend on hosted CI
+(D1200 turns hosted CI back on after the Tech Lead's settings steps; see "CI and git").
 
 1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
    npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
@@ -14598,7 +14602,12 @@ What follows is the original checklist; where it disagrees with the state above,
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well.
+  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. **D1200 (2026-12-21,
+  amending D985): hosted CI goes back on** once the Tech Lead has changed the three Actions settings and checked the $0
+  budget (`go-live-after-freeze.md` 0.7 and 0.8); not done yet, so until the Tech Lead enables it the paragraph above
+  still holds. D1200 also moves batch checks to the Mac mini over SSH (the laptop as fallback; `verify --full` before a
+  deploy stays on the laptop, where the deploy stamp is); the mini isn't set up yet, so every check runs on the laptop
+  today.
   - **Free only while both hold**: the repository is **public**, and every job runs on a **standard GitHub-hosted
     runner** (`runs-on: ubuntu-latest`). GitHub's billing docs (checked 2026-11-18): "Standard GitHub-hosted runners
     in public repositories" are free and don't use the included minutes; "Larger runners are billed for public

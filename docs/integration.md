@@ -320,12 +320,18 @@ at the top). A new environment means a new release.
 ### Release notes
 
 **0.10.0** (after 0.9.0, **not yet published**: until Journear sends you its tarballs, stay on 0.9.0; same
-environments: `sandbox-dev`). **Nothing to change**: code written for 0.9.0 builds and works as it is, unless it lists
-every network `hana.solana.signTransaction`, `hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a
-type of its own: add `'mainnet'`. Replace all the tarballs you use together (they depend on each other at `^0.10.0`).
+environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
+other code written for 0.9.0 builds and works as it is, unless it lists every network `hana.solana.signTransaction`,
+`hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Replace all
+the tarballs you use together (they depend on each other at `^0.10.0`).
 
-In short: the SDK can sign on **Solana and Sui mainnet, for Journear's own demo only**. For your app a mainnet
-request is still refused.
+In short: the SDK can ask for Solana and Sui mainnet signatures, but only Journear's own demo gets them. For your app
+a mainnet request is still refused.
+
+- Removed from `@hana-id/core/decode`: `SODAX_PAYOUT_NETWORKS`, `SODAX_USDC_VAULT_PAYOUT_MEMBERS` and the types
+  `SodaxPayoutNetwork`, `SodaxPayoutNetworkId`, `SodaxPayoutNetworkName`, `SodaxUsdcVaultPayoutMember`. Use
+  `SODAX_NETWORKS` and `SODAX_USDC_VAULT_MEMBERS` (same entry point) and the types `SodaxNetwork`, `SodaxNetworkId`,
+  `SodaxNetworkName`, `SodaxUsdcVaultMember`.
 
 - New: `hana.solana.signTransaction` and `hana.sui.signTransaction` take `network: 'mainnet'` too, and so do
   `registerSodaxSolanaWallet`, `createSodaxSolanaProvider`, `registerSodaxSuiWallet` and `createSodaxSuiProvider`
@@ -345,6 +351,9 @@ request is still refused.
   Solana yet: for now it ends in `4100`. `sodaxData` beside any other transaction is refused (`4100`,
   `solana_other_program`). New exports: `SODAX_DEPOSIT_NEEDS_RAW_MODE`, `SODAX_DEPOSIT_NOT_ON_DEVNET` and the types
   `SodaxSolanaRawDeposit`, `SodaxSolanaDepositSent` (`@hana-id/sodax/solana`), `sodaxHubWallet` (`@hana-id/core`).
+- New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
+  (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
+  lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
 - Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL` and `SUI` once Journear Passport's
   side of your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices
   are live (before, it covered the four EVM and Stellar ones). A demo swap whose minimum output is worth under 80% of

@@ -115,7 +115,7 @@ async function approved(s: S, bytes: Uint8Array, takes = true) {
 
 describe('a Sodax deposit from Sui in the staff demo, with the entries live (a test list)', () => {
   it.each([BRIDGE, SWAP])('%s: both providers vouch for its coins, the window gets the wide ownAddresses, the signature covers the bytes', async (name) => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, name);
     holds(s, bytes);
@@ -169,7 +169,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('H an older window (no hana:approve-takes): refused in the Tech Lead’s words, never shown, nothing signed', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, BRIDGE);
     holds(s, bytes);
@@ -182,7 +182,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('H the deposit’s token coin is someone else’s on one provider: refused before any popup (sui_coin_unknown)', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, BRIDGE);
     holds(s, bytes);
@@ -199,7 +199,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('H a mainnet provider down: refused before any popup (sui_rpc_unavailable)', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, BRIDGE);
     holds(s, bytes);
@@ -210,7 +210,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('H Sodax’s package upgraded (another package given Sodax’s own Config and State): refused in the Tech Lead’s words, nothing fetched', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const pkg = reviews.REVIEWED_PROGRAMS.find((e) => e.network === 'sui')!.program;
     const bytes = replaceAll(depositFor(s, BRIDGE), parseSuiAddress(pkg), Uint8Array.from({ length: 32 }, () => 0x5d));
@@ -227,7 +227,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
     ['a foreign hub wallet (the bridge)', BRIDGE, { hub: 'fixture' }],
     ['a foreign hub wallet (the swap)', SWAP, { hub: 'fixture' }],
   ] as const)('H %s: refused as the demo maps it (mainnet_demo_wrong_destination), before any provider or popup', async (_name, name, o) => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, name, o);
     holds(s, bytes);
@@ -250,8 +250,19 @@ describe('a Sodax deposit from Sui, every other case refused before any popup', 
     expect(s.t.browser.backend.suiMainnetCalls).toEqual([]);
   });
 
+  it.each([BRIDGE, SWAP])('H %s with only the Sui entries live, the Base end missing: mainnet_demo_unknown_call, nothing signed', async (name) => {
+    live('sodax-sui-swap', 'sodax-sui-bridge');
+    const s = await session();
+    const bytes = depositFor(s, name);
+    holds(s, bytes);
+    const reply = await s.t.request('sui_signTransaction', params(bytes));
+    expect(reply.result).toBeUndefined();
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', chain: 'sui', network: 'mainnet' } });
+    expect(popups(s.t)).toHaveLength(0);
+  });
+
   it('H a bridge entry live, a swap asked for: mainnet_demo_unknown_call', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, SWAP);
     holds(s, bytes);
@@ -267,7 +278,7 @@ describe('a Sodax deposit from Sui, every other case refused before any popup', 
     ['an env without Sui mainnet’s view', { env: { ...ON, suiMainnet: undefined } as HanaEnv }],
     ['an env without the Sui mainnet sends flag', { env: { ...ON, suiMainnetSends: undefined } as HanaEnv }],
   ])('H %s: mainnet_not_allowed, nothing fetched from a mainnet provider', async (_name, o) => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session(o);
     const bytes = depositFor(s, BRIDGE);
     holds(s, bytes);
@@ -278,7 +289,7 @@ describe('a Sodax deposit from Sui, every other case refused before any popup', 
   });
 
   it('H the same bytes said to be testnet: today’s rule (a Move call), the Sodax option never applies', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, BRIDGE);
     const reply = await s.t.request('sui_signTransaction', { network: 'testnet', transaction: base64Encode(bytes) });

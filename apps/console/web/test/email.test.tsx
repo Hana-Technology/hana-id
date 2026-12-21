@@ -157,12 +157,18 @@ describe('EmailLogin', () => {
 
   it('waiting: one re-read at the unlock time on the server’s clock (the reader’s 3 h slow), then Execute; no polling', async () => {
     const real = fromLocalNoon();
-    const serverT = real();
-    const unlockAt = serverT + 300;
+    // The server's time is taken when the page's read is answered, not when the test starts: however long the page
+    // takes to get that far, the unlock 300 ms later is still ahead in its first answer.
+    let serverT = 0;
+    let unlockAt = 0;
     let reads = 0;
     signedIn({});
     routes[API] = () => {
       reads++;
+      if (reads === 1) {
+        serverT = real();
+        unlockAt = serverT + 300;
+      }
       return { body: { ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt, executable: real() >= unlockAt } }, now: real() } };
     };
     vi.spyOn(Date, 'now').mockImplementation(() => real() - 3 * H);

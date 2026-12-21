@@ -15141,6 +15141,10 @@ What follows is the original checklist; where it disagrees with the state above,
     asks for 20 at the narrower width: Chromium on Linux draws a classic 15 px scrollbar inside the viewport (macOS
     overlays it), so taking 17 px off the window as well made the content 32 px narrower there. The check now takes
     off only what the browser's own scrollbar doesn't already take.
+    Six admin e2e tests (owner confirmation, partner labels, platform keys) failed there with `internal`: CI runs Node
+    22, the laptop and the Mac mini Node 24, and Node 22's `node:sqlite` won't bind an ArrayBuffer (a label notice's
+    cancel hash, a platform key's bytes), which D1 stores as a BLOB. The local stack's D1 (`apps/e2e/src/server/d1.ts`)
+    now binds one as its bytes on both.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

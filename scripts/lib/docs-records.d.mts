@@ -9,7 +9,7 @@ export const RELEASED_SDK_VERSION: string;
 export function integrationPointer(sdkVersion: string): string;
 export const POINTER_DOCS: readonly string[];
 export const PARTNER_DOCS: readonly string[];
-export function expectedHead(doc: string, sdkVersion: string): string | null;
+export function expectedHead(doc: string): string | null;
 export function historyPath(doc: string): string;
 export function branchSlug(branch: string): string;
 export const NOTE_NAME: RegExp;

@@ -15135,6 +15135,12 @@ What follows is the original checklist; where it disagrees with the state above,
     CPU time moves only at the scheduler's tick, so the tests now time with the first clock that moves in steps of
     at most 0.05 ms in each of several measurements where they run, the whole-process CPU time first on Linux
     (`packages/console-core/test/cpu-cost.ts`).
+    The next runs (2026-12-21, fixed in `fix/ci-on-github-2`): `apps/admin`'s "no 'free network fees'" check, one
+    test looping over all 23 status preview scenarios, ran past vitest's 5 s on the 2-core runner; it is now one test
+    per scenario. And the e2e "the other states" check of `approval-preview.spec.ts` found 8 px under the fee where it
+    asks for 20 at the narrower width: Chromium on Linux draws a classic 15 px scrollbar inside the viewport (macOS
+    overlays it), so taking 17 px off the window as well made the content 32 px narrower there. The check now takes
+    off only what the browser's own scrollbar doesn't already take.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

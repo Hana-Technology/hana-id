@@ -5,14 +5,15 @@
 // a stale page said plainly, no browser dialog, and text only.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Answer, type Call, boot, closeWindow } from './boot.ts';
-// The scenario names at collection, for one test each (loading the module here, outside any timed hook).
-import { SCENARIOS } from './preview-status.ts';
 
 afterEach(closeWindow);
 
 type Scenario = 'green' | 'fees-working' | 'fees-paused-money' | 'fees-money-arrived' | 'fees-auto-restarted' | 'fees-money-limit' | 'fees-money-limit-refilled' | 'fees-paused-money-leak' | 'fees-paused-key' | 'fees-low';
 type Fake = { status: number; body: unknown };
 const MODULE = './preview-status.ts';
+// The scenario names at collection, for one test each: loaded here, outside any timed hook, and through a name
+// (not a static import), so this project's typecheck doesn't take in the Worker's sources.
+const { SCENARIOS } = (await import(MODULE)) as { SCENARIOS: readonly string[] };
 const status = {} as Record<Scenario, Record<string, unknown>>;
 const detail = {} as Record<Scenario, Fake>;
 /** The Worker's answers to the two tool calls the tests make (boot's fetch answers synchronously). */

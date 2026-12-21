@@ -13,46 +13,70 @@
 // only at the scheduler's tick, every 1 to 4 ms, where macOS's moves by the microsecond. Sizing a sample, a call well
 // under a tick read as 0 ms, so it was repeated 2,000 times instead of the few that fill 2 ms, a long text's thousand
 // times longer than meant; and a 2 ms sample on a 4 ms clock reads 0 or 4. The clock is now the first of the three
-// below whose readings move in steps of at most FINE_MS, measured where it runs: Linux's whole-process figure
-// (RUSAGE_SELF) brings the running thread's time up to date when read, so it is fine there.
+// below whose readings move in steps of at most FINE_MS, measured where it runs. Linux's whole-process figure
+// (RUSAGE_SELF) brings the running thread's time up to date when read, so on Linux it is tried first: the per-thread
+// one there passed one measurement (fine steps for a moment) and failed the next (0.53 ms), so the verdict is now the
+// largest of several measurements.
 
 /** A clock in ms. */
 export type Clock = { readonly name: string; readonly now: () => number };
 
-/** The steps a clock's readings move in, in ms: the median of five, or Infinity if it doesn't move within `budgetMs`. */
-export function resolutionMs(now: () => number, budgetMs = 50): number {
-  const steps: number[] = [];
-  let last = now();
+/** How many measurements a verdict takes, and how many steps each. */
+const MEASUREMENTS = 7;
+const STEPS = 9;
+
+/**
+ * The steps a clock's readings move in, in ms: the largest of seven measurements, each the median of nine steps (a
+ * median, so one step that also holds a garbage collection or a compile of this loop doesn't count against a fine
+ * clock); Infinity if it doesn't move often enough within `budgetMs`.
+ */
+export function resolutionMs(now: () => number, budgetMs = 400): number {
+  for (let i = 0; i < 10; i++) now(); // the first calls, which may set up the binding
   const end = performance.now() + budgetMs;
-  while (steps.length < 5 && performance.now() < end) {
-    const t = now();
-    if (t !== last) {
-      steps.push(t - last);
-      last = t;
+  let largest = 0;
+  for (let m = 0; m < MEASUREMENTS; m++) {
+    const steps: number[] = [];
+    let last = now();
+    while (steps.length < STEPS && performance.now() < end) {
+      const t = now();
+      if (t !== last) {
+        steps.push(t - last);
+        last = t;
+      }
     }
+    if (steps.length < STEPS) return Number.POSITIVE_INFINITY;
+    largest = Math.max(largest, steps.sort((a, b) => a - b)[STEPS >> 1]!);
   }
-  if (steps.length < 5) return Number.POSITIVE_INFINITY;
-  return steps.sort((a, b) => a - b)[2]!;
+  return largest;
 }
 
 /** A clock whose steps are at most this, in ms, times a 2 ms sample to within a few per cent. */
 export const FINE_MS = 0.05;
 
-/** The first of `clocks` whose steps are at most FINE_MS; the last one otherwise. */
-export function pickClock(clocks: readonly Clock[], resolution: (now: () => number) => number = resolutionMs): Clock {
-  return clocks.find((c) => resolution(c.now) <= FINE_MS) ?? clocks[clocks.length - 1]!;
+/** A clock as chosen, with the steps it was measured to move in. */
+export type ChosenClock = Clock & { readonly resolutionMs: number };
+
+/** The first of `clocks` whose steps are at most FINE_MS; the last one otherwise. Each is measured once. */
+export function pickClock(clocks: readonly Clock[], resolution: (now: () => number) => number = resolutionMs): ChosenClock {
+  for (const c of clocks) {
+    const r = resolution(c.now);
+    if (r <= FINE_MS) return { ...c, resolutionMs: r };
+  }
+  const last = clocks[clocks.length - 1]!;
+  return { ...last, resolutionMs: resolution(last.now) };
 }
 
 const cpuMs = (u: NodeJS.CpuUsage): number => (u.user + u.system) / 1_000;
+const threadCpu: Clock[] = typeof process.threadCpuUsage === 'function' ? [{ name: 'thread CPU', now: () => cpuMs(process.threadCpuUsage()) }] : [];
+const processCpu: Clock = { name: 'process CPU', now: () => cpuMs(process.cpuUsage()) };
 
 /**
- * This thread's CPU time (time spent waiting for a core isn't counted; macOS), else this process's (Linux: its other
- * threads, the garbage collector's helpers, weigh on every function alike), else the wall clock (Node 22 before 22.19
- * has no per-thread figure).
+ * On macOS this thread's CPU time (time spent waiting for a core isn't counted), else this process's; on Linux the
+ * process's first (its other threads, the garbage collector's helpers, weigh on every function alike); else the wall
+ * clock (Node 22 before 22.19 has no per-thread figure). `resolutionMs` is the measurement it was chosen on.
  */
-export const CLOCK: Clock = pickClock([
-  ...(typeof process.threadCpuUsage === 'function' ? [{ name: 'thread CPU', now: () => cpuMs(process.threadCpuUsage()) }] : []),
-  { name: 'process CPU', now: () => cpuMs(process.cpuUsage()) },
+export const CLOCK: ChosenClock = pickClock([
+  ...(process.platform === 'linux' ? [processCpu, ...threadCpu] : [...threadCpu, processCpu]),
   { name: 'wall', now: () => performance.now() },
 ]);
 

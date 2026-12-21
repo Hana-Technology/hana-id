@@ -20,10 +20,20 @@ describe('the clock the slow-rule tests time with', () => {
     const wall = { name: 'wall', now: () => performance.now() };
     expect(pickClock([coarse, fine, wall]).name).toBe('fine');
     expect(pickClock([fine, coarse, wall]).name).toBe('fine');
-    expect(pickClock([coarse, { name: 'coarse too', now: ticking(1) }, wall], () => 1).name).toBe('wall');
+    expect(pickClock([coarse, { name: 'coarse too', now: ticking(1) }, wall], () => 1)).toMatchObject({ name: 'wall', resolutionMs: 1 });
+    expect(pickClock([coarse, fine, wall]).resolutionMs).toBeLessThanOrEqual(FINE_MS);
   });
 
-  it('the one chosen here is fine', () => {
-    expect(resolutionMs(CLOCK.now), CLOCK.name).toBeLessThanOrEqual(FINE_MS);
+  it('the one chosen here is fine, by the measurement it was chosen on', () => {
+    expect(CLOCK.resolutionMs, CLOCK.name).toBeLessThanOrEqual(FINE_MS);
+    // On Linux the whole-process figure first: the per-thread one there moves at the scheduler's tick.
+    if (process.platform === 'linux') expect(CLOCK.name).not.toBe('thread CPU');
+  });
+
+  it('a clock fine for a moment and coarse the next is coarse: the verdict is the largest of several measurements', () => {
+    let calls = 0;
+    // Fine (performance.now()) for the first 40 readings, a few measurements,, then in 1 ms steps.
+    const flaky = () => (++calls <= 40 ? performance.now() : Math.floor(performance.now()));
+    expect(resolutionMs(flaky)).toBeGreaterThan(FINE_MS);
   });
 });

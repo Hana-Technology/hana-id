@@ -15044,7 +15044,8 @@ What follows is the original checklist; where it disagrees with the state above,
     had made it first. `apps/e2e`'s `e2e` script now generates it before `playwright test`, as the packages' `test`
     and `typecheck` scripts do. And console-core's two "no rule is slow" tests ran past their 30 s: Linux's per-thread
     CPU time moves only at the scheduler's tick, so the tests now time with the first clock that moves in steps of
-    at most 0.05 ms where they run (`packages/console-core/test/cpu-cost.ts`).
+    at most 0.05 ms in each of several measurements where they run, the whole-process CPU time first on Linux
+    (`packages/console-core/test/cpu-cost.ts`).
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

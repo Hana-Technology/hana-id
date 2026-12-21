@@ -92,7 +92,7 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
   let csp: string | null = null;
   const lines: string[] = [];
   const posts: Record<string, number> = {};
-  const answered: Promise<{ host: string; status: number; bytes: number; ms: number } | null>[] = [];
+  const answered: Promise<{ host: string; status: number; bytes: number; ms: number; cors: boolean } | null>[] = [];
   const onRequest = (r: Request) => {
     const host = hostOf(r.url());
     if (!host || !providers.includes(host) || r.method() !== 'POST') return;

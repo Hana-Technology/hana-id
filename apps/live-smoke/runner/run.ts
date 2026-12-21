@@ -2,7 +2,7 @@
 // the budget lets start. Engines run side by side, each starting `staggerMs` after the one before (so two windows
 // don't hit one provider in the same second). No check is retried here: a check that may retry (only on a provider
 // timeout or 5xx, `mayRetry`) does so itself, inside its planned calls.
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, BrowserContextOptions, Page } from '@playwright/test';
 import { Budget } from './budget.ts';
 import type { CheckContext, SmokeCheck } from './checks.ts';
 import { browserTypeOf, type EngineName } from './engines.ts';
@@ -12,14 +12,31 @@ import type { CheckResult } from './report.ts';
 import type { SignIn } from './signin-seam.ts';
 import type { Verdict } from './verdicts.ts';
 
-export type Launch = (engine: EngineName, profileDir: string) => Promise<BrowserContext>;
+/**
+ * Every context's fixed options: no video, no HAR, no trace and no screencast are ever started (a recording of the
+ * sign-in would hold the code and the session). Frozen, and handed to the sign-in step as they were used.
+ */
+export const SMOKE_CONTEXT_OPTIONS: Readonly<BrowserContextOptions> = Object.freeze({ acceptDownloads: false, serviceWorkers: 'allow' as const });
+
+export type ContextOptions = Readonly<BrowserContextOptions & { headless: boolean }>;
+
+export const contextOptionsFor = (headless: boolean): ContextOptions => Object.freeze({ ...SMOKE_CONTEXT_OPTIONS, headless });
+
+export type Launch = (engine: EngineName, profileDir: string, options: ContextOptions) => Promise<BrowserContext>;
+
+/** Playwright's debug switches: they log or pause with what the browser does, so sign-in refuses to run under them. */
+export function debugFlagsSet(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.PWDEBUG) return 'PWDEBUG is set';
+  if (env.DEBUG && /pw:/u.test(env.DEBUG)) return 'DEBUG names pw:';
+  return null;
+}
 
 export interface RunOptions {
   origins: SmokeOrigins;
   engines: readonly EngineName[];
   checks: readonly SmokeCheck[];
   signIn: SignIn;
-  /** The page's origin (the page server's). */
+  /** The page's URL (the page server's origin, then `/`). */
   pageUrl: string;
   /** The engine's kept profile folder. */
   profileDirOf(engine: EngineName): string;
@@ -30,6 +47,10 @@ export interface RunOptions {
   signInTimeoutMs?: number;
   pageTimeoutMs?: number;
   log?(line: string): void;
+  /** How long a `signed-out` must stay before it counts (a kept session may read signed out for a moment). */
+  settleMs?: number;
+  /** The environment read for the debug switches (tests pass their own). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface RunOutcome {
@@ -39,21 +60,35 @@ export interface RunOutcome {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message.split('\n')[0] ?? e.name : String(e)).slice(0, 200);
 
-export const defaultLaunch = (headless: boolean): Launch => (engine, dir) => browserTypeOf(engine).launchPersistentContext(dir, { headless });
+export const defaultLaunch: Launch = (engine, dir, options) => browserTypeOf(engine).launchPersistentContext(dir, { ...options });
 
-/** The page's state once it has loaded the client: `signed-out`, `signed-in` or `error`. */
-async function settledState(page: Page, timeoutMs: number): Promise<string> {
-  await page.waitForFunction(() => {
-    const s = document.body?.getAttribute('data-state');
-    return s === 'signed-out' || s === 'signed-in' || s === 'error';
-  }, undefined, { timeout: timeoutMs });
-  return (await page.locator('body').getAttribute('data-state')) ?? '';
+const stateOf = async (page: Page): Promise<string> => (await page.locator('body').getAttribute('data-state')) ?? '';
+
+/**
+ * The page's state once it has loaded the client: `signed-in`, `error`, or a `signed-out` that stayed so for
+ * `settleMs` (a kept session restoring may read signed out for a moment; signing in then would spend a code).
+ */
+async function settledState(page: Page, timeoutMs: number, settleMs: number): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    await page.waitForFunction(() => {
+      const s = document.body?.getAttribute('data-state');
+      return s === 'signed-out' || s === 'signed-in' || s === 'error';
+    }, undefined, { timeout: Math.max(1, deadline - Date.now()) });
+    const state = await stateOf(page);
+    if (state !== 'signed-out') return state;
+    if (settleMs > 0) await page.waitForTimeout(settleMs);
+    if ((await stateOf(page)) === 'signed-out') return 'signed-out';
+    if (Date.now() > deadline) throw new Error('the page state never settled');
+  }
 }
 
 export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
   const log = o.log ?? (() => {});
   const ledger = new RequestLedger({ sink: o.budget, inspectHosts: o.origins.providerHosts });
-  const launch = o.launch ?? defaultLaunch(o.headless ?? false);
+  const launch = o.launch ?? defaultLaunch;
+  const contextOptions = contextOptionsFor(o.headless ?? false);
+  const pageOrigin = new URL(o.pageUrl).origin;
   const stagger = o.staggerMs ?? 5_000;
 
   const runEngine = async (engine: EngineName, index: number): Promise<CheckResult[]> => {
@@ -62,7 +97,7 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
     const all = (verdict: Verdict, ms = 0): CheckResult[] => checks.map((c) => ({ check: c.id, engine, verdict, ms }));
     let context: BrowserContext;
     try {
-      context = await launch(engine, o.profileDirOf(engine));
+      context = await launch(engine, o.profileDirOf(engine), contextOptions);
     } catch (e) {
       return all({ kind: 'harness', reason: `${engine} did not start: ${errorText(e)}` });
     }
@@ -76,18 +111,20 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
       }
       let state: string;
       try {
-        state = await settledState(page, o.pageTimeoutMs ?? 30_000);
+        state = await settledState(page, o.pageTimeoutMs ?? 30_000, o.settleMs ?? 1_500);
       } catch {
         return all({ kind: 'ours', reason: 'the test calls page never finished loading the client' });
       }
       if (state === 'error') return all({ kind: 'ours', reason: 'the test calls page could not start the client' });
       if (state === 'signed-out') {
+        const debug = debugFlagsSet(o.env);
+        if (debug) return all({ kind: 'harness', reason: `sign-in refused: ${debug} (Playwright's debug output would show the sign-in)` });
         log(`${engine}: signed out, signing in`);
         const t0 = Date.now();
         const timeoutMs = o.signInTimeoutMs ?? 180_000;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const res = await Promise.race([
-          o.signIn(page, { env: o.origins.env, engine, origins: o.origins, timeoutMs, log }).catch((e: unknown) => ({ ok: false as const, verdict: { kind: 'harness' as const, reason: `sign-in threw: ${errorText(e)}` } })),
+          o.signIn(page, { env: o.origins.env, engine, origins: o.origins, vaultOrigin: o.origins.vaultOrigin, pageOrigin, contextOptions, budget: o.budget, timeoutMs, log }).catch((e: unknown) => ({ ok: false as const, verdict: { kind: 'harness' as const, reason: `sign-in threw: ${errorText(e)}` } })),
           new Promise<{ ok: false; verdict: Verdict & { kind: 'harness' } }>((r) => {
             timer = setTimeout(() => r({ ok: false, verdict: { kind: 'harness', reason: `sign-in took over ${timeoutMs / 1000} s` } }), timeoutMs);
           }),

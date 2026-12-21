@@ -38,6 +38,17 @@ describe('the budget', () => {
     expect(b.deny({ 'p.test': 0 })).toMatchObject({ why: 'refused', detail: expect.stringContaining('HTTP 429') });
   });
 
+  it('take: counts one call under the cap, refuses at the cap or after a refusal, counts an uncapped host', () => {
+    const b = new Budget(new Map([['p.test', 2]]));
+    expect(b.take('p.test')).toBe(true);
+    expect(b.take('p.test')).toBe(true);
+    expect(b.take('p.test')).toBe(false);
+    expect(b.spentOf('p.test')).toBe(2);
+    expect(b.take('mail.test')).toBe(true);
+    b.refuse('mail.test', 'HTTP 429');
+    expect(b.take('mail.test')).toBe(false);
+  });
+
   it('uncapped hosts are only counted; the table and over-cap list show spend against caps', () => {
     const b = new Budget(new Map([['p.test', 1]]));
     b.spend('ours.test');

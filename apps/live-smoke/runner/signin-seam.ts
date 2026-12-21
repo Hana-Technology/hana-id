@@ -3,7 +3,7 @@
 // reviewed on its own: it reads the mailbox); the runner's tests use fakes.
 //
 // A sign-in must never log, return or write a code, a token or a key: the result carries the EVM address only.
-import type { Page } from '@playwright/test';
+import type { BrowserContextOptions, Page } from '@playwright/test';
 import type { EngineName } from './engines.ts';
 import type { SmokeOrigins } from './origins.ts';
 import type { Verdict } from './verdicts.ts';
@@ -14,6 +14,17 @@ export interface SignInContext {
   engine: EngineName;
   /** The env's origins and hosts, from the manifest. */
   origins: SmokeOrigins;
+  /** The vault's origin (envs/<env>.json `vaultOrigin`). */
+  vaultOrigin: string;
+  /** The test calls page's loopback origin (`http://localhost:<port>`, the test app's only origin). */
+  pageOrigin: string;
+  /**
+   * The options the browser context was made with (run.ts SMOKE_CONTEXT_OPTIONS plus `headless`): never a video, a
+   * HAR, a trace or a screencast. The helper checks them.
+   */
+  contextOptions: Readonly<BrowserContextOptions & { headless: boolean }>;
+  /** The run's call budget: true and one call counted when `host` may be called once more, false when it may not. */
+  budget: { take(host: string): boolean };
   /** The longest the step may take, in ms; the runner gives up after it (a harness verdict). */
   timeoutMs: number;
   /** One line for the run's log. Never a code, a token, an address of a mailbox or a key. */

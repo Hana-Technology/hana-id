@@ -111,11 +111,12 @@ export function startLiveSmoke(deps: LiveSmokeDeps): LiveSmokeClient | null {
   signedIn(client.addresses?.evm ?? null);
   // A kept session is restored only once the client is ready: until then the page is still loading (so a runner
   // doesn't sign in a profile that is already signed in), and a client that never gets ready is an error.
-  if (client.ready) {
+  const ready = client.ready;
+  if (ready) {
     const c = client;
     setState('loading');
     login.disabled = true;
-    c.ready.then(
+    ready.then(
       () => {
         login.disabled = false;
         signedIn(c.addresses?.evm ?? null);

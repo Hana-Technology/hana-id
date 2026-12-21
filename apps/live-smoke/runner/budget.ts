@@ -50,6 +50,18 @@ export class Budget {
     this.#spent.set(host, this.spentOf(host) + 1);
   }
 
+  /**
+   * One call to `host` from our own code (the sign-in helper's): counted and true when under its cap and not refused,
+   * false (nothing counted) otherwise. An uncapped host is only counted.
+   */
+  take(host: string): boolean {
+    if (this.refusedOf(host)) return false;
+    const cap = this.capOf(host);
+    if (cap !== null && this.spentOf(host) + 1 > cap) return false;
+    this.spend(host);
+    return true;
+  }
+
   /** `host` refused us (429, 403, a JSON-RPC limit error): nothing more goes to it this run. The first reason stays. */
   refuse(host: string, reason: string): void {
     if (!this.#refused.has(host)) this.#refused.set(host, reason);

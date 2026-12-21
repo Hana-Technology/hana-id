@@ -3,16 +3,19 @@ import { describe, expect, it } from 'vitest';
 import type { BrowserContext, Page } from '@playwright/test';
 import { Budget } from '../budget.ts';
 import type { SmokeCheck } from '../checks.ts';
-import { runSmoke, type RunOptions } from '../run.ts';
+import { debugFlagsSet, runSmoke, SMOKE_CONTEXT_OPTIONS, type RunOptions } from '../run.ts';
 import { NO_SIGN_IN, type SignIn } from '../signin-seam.ts';
 import { ORIGINS } from './fixtures.ts';
 
-function fakeBrowser(initial: string, after: { state: string; address: string } = { state: 'signed-in', address: '0xabc' }) {
+function fakeBrowser(initial: string, after: { state: string; address: string } = { state: 'signed-in', address: '0xabc' }, onWait?: (attrs: { state: string; address: string }) => void) {
   const attrs = { state: initial, address: initial === 'signed-in' ? '0xabc' : '' };
   let closed = 0;
   const page = {
     goto: async () => null,
     waitForFunction: async () => null,
+    waitForTimeout: async () => {
+      if (onWait) onWait(attrs);
+    },
     locator: (sel: string) => ({
       getAttribute: async () => (sel === 'body' ? attrs.state : null),
       textContent: async () => (sel === '[data-address]' ? attrs.address : null),
@@ -33,6 +36,8 @@ const opts = (o: Partial<RunOptions>): RunOptions => ({
   profileDirOf: () => '/nowhere',
   budget: new Budget(new Map([['sep-two.test', 2]])),
   staggerMs: 0,
+  settleMs: 0,
+  env: {},
   ...o,
 });
 
@@ -49,7 +54,8 @@ describe('runSmoke', () => {
   it('signed out: the seam signs in, then the checks run', async () => {
     const b = fakeBrowser('signed-out');
     const signIn: SignIn = async (_page, ctx) => {
-      expect(ctx).toMatchObject({ env: 'sandbox-x', engine: 'chromium' });
+      expect(ctx).toMatchObject({ env: 'sandbox-x', engine: 'chromium', vaultOrigin: 'https://vault.ours.test', pageOrigin: 'http://localhost:5176', contextOptions: { headless: false } });
+      expect(ctx.budget.take('sep-two.test')).toBe(true);
       b.signedIn();
       return { ok: true, address: '0xABC' };
     };
@@ -101,5 +107,31 @@ describe('runSmoke', () => {
   it('a check limited to other engines is skipped', async () => {
     const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-in').context, checks: [passing('a', { engines: [] }), passing('b')] }));
     expect(out.results.map((r) => r.check)).toEqual(['b']);
+  });
+
+  it('launches every context with the fixed options: never a video, a HAR, a trace or a screencast', async () => {
+    const seen: object[] = [];
+    await runSmoke(opts({ headless: true, launch: async (_e, _d, options) => (seen.push(options), fakeBrowser('signed-in').context) }));
+    expect(seen).toEqual([{ ...SMOKE_CONTEXT_OPTIONS, headless: true }]);
+    for (const k of ['recordVideo', 'recordHar', 'tracesDir']) expect(seen[0]).not.toHaveProperty(k);
+    expect(Object.isFrozen(SMOKE_CONTEXT_OPTIONS)).toBe(true);
+  });
+
+  it('refuses to sign in under Playwright\'s debug switches', async () => {
+    expect(debugFlagsSet({ DEBUG: 'pw:api' })).toMatch(/pw:/u);
+    expect(debugFlagsSet({ PWDEBUG: '1' })).toMatch(/PWDEBUG/u);
+    expect(debugFlagsSet({ DEBUG: 'vite:*' })).toBeNull();
+    let signIns = 0;
+    const out = await runSmoke(opts({ env: { DEBUG: 'pw:browser' }, launch: async () => fakeBrowser('signed-out').context, signIn: async () => (signIns++, { ok: true, address: '0xabc' }) }));
+    expect(out.results[0]?.verdict).toMatchObject({ kind: 'harness', reason: expect.stringContaining('sign-in refused') });
+    expect(signIns).toBe(0);
+  });
+
+  it('a signed-out that turns signed-in while it settles (a kept session restoring) signs nobody in', async () => {
+    let signIns = 0;
+    const b = fakeBrowser('signed-out', undefined, (attrs) => Object.assign(attrs, { state: 'signed-in', address: '0xabc' }));
+    const out = await runSmoke(opts({ settleMs: 10, launch: async () => b.context, signIn: async () => (signIns++, { ok: true, address: '0xabc' }) }));
+    expect(out.results.map((r) => r.verdict.kind)).toEqual(['passed']);
+    expect(signIns).toBe(0);
   });
 });

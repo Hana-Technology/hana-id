@@ -11365,8 +11365,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
   - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
   - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` (0700, made by the
-    runner), so most runs find the test wallet signed in. A signed-out profile goes to the sign-in step
-    (`runner/signin-seam.ts`); without the sign-in helper that check is "owed by hand".
+    runner), so most runs find the test wallet signed in. The page stays `loading` until the client is ready, and a
+    `signed-out` counts only once it has stayed so for 1.5 s; then the sign-in step runs (`runner/signin-seam.ts`;
+    without the sign-in helper every check is "owed by hand"). Sign-in is refused under `PWDEBUG` or a `DEBUG` naming
+    `pw:` (a harness verdict). Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
+    trace or screencast; the sign-in step gets those options, the vault and page origins and the run's budget.
   - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
     and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
     error, then dropped.

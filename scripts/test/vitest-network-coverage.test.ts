@@ -134,6 +134,23 @@ export function guardProblems(src: string): string[] {
   return problems;
 }
 
+/**
+ * guardProblems for a config file, following a config built on another one (`import base from './vitest.config.ts'`,
+ * as the API's anvil lane is): a workerd base's Workers carry its outboundService into the derived config, whose own
+ * `globalSetup` must still name NETWORK_TEARDOWN (a derived `globalSetup` replaces the base's).
+ */
+export function configProblems(file: string, src: string): string[] {
+  const code = stripComments(src);
+  const base = /import\s+\w+\s+from\s+['"](\.{1,2}\/[\w./-]*vite(?:st)?[\w.-]*\.config\.[mc]?[jt]s)['"]/u.exec(code);
+  if (!base || code.includes('cloudflareTest(')) return guardProblems(src);
+  const baseFile = join(dirname(file), base[1]!);
+  const baseSrc = readFileSync(baseFile, 'utf8');
+  const inherited = configProblems(baseFile, baseSrc).map((p) => `${relative(dirname(file), baseFile)}: ${p}`);
+  if (!stripComments(baseSrc).includes('cloudflareTest(')) return [...inherited, ...(/setupFiles\s*:/u.test(code) ? guardProblems(src) : [])];
+  const teardown = !/globalSetup\s*:/u.test(code) || /globalSetup\s*:\s*\[[^\]]*\bNETWORK_TEARDOWN\b/u.test(code) ? [] : ['globalSetup replaces the base\'s without NETWORK_TEARDOWN'];
+  return [...inherited, ...teardown];
+}
+
 /** Every file under `dir` (recursively), skipping node_modules. */
 function walk(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -185,6 +202,8 @@ describe('the parser', () => {
     expect(guardProblems("cloudflareTest({ miniflare: { outboundService: o, workers: [{ name: 'a', bindings: { outboundService: 'nested' } }] } }); globalSetup: [NETWORK_TEARDOWN]")).toEqual(['workers[0] has no outboundService']);
     expect(guardProblems("cloudflareTest({ miniflare: { outboundService: o /* , workers: [] */ } }); // globalSetup: [NETWORK_TEARDOWN]")).toEqual(['globalSetup does not name NETWORK_TEARDOWN']);
     expect(guardProblems("cloudflareTest({ miniflare: { outboundService: o, workers: LIST } }); globalSetup: [NETWORK_TEARDOWN]")).toEqual(["workers is not a literal array (its entries can't be checked)"]);
+    expect(configProblems(join(repoRoot, 'apps/api/vitest.anvil.config.ts'), "import unit from './vitest.config.ts'; defineConfig({ test: { globalSetup: ['./g.ts'] } })")).toEqual(["globalSetup replaces the base's without NETWORK_TEARDOWN"]);
+    expect(configProblems(join(repoRoot, 'apps/api/vitest.anvil.config.ts'), "import unit from './vitest.config.ts'; defineConfig({ test: { globalSetup: [NETWORK_TEARDOWN, './g.ts'] } })")).toEqual([]);
     expect(stripComments("const u = 'https://x.test//y'; // gone\nconst r = /a\\/\\/b/u; /* gone */")).toBe("const u = 'https://x.test//y'; \nconst r = /a\\/\\/b/u; ");
   });
 });
@@ -192,7 +211,7 @@ describe('the parser', () => {
 describe('every vitest suite runs under the network guard', () => {
   it('each vitest command of each package runs a config with the guard', () => {
     const all = commands();
-    const missing = all.flatMap((c) => (c.file === null ? [`${c.where}: no config`] : guardProblems(c.src).map((p) => `${c.where} (${relative(repoRoot, c.file!)}): ${p}`)));
+    const missing = all.flatMap((c) => (c.file === null ? [`${c.where}: no config`] : configProblems(c.file, c.src).map((p) => `${c.where} (${relative(repoRoot, c.file!)}): ${p}`)));
     expect(missing).toEqual([]);
     expect(all.length).toBeGreaterThan(30);
     expect(all.filter((c) => c.src.includes('cloudflareTest(')).length).toBeGreaterThanOrEqual(8);

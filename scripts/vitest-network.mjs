@@ -126,6 +126,25 @@ export function refusal(what, host) {
 }
 
 /**
+ * A loopback request passed on as it came: the method, the headers, the body (read whole: Node's fetch refuses a
+ * streamed request body without `duplex`, which is how miniflare hands the Worker's request over), its redirect
+ * mode, and the answer as the server sent it.
+ *
+ * @param {Request} request
+ * @returns {Promise<Response>}
+ */
+async function forward(request) {
+  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+  return fetch(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body: hasBody ? await request.arrayBuffer() : undefined,
+    redirect: request.redirect,
+    signal: request.signal,
+  });
+}
+
+/**
  * miniflare's `outboundService` for a workerd pool's Worker: a loopback fetch goes through; anything else gets a 502
  * whose body names the guard (never mistaken for an answer), and is kept for NETWORK_TEARDOWN, which fails the run.
  *
@@ -134,7 +153,7 @@ export function refusal(what, host) {
  */
 export async function refuseOutbound(request) {
   const url = new URL(request.url);
-  if (isLoopback(url.hostname)) return fetch(request);
+  if (isLoopback(url.hostname)) return forward(request);
   const message = refusal(`${request.method} ${url.origin}${url.pathname}`, url.hostname).message;
   return new Response(message, { status: 502, headers: { 'content-type': 'text/plain', 'x-hana-test-network': 'refused' } });
 }

@@ -89,6 +89,31 @@ describe('refuseOutbound (workerd)', () => {
     expect(taken()).toEqual([]);
   });
 
+  it('passes a loopback POST on intact: method, headers, a streamed body, the status and body of the answer, a redirect as the request asked', async () => {
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        if (req.url === '/moved') return void res.writeHead(307, { location: '/elsewhere' }).end();
+        res.writeHead(201, { 'content-type': 'application/json', 'x-echo': String(req.headers['x-test']) }).end(JSON.stringify({ method: req.method, body }));
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      const { port } = server.address() as net.AddressInfo;
+      // As miniflare hands a Worker's request over: the body a stream.
+      const stream = new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":1}')), c.close()) });
+      const r = await refuseOutbound(new Request(`http://127.0.0.1:${port}/rpc`, { method: 'POST', headers: { 'x-test': 'yes' }, body: stream, duplex: 'half' } as RequestInit));
+      expect([r.status, r.headers.get('x-echo')]).toEqual([201, 'yes']);
+      expect(await r.json()).toEqual({ method: 'POST', body: '{"jsonrpc":"2.0","id":1}' });
+      const moved = await refuseOutbound(new Request(`http://127.0.0.1:${port}/moved`, { redirect: 'manual' }));
+      expect([moved.status, moved.headers.get('location')]).toEqual([307, '/elsewhere']);
+      expect(taken()).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+
   it('lets a loopback fetch through', async () => {
     const server = http.createServer((_req, res) => res.end('local'));
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

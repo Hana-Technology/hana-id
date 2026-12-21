@@ -15426,7 +15426,9 @@ What follows is the original checklist; where it disagrees with the state above,
     the loopback (`localhost`, 127.0.0.0/8, ::1 and the IPv4-mapped loopback; no other name, `*.localhost` included),
     and an `afterEach` fails the test during which anything was refused, even when the code under test caught the
     error. A workerd pool names `outboundService: refuseOutbound` for miniflare's own Worker and every entry of
-    `workers:` (miniflare passes neither on; or `answerOutbound`, which answers a listed URL with the config's own
+    `workers:` (miniflare passes neither on; a loopback fetch, such as the anvil lane's node, goes on intact: method,
+    headers, body, redirect mode and the answer; a config built on another, as the API's anvil lane is, keeps the base's
+    Workers and must still name `NETWORK_TEARDOWN` in its own `globalSetup`; or `answerOutbound`, which answers a listed URL with the config's own
     stand-in: the admin suite's Workers get a 503 for Google's JWKS) and `NETWORK_TEARDOWN` in `globalSetup`: a fetch
     to a live host gets a 502 that names the guard, and the run fails (exit 1) listing each URL; workerd can't say
     which test file made the call. Only fetches: a Worker's sockets (`cloudflare:sockets` `connect()`, which `pg` uses

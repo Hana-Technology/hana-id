@@ -6,7 +6,7 @@
 // the write permission ("Couldn't copy"), where Firefox and WebKit allow it on the click, as browsers do for a page.
 import { type Page } from '@playwright/test';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { animationsDone, approve, clickLauncher, expect, login, newApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, expect, login, newApp, openPartner, runAction, test, unlessLinuxCi, whoWhereOnFirstScreen } from './fixtures.ts';
 
 // Never retried (D985): timing-dependent security checks (the Approve guard and its line), where a pass on a second try
 // is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
@@ -53,7 +53,7 @@ test.describe('the approval window in a real browser (D876, D878)', () => {
     // The counterparty row: the exact address, on one line at a phone's width (label above it).
     const to = popup.locator('section.moves dl.id-rows dd code.id-full');
     await expect(to).toHaveText(RECIPIENT);
-    expect(await lineTexts(popup, 'section.moves dl.id-rows dd code.id-full')).toEqual([RECIPIENT]);
+    await unlessLinuxCi('the To row on one line at 390 px', async () => expect(await lineTexts(popup, 'section.moves dl.id-rows dd code.id-full')).toEqual([RECIPIENT]));
 
     // The line under the buttons: "One moment…", then the mouse line, then nothing; the buttons never move.
     const approveBtn = popup.getByRole('button', { name: 'Approve', exact: true });

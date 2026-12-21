@@ -12,6 +12,13 @@ type Row = Record<string, unknown>;
 /** node:sqlite rows have a null prototype; the API code spreads and compares them as plain objects. */
 const plain = (row: unknown): Row => ({ ...(row as Row) });
 
+/**
+ * A bound value as node:sqlite takes it, the way D1 reads it: a boolean as 0 or 1, and an ArrayBuffer (D1 stores one as
+ * a BLOB; the label notice's cancel hash, a platform key's bytes) as its bytes. Node 24's node:sqlite binds an
+ * ArrayBuffer itself; Node 22's (GitHub CI's) refuses it ("cannot be bound to SQLite parameter").
+ */
+const toSql = (a: unknown): SQLInputValue => (typeof a === 'boolean' ? Number(a) : a instanceof ArrayBuffer ? new Uint8Array(a) : (a as SQLInputValue));
+
 class Statement {
   constructor(
     private readonly db: DatabaseSync,
@@ -20,7 +27,7 @@ class Statement {
   ) {}
 
   bind(...args: unknown[]): Statement {
-    return new Statement(this.db, this.sql, args.map((a) => (typeof a === 'boolean' ? Number(a) : a) as SQLInputValue));
+    return new Statement(this.db, this.sql, args.map(toSql));
   }
 
   async first<T = Row>(column?: string): Promise<T | null> {

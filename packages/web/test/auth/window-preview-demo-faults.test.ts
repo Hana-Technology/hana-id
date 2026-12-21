@@ -2,7 +2,8 @@
 // The staff mainnet demo's window preview, the Tech Lead's answer "amber, never held": a fault of ours (here the page's
 // hook throwing) never holds Approve by itself in the demo, on a press waiting for the first run and on a re-check
 // alike. The answer is decided from the run first, so a result that found something worse still asks once more even
-// when showing it throws; the test networks still fail closed and hold it once. Driven on the controller itself.
+// when showing it throws; the test networks still fail closed and hold it once. A re-check fault holds a press at
+// most once: the next press within 10 s goes through. Driven on the controller itself.
 import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
 import { type ApprovalSummary, decodeApprovalRequest } from '@hana-id/core/decode';
 import type { PreviewRun, PreviewSource } from '@hana-id/core/evm-preview';
@@ -42,7 +43,8 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
   let calls = 0;
   const source = { name: 'scripted', run: () => Promise.resolve(o.runs[Math.min(calls++, o.runs.length - 1)]!) } as unknown as PreviewSource;
   let now = T0;
-  const fault = { on: false, stop: false };
+  // `clock`: the n-th reading of the clock from now on throws (a fault of ours inside the re-check, before its result is kept).
+  const fault = { on: false, stop: false, clock: 0 };
   const d = dom(document);
   const wp = windowPreview({
     d,
@@ -52,7 +54,10 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
     chains: [chainId],
     ...(o.demo ? { mainnetDemo: true as const } : {}),
     source: () => source,
-    now: () => now,
+    now: () => {
+      if (fault.clock > 0 && --fault.clock === 0) throw new Error('a fault of ours');
+      return now;
+    },
     onAdded: () => {
       // `stop`: the window moves on in the same moment (a new request, an answer), then the fault.
       if (fault.stop) wp.stop();
@@ -137,6 +142,11 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
         s.later(RECHECK_AFTER_MS + 1);
         expect(await s.wp.beforeApprove()).toBe('ask');
         expect(s.slotState()).toBe('not-tried');
+        // Asked once only: the next press within 10 s goes through; after that it re-checks again.
+        s.later(RECHECK_AFTER_MS / 2);
+        expect(s.wp.beforeApprove()).toBeNull();
+        s.later(RECHECK_AFTER_MS);
+        expect(s.wp.beforeApprove()).not.toBeNull();
       });
 
       it('on the first run, a press waiting: asked, with the amber line', async () => {
@@ -159,6 +169,25 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
         expect(await s.wp.beforeApprove()).toBe('ask');
         expect(s.wp.beforeApprove()).toBeNull();
       });
+    });
+  }
+
+  for (const demo of [true, false]) {
+    it(`a re-check that throws before its result is kept (demo: ${demo}): asked once, the next press within 10 s goes`, async () => {
+      const s = setup({ demo, runs: [HONEST, MORE] });
+      s.wp.start();
+      await settle();
+      s.later(RECHECK_AFTER_MS + 1);
+      // The press reads the clock once, the re-check's result the second time: that one throws.
+      s.fault.clock = 2;
+      const press = s.wp.beforeApprove();
+      expect(press).not.toBeNull();
+      expect(await press).toBe('ask');
+      expect(s.wp.busy).toBe(false);
+      s.later(RECHECK_AFTER_MS / 2);
+      expect(s.wp.beforeApprove()).toBeNull();
+      s.later(RECHECK_AFTER_MS);
+      expect(s.wp.beforeApprove()).not.toBeNull();
     });
   }
 

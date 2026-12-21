@@ -4664,7 +4664,10 @@ say so, it is worse (the security review of PR 455: a contract honest at the fir
 re-check off by blocking it): no answer; "This changed…" and the amber "Journear couldn’t try this out first. Approve
 only if you expected this from {App}." line (`notTriedView`, on every window), the guard restarted; a later press goes
 through. Slowness only (both providers still out at the 3 s limit: `why: 'timeout'`, D1100 point 3) holds the same
-way without "This changed…"; the second press goes through. Presses during the re-check are ignored; Reject still works. A double-check's silent
+way without "This changed…"; the second press goes through. A fault of ours in the re-check (a fresh result whose view
+couldn't be built, or a throw before the fresh result is kept) holds the press at most once: the next press within 10 s
+goes through (in the staff mainnet demo the answer decided from the run stands, see below); a window that moved on
+never goes. Presses during the re-check are ignored; Reject still works. A double-check's silent
 result counts as one to compare (it held the card's rows), so a press more than 10 s later re-checks it the same way.
 
 **Not changed**: the approval digest (the preview is never part of it), the vault, the request, the window's own

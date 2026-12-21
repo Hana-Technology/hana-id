@@ -486,6 +486,15 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         return 'ask';
       }).catch((): 'go' | 'ask' => {
         busy = false;
+        // Asked once, not on every press: like a result we couldn't show, the next press within 10 s goes through. A
+        // window that moved on keeps its answer below (never let through here).
+        if (!stopped && shown) {
+          try {
+            shown = { ...shown, at: deps.now() };
+          } catch {
+            // No clock: the next press re-checks, and still fails closed.
+          }
+        }
         // In the demo a fault of ours never holds the press by itself: the answer decided from the run stands (a worse
         // result still asks once more), and with nothing decided yet the amber line is shown and the press goes.
         if (demo && !stopped) {

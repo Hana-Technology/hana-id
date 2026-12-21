@@ -53,6 +53,8 @@ import { SODAX_SONIC, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 export interface SodaxSonicIntentFacts<H extends SodaxListedAsset = SodaxListedAsset> {
   /** The listing's own entry for the input: its `hub` member's S or token. */
   readonly asset: H;
+  /** The input's address as the intent names it: a listed `hub` token, or the zero address for S. */
+  readonly token: string;
   /** The input is S, the coin (`0x0`), sent as the transaction's value. */
   readonly native: boolean;
   /** What leaves the user's address, in the input's smallest unit: the intent's input amount (no fee is read). */
@@ -117,6 +119,6 @@ export function readSodaxSonicIntent<H extends SodaxListedAsset>(tx: DecodedEvmT
     const to = checkSwapDestination(items, options.listing, receivers);
     // No fee option: any intent data is refused, so the whole input amount is what leaves the user's address.
     const swap = checkSwapTerms(items, inputAmount, options.nowMs, receivers, to);
-    return { kind: 'swap', asset, native, amount: inputAmount, creator, maxFee: tx.maxFeeWei, swap };
+    return { kind: 'swap', asset, token: inputToken, native, amount: inputAmount, creator, maxFee: tx.maxFeeWei, swap };
   });
 }

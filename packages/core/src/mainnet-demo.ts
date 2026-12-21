@@ -840,8 +840,8 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
     if (r.kind === 'unread') return refuse(r);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic, both ways (paysOnSonic for the other).
     if (heldBackFromSonic(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
-    // The token it spends, by the listing's own entry: Sonic's USDT only once every USDT row is cleared.
-    const spent = Object.entries(chain.tokens).find(([, t]) => t === r.asset)?.[0];
+    // The token it spends, by its address among the chain's listed tokens: Sonic's USDT only once every USDT row is cleared.
+    const spent = Object.keys(chain.tokens).find((a) => eq(a, r.token));
     if (spent !== undefined) refuseHeldUsdt(chain.chainId, spent);
     foundSwap(ctx, r.asset, r.amount, r.swap);
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });

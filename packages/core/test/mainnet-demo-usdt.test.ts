@@ -375,6 +375,17 @@ describe('Sonic’s USDT as a swap’s input or payout also waits for all three 
     expect(refusal(payout())).toEqual(unpriced(SONIC_USDT));
     expect(refusal(swapFromSonic())).toEqual(unpriced(SONIC_USDT));
   });
+
+  it('a hand-built config whose 146 tokens are copies of the `hub` member’s: the spent token is still found by its address', () => {
+    const chain = ALL.evm[146]!;
+    const tokens = Object.fromEntries(Object.entries(chain.tokens).map(([a, t]) => [a, { ...t }]));
+    const split = { ...ALL, evm: { ...ALL.evm, 146: { ...chain, tokens } } } as MainnetDemoConfig;
+    expect(split.evm[146]!.tokens[SONIC_USDT]).not.toBe(split.hub!.tokens[SONIC_USDT]);
+    const swap = () => assessMainnetDemo(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, split);
+    expect(refusal(swap()), 'all cleared').toEqual(['ok']);
+    awaitingUsdtOn(146);
+    expect(refusal(swap()), 'Sonic’s row awaiting').toEqual(unpriced(SONIC_USDT));
+  });
 });
 
 describe('a plain deposit of a bridge-only USDT (no hub calls: it would stay in the hub wallet)', () => {

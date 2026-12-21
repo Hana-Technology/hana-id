@@ -17,7 +17,8 @@ import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
 import { base64Decode, base64Encode, bytesEqual, concatBytes } from '../bytes.ts';
 import { type SuiCheckNetwork, checkSuiNetwork, decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
 import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
-import { liveSuiDeposit } from './sodax.ts';
+import { sodaxRouteTo } from '../sodax-route.ts';
+import { liveSuiRoute } from './sodax.ts';
 import { type SuiTransactionOptions, SUI_TRANSACTION_REFUSALS, suiTransaction } from './token.ts';
 
 export interface SuiSignedTransactionResult {
@@ -31,7 +32,7 @@ export interface SuiSignedTransactionResult {
 
 /**
  * Re-checks the approved network and the key's own address. A mainnet Sodax route also needs the session's
- * wallets (never the window's display-only mode) and its own live review. The vault separately enforces the cap.
+ * wallets (never the window's display-only mode) and both of its ends reviewed. The vault separately enforces the cap.
  */
 export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array, network: SuiCheckNetwork, options: SuiTransactionOptions = {}): SuiSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
@@ -41,7 +42,8 @@ export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array, network: 
   if (!checked.ok) throw new Error(checked.message);
   if (checked.send === 'sodax') {
     const receivers = options.sodax?.receivers;
-    if (!receivers || receivers === 'shown' || !liveSuiDeposit(checked.deposit.kind)) throw new Error(SUI_TRANSACTION_REFUSALS.sui_move_call);
+    // Both ends of the route reviewed: the source entry and the payout network's own (sodax-route.ts liveSodaxRoute).
+    if (!receivers || receivers === 'shown' || !liveSuiRoute(checked.deposit.kind, sodaxRouteTo(checked.deposit))) throw new Error(SUI_TRANSACTION_REFUSALS.sui_move_call);
   }
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };

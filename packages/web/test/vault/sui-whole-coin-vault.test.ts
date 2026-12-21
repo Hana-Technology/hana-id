@@ -108,7 +108,7 @@ const bcsAsked = (s: S, p: string) => s.t.browser.backend.suiMainnetCalls.filter
 
 describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in a test list)', () => {
   it('both providers agree: the amount is capped, sent to the window beside the wide ownAddresses, and the bytes are signed', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const d = deposit(s);
     holds(s, d);
@@ -126,7 +126,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
   });
 
   it('H the providers disagree on the balance (one gives other bytes): refused before any popup, sui_coin_unknown', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const d = deposit(s);
     const richer = coin({ objectId: d.coin.ref.objectId, version: d.coin.ref.version, owner: s.sui, balance: 2_000_000n }).bcs;
@@ -139,7 +139,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
   });
 
   it('H a provider without the coin at that version: refused before any popup, sui_coin_unknown', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const d = deposit(s);
     holds(s, d);
@@ -153,7 +153,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
   });
 
   it('H both providers give bytes for another coin (another digest than the transaction names): refused, sui_coin_unknown', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const d = deposit(s);
     const other = coin({ objectId: d.coin.ref.objectId, version: d.coin.ref.version, owner: `0x${'05'.repeat(32)}`, balance: 1_000_000n }).bcs;
@@ -164,7 +164,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
   });
 
   it('H a provider that gives no bytes, or is down: refused before any popup, sui_rpc_unavailable', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     for (const broken of ['no bytes', 'down'] as const) {
       const s = await session();
       const d = deposit(s);
@@ -177,7 +177,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
   });
 
   it('H a balance above the cap: refused as over the cap, before any popup', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session();
     const d = deposit(s, 20_000_000n);
     holds(s, d);
@@ -190,7 +190,7 @@ describe('a whole-coin Sodax deposit from Sui in the staff demo (entries live in
     ['a non-demo (live) app', { key: LIVE_KEY }],
     ['a demo app with the staff switch off', { demo: false }],
   ])('H %s: mainnet_not_allowed, nothing fetched from a mainnet provider', async (_name, o) => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const s = await session(o);
     const d = deposit(s);
     holds(s, d);
@@ -213,7 +213,7 @@ describe('a whole-coin deposit, refused before any provider or popup', () => {
   });
 
   it('H the window’s wide form can’t be read (while the signing read passed): refused before any popup, sui_reload', async () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     const real = ownAddresses.sodaxOwnAddresses;
     // Only the wide read fails (the call given the session's Sui address); the narrow one is real.
     vi.spyOn(ownAddresses, 'sodaxOwnAddresses').mockImplementation((subject, wallets, options) => (wallets.sui !== undefined ? null : real(subject, wallets, options)));
@@ -244,20 +244,20 @@ describe('the vault’s rules with an amount: bound to exactly the deposit’s c
     } as Parameters<typeof approvalSubject>[2]);
   const other = (k: 'objectId' | 'version' | 'digest') => coinsOf(bytes).map((c) => ({ ...c, [k]: k === 'version' ? c.version + 1n : k === 'objectId' ? `0x${'ee'.repeat(32)}` : '11111111111111111111111111111111' }));
   it('with the coins’ own refs, accepted; without an amount, refused (sui_move_call)', () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     expect(subjectWith({ coins: coinsOf(bytes), amount: 1_000_000n }).chain).toBe('sui');
     expect(() => subjectWith()).toThrow(expect.objectContaining({ data: expect.objectContaining({ reason: 'sui_move_call' }) }));
   });
   it.each(['objectId', 'version', 'digest'] as const)('H a coin whose %s differs from the transaction’s: refused', (k) => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     expect(() => subjectWith({ coins: other(k), amount: 1_000_000n })).toThrow(expect.objectContaining({ code: 4100 }));
   });
   it('H an amount read for other coins (another deposit’s): refused', () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     expect(() => subjectWith({ coins: coinsOf(merged), amount: 1_000_000n })).toThrow(expect.objectContaining({ code: 4100 }));
   });
   it('the early check (decision deferred to sign()) lets a whole coin without its amount go on, and nothing else', () => {
-    live('sodax-sui-bridge');
+    live('sodax-sui-bridge', 'sodax-base-bridge');
     expect(() => subjectWith(undefined, { testApp: false, mainnetDemo: null, mainnetDeferred: true })).not.toThrow();
   });
 });

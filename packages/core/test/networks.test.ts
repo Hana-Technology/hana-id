@@ -78,13 +78,36 @@ describe('chain names and native coins, from Hana’s own tables', () => {
   it('names networks plainly: test chains "(test network)" once, mainnets "(real money)", never the number (D853); each with its native coin', () => {
     expect(evmChainInfo(11155111)).toEqual({ label: 'Sepolia (test network)', name: 'Sepolia', testnet: true, nativeSymbol: 'ETH' });
     expect(evmChainInfo(84532)).toEqual({ label: 'Base Sepolia (test network)', name: 'Base Sepolia', testnet: true, nativeSymbol: 'ETH' });
-    expect(evmChainInfo(57054)).toEqual({ label: 'Sonic Blaze (test network)', name: 'Sonic Blaze', testnet: true, nativeSymbol: 'S' });
     expect(evmChainInfo(97)).toEqual({ label: 'BNB Smart Chain (test network)', name: 'BNB Smart Chain', testnet: true, nativeSymbol: 'tBNB' });
     expect(evmChainInfo(31337)).toEqual({ label: 'Local test network', name: 'the local test network', testnet: true, nativeSymbol: 'ETH' });
     expect(evmChainInfo(8453)).toEqual({ label: 'Base (real money)', name: 'Base', testnet: false, nativeSymbol: 'ETH' });
     expect(evmChainInfo(137)).toEqual({ label: 'Polygon (real money)', name: 'Polygon', testnet: false, nativeSymbol: 'POL' });
     for (const id of [...Object.keys(TEST_EVM_CHAINS), ...Object.keys(KNOWN_EVM_MAINNETS)]) expect(evmChainInfo(Number(id))?.label).not.toMatch(/testnet|\d{3,}/iu);
     expect(evmChainInfo(43113)?.nativeSymbol).toBe('AVAX');
+  });
+
+  it('names Sonic testnet (14601) as a test network and Sonic (146) as real money, both with the coin S; a test app may sign for 14601, never 146', () => {
+    expect(evmChainInfo(14601)).toEqual({ label: 'Sonic (test network)', name: 'Sonic', testnet: true, nativeSymbol: 'S' });
+    expect(evmChainInfo(146)).toEqual({ label: 'Sonic (real money)', name: 'Sonic', testnet: false, nativeSymbol: 'S' });
+    expect(TEST_EVM_CHAINS[14601]).toBe('Sonic testnet');
+    expect(KNOWN_EVM_MAINNETS[146]).toBe('Sonic');
+    expect(Object.hasOwn(TEST_EVM_CHAINS, 146)).toBe(false);
+    expect(Object.hasOwn(KNOWN_EVM_MAINNETS, 14601)).toBe(false);
+    // S counts in 18 decimals of wei, gas in gwei, as on Ethereum.
+    for (const id of [14601, 146]) expect(evmNativeUnits(id)).toEqual({ smallest: 'wei', decimals: EVM_NATIVE_DECIMALS, gasPrice: { name: 'gwei', decimals: 9 } });
+    expect(isTestEvmChain(14601)).toBe(true);
+    expect(isTestEvmChain(146)).toBe(false);
+    expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(14601) }))).toBeNull();
+    expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: 14601 })]))).toBeNull();
+    expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(146) }))).toEqual({ chain: 'evm', chainId: 146 });
+    expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: 146 })]))).toEqual({ chain: 'evm', chainId: 146 });
+  });
+
+  // Sonic Blaze (57054) no longer runs; it stays on the test list until removing it is decided. Removing it deletes
+  // this test and 57054 from the counts and lists above.
+  it('still names the retired Sonic Blaze testnet (57054) as a test network with the coin S', () => {
+    expect(evmChainInfo(57054)).toEqual({ label: 'Sonic Blaze (test network)', name: 'Sonic Blaze', testnet: true, nativeSymbol: 'S' });
+    expect(isTestEvmChain(57054)).toBe(true);
   });
 
   it('names the six other EVM chains Sodax lists, each with its own coin, as real money (checked against each chain’s docs and chainlist.org)', () => {

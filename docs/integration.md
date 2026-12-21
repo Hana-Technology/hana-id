@@ -3271,9 +3271,17 @@ chain are refused by the SDK the same way. Raw signing is refused for test apps 
 them to move mainnet funds from a test app either.
 
 EVM chains a test app may use: Sepolia (11155111), Holesky (17000), Hoodi (560048), Base Sepolia (84532), Arbitrum
-Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze testnet (57054), BNB Smart Chain testnet
-(97), Polygon Amoy (80002), Avalanche Fuji (43113), and local chains 31337 and 1337 (`TEST_EVM_CHAINS` in
-`@hana-id/core`). Ask Journear to add another testnet.
+Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze testnet (57054, which no longer runs), BNB
+Smart Chain testnet (97), Polygon Amoy (80002), Avalanche Fuji (43113), and local chains 31337 and 1337
+(`TEST_EVM_CHAINS` in `@hana-id/core`). Ask Journear to add another testnet.
+
+**Sonic testnet (14601).** The window names it "Sonic (test network)" and its coin S, and the consent screen links
+its contracts to `testnet.sonicscan.org`; Sonic mainnet (146) is refused for a test app like every mainnet. Keyless RPCs that answer
+from a browser: `https://rpc.testnet.soniclabs.com` (Sonic Labs) and `https://sonic-testnet-v2.drpc.org` (dRPC); test
+S from `https://testnet.soniclabs.com/account`. Sonic charges 10% of the gas a transaction leaves unused (seen on
+testnet), so don't
+pad the gas limit: leave `gas` out and the SDK fills it from `eth_estimateGas` as is. Sodax has no contracts on
+Sonic testnet: it tests signing, sending and receipts, not Sodax swaps.
 
 **Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
 exception: one Journear Passport test app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee

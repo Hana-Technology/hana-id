@@ -126,13 +126,14 @@ describe('evm.sponsor: testnet only', () => {
 describe('evm.sponsor: chains', () => {
   it('lists the same test chain IDs as core’s TEST_EVM_CHAINS (checked against core in packages/web), local ones and OP Stack ones among them', () => {
     expect(SPONSOR_TEST_EVM_CHAIN_IDS).toContain(84532);
+    expect(SPONSOR_TEST_EVM_CHAIN_IDS).toContain(14601); // Sonic testnet
     expect(LOCAL_EVM_CHAIN_IDS.every((id) => SPONSOR_TEST_EVM_CHAIN_IDS.includes(id))).toBe(true);
     expect(OP_STACK_TEST_CHAIN_IDS.every((id) => SPONSOR_TEST_EVM_CHAIN_IDS.includes(id))).toBe(true);
     for (const mainnet of [1, 10, 56, 137, 146, 8453, 42161, 43114]) expect(SPONSOR_TEST_EVM_CHAIN_IDS).not.toContain(mainnet);
   });
 
   it('refuses a chain that is not a known EVM test chain: mainnets and unknown chains', () => {
-    for (const id of ['1', '8453', '10', '999999']) {
+    for (const id of ['1', '8453', '10', '146', '999999']) {
       const s = sponsorFixture();
       const sponsor = { ...s, chains: { [id]: { ...s.chains['84532']!, opStack: false } }, apps: {} };
       expect(messages(withSponsor(sponsor)), id).toContain(`evm.sponsor.chains.${id}: evm.sponsor.chains: ${id} is not a known EVM test chain (TEST_EVM_CHAINS)`);

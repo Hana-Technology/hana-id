@@ -333,6 +333,11 @@ Arbitrum and Stellar, and an unknown token or call on a named chain is still unk
 (Hedera's relay takes weibars), which is how the window shows it, its folded details and the auto-approve consent
 screen writing the raw number as weibars (D922); Sodax's own token list gives HBAR 8 (tinybars, as programs see it). Hedera's own account and fee rules through its relay: not checked.
 
+**Sonic testnet (14601):** a test app signs there ("Sonic (test network)", coin S, links to `testnet.sonicscan.org`),
+but none of Sodax's contracts are on it: it tests signing and sending, not swaps. Sonic charges 10% of a
+transaction's unused gas (seen on testnet), so a padded gas limit costs the user more; the SDK fills `gas` from
+`eth_estimateGas` unpadded.
+
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
 shown for them:

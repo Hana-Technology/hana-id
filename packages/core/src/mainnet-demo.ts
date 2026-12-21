@@ -320,17 +320,18 @@ export const MAINNET_DEMO_WITH_SONIC: MainnetDemoConfig = mainnetDemoWithSonic()
 
 /**
  * Whether a Sonic request's target is one the demo has pinned, for the window's preview there: Sodax's intents
- * contract, a token the config lists on 146, or a plain S send (no data). Only these: Sonic's test run is always 12 s
- * after its base block while its real blocks come far faster, so any other contract could tell a run from the real
- * send. False on every config without 146 and for every other chain.
+ * contract or a token the config lists on 146. Only these: Sonic's test run is always 12 s after its base block while
+ * its real blocks come far faster, so any other contract could tell a run from the real send. A send with no data is
+ * not among them: sent to a contract (or to an address with delegate code) it runs that code's receive or fallback,
+ * and the window can't tell from the request whether the address has code. Such a send gets no preview on 146; the
+ * window shows it as on any network without one. False on every config without 146 and for every other chain.
  */
 export function sonicPreviewTarget(tx: { readonly chainId: bigint; readonly to: string | null; readonly data: string }, demo: MainnetDemoConfig): boolean {
   if (tx.chainId !== BigInt(MAINNET_DEMO_SONIC_CHAIN_ID) || !Object.hasOwn(demo.evm, MAINNET_DEMO_SONIC_CHAIN_ID) || tx.to === null) return false;
   const chain = demo.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as DemoEvmChain;
   const to = tx.to.toLowerCase();
   if (chain.sodaxIntents !== undefined && to === chain.sodaxIntents.toLowerCase()) return true;
-  if (Object.keys(chain.tokens).some((a) => a.toLowerCase() === to)) return true;
-  return from0xHex(tx.data).length === 0;
+  return Object.keys(chain.tokens).some((a) => a.toLowerCase() === to);
 }
 
 /** The config a request is read with: with Sonic only for exactly `true` (mainnetDemoSonicOn's answer). */

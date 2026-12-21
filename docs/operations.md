@@ -6458,7 +6458,7 @@ table; see `docs/security.md`). The prices are cached for 5 minutes (Cache API a
 coin, CoinGecko id `sonic-3`; `sonic` is an older, unrelated token) and USDT (`tether`); a missing or odd row puts that
 asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3` since the book has eight assets), so an
 older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
-ETH (nothing signs on Sonic yet).
+ETH.
 
 **The balance line's endpoints.** The popup reads the wallet's balance from public endpoints Hana pins
 (`packages/core/src/demo-config.ts` `MAINNET_DEMO_BALANCE_ENDPOINTS`), never the partner's RPC: one each for Base
@@ -6467,8 +6467,21 @@ mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publi
 two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
 20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
 "Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
-only. Nothing reads Sonic's pair yet: the popup reads a balance only on a network the demo signs on, and Sonic isn't
-one until the Sonic demo piece adds it.
+only. The popup reads Sonic's pair only on a 146 request in the demo, so only under the Sonic switch below.
+
+**Sonic mainnet (146): built, on in no env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
+block AND the page's SDK at 0.10.0 or later, on top of the demo's own rules. With it, the vault signs on 146 through
+the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers of a listed Sonic token; a swap from
+Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and Stellar), tells the SDK 146 in
+`evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
+demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
+chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD` are listed (today none: S alone). The block is refused today by the page build,
+`gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Before each demo session on Sonic,
+run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
+the contracts a Sonic swap signs against. In the window, a preview check that can't run shows the amber "Journear
+couldn’t try this out first." line in the demo (Base and Sonic), never holding Approve; a send with no data on 146 gets
+no preview.
 
 - **Setting the key** (the user does this, never Claude; the key is the same for every Hana project using it, so don't
   paste it anywhere else). From the repo root of the main checkout, after `gen` for the env (the generated

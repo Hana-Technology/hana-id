@@ -94,7 +94,7 @@ export const mainnetPreviewChains = (env: Pick<HanaEnv, 'evmMainnetPreview'>): n
  *       message the red "Real money" banner is shown for), its chain is one of the demo's networks, and the window's own
  *       assessment of the bytes (`assessMainnetDemo`) is ok;
  *   (d) on Sonic (146), the request's target is one the demo has pinned (`pinnedTarget`: core sonicPreviewTarget, the
- *       intents contract, a listed token, or a plain S send). Sonic's test run is always 12 s after its base block while
+ *       intents contract or a listed token; never a send with no data, which runs any code at its address). Sonic's test run is always 12 s after its base block while
  *       its real blocks come far faster, so a contract that records the time could tell a run from the real send: the
  *       window builds no Sonic source for any other target.
  * Otherwise nothing of the mainnet preview runs and nothing is fetched for it. It decides only whether the preview

@@ -4684,18 +4684,22 @@ browser context's routes with core's scripted node).
 
 **The staff mainnet demo's mainnets (D1212; built, on in no env).** A second, separate table in the page's env,
 `evmMainnetPreview` (manifest `evm.mainnet.preview`, `envs/README.md`), per chain the two providers, only on the
-engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Base mainnet today). `env.evmPreview` and the test networks' path are untouched.
+engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Base and Sonic mainnet). `env.evmPreview` and the test networks' path are untouched.
 `approve-page.ts` decides per request with `mainnetDemoPreviewWanted` (`preview/window-preview.ts`): the build has the
 table and is a testnet dev build; the request is an EVM transaction on a chain in the table and in the engine's
 mainnet-demo table; and it is the demo's: the message has `testApp` and `mainnetDemo` (the vault's word that it opened
 it under the demo), its chain is one of the demo's networks (the red banner's own test), and the window's own
-`assessMainnetDemo` of the bytes, at the vault's prices as the banner reads them, is ok. Only then is a
+`assessMainnetDemo` of the bytes, at the vault's prices as the banner reads them, is ok; on Sonic (146) also the
+vault's `mainnetDemoSonic` flag with this build's own 146 entry (the Sonic switch, D1213; the window then reads with
+core's `MAINNET_DEMO_WITH_SONIC`), and a target the demo has pinned (`sonicPreviewTarget`: the Intents contract or a
+listed token, never a send with no data, which runs any code at its address). Only then is a
 `windowPreview` made with `mainnetDemo: true`: its source is `windowMainnetPreviewSource` (core's `previewSource` with
 `mainnetDemo: true`; null for a test network or any chain outside the engine's table) and its view looks the chain up
 in the mainnet-demo table only (core `previewKind`/`previewView`'s `mainnetDemo` option, read as an own field). Every
-other request gets the test networks' path, where a mainnet is never tried. The run, its lines and Approve's re-check
-are the test networks' (it never blocks Approve; a press may wait up to 2 to 3 s and be asked once more when the
-result got worse). `/approve`'s `connect-src` adds the table's origins in a
+other request gets the test networks' path, where a mainnet is never tried. The run and its lines are the test networks', except that a run that can't be done (a provider failing or late, a
+fault of ours) shows the amber "Journear couldn’t try this out first." line, and a press never waits for a run still
+out or a re-check that can't be done (the Tech Lead's answer to A4's review, D1213); a press is still asked once more
+when the result got worse. `/approve`'s `connect-src` adds the table's origins in a
 testnet dev build only (`pages.ts` `previewOrigins`; the auth Worker's `EVM_PREVIEW_ORIGINS` from `pages-wrangler.ts`).
 Tests: `packages/web/test/auth/evm-mainnet-preview.test.ts` (the gate, part by part, and the CSP over every checked-in
 build), `packages/core/test/evm-preview/view-mainnet-demo.test.ts`, `packages/env/src/evm-mainnet-preview.test.ts`, the

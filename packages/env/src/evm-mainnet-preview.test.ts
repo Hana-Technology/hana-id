@@ -70,7 +70,7 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
     expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453, 146]);
     const sonic = { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' };
     expect(problems({ chains: { '146': sonic } })).toEqual([]);
-    expect(problems({ chains: { '8453': BASE.chains['8453'], '146': sonic } })).toEqual([]);
+    expect(problems({ chains: { '8453': BASE.chains['8453']!, '146': sonic } })).toEqual([]);
     // The same rules as Base's: two companies, public keyless URLs, a testnet dev env only.
     expect(problems({ chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://other.soniclabs.com' } } })).toEqual(['evm.mainnet.preview.chains.146.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are https://soniclabs.com): two companies must agree']);
     expect(problems({ chains: { '146': sonic } }, 'staging')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet dev env (local*, sandbox*) only: staging is not one"]);

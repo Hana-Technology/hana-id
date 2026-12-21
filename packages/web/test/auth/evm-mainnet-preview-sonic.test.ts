@@ -6,7 +6,10 @@
 // Approve; the test networks keep the quiet line. Nothing here touches a network.
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
+import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import BUILT from '../../../core/test/fixtures/sodax-sonic-sdk-built.json' with { type: 'json' };
+import { sodaxSonicRouterWallet } from '../../../core/src/sodax-sonic.ts';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { TEST_APP_DEMO_DETAILS, TEST_APP_DEMO_DETAILS_WITH_SONIC, TEST_APP_DEMO_NOTE, TEST_APP_DEMO_NOTE_WITH_SONIC, startApprovePage, testAppMarks } from '../../src/auth/approve-page.ts';
 import { FIRST_RUN_WAIT_MS, RECHECK_AFTER_MS } from '../../src/auth/preview/window-preview.ts';
@@ -43,6 +46,18 @@ const request = (chainId: number, extra: Record<string, unknown>, over: Record<s
   queued: 1,
   ...extra,
 });
+
+const INTENT_ABI = parseAbi([
+  'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
+]);
+/** The SDK's own S → Base USDC swap (core's built fixture), remade for ME: 10 S (about $1.50 at S's ceiling). */
+const sonicSwap = (): Record<string, string> => {
+  const built = (BUILT as unknown as { swaps: { name: string; tx: { data: Hex } }[] }).swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
+  const intent = decodeFunctionData({ abi: INTENT_ABI, data: built.tx.data }).args[0];
+  const amount = 10n * 10n ** 18n;
+  const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
+  return { to: INTENTS, value: `0x${amount.toString(16)}`, data, gas: '0x493e0' };
+};
 
 function scripted(run: PreviewRun | 'never' | 'throw'): PreviewSource & { calls: number } {
   const s = {
@@ -114,10 +129,10 @@ afterEach(() => {
 });
 
 describe('Sonic in the window: only with the vault’s switch and the build’s 146 block', () => {
-  it('a plain S send under the switch, in a build whose block names 146: the demo’s banner, and the mainnet source asked for 146', async () => {
+  it('a swap through the intents contract under the switch, in a build whose block names 146: the demo’s banner, and the mainnet source asked for 146', async () => {
     const mainnet = scripted({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
     start(WITH_SONIC, { mainnet });
-    send(request(146, SONIC_ON));
+    send(request(146, SONIC_ON, sonicSwap()));
     expect(pageText()).toContain('Real money, test system');
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
@@ -139,6 +154,23 @@ describe('Sonic in the window: only with the vault’s switch and the build’s 
       expect(asked, JSON.stringify(extra)).toEqual([]);
       expect(mainnet.calls).toBe(0);
       expect(pageText()).not.toContain('Real money, test system');
+      page.stop();
+    }
+  });
+
+  it('a plain S send on 146 (no data): the demo’s banner, but no preview, since the address may run code the window can’t see', async () => {
+    for (const to of [OTHER, ME]) {
+      resetDom();
+      asked = [];
+      const mainnet = scripted({ kind: 'unavailable', why: 'network' });
+      start(WITH_SONIC, { mainnet });
+      send(request(146, SONIC_ON, { to }));
+      expect(pageText()).toContain('Real money, test system');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked, to).toEqual([]);
+      expect(mainnet.calls).toBe(0);
+      // No preview tried, so no amber line either: the window shows it as on a network without one.
+      expect(slotState()).not.toBe('not-tried');
       page.stop();
     }
   });
@@ -205,7 +237,7 @@ describe('the demo’s amber line when a run can’t be done (M1, answer A), App
 
   it('on Sonic too, under the switch', async () => {
     start(WITH_SONIC, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
-    send(request(146, SONIC_ON));
+    send(request(146, SONIC_ON, sonicSwap()));
     await vi.advanceTimersByTimeAsync(0);
     expect(slotText()).toContain(AMBER);
     arm();

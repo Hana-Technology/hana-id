@@ -107,7 +107,7 @@ export interface SubjectRules {
    * The mainnet demo exception (D428): set only when this vault's build is a dev testnet build and the app's
    * `mainnetDemo` was confirmed on (vault.ts freshMainnetDemo); `nowMs` is the server-corrected time a fixed price's
    * validity is checked against, `prices` the book the request is valued with (D436). Null: every mainnet is refused
-   * for a test app, as D39 says. `sonic`: the vault's one Sonic switch (core mainnetDemoSonicOn); only exactly `true`
+   * for a test app, by the test-app network rule. `sonic`: the vault's one Sonic switch (core mainnetDemoSonicOn); only exactly `true`
    * reads the request with the Sonic config (146 and the listing's Sonic member); else 146 is any other mainnet.
    */
   mainnetDemo?: { nowMs: number; prices: MainnetDemoPriceBook; sonic?: boolean } | null;

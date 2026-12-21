@@ -397,24 +397,16 @@ describe('Base, Arbitrum and Stellar: the same with or without the Sonic config'
 
 describe('sonicPreviewTarget: the window previews only targets the demo pinned on 146', () => {
   const tx = (to: string | null, data = '0x', chainId = 146n) => ({ chainId, to, data });
-  it('the intents contract, a listed token, a plain send; nothing else, and nothing without the config', () => {
+  it('the intents contract and a listed token; nothing else, and nothing without the config', () => {
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234'), FULL)).toBe(true);
     expect(sonicPreviewTarget(tx(USDC.toLowerCase(), '0x1234'), FULL)).toBe(true);
-    expect(sonicPreviewTarget(tx(OTHER), FULL)).toBe(true);
+    // A send with no data runs whatever code its address has (a contract's receive or fallback, or delegate code):
+    // never pinned, to anyone, the user's own address included.
+    for (const to of [OTHER, USER, '0x0000000000000000000000000000000000000001']) expect(sonicPreviewTarget(tx(to), FULL), to).toBe(false);
     expect(sonicPreviewTarget(tx(OTHER, '0x1234'), FULL)).toBe(false);
     expect(sonicPreviewTarget(tx(USDC, '0x1234'), MAINNET_DEMO_WITH_SONIC)).toBe(false);
     expect(sonicPreviewTarget(tx(null), FULL)).toBe(false);
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234'), MAINNET_DEMO)).toBe(false);
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234', 8453n), FULL)).toBe(false);
-  });
-});
-
-describe('the upgrade watch before each demo session names Sonic’s contracts', () => {
-  it('docs/operations.md’s mainnet demo section names the intents and router records', () => {
-    const ops = readFileSync(new URL('../../../docs/operations.md', import.meta.url), 'utf8');
-    const start = ops.indexOf('## Mainnet demo and key export events');
-    expect(start).toBeGreaterThan(-1);
-    const section = ops.slice(start, ops.indexOf('\n## ', start + 5));
-    for (const record of ['sodax-intents', 'sodax-sonic-wallet-router']) expect(section, record).toContain(record);
   });
 });

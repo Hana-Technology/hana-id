@@ -1862,7 +1862,7 @@ describe('the record', () => {
     expect(all).toContain(MAINNET_DEMO.sodaxIntents.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubAssetManager.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubWalletFactory.toLowerCase());
-    expect(all).toContain(MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase());
+    expect(all).toContain(MAINNET_DEMO.evm[8453]!.sodaxAssetManager!.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.stellar.sodaxAssetManager);
   });
 
@@ -1883,7 +1883,7 @@ describe('the record', () => {
     // Every network's, Sui's (relay id 21) since piece M5d.
     for (const n of SODAX_NETWORKS) expect(slot(ham, `relayMode[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 8)));
     expect(slot(ham, 'spokeAssetManager[30]')).toBe(BigInt(map(30, 3)));
-    expect(value(ham, 'spokeAssetManager[30]')).toBe(`${MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase()}${'0'.repeat(22)}28`);
+    expect(value(ham, 'spokeAssetManager[30]')).toBe(`${MAINNET_DEMO.evm[8453]!.sodaxAssetManager!.toLowerCase()}${'0'.repeat(22)}28`);
     // Every other EVM network's (20 bytes, short): Arbitrum's 23.
     for (const n of SODAX_NETWORKS.filter((x) => x.kind === 'evm')) {
       expect(slot(ham, `spokeAssetManager[${n.relayChainId}]`), n.id).toBe(BigInt(map(n.relayChainId, 3)));

@@ -5,7 +5,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => [] as { cmd: string; env: NodeJS.ProcessEnv | undefined }[]);
 vi.mock('node:child_process', async (actual) => {
@@ -52,7 +52,9 @@ const last = () => calls.at(-1)!.env!;
 // shared tmpdir() itself, which can hold hundreds of thousands of entries (a second or more to list, past the 5 s test
 // timeout under load) and any process's `.env`.
 const empty = mkdtempSync(join(tmpdir(), 'wrangler-child-env-cwd-'));
-afterAll(() => rmSync(empty, { recursive: true, force: true }));
+// Removed when the worker exits, not in afterAll: spawnRunner opens its log (`never.log` here) with a write stream
+// that may open after the last test ends, and a folder removed under it is an uncaught ENOENT.
+process.once('exit', () => rmSync(empty, { recursive: true, force: true }));
 
 beforeEach(() => {
   calls.length = 0;

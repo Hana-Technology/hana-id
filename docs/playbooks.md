@@ -1667,7 +1667,7 @@ An `evm_relay_stuck` security event, or the System status tile “Gas sponsorshi
 
 1. **Read the tile** (who: anyone). Open System status. The tile says why in one sentence and what to do as numbered steps. The code for engineers under it (for example `relayer_cannot_send · insufficient_funds`) is what to quote to an engineer.
 
-2. **Do the steps** (who: the Tech Lead). Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
+2. **Do the steps** (who: the Tech Lead). Follow the numbered steps on the tile. Most often the relayer wallet is out of its test coins (test ETH; test S on Sonic testnet): first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from the faucet the tile names (a Base Sepolia faucet; the Sonic testnet faucet on Sonic testnet), once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
 
 3. **If the key may be someone else’s, the engineer first** (who: the Tech Lead). If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval.
 
@@ -1707,7 +1707,7 @@ An `evm_relay_auto_resumed` security event: the relayer had paused because its w
 
 **Steps**
 
-1. **Check who sent the money** (who: anyone). Ask in the team who sent test ETH to the relayer wallet. If it was one of us, there is nothing more to do.
+1. **Check who sent the money** (who: anyone). Ask in the team who sent test ETH (or test S on Sonic testnet) to the relayer wallet. If it was one of us, there is nothing more to do.
 
 2. **Check the wallet’s transactions** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. The money that went out should be Journear's own sponsored actions (many small transactions). If money went out in transfers nobody at Journear made, tell an engineer now: the engineer follows “A relayer key leaked” in docs/operations.md.
 
@@ -1729,7 +1729,7 @@ An `evm_relay_auto_resumed` security event: the relayer had paused because its w
 
 `evm-relay-balance-low` · warning
 
-An `evm_relay_balance_low` security event, or the tile saying “Low on money”: the relayer's wallet holds less than `lowBalanceEth` (sandbox-dev 0.05 test ETH), or too little to cover three times over everything in flight plus the next action.
+An `evm_relay_balance_low` security event, or the tile saying “Low on money”: the relayer's wallet holds less than `lowBalanceEth` (sandbox-dev on Base Sepolia: 0.05 test ETH; on Sonic testnet the agreed line is 2 test S), or too little to cover three times over everything in flight plus the next action.
 
 **Signals**
 
@@ -1745,7 +1745,7 @@ An `evm_relay_balance_low` security event, or the tile saying “Low on money”
 
 1. **Check it is ordinary use** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. Many small transactions to users' accounts is ordinary use. A large transfer out that nobody at Journear made means the key leaked: tell an engineer at once.
 
-2. **Add test ETH** (who: the Tech Lead). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money.
+2. **Add test coins** (who: the Tech Lead). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”), or on Sonic testnet test S from the Sonic testnet faucet (testnet.soniclabs.com/account), to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev on Base Sepolia: 0.07 test ETH). Never send real money.
 
 **Verify**
 
@@ -1763,7 +1763,7 @@ An `evm_relay_balance_low` security event, or the tile saying “Low on money”
 
 `evm-relay-budget-high` · warning
 
-An `evm_relay_budget_high` security event: today's reservations for sponsored gas reached 80% of `dailyBudgetEth` on a network (sandbox-dev 0.02 test ETH).
+An `evm_relay_budget_high` security event: today's reservations for sponsored gas reached 80% of `dailyBudgetEth` on a network (sandbox-dev on Base Sepolia: 0.02 test ETH).
 
 **Signals**
 
@@ -1873,7 +1873,7 @@ An `evm_relay_nonce_taken` security event: a slot (the relayer's transaction num
 
 **Impact**
 
-- The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test ETH only). Users' own accounts are not at risk: the key can only pay fees.
+- The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test coins only: test ETH, test S). Users' own accounts are not at risk: the key can only pay fees.
 - How urgent: at once.
 
 **Steps**

@@ -23,6 +23,7 @@ export const EVM_SPONSOR_BOUNDS = Object.freeze({
   maxFeePerGasGwei: 100,
   maxCallsPerBatch: 8,
   deadlineMaxS: { min: 60, max: 300 },
+  /** In the chain's own coin (ETH, S on Sonic testnet; the names say Eth for every chain). */
   dailyBudgetEth: 1,
   lowBalanceEth: 10,
   perUserPerDay: 10_000,

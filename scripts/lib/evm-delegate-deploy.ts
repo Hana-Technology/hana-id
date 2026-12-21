@@ -34,9 +34,10 @@ import { type EvmRpc, evmRpc, rpcFlagUrlProblem, rpcUrlProblem } from './evm-rpc
 export const DEPLOY_EVM_DELEGATE_USAGE = `Usage: deploy-evm-delegate.ts <env> [--chain <id>] [--rpc <url>] [--yes --account <keystore>] [--verify] [--json]
   Deploys contracts/evm-delegate's HanaDelegateExecutor and CheckIn through the deterministic deployment proxy
   (CREATE2) at the addresses their checked-in artifacts predict. Prints the plan; changes nothing without --yes.
-  --chain <id>        the chain (default 84532, Base Sepolia): test chains only, never a mainnet
+  --chain <id>        the chain (default 84532, Base Sepolia; 14601 is Sonic testnet, test S from its faucet
+                      https://testnet.soniclabs.com/account): test chains only, never a mainnet
   --rpc <url>         the chain's RPC, when envs/<env>.json has no evm.sponsor entry for it: https, no path or
-                      query (e.g. https://sepolia.base.org). A provider URL with a key: export HANA_EVM_RPC_URL
+                      query (e.g. https://sepolia.base.org, https://rpc.testnet.soniclabs.com). A provider URL with a key: export HANA_EVM_RPC_URL
                       instead (read -rs HANA_EVM_RPC_URL; export HANA_EVM_RPC_URL); never printed
   --yes               deploy what is missing with \`cast send\`, signed by your Foundry keystore (cast asks for its
                       password; this script never sees a key or a password)
@@ -53,15 +54,45 @@ export const EVM_RPC_ENV = 'HANA_EVM_RPC_URL';
 export const POST_DEPLOY_READS = 15;
 export const POST_DEPLOY_WAIT_MS = 2_000;
 
-/** Where a chain's explorers verify (forge's `--verifier` settings) and show addresses. */
+/**
+ * Where a chain's explorers verify (forge's `--verifier` settings) and show addresses. Etherscan's v2 API takes the
+ * chain by id (`--chain`), so one ETHERSCAN_API_KEY serves Basescan and SonicScan alike; Sonic testnet has no Blockscout.
+ */
 export const EXPLORERS: Readonly<Record<number, { blockscout?: string; etherscan: boolean; addressUrls: readonly string[] }>> = Object.freeze({
   84532: { blockscout: 'https://base-sepolia.blockscout.com/api/', etherscan: true, addressUrls: ['https://sepolia.basescan.org/address/', 'https://base-sepolia.blockscout.com/address/'] },
+  14601: { etherscan: true, addressUrls: ['https://testnet.sonicscan.org/address/'] },
 });
 
 /** The manifest's public RPCs for a chain, for the block template (none for a chain without known ones). */
-const TEMPLATE_RPCS: Readonly<Record<number, { rpc: string; rpcFallback: string }>> = Object.freeze({
+export const TEMPLATE_RPCS: Readonly<Record<number, { rpc: string; rpcFallback: string }>> = Object.freeze({
   84532: { rpc: 'https://sepolia.base.org', rpcFallback: 'https://base-sepolia-rpc.publicnode.com' },
+  // Sonic Labs' own endpoint and dRPC's: two providers, both keyless.
+  14601: { rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' },
 });
+
+/** The block template's fee caps and limits per chain, where they are agreed; amounts in the chain's own coin. */
+const TEMPLATE_CAPS: Readonly<Record<number, readonly string[]>> = Object.freeze({
+  84532: [
+    '    "maxGasPerTx": 300000, "maxFeePerGasGwei": 1, "maxPriorityFeePerGasGwei": 0.01,',
+    '    "maxCallsPerBatch": 4, "deadlineMaxS": 300, "minGas": 100000,',
+    '    "dailyBudgetEth": 0.02, "appDailyBudgetEth": 0.01, "lowBalanceEth": 0.05,',
+    '    "perUserPerDay": 30, "perAppPerDay": 2000, "sendsPerDay": 5000, "sendsPerMinute": 60,',
+  ],
+  // Base Sepolia's limits, in test S: 1 S a day for the env, 0.5 per app, the top-up line at 2 S, a 5 gwei fee cap.
+  14601: [
+    '    "maxGasPerTx": 300000, "maxFeePerGasGwei": 5, "maxPriorityFeePerGasGwei": 0.01,',
+    '    "maxCallsPerBatch": 4, "deadlineMaxS": 300, "minGas": 100000,',
+    '    "dailyBudgetEth": 1, "appDailyBudgetEth": 0.5, "lowBalanceEth": 2,',
+    '    "perUserPerDay": 30, "perAppPerDay": 2000, "sendsPerDay": 5000, "sendsPerMinute": 60,',
+  ],
+});
+/** A chain without agreed caps: every number is left for the Tech Lead (amounts in the chain's own coin). */
+const CAPS_TO_FILL: readonly string[] = [
+  '    "maxGasPerTx": <gas>, "maxFeePerGasGwei": <gwei>, "maxPriorityFeePerGasGwei": <gwei>,',
+  '    "maxCallsPerBatch": <n>, "deadlineMaxS": <s>, "minGas": <gas>,',
+  '    "dailyBudgetEth": <coin>, "appDailyBudgetEth": <coin>, "lowBalanceEth": <coin>,',
+  '    "perUserPerDay": <n>, "perAppPerDay": <n>, "sendsPerDay": <n>, "sendsPerMinute": <n>,',
+];
 
 /** One Foundry command with the terminal attached (cast's password prompt is its own). */
 export type RunTool = (tool: 'cast' | 'forge', argv: string[], opts: { cwd: string; env: Record<string, string> }) => { status: number | null; error?: Error };
@@ -269,7 +300,10 @@ export function checkInEntry(chainId: number, checkIn: Pick<DelegateArtifact, 'a
   return `  ${chainId}: Object.freeze({ address: '${checkIn.address}', runtimeCodeHash: '${checkIn.runtimeCodeHash}' }), // ${chainName(chainId)}, code hash checked on ${today}`;
 }
 
-/** The manifest block with the real addresses; `<…>` marks what the Tech Lead fills in. The numbers are D836's. */
+/**
+ * The manifest block with the real addresses; `<…>` marks what the Tech Lead fills in. The caps are the chain's agreed
+ * ones (TEMPLATE_CAPS), and `<…>` on a chain without them.
+ */
 export function manifestTemplate(chainId: number, delegate: string, checkIn: string, rpc: { rpc: string; rpcFallback: string } | undefined): string {
   const r = rpc ?? { rpc: '<https RPC of a DNS name, no path, no API key>', rpcFallback: '<another provider, same rules>' };
   return [
@@ -278,10 +312,7 @@ export function manifestTemplate(chainId: number, delegate: string, checkIn: str
     `  "chains": { "${chainId}": {`,
     `    "rpc": "${r.rpc}", "rpcFallback": "${r.rpcFallback}",`,
     `    "delegate": "${delegate}", "opStack": ${OP_STACK_TEST_CHAIN_IDS.includes(chainId)},`,
-    '    "maxGasPerTx": 300000, "maxFeePerGasGwei": 1, "maxPriorityFeePerGasGwei": 0.01,',
-    '    "maxCallsPerBatch": 4, "deadlineMaxS": 300, "minGas": 100000,',
-    '    "dailyBudgetEth": 0.02, "appDailyBudgetEth": 0.01, "lowBalanceEth": 0.05,',
-    '    "perUserPerDay": 30, "perAppPerDay": 2000, "sendsPerDay": 5000, "sendsPerMinute": 60,',
+    ...(Object.hasOwn(TEMPLATE_CAPS, chainId) ? TEMPLATE_CAPS[chainId]! : CAPS_TO_FILL),
     '    "requireKnownAccount": true } },',
     `  "apps": { "<the demo app's app_… id>": { "${chainId}": [ { "address": "${checkIn}", "selectors": ["0x183ff085"], "exactCalldata": ["0x183ff085"],`,
     '                                       "maxDataBytes": 4, "label": "Journear demo check-in" } ] } } } }',

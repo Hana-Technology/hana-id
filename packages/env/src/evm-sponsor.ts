@@ -9,7 +9,7 @@ import { urlString, z } from './zod.ts';
 /**
  * The EVM test chains sponsorship may name, by chain ID: the IDs of `TEST_EVM_CHAINS` in @hana-id/core's networks.ts
  * (a test in apps/api checks the two lists agree; this package doesn't depend on core). A chain also needs a pinned
- * delegate (core's evm-sponsor table) before the generators accept it: Base Sepolia only, for now.
+ * delegate (core's evm-sponsor table) before the generators accept it: no public test chain has one yet.
  */
 export const SPONSOR_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 17000, 84532, 421614, 11155420, 14601, 560048, 97, 80002, 43113, 31337, 1337]);
 
@@ -41,7 +41,7 @@ export const EVM_SPONSOR_BOUNDS = Object.freeze({
   maxFeePerGasGwei: 100,
   maxCallsPerBatch: 8,
   deadlineMaxS: { min: 60, max: 300 },
-  /** ETH, at most 9 decimal places (1 gwei). */
+  /** In the chain's own coin (ETH, S on Sonic testnet; the names say Eth for every chain), at most 9 decimal places (1 gwei). */
   dailyBudgetEth: 1,
   lowBalanceEth: 10,
   perUserPerDay: 10_000,
@@ -214,11 +214,11 @@ export const evmSponsorChainSchema = z
     deadlineMaxS: z.number().int().min(B.deadlineMaxS.min).max(B.deadlineMaxS.max),
     /** The gas the delegate must still have before the calls (signed by the user as `minGas`); below maxGasPerTx. */
     minGas: z.number().int().min(B.minGas.min).max(B.minGas.max),
-    /** ETH the relayer may spend per UTC day on this chain, across the env (D836). */
+    /** The chain's own coin the relayer may spend per UTC day on this chain, across the env; ETH, or S on Sonic testnet. */
     dailyBudgetEth: eth(B.dailyBudgetEth),
-    /** ETH one app may spend per UTC day; below dailyBudgetEth. */
+    /** The chain's coin one app may spend per UTC day; below dailyBudgetEth. */
     appDailyBudgetEth: eth(B.dailyBudgetEth),
-    /** Below this balance (ETH) the relayer's check raises a low-balance alert. */
+    /** Below this balance (in the chain's coin) the relayer's check raises a low-balance alert. */
     lowBalanceEth: eth(B.lowBalanceEth),
     /** Sponsored sends per user per UTC day. */
     perUserPerDay: z.number().int().min(1).max(B.perUserPerDay),

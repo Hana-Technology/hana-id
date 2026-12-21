@@ -7971,6 +7971,15 @@ row), and the row is final: no later receipt, verdict or correction can charge i
 out and then closed is corrected to the same (a `fix:` record at 0, never an edit), once; a mistaken close whose own
 transaction later mines raises `evm_relay_closed_slot_mined` for staff (watched for 7 days) and charges nothing.
 
+**Sonic testnet (14601): supported, off.** The same checks hold there; nothing switches it on: core pins no delegate
+for 14601, so both generators, the API's parser and the vault (`sponsorChains`) each refuse it on their own, and no
+manifest has the block. 14601 is not OP Stack, so `opStack: true` is refused there and no L1 or operator fee is
+reserved or ever charged (an `l1Fee` or operator fee on a receipt off the OP Stack counts nothing, in the settlement's
+`receiptCost` and in the relayer object's own count, `receiptCostWei`, alike). Sonic bills 10% of the gas left
+unused; the receipt's `gasUsed` includes it and never exceeds the gas limit, so the settlement (gasUsed × price) stays
+within the reservation (gas limit × fee cap) by the same rule as every chain, and a receipt claiming more settles at
+the reservation as `evm_relay_receipt_odd`. Sonic mainnet (146) is refused by every list (testnet only).
+
 **Open, before mainnet** (D847, D848): the app's and env's prepare minutes are still fixed windows that many sessions
 could fill (each now needs a live session of its own); a per-user ETH budget; sliding windows; the sybil and IPv6
 limits; a fork test of the gas constants on Base; success answered at head before confirmed depth (above); a cancel the

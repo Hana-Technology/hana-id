@@ -77,6 +77,7 @@ import {
   swapFixture,
 } from './sodax-subjects.ts';
 import { OTHER, USER } from './stellar-fixtures.ts';
+import SONIC_PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 
 const REPO = new URL('../../../', import.meta.url);
 /** A review record of the right shape, for tests only: no entry of the build carries it. */
@@ -1451,5 +1452,25 @@ describe.each([
         }
       });
     }
+  });
+});
+
+// Piece B2 of the Sonic swaps plan: a payout on Sonic itself is read only for a listing with a `hub` member, which the
+// partner cards' listing doesn't have. So the SDK's own payouts on Sonic read as before here: not read by the reviewed
+// listing ("a swap to a chain the demo doesn't list"), red W7 with every entry signed, today's window unsigned.
+describe('the SDK’s own payouts on Sonic itself (piece B2), through the partner cards', () => {
+  const PAYOUTS = [...SONIC_PAYOUTS.evm, ...SONIC_PAYOUTS.stellar] as unknown as readonly Captured[];
+
+  it.each(PAYOUTS.map((c) => [`${c.name} (${c.fee})`, c] as const))('%s: not read, red W7 when signed, today’s window when not', (_n, c) => {
+    const s = subjectOf(c);
+    for (const fees of [undefined, 'read'] as const) {
+      expect(readSodaxDeposit(decode(s), s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets: WALLETS }, nowMs: NOW, ...(fees ? { fees } : {}) })).toEqual({ kind: 'unread', reason: 'wrong_destination', why: 'a swap to a chain the demo doesn’t list' });
+    }
+    expect(reading(s)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+    expect(reading(s, null)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+    expect(summary(s).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
+    expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: NOW })).toBeNull();
+    expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
+    expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toBeNull();
   });
 });

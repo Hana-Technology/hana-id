@@ -351,7 +351,14 @@ router's own answers), the router on the upgrade watch, and S plus four Sonic to
 Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
 a token with none found is dropped). The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
 read against the five swaps the SDK builds in raw mode), and nothing calls it. Nothing signs on Sonic mainnet yet; the
-payout on Sonic and the switch-on are later pieces.
+switch-on is a later piece.
+
+**A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
+with only the intent's destination different: `dstChain` 146, `outputToken` the Sonic token itself (the zero address
+for S), `dstAddress` the user's own 20-byte address. Journear's shared reader reads it, from every source it reads,
+only for a caller whose listing has the Sonic tokens as its `hub` member: the recipient must be the user's own EVM
+address and the token S or one of the four, by its address on Sonic (a hub asset is refused there). No listing has the
+member yet, so a partner window and the demo both still treat a payout on Sonic as a swap to a chain they don't list.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is

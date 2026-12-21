@@ -4,8 +4,10 @@
 // reader after it give the same reading, refusals and words included, for every recorded EVM and Stellar request (the
 // SDK's, Arbitrum's, piece F4's, stage A1's payouts to Solana and Sui, the bridges to Monad, and the sample partner's),
 // every recorded and SDK-built Sui deposit, and every recorded and built Solana deposit; with the demo's listing, the
-// reviewed one, the reviewed one without Solana and Sui, and each of those with the Sonic tokens as their `hub` member;
-// in every receivers mode, with and without partner fees, now and two hours later.
+// reviewed one, and the reviewed one without Solana and Sui; in every receivers mode, with and without partner fees,
+// now and two hours later. (Piece A1 also compared each listing with the Sonic tokens as its `hub` member, which
+// nothing read then. Since piece B2 a listing with that member reads a payout on Sonic, so that comparison is
+// sodax-s6b2-differential.test.ts's, which allows exactly those differences.)
 import { describe, expect, it } from 'vitest';
 import { base64Decode } from '../src/bytes.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
@@ -13,7 +15,6 @@ import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
 import { SOLANA_MAINNET_GENESIS_HASH, decodeSolanaTransaction } from '../src/solana/codec.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, readSodaxSolanaDeposit, readSodaxSuiDeposit } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
-import { SODAX_SONIC_TOKENS } from '../src/sodax-sonic.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/sui/codec.ts';
 import REAL_SOLANA from './fixtures/sodax-solana-deposits.json' with { type: 'json' };
 import REAL_SUI from './fixtures/sodax-sui-deposits.json' with { type: 'json' };
@@ -33,8 +34,8 @@ const RECEIVERS: readonly (SodaxReceivers | undefined)[] = [
 ];
 const { solana: _solana, sui: _sui, ...NO_SOLANA_OR_SUI } = REVIEWED_SODAX_LISTING;
 const BASE_LISTINGS: readonly SodaxAssetListing[] = [MAINNET_DEMO, REVIEWED_SODAX_LISTING, NO_SOLANA_OR_SUI];
-/** Each listing as it is, and with the Sonic tokens as its `hub` member (which nothing reads yet). */
-const LISTINGS: readonly SodaxAssetListing[] = [...BASE_LISTINGS, ...BASE_LISTINGS.map((l) => ({ ...l, hub: SODAX_SONIC_TOKENS }))];
+/** Each listing as it is (with a `hub` member: sodax-s6b2-differential.test.ts). */
+const LISTINGS: readonly SodaxAssetListing[] = BASE_LISTINGS;
 const LATER_MS = 2 * 3_600_000;
 
 const F = SDK_FIXTURES as unknown as Record<string, Captured[] | string>;

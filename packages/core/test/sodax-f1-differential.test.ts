@@ -171,7 +171,8 @@ function sameReadings(s: ApprovalSubject, full = true): void {
  * with the symbol the swap names.
  */
 function withoutOutputHubAsset(r: ReturnType<typeof readSodaxDeposit>, listing: SodaxAssetListing): unknown {
-  if (r.kind !== 'swap') return r;
+  // No listing here has a `hub` member, so no swap pays out on Sonic (one would differ from the reading before F1).
+  if (r.kind !== 'swap' || !('outputHubAsset' in r.swap)) return r;
   const { outputHubAsset, ...swap } = r.swap;
   const listed = [...Object.values(listing.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]), listing.stellar.native, ...Object.values(listing.stellar.assets)];
   expect(listed.some((a) => a.sodaxHubAsset === outputHubAsset && a.symbol === swap.outputSymbol)).toBe(true);

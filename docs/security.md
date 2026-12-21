@@ -8467,6 +8467,25 @@ Tech Lead), deploy:env and the window (a source without `mainnetDemo` refuses it
 `sonic-mainnet.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts` and `approval-preview.test.ts`. The probe takes 146
 read-only and requires its fee runs; on anvil (not Sonic) its gas-cap check fails, as on Sonic testnet.
 
+**The staff mainnet demo's window (`evm.mainnet.preview`, D1212; built, on in no env; an independent security review
+before merge).** The preview on a mainnet sends the user's address and the unsigned transaction to two public providers
+before approval, now for real money. So it runs only for a request the window itself finds to be the demo's: a build
+with the block (testnet `local*`/`sandbox*` only: the schema, the page build, `gen api` and deploy:env each refuse it
+elsewhere), a chain in the block and in the engine's `PREVIEW_MAINNET_DEMO_CHAINS` (never a test network: the source and
+the view each refuse one asked through the mainnet table), a message the vault sent under the demo (`testApp` and
+`mainnetDemo`), and the window's own `assessMainnetDemo` of the bytes ok. A live app's request, a test app's without the
+demo, one over the limit or one the demo can't read, Arbitrum mainnet, and any request in a build without the block
+fetch nothing (tested, with mutations of each part). Each chain's Permit2 pin must be pinned and off
+`PERMIT2_PINS_AWAITING_TECH_LEAD` in all three places that build or deploy it, and the page build refuses to run at all
+while any manifest names a mainnet-demo chain whose pin awaits: with today's list (8453 and 146 awaiting) no manifest
+can switch it on. **CSP:** `/approve`'s `connect-src` gains the block's origins only in a build with it and only in a
+testnet dev build; every checked-in build's policy is unchanged (tested). It fails closed as on the test networks (the
+quiet line, or nothing on a double-check) and never changes the demo's decision. It never blocks Approve, but as on
+the test networks a press may wait up to 2 to 3 s for a run still out or a re-check, and is asked once more when the
+result got worse. Accepted for the
+demo: on Base both providers run the same node build and PublicNode is in both pairs (two companies, less independent
+than two clients), and the fee shown leaves out Base's L1 data fee.
+
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

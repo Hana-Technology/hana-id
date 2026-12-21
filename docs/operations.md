@@ -4690,6 +4690,31 @@ Permit2 code there (`Permit2 missing: no code at its address on chain <id>: a ch
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
+### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
+
+The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
+engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and no
+build can take it today:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, and the page
+build (`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
+(`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
+(`evmMainnetPreviewPinProblems`) each refuse a block naming a chain whose pin awaits, or has none. Without the block the
+window previews no mainnet request, fetches nothing for one, and `/approve`'s CSP names no EVM mainnet provider.
+
+With the block, the window previews a request only when all three hold: the build has the block and is a testnet dev
+build; the request's chain is in the block and in the engine's `PREVIEW_MAINNET_DEMO_CHAINS`; and the request is the
+demo's (the vault sent it with `testApp` and `mainnetDemo`, and the window's own `assessMainnetDemo` of the bytes is
+ok). On Base it then runs on every such request (sends, token moves, Sodax deposits), with the engine's lines as on a
+test network. It never blocks Approve: a press may wait up to 2 to 3 s for a run, and is asked once more
+when the result got worse.
+
+Switching it on is the switch-on piece's, with the Tech Lead's gates, in this order: the Tech Lead re-derives the
+chain's Permit2 pin ("Permit2 code hash pins" below) and takes it off the awaiting list in a PR; a person runs the
+provider probe on the chain's pair with the env's real auth origin ("Adding a chain to the preview", "Base mainnet
+(8453)"); then the block goes into `envs/sandbox-dev.json` with that pair, and the env is deployed as usual
+(`pnpm deploy:all sandbox-dev`: `gen`, the page build and the page Workers). `/approve`'s `connect-src` then gains
+the pair's origins (on Base, `https://mainnet.base.org` is already there for the balance line; new is
+`https://base-rpc.publicnode.com`).
+
 ### Permit2 code hash pins (the Tech Lead re-derives them)
 
 `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, since D1076's switch-on; the probe, the pages'

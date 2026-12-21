@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
-import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain } from '@hana-id/core/evm-preview';
+import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain, isPreviewMainnetDemoChain } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, mainnetPreviewProblems, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -823,5 +823,76 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     const bad = { ...m, solana: { ...m.solana, mainnet: { rpc: 'https://solana-mainnet.example.org/?api-key=x', preview: { rpc: 'http://solana-mainnet.example.org/public' } } } } as Manifest;
     expect(mainnetCheckProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
     expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.preview.rpc is not an endpoint the test run accepts.']);
+  });
+});
+
+describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.preview`)', () => {
+  const base = { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } };
+  const on = manifest({ evm: { mainnet: { preview: base } } });
+  const PIN = `0x${'ab'.repeat(32)}`;
+  const awaiting = (id: number) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`;
+
+  it('the schema’s mainnet-demo chains are all in the engine’s table (core PREVIEW_MAINNET_DEMO_CHAINS), none a test network', () => {
+    // A subset: the engine may run on a chain before the schema lets a manifest name it (Sonic mainnet: the schema's
+    // list gains 146 only in the reviewed step that makes the block Sonic's single switch).
+    for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), String(id)).toBe(true);
+    for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(isPreviewChain(id), String(id)).toBe(false);
+  });
+
+  it('today: no checked-in manifest names it, so no page has `evmMainnetPreview`, and every build passes', async () => {
+    for (const m of loadManifests()) {
+      expect(m.evm?.mainnet, m.name).toBeUndefined();
+      expect(hanaEnv(m), m.name).not.toHaveProperty('evmMainnetPreview');
+      expect(mainnetPreviewProblems(m), m.name).toEqual([]);
+    }
+    expect(awaitingPinProblems(undefined, undefined, loadManifests())).toEqual([]);
+    const all = await generated(loadManifests());
+    expect(Object.values(all).filter((e) => e.evmMainnetPreview !== undefined)).toEqual([]);
+    expect(JSON.stringify(all)).not.toContain('evmMainnetPreview');
+  });
+
+  it('the page has `evmMainnetPreview` only with the block, exactly as written', () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('evmMainnetPreview');
+    expect(hanaEnv(on)?.evmMainnetPreview).toEqual(base.chains);
+    // The test networks' table is untouched by it.
+    expect(hanaEnv(on)).not.toHaveProperty('evmPreview');
+  });
+
+  it('with today’s pins the block is refused: Base mainnet’s pin awaits the Tech Lead (page build and the whole-build check)', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(8453);
+    expect(mainnetPreviewProblems(on)).toEqual([awaiting(8453)]);
+    expect(() => envsModule([on])).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
+    // The whole-build check: an awaiting mainnet-demo chain any manifest names, with pages or not.
+    const named = 'chain 8453 is in the preview\'s PREVIEW_MAINNET_DEMO_CHAINS and a manifest\'s evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").';
+    expect(awaitingPinProblems(undefined, undefined, [on])).toEqual([named]);
+    const noPages = { ...on, name: 'sandbox-old', vaultOrigin: undefined, authOrigin: undefined } as unknown as Manifest;
+    expect(hanaEnv(noPages)).toBeNull();
+    expect(mainnetPreviewProblems(noPages)).toEqual([]);
+    expect(awaitingPinProblems(undefined, undefined, [noPages])).toEqual([named]);
+    expect(() => envsModule([sandbox, noPages])).toThrow(/PREVIEW_MAINNET_DEMO_CHAINS and a manifest's evm\.mainnet\.preview names it/u);
+    // Not named by any manifest: no refusal, though the pin awaits.
+    expect(awaitingPinProblems(undefined, undefined, [sandbox])).toEqual([]);
+    // Off the awaiting list: that check passes.
+    expect(awaitingPinProblems(undefined, [], [on])).toEqual([]);
+  });
+
+  it('with the pin off the awaiting list (the Tech Lead’s later step), the block builds', () => {
+    expect(mainnetPreviewProblems(on, { 8453: PIN }, [])).toEqual([]);
+    expect(mainnetPreviewProblems(on, {}, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453 (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.']);
+  });
+
+  it('a manifest that skipped the schema: a chain off the engine’s mainnet-demo table, a test network, a URL the engine refuses, a non-dev env', () => {
+    const chains = (c: Record<string, unknown>) => ({ ...on, evm: { mainnet: { preview: { chains: c } } } }) as unknown as Manifest;
+    const pins = { 8453: PIN, 42161: PIN, 84532: PIN, 146: PIN };
+    expect(mainnetPreviewProblems(chains({ '42161': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.42161: chain 42161 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    // Sonic mainnet: whether or not the engine's table has it yet, the schema refuses it (its list has no 146 until the
+    // reviewed step that makes the block Sonic's single switch), and so no manifest can name it.
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).not.toContain(146);
+    const sonic = { ...on, evm: { mainnet: { preview: { chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } } } } };
+    expect(manifestSchema.safeParse(sonic).success).toBe(false);
+    expect(mainnetPreviewProblems(chains({ '146': base.chains['8453'] }), pins, [])).toEqual(isPreviewMainnetDemoChain(146) ? [] : ['envs/sandbox-dev.json evm.mainnet.preview.chains.146: chain 146 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    expect(mainnetPreviewProblems(chains({ '84532': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.84532: chain 84532 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    expect(mainnetPreviewProblems(chains({ '8453': { rpc: 'http://mainnet.base.org', rpcFallback: base.chains['8453'].rpcFallback } }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453.rpc is not an endpoint the preview\'s engine accepts.']);
+    expect(mainnetPreviewProblems({ ...on, name: 'staging' } as Manifest, pins, [])).toEqual([`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one.`]);
   });
 });

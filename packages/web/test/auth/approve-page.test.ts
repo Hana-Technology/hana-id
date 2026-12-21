@@ -3575,6 +3575,8 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
         EURC: { usdMicros: '1165500', source: 'live' },
         SOL: { usdMicros: '56112000', source: 'live' },
         SUI: { usdMicros: '1617000', source: 'live' },
+        S: { usdMicros: '25935', source: 'live' },
+        USDT: { usdMicros: '1049790', source: 'live' },
       },
     };
     // 0.0005 ETH, 3 USDC, no EURC: the same wallet as above, at the market.

@@ -897,7 +897,7 @@ describe('each EVM spoke asset manager’s own settings and its rate limit (PR 5
 describe('what a failing program carries (piece D: the partner fee row rests on the intents contract)', () => {
   it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
     const ALL = ALL_IDS;
-    expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)']);
+    expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)', 'the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)']);
     // The Sonic router (piece A1 of the Sonic swaps plan): no reviewed call names it yet, only the router wallet's derivation.
     expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)', SONIC_BRIDGE]);
     // The router's own records: the code its wallets run (re-pointed by the owner for every wallet at once) and its pending owner.
@@ -939,10 +939,10 @@ describe('the two providers must agree', () => {
   it('fails when they disagree, naming both answers, even when one matches the record', async () => {
     const r = await check(world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')));
     // Piece D: the intents contract carries both swap entries and the partner fee row: the check names them.
-    expect(r.affects).toEqual([`sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
+    expect(r.affects).toEqual([`sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`]);
     const lines: string[] = [];
     await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: passStore(), record: RECORD });
-    expect(lines).toContain(`  affected: sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`);
+    expect(lines).toContain(`  affected: sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`);
     expect(r.failures.some((f) => new RegExp(`sodax-intents: the two providers disagree \\(implementationCodeHash: 0x[0-9a-f]{64} on ${SONIC_A}, 0x[0-9a-f]{64} on ${SONIC_B}\\)`, 'u').test(f))).toBe(true);
     expect(r.failures.some((f) => f.includes(`implementationCodeHash is`) && f.includes(`on ${SONIC_B}`))).toBe(true);
     expect(r.failures.every((f) => !f.includes(`on ${SONIC_A}, the record`))).toBe(true);
@@ -1015,7 +1015,7 @@ describe('the two providers must agree', () => {
     expect(r.failures).toEqual([`reviewed-programs sodax-intents: ${SONIC_A} eth_getCode: timed out`, 'reviewed-programs sodax-intents: only 1 of the 2 providers answered: the check needs both']);
     expect(r.verdict).toBe('unavailable');
     expect(r.down).toEqual([`${SONIC_A} (Sonic)`]);
-    expect(r.affects).toEqual([`sodax-intents wasn’t checked: a provider didn’t answer: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
+    expect(r.affects).toEqual([`sodax-intents wasn’t checked: a provider didn’t answer: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`]);
   });
 
   it('a provider down, refusing, on another chain or network: the check needs both', async () => {
@@ -1408,7 +1408,7 @@ describe('a provider stuck on old state, or behind the other, fails', () => {
   });
 
   // Piece D: a network-level failure on Sonic leaves the intents contract unchecked, so the fee row is named too.
-  const FEE_AFFECTED = `sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`;
+  const FEE_AFFECTED = `sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`;
   it('a Sonic block mismatch names every Sonic program as affected, the partner fee row with the intents contract', async () => {
     const r = await check(world((h) => (h[SONIC_A]!.evm!.fork = 'other')));
     // No failure names a program: the network's alone.

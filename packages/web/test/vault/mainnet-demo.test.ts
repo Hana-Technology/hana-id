@@ -539,10 +539,11 @@ describe('the mainnet demo in the vault', () => {
       atMs: NOW,
       assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1048950', source: 'live' }, EURC: { usdMicros: '1165500', source: 'live' } },
     };
-    /** What the API answers: the six-asset book (SOL and SUI since M3a). The page is told LIVE_PAGE. */
-    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } };
+    /** What the API answers: the eight-asset book (SOL and SUI since M3a; S and USDT for Sonic). The page is told LIVE_PAGE. */
+    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } };
     const FIXED_PAGE = { atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } };
     const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' };
+    const FIXED_S = { usdMicros: '150000', source: 'fixed' };
     /** 0.002 ETH: $16 at the fixed table, refused; about $4.50 at the market. */
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
@@ -680,11 +681,11 @@ describe('the mainnet demo in the vault', () => {
       expect(pricesOf(s.t)).toHaveLength(told);
     });
 
-    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s six, every time', async () => {
+    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s eight, every time', async () => {
       const browser = new Browser();
       browser.backend.serverNow = () => NOW;
-      // Only SOL and SUI live: the page's view is the fixed table's four, with no time.
-      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI } } };
+      // Only SOL, SUI, S and USDT live: the page's view is the fixed table's four, with no time.
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI, S: LIVE.assets.S, USDT: LIVE.assets.USDT } } };
       const t = await readyTab(browser, { googleJwk: g.jwk, sdk: '0.9.0', config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
       tabs.push(t);
       await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo'), 'the demo’s rules');
@@ -710,12 +711,18 @@ describe('the mainnet demo in the vault', () => {
       await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE), 'the API’s prices');
       const fixed = pricesOf(t)[0] as { atMs: unknown; assets: object };
       expect(fixed.atMs).toBeNull();
-      expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+      expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
       const told = pricesOf(t).length;
       browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI } } };
       browser.timers.advance(5 * 60_000 + 1);
       await t.waitUntil(() => pricesOf(t).length > told, 'the SUI change');
       expect((pricesOf(t).at(-1) as { assets: { SUI: unknown } }).assets.SUI).toEqual(FIXED_SUI);
+      // A change to S alone is told too.
+      const toldS = pricesOf(t).length;
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI, S: FIXED_S } } };
+      browser.timers.advance(5 * 60_000 + 1);
+      await t.waitUntil(() => pricesOf(t).length > toldS, 'the S change');
+      expect((pricesOf(t).at(-1) as { assets: { S: unknown } }).assets.S).toEqual(FIXED_S);
     });
 
     it.each([['0.9.0'], ['0.10.0-rc.1'], ['0.10']])('an SDK %s page still gets the four-asset view', async (sdk) => {

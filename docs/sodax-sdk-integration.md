@@ -192,7 +192,9 @@ its bundler set up for that.
 **npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answered "not found" on the public npm
 registry (checked 2026-11-24). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
 `SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
-2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then). Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
+2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then).
+0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
+eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
 The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204; the registry shows the scope with no
 packages), to stop a look-alike package (`operations.md`, "Publishing: what is left to enable it").
 
@@ -347,8 +349,16 @@ read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts`
 router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
 6, USDT 6, WETH 18; S 18). The four tokens' rows on Journear's token list await the Tech Lead: USDC's address against
 Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
-a token with none found is dropped). Nothing signs on Sonic mainnet yet; the reader, the payout on Sonic and the
-switch-on are later pieces.
+a token with none found is dropped). The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
+read against the five swaps the SDK builds in raw mode), and nothing calls it. Nothing signs on Sonic mainnet yet; the
+switch-on is a later piece.
+
+**A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
+with only the intent's destination different: `dstChain` 146, `outputToken` the Sonic token itself (the zero address
+for S), `dstAddress` the user's own 20-byte address. Journear's shared reader reads it, from every source it reads,
+only for a caller whose listing has the Sonic tokens as its `hub` member: the recipient must be the user's own EVM
+address and the token S or one of the four, by its address on Sonic (a hub asset is refused there). No listing has the
+member yet, so a partner window and the demo both still treat a payout on Sonic as a swap to a chain they don't list.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is

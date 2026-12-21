@@ -15,14 +15,35 @@
 //           Solana mainnet in the staff demo only; then that one is read alone, as the window's test run does.
 //   Sui     LedgerService/GetServiceInfo, then StateService/GetBalance for SUI and for USDC: each answer must name the
 //           coin type asked, and its `balance` (address balance plus coins) is what is counted.
+//
+// Sonic mainnet (146) is read from the pair Hana pins (MAINNET_DEMO_BALANCE_ENDPOINTS.evm[146]: Sonic Labs and
+// PublicNode), which must agree. Each must answer chain id 146 and its latest block; both are then read at the lower of
+// the two (no more than DEMO_BALANCE_SONIC_MAX_BLOCK_GAP apart): S, and `balanceOf` for wS, USDC, USDT and WETH. A gap,
+// a disagreement or anything malformed is unknown. The popup reads a balance only on a network the demo signs on, so
+// nothing reads Sonic until it is one.
 import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_PROGRAM, SUI_CHAIN_IDENTIFIER_OF, isSolanaAddress, isSuiAddress, solanaTokenAccount } from '@hana-id/core';
 import { parseAccounts, parseTokenAccount, rpcResult } from '@hana-id/core/solana-preview';
 import { SUI_SERVICE_INFO_METHOD, type SuiGrpcTransport, grpcWebTransport, lenField, one, parseServiceInfo, readCappedBytes, readMessage, serviceInfoRequest } from '@hana-id/core/sui-preview';
-import { type DemoNetwork, MAINNET_DEMO, type MainnetDemoPriceBook, type UsdMicros, fixedMainnetDemoPrices, pricedDemoAsset, usdOf } from '@hana-id/core/mainnet-demo';
+import { MAINNET_DEMO_BALANCE_ENDPOINTS } from '@hana-id/core/demo-config';
+import {
+  type DemoAsset,
+  type DemoNetwork,
+  MAINNET_DEMO,
+  MAINNET_DEMO_PRICE_BOUNDS,
+  MAINNET_DEMO_SONIC_PRICE_ASSETS,
+  type MainnetDemoAsset,
+  type MainnetDemoPriceBook,
+  SODAX_SONIC_TOKENS,
+  type UsdMicros,
+  fixedMainnetDemoPrices,
+  pricedDemoAsset,
+  sonicPriceAssetOf,
+  usdOf,
+} from '@hana-id/core/mainnet-demo';
 
 export type DemoBalance = { readonly kind: 'known'; readonly usdMicros: UsdMicros } | { readonly kind: 'unknown' };
 
-/** Each read's limit: the popup shows "Balance unknown" after it. */
+/** Each read's limit: the popup shows "Couldn’t read the balance." after it. */
 export const DEMO_BALANCE_TIMEOUT_MS = 4_000;
 
 export type BalanceFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -212,6 +233,78 @@ async function suiBalance(fetchFn: BalanceFetch, urls: readonly string[], owner:
   return SUI_TOKENS.reduce((sum, type, i) => sum + usdOf(tokens[i]!, pricedDemoAsset(s.tokens[type]!, prices)), usdOf(mist!, pricedDemoAsset(s.native, prices)));
 }
 
+const BALANCE_SONIC_CHAIN = 146;
+/** The furthest apart the two Sonic providers' latest blocks may be: more is unknown (one of them is behind). */
+export const DEMO_BALANCE_SONIC_MAX_BLOCK_GAP = 20n;
+/** The largest Sonic answer read (one quantity or one 32-byte word is under 200 bytes). */
+export const DEMO_BALANCE_SONIC_MAX_BYTES = 4 * 1024;
+/** A 32-byte word, as `eth_call` answers `balanceOf`. */
+const WORD = /^0x[0-9a-fA-F]{64}$/u;
+
+/** S, then wS, USDC, USDT and WETH: each one's decimals from the token list, and the book's asset it is valued at. */
+const BALANCE_SONIC_ASSETS: readonly { readonly token: string | null; readonly asset: DemoAsset }[] = Object.freeze([
+  { token: null, asset: sonicAsset(SODAX_SONIC_TOKENS.native, MAINNET_DEMO_SONIC_PRICE_ASSETS.native) },
+  ...Object.entries(SODAX_SONIC_TOKENS.tokens).map(([token, t]) => ({ token, asset: sonicAsset(t, sonicPriceAssetOf(token)) })),
+]);
+
+function sonicAsset(t: { readonly symbol: string; readonly decimals: number }, priceAsset: MainnetDemoAsset): DemoAsset {
+  // The table's price is never used: pricedDemoAsset values it at the book's price for its price asset.
+  return Object.freeze({ symbol: t.symbol, decimals: t.decimals, priceAsset, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS[priceAsset].ceilingUsdMicros });
+}
+
+/** One JSON-RPC call to a Sonic provider: its `result`, a string matching `shape`. Throws for anything else. */
+async function sonicCall(fetchFn: BalanceFetch, url: string, method: string, params: unknown[], shape: RegExp, signal: AbortSignal): Promise<string> {
+  const res = await fetchFn(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+    redirect: 'error',
+    signal,
+  });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error('rpc');
+  }
+  const result = rpcResult(new TextDecoder('utf-8', { fatal: true }).decode(await readCappedBytes(res, DEMO_BALANCE_SONIC_MAX_BYTES)), 1);
+  if (typeof result !== 'string' || !shape.test(result)) throw new Error('rpc');
+  return result;
+}
+
+/** A provider's latest block, after it answers chain id 146. */
+async function sonicHead(fetchFn: BalanceFetch, url: string, signal: AbortSignal): Promise<bigint> {
+  const [chainId, head] = await Promise.all([sonicCall(fetchFn, url, 'eth_chainId', [], QUANTITY, signal), sonicCall(fetchFn, url, 'eth_blockNumber', [], QUANTITY, signal)]);
+  if (BigInt(chainId) !== BigInt(BALANCE_SONIC_CHAIN)) throw new Error('network');
+  return BigInt(head);
+}
+
+/** One provider's amounts at `block`, in BALANCE_SONIC_ASSETS' order. */
+function sonicAmounts(fetchFn: BalanceFetch, url: string, address: string, block: string, signal: AbortSignal): Promise<bigint[]> {
+  const word = address.slice(2).toLowerCase().padStart(64, '0');
+  return Promise.all(
+    BALANCE_SONIC_ASSETS.map(async ({ token }) =>
+      BigInt(
+        token === null
+          ? await sonicCall(fetchFn, url, 'eth_getBalance', [address, block], QUANTITY, signal)
+          : await sonicCall(fetchFn, url, 'eth_call', [{ to: token, data: `${BALANCE_OF}${word}` }, block], WORD, signal),
+      ),
+    ),
+  );
+}
+
+async function sonicBalance(fetchFn: BalanceFetch, address: string, prices: MainnetDemoPriceBook, signal: AbortSignal): Promise<UsdMicros> {
+  const urls = MAINNET_DEMO_BALANCE_ENDPOINTS.evm[BALANCE_SONIC_CHAIN];
+  if (typeof urls === 'string' || urls === undefined || urls.length !== 2 || new Set(urls).size !== 2) throw new Error('providers');
+  const heads = await Promise.all(urls.map((u) => sonicHead(fetchFn, u, signal)));
+  const [low, high] = heads[0]! <= heads[1]! ? [heads[0]!, heads[1]!] : [heads[1]!, heads[0]!];
+  if (high - low > DEMO_BALANCE_SONIC_MAX_BLOCK_GAP) throw new Error('block gap');
+  const block = `0x${low.toString(16)}`;
+  const amounts = agreed(await Promise.all(urls.map((u) => sonicAmounts(fetchFn, u, address, block, signal))));
+  return BALANCE_SONIC_ASSETS.reduce((sum, { asset }, i) => sum + usdOf(amounts[i]!, pricedDemoAsset(asset, prices)), 0n);
+}
+
 /** The wallet's priced balance on `network`, or unknown. Never throws. `providers`: Solana's and Sui's mainnet ones. */
 export async function readDemoBalance(network: DemoNetwork, address: string, fetchFn: BalanceFetch, prices: MainnetDemoPriceBook = fixedMainnetDemoPrices(), timeoutMs = DEMO_BALANCE_TIMEOUT_MS, providers: DemoBalanceProviders = {}): Promise<DemoBalance> {
   try {
@@ -227,6 +320,7 @@ export async function readDemoBalance(network: DemoNetwork, address: string, fet
     }
     if (network.chain === 'evm') {
       if (!EVM_ADDRESS.test(address)) return UNKNOWN;
+      if (network.chainId === BALANCE_SONIC_CHAIN) return { kind: 'known', usdMicros: await withTimeout(timeoutMs, (signal) => sonicBalance(fetchFn, address, prices, signal)) };
       return { kind: 'known', usdMicros: await withTimeout(timeoutMs, (signal) => evmBalance(fetchFn, network.chainId, address, prices, signal)) };
     }
     if (!STELLAR_ACCOUNT.test(address)) return UNKNOWN;

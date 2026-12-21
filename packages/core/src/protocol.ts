@@ -24,7 +24,7 @@ import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, RELAY_ID_PATTERN, SALT_MAX_BYTES, SALT
 import { type FollowProve, isFollowProve } from './relay.ts';
 import { type EvmTxRequest, evmTxSigningPayload, parseEvmTxRequest } from './signers/evm.ts';
 import { isTimings } from './timings.ts';
-import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
+import { MAINNET_DEMO_SDK_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
 import { type MainnetDemoPricesEvent, parseMainnetDemoPricesEvent } from './mainnet-demo-prices.ts';
 
 export const PROTOCOL_VERSION = 1;
@@ -1099,7 +1099,10 @@ function isProtocolError(v: unknown): v is ProtocolError {
 
 /** The mainnet demo's rules as the vault states them (core mainnet-demo.ts `mainnetDemoState`). */
 export interface MainnetDemoState {
-  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base and Arbitrum). */
+  /**
+   * The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_SDK_EVM_CHAINS (Base, Arbitrum and Sonic, 146). The
+   * vault names only chains it signs on, and Sonic only to an SDK at MAINNET_DEMO_SONIC_SDK_MIN or later.
+   */
   evmChains: number[];
   /** Stellar's public network passphrase: the one Stellar mainnet the demo signs for. */
   stellarNetworkPassphrase: string;
@@ -1115,9 +1118,9 @@ function isMainnetDemoState(d: unknown): d is MainnetDemoState {
   const chains = d.evmChains;
   return (
     Array.isArray(chains) &&
-    chains.length <= MAINNET_DEMO_EVM_CHAINS.length &&
+    chains.length <= MAINNET_DEMO_SDK_EVM_CHAINS.length &&
     new Set(chains).size === chains.length &&
-    chains.every((c) => typeof c === 'number' && MAINNET_DEMO_EVM_CHAINS.includes(c)) &&
+    chains.every((c) => typeof c === 'number' && MAINNET_DEMO_SDK_EVM_CHAINS.includes(c)) &&
     d.stellarNetworkPassphrase === MAINNET_DEMO_STELLAR_PASSPHRASE &&
     typeof d.txCapUsdMicros === 'string' &&
     /^\d{1,12}$/u.test(d.txCapUsdMicros) &&
@@ -1170,9 +1173,10 @@ export interface PortEventMap {
   /**
    * The prices the vault values requests with: sent before `mainnetDemo` when the demo turns on, and whenever they
    * change. A separate event so that an SDK that predates it keeps the `mainnetDemo` event it can read, and simply
-   * drops this one. The whole book (SOL and SUI included) to an SDK from MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, else its
-   * four-asset view (mainnetDemoPagePrices): a 0.9.0 SDK's check takes exactly ETH, XLM, USDC and EURC and drops
-   * anything else (mainnetDemoPricesForSdk). This SDK's check takes either.
+   * drops this one. The whole book (eight assets: SOL, SUI, S and USDT included) to an SDK from
+   * MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN, else its four-asset view (mainnetDemoPagePrices):
+   * a 0.9.0 SDK's check takes exactly ETH, XLM, USDC and EURC and drops anything else (mainnetDemoPricesForSdk). This
+   * SDK's check takes either.
    */
   mainnetDemoPrices: MainnetDemoPricesEvent;
   accountsChanged: { addresses: PortAddresses | null };

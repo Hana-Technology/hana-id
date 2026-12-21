@@ -55,7 +55,7 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_SONIC_BRIDGE_READING, SODAX_SONIC_ROUTER_READING, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxHubAsset, type SodaxNetwork, type SodaxSolanaNetwork, type SodaxSolanaProgramPin, type SodaxSuiNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_SONIC_BRIDGE_READING, SODAX_SONIC_INTENT_READING, SODAX_SONIC_ROUTER_READING, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxHubAsset, type SodaxNetwork, type SodaxSolanaNetwork, type SodaxSolanaProgramPin, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { sha256 } from '@noble/hashes/sha256';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -489,15 +489,15 @@ function tooFewAnswers(out: CheckState, line: string): void {
 
 /**
  * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
- * name it, the partner fee row (piece D) when it is the intents contract the fee was read from, and the Sonic router
- * wallet's derivation when it is the router that derivation was read from or one of the router's own records (the
- * code its wallets run, its pending owner), and the reading of a bridge that starts on Sonic when it is one of the
- * records that reading names (SODAX_SONIC_BRIDGE_READING.records).
+ * name it, the partner fee row (piece D) and the reading of a swap that starts on Sonic when it is the intents contract
+ * both were read from, the Sonic router wallet's derivation when it is the router that derivation was read from or
+ * one of the router's own records (the code its wallets run, its pending owner), and the reading of a bridge that
+ * starts on Sonic when it is one of the records that reading names (SODAX_SONIC_BRIDGE_READING.records).
  */
 export function readingsOn(id: string): string[] {
   const calls = REVIEWED_PROGRAMS.filter((e) => e.code.includes(id)).map((e) => e.id);
   const sonicBridge = SODAX_SONIC_BRIDGE_READING.records.includes(id) ? ['the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)'] : [];
-  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(SONIC_ROUTER_RECORDS.includes(id) ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : []), ...sonicBridge];
+  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(id === SODAX_SONIC_INTENT_READING.code ? ['the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)'] : []), ...(SONIC_ROUTER_RECORDS.includes(id) ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : []), ...sonicBridge];
 }
 
 /**

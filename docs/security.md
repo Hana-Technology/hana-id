@@ -9260,7 +9260,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   checks that the hosts and the named operators differ. Sonic's third is Tenderly (`sonic.gateway.tenderly.co`; dRPC
   until 2026-12-21, which is a gateway that may route to PublicNode): when Sonic Labs' own RPC doesn't answer the pass
   rests on Tenderly and PublicNode, the same pairing as Polygon's and Ethereum's (Tenderly's public gateways there
-  too, also since 2026-12-21). Tenderly runs its own nodes as far as its docs say; not verified from here. Kept as decided (D1188);
+  too, also since 2026-12-21). Tenderly's docs don't say whether it runs its own nodes or sources them from other providers; not verified. Kept as decided (D1188);
   later the watch also runs from a second network where Sonic's own RPC answers, which covers Polygon and Ethereum too
   (its runner is a decision of its own: CI is off, the personal accounts stay on free tiers).
   A network with no full pass for more than 2 days gets a

@@ -4512,7 +4512,7 @@ provider cap is refused when the source is made). The mainnet demo's Base mainne
 mainnet Permit2 pins re-derived (off the awaiting list), every source without `mainnetDemo` refusing 8453 and 146 when made, a complete run on a
 scripted Base node with a 40,000,000 block, each header word lied about once, disagreement, a block gap, over 2^24, no room
 in the block). Its Sonic mainnet: `sonic-mainnet.test.ts` (the profile, as Sonic testnet's; `isPreviewChain(146)` false
-and every source without `mainnetDemo` refusing it when made; its pin awaiting; the round under 40,000,000; a complete
+and every source without `mainnetDemo` refusing it when made; its pin re-derived (off the awaiting list); the round under 40,000,000; a complete
 run on a scripted Sonic node as 146 with a 50 gwei base fee and no `time` sent; the fee the gas charged, a tenth of the
 unused gas in, at the price; a provider honouring `time` (any simulated time but + 12 s), each header word, a provider
 without the unused-gas charge (and both without it: gas used under a plain call's charge is malformed, `measure.ts`),

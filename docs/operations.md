@@ -4694,11 +4694,15 @@ note's contract on the chain ("Harmless notes" below).
 ### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
 
 The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
-engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and no
-build can take it today:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, and the page
-build (`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
-(`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
-(`evmMainnetPreviewPinProblems`) each refuse a block naming a chain whose pin awaits, or has none. Without the block the
+engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and
+no code gate remains in front of adding it:** Base and Sonic mainnet's Permit2 pins were re-derived by the Tech Lead on
+2026-12-22 and are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the page build (`packages/web/scripts/gen-envs.ts`
+`mainnetPreviewProblems`, `awaitingPinProblems`), `gen api` (`apps/api/scripts/pages-wrangler.ts`
+`evmMainnetPreviewGenProblem`) and deploy:env's pre-flight (`evmMainnetPreviewPinProblems`) all take a valid block for
+either chain (they still refuse one naming a chain whose pin awaits or has none, and outside a testnet
+`local*`/`sandbox*` env). Switching it on is a people's step, in order: a person's probe run on both providers of each
+chain ("Adding a chain to the preview"), then a reviewed manifest change adding the block, then a deploy. Nothing in
+the code stops that manifest edit, so the review of it is the gate. Without the block the
 window previews no mainnet request, fetches nothing for one, and `/approve`'s CSP names no EVM mainnet provider.
 
 With the block, the window previews a request only when all three hold: the build has the block and is a testnet dev

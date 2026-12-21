@@ -468,11 +468,14 @@ in the staff mainnet demo's window").
   anywhere else). Base mainnet (8453) and Sonic mainnet (146), the engine's `PREVIEW_MAINNET_DEMO_CHAINS`; never a test
   network, and no other mainnet. A `"146"` entry is also Sonic's one switch in the staff mainnet demo (with the page's
   SDK at 0.10.0 or later, D1213): the vault then signs on 146 and `gen api` writes `MAINNET_DEMO_SONIC=on`. Both chains'
-  Permit2 pins await the Tech Lead today, so either entry is refused until they're cleared. The endpoint rules are `evm.preview`'s
+  Permit2 pins were re-derived by the Tech Lead on 2026-12-22, so no code gate remains: an entry is taken by the build,
+  `gen` and deploy:env. Add one only after a person's probe run on both providers of that chain, in a reviewed change,
+  then deploy. The endpoint rules are `evm.preview`'s
   (public, keyless, two companies), and outside `local*` envs neither endpoint may be an origin `evm.preview` uses.
 - Each chain needs its Permit2 pin in `PERMIT2_CODE_HASHES` and **not** on `PERMIT2_PINS_AWAITING_TECH_LEAD`: the page
   build, `gen` and deploy:env refuse the block otherwise, and the page build also refuses to run at all while any
-  manifest names a mainnet-demo chain whose pin awaits. Base and Sonic mainnet's pins await the Tech Lead today.
+  manifest names a mainnet-demo chain whose pin awaits. Base and Sonic mainnet's pins are off it (re-derived
+  2026-12-22).
 - `gen` and the page build put `{ chainId: { rpc, rpcFallback } }` into the auth pages' envs (`HanaEnv.evmMainnetPreview`),
   and `pages-wrangler.ts` adds its origins to the auth Worker's `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP. Without the
   block: no mainnet preview, no fetch, no origin.

@@ -8410,7 +8410,9 @@ from {App}.", since the card alone is then all the user has. The recipient of an
 shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
 it makes no claim about collectibles.
 Phase 5's known gaps (D1096): the double-check sees only what the engine sees, so a change with no log, behaviour
-switched by time or by the owner after signing, and a token whose `balanceOf` lies are as above; a token's or an
+switched by time or by the owner after signing, and a token whose `balanceOf` lies are as above (an upgradeable
+token's admin can also replace its code between the test run and the real send: Sonic mainnet's listed USDC, USDT and
+WETH are such proxies, below at the Sonic bridge); a token's or an
 item's recipient isn't checked (the run reads the user's side only; the card names the recipient from the call
 itself), nor the coin's beyond the amount; since D1100, both providers failing the test run itself (each timed
 out, refused it, or failed at the HTTP level, after answering the block reads normally) counts as the transaction's
@@ -8519,12 +8521,14 @@ L1 data fee** is not counted, as on Base Sepolia (the real fee is a little highe
 providers run the same node build** (`reth/v2.8.1`, `base/v1.7.0`): two companies, as the rule asks, but a bug in that
 build could make both agree on a wrong answer; dRPC refused keyless calls there, so there is no keyless spare. **Real
 money**: a false clean result there could cost a staff member real funds; the window never holds Approve and never
-changes the demo's decision, and nothing turns it on yet. Refused today in every env: the manifest's list, the build
-(`gen-envs` `previewProblems`: the engine doesn't run there, and the pin awaits), deploy:env and the window (a source
-without `mainnetDemo` refuses it when made; tests in `mainnet-demo.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts`
+changes the demo's decision, and nothing turns it on yet: no manifest has an `evm.mainnet.preview` block. In the test
+networks' `evm.preview` it is refused in every env: the manifest's list, the build (`gen-envs` `previewProblems`: the
+engine doesn't run there), deploy:env and the window (a source without `mainnetDemo` refuses it when made; tests in `mainnet-demo.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts`
 and `approval-preview.test.ts`). The Permit2 pins for 8453 and for Sonic mainnet (146, its own paragraph below) are an agent's read from each chain's two providers, the same code as the test networks' but for the chain id
-and domain separator (a test checks it), and both are on `PERMIT2_PINS_AWAITING_TECH_LEAD` until the Tech Lead
-re-derives them (operations.md "Permit2 code hash pins"). The probe takes 8453 (read-only there as everywhere: the
+and domain separator (a test checks it); the Tech Lead re-derived both on 2026-12-22 and they are off
+`PERMIT2_PINS_AWAITING_TECH_LEAD` (operations.md "Permit2 code hash pins"), so the pin check no longer refuses an
+`evm.mainnet.preview` block naming either: no code gate remains in front of that manifest edit (below, "The staff
+mainnet demo's window"). The probe takes 8453 (read-only there as everywhere: the
 burn address, public block data, `eth_simulateV1` on a copy) and requires its fee runs, and so 146 (below); every
 other mainnet it refuses before any call.
 
@@ -8553,9 +8557,10 @@ day's measurement and on two node versions, no anvil lane acting as Sonic);
 **PublicNode is in both mainnet pairs**, Base's and this one; dRPC answered on Sonic but varied between two caps from
 one call to the next (it seems to forward to more than one upstream, perhaps the other two companies' nodes), so it
 is a spare, not a third opinion. **Real money**, as on Base: the window never holds Approve and never changes the
-demo's decision, and nothing turns it on yet. Refused today in every env: `isPreviewChain(146)` is false, so the
-manifest's list, the build (`gen-envs` `previewProblems`: the engine doesn't run there, and its Permit2 pin awaits the
-Tech Lead), deploy:env and the window (a source without `mainnetDemo` refuses it when made) all refuse it; tests in
+demo's decision, and nothing turns it on yet: no manifest has an `evm.mainnet.preview` block. In the test networks'
+`evm.preview` it is refused in every env: `isPreviewChain(146)` is false, so the manifest's list, the build
+(`gen-envs` `previewProblems`: the engine doesn't run there; its Permit2 pin is re-derived, 2026-12-22), deploy:env and
+the window (a source without `mainnetDemo` refuses it when made) all refuse it; tests in
 `sonic-mainnet.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts` and `approval-preview.test.ts`. The probe takes 146
 read-only and requires its fee runs; on anvil (not Sonic) its gas-cap check fails, as on Sonic testnet.
 
@@ -8569,8 +8574,10 @@ the view each refuse one asked through the mainnet table), a message the vault s
 demo, one over the limit or one the demo can't read, Arbitrum mainnet, and any request in a build without the block
 fetch nothing (tested, with mutations of each part). Each chain's Permit2 pin must be pinned and off
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in all three places that build or deploy it, and the page build refuses to run at all
-while any manifest names a mainnet-demo chain whose pin awaits: with today's list (8453 and 146 awaiting) no manifest
-can switch it on. **CSP:** `/approve`'s `connect-src` gains the block's origins only in a build with it and only in a
+while any manifest names a mainnet-demo chain whose pin awaits. Both 8453's and 146's were re-derived by the Tech Lead
+on 2026-12-22, so **no code gate remains** in front of a manifest edit adding the block: what stands before it is a
+person's probe run on both providers of each chain, then a reviewed manifest change, then a deploy. No manifest has the
+block today. **CSP:** `/approve`'s `connect-src` gains the block's origins only in a build with it and only in a
 testnet dev build; every checked-in build's policy is unchanged (tested). It fails closed as on the test networks (the
 quiet line, or nothing on a double-check) and never changes the demo's decision. It never blocks Approve, but as on
 the test networks a press may wait up to 2 to 3 s for a run still out or a re-check, and is asked once more when the
@@ -9476,10 +9483,22 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   Circle's and not on the watch (not in the reading's records). The vault's facts for it (supported, no fees, 6
   decimals) were read on 2026-12-21 but are not recorded yet (the bridge-to-Sonic piece records them); a fee added
   later fails closed, as the exact calls would no longer add up and the route reverts whole. Exact amounts mean the route spends exactly what it pulls and leaves nothing in the
-  router wallet. USDC, and USDT for a listing whose `hub` member lists Sonic's USDT (the USDT bridge piece: none does yet), each
+  router wallet. USDC, and USDT for a listing whose `hub` member lists Sonic's USDT (the USDT bridge piece: `MAINNET_DEMO_WITH_SONIC` does since the Tech Lead's check of 2026-12-22 listed it; the partner cards' listing has no `hub` member), each
   through its own vault: S, wS and WETH are not bridged. Sonic's USDT is pinned by address only too (Tether's
   published code, an OpenZeppelin ERC-20 that reverts on failure, read from its verified source; who issues it is not
-  established). `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and
+  established). **Upgradeable tokens, pinned by address only.** Three of Sonic mainnet's four listed tokens are proxies
+  whose code their admin or owner can replace, and Journear pins none of their code (no watch record), only the
+  address (`known-tokens.ts`, `SODAX_SONIC_TOKENS`): USDC is Circle's FiatTokenProxy (older slots: implementation
+  `0x229e64252e2901a424600e22c28a722404d92dcc`, admin `0xfa2a429e094a927c4401c80a1be6f9ce6f4896e6`, owner
+  `0xFb5c45C955d5904360FE8eB34b4934f6A6e658B8`); USDT is an EIP-1967 proxy (implementation
+  `0xc80268ce098296e0e75d925d0d485e7bb4252fad`, admin `0x90409d5b57e77ca394167b781cfc79a2a0874be3`, owner
+  `0x667E06F17721b571f4B2c1E755A4e7D332Aa304A`); WETH is a proxy too (implementation
+  `0x9605cc161d148f665b6d4796131f8f6814abf386`, no admin slot, owner `0x45fbf50f13F4491ca1F5931F24525c3583CfAf15`,
+  minter Sonic Labs' Gateway bridge `0x9Ef7629F9B930168b76283AdD7120777b3c895b3`); wS is not (all proxy slots empty).
+  All read on chain by two providers, 2026-12-22. A replaced implementation could make the window's preview show a
+  clean result that the real send doesn't match (or make a transfer return without moving). Bounded, accepted: the
+  preview never holds Approve and never changes the demo's decision, and each request stays under the demo's
+  per-request cap with its fee. `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and
   the hub asset manager equal to the watch's records, and lists every record the reading rests on (the router's
   three, the hub's, the hub manager's with its slot 0 and the two plain keys, both vaults, every member's hub asset, the vaults' rate-limit contract, every member network's
   own); `check-reviewed-programs` names "the Sonic-start bridge reading" when any of them differs.

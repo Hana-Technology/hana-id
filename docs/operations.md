@@ -6588,6 +6588,18 @@ corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --d1
 Order: the migration first. In another order nothing breaks: an API without 0013 serves `mainnetDemo: false` and
 records no event (each read and write falls back), and the CLI says "migration 0013 not applied".
 
+**Which apps can have it.** The switch is **per app** (`apps.mainnet_demo`, 0 by default), and its only conditions
+are the env and the app's kind: a dev env (`local*`, `sandbox*`) on testnet, and a test app (`pk_test_`). Who made the
+app, which organisation owns it and which scope it is on don't matter, so a partner's test app qualifies like the
+hosted demo's. It is off for every app until staff switch it on, and a partner can neither see nor set it. On
+sandbox-dev it is on for the hosted demo's app; for the pilot it is also to be on for Sodax's own test app (staff create
+that app, "Onboarding a partner on testnet", then switch it on here; not done yet). What an app with it on gets is the same everywhere: Base,
+Arbitrum (the page's SDK at 0.9.0 or later) and Stellar's public network, $9.99 per transaction, always through the
+approval popup (never auto-approved), at most 120 reported signatures an app an hour, and Sonic, Solana and Sui only
+where the env's own switches are on (none on sandbox-dev today). The per-app usage roll-up's pilot counts
+(`pilot_json`, above) cover platform-made apps only, so a staff-made partner app's demo signatures are in
+`user_events` and the admin console's Users pages, not in a platform usage report.
+
 **Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it):
 
 ```sh
@@ -9573,6 +9585,9 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 7. The partner sees the app in their console: App ID, publishable key, **Getting started**.
 8. The partner turns on **Email login** for their testers (two steps; an on-chain owner for the second).
 9. Send the SDK tarballs with `SHA256SUMS`, `docs/partner-start-here.md`, `docs/integration.md` and the sample app.
+   For a partner who is to run real Sodax swaps on sandbox (the Sodax pilot), also switch the **mainnet demo** on for
+   their test app ("Mainnet demo and key export events", "Turning it on for an app") and send the sample's settings
+   file filled in with their publishable key and app id.
 10. The partner adds any further origins (an on-chain owner).
 11. A tester signs in by email on the partner's page.
 12. Check afterwards: the partner console's **Users**, **Usage** and **Audit** pages (and the admin console's).
@@ -15517,7 +15532,10 @@ What follows is the original checklist; where it disagrees with the state above,
     `apps/api` `test:sandbox` had no `packages/web/src/envs.generated.ts` (it now writes it first when missing, as
     `apps/smoke` does); two `packages/web` tests waited a fixed number of event-loop turns for a request, then
     released nothing and ran into 5 s on the slower runner (they now wait for the request itself, at most 3 s); one
-    vault check read a sign-out's mark a step before it was cleared (it now waits for it). WebKit could also serve the
+    vault check read a sign-out's mark a step before it was cleared (it now waits for it). Run 50845210786 found the
+    last two waits of that kind in `packages/web` `test/auth/home-devices.test.ts` (one timed out at 5 s the same
+    way; fixed in `fix/ci-web-home-devices-focus`): a test that holds an answer back now always waits for the
+    request itself before releasing it, never for a count of turns. WebKit could also serve the
     Safari hand check's Try again load the script failures it kept (`network-change.spec.ts`; seen on Linux CI and
     about 1 run in 11 on macOS under load); `fix/ci-round-3` skipped the steps after Try again on Linux CI's WebKit.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once

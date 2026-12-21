@@ -188,7 +188,9 @@ export function programDataOf(a: SolanaAccountRead | null, address: string): Sol
   const tag = a.data[12];
   let upgradeAuthority: string | null;
   if (tag === 1) upgradeAuthority = base58Encode(a.data.subarray(13, 45));
-  else if (tag === 0 && a.data.subarray(13, 45).every((x) => x === 0)) upgradeAuthority = null;
+  // Frozen: the loader writes only the None tag, so the 32 bytes after it may still hold the authority from before
+  // (Squads v4's program data does); the loader never reads them again.
+  else if (tag === 0) upgradeAuthority = null;
   else return bad(`${address}: an upgrade authority out of shape`);
   const code = a.data.subarray(SOLANA_PROGRAM_DATA_HEAD_BYTES);
   return { lastDeploySlot: Number(slot), upgradeAuthority, size: a.data.length, codeSha256: bytesToHex(sha256(code)), head: bytesToHex(a.data.subarray(0, SOLANA_PROGRAM_DATA_HEAD_BYTES)), code };

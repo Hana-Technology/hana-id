@@ -2683,7 +2683,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    its explorer), each entry's program is that id and its function `transfer(amount: u64, to: bytes, data: bytes)` with
    its eleven seats named, and its `code` is every Solana record of the upgrade watch (the three programs, the two
    configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the multisig,
-   the three published interfaces) then the hub's and each destination's. Every other entry now delivers on Solana, so
+   the Squads v4 program it runs on, the three published interfaces) then the hub's and each destination's. Every other entry now delivers on Solana, so
    its `code` names Solana's records too (a swap, Solana's two hub assets; every bridge, Solana's USDC vault member, as
    the vault holds it). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS` in
    `sodax-hub-assets.ts` beside the reviewed listing (on, as before; off: no entry delivers on Solana or names its

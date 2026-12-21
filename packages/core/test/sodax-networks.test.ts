@@ -156,7 +156,10 @@ async function loadWith(rows: readonly object[], members?: readonly object[]): P
   vi.resetModules();
   vi.doMock('../src/sodax-networks.ts', async (orig) => {
     const m = await orig<typeof import('../src/sodax-networks.ts')>();
-    return { ...m, SODAX_NETWORKS: Object.freeze([...rows]), SODAX_USDC_VAULT_MEMBERS: Object.freeze([...(members ?? [...m.SODAX_USDC_VAULT_MEMBERS, TEST_MEMBER])]) };
+    const usdc = Object.freeze([...(members ?? [...m.SODAX_USDC_VAULT_MEMBERS, TEST_MEMBER])]) as typeof m.SODAX_USDC_VAULT_MEMBERS;
+    // The vault table's USDC row takes the same members (its USDT row is the real one).
+    const vaults = Object.freeze(m.SODAX_BRIDGE_VAULTS.map((v) => (v.symbol === 'USDC' ? Object.freeze({ ...v, members: usdc }) : v)));
+    return { ...m, SODAX_NETWORKS: Object.freeze([...rows]), SODAX_USDC_VAULT_MEMBERS: usdc, SODAX_BRIDGE_VAULTS: vaults };
   });
   vi.doMock('../src/sodax-hub-assets.ts', async (orig) => {
     const m = await orig<typeof import('../src/sodax-hub-assets.ts')>();

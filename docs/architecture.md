@@ -5111,7 +5111,7 @@ on the source network, and the user's hub wallet runs the hub calls.
   962,957 USDC of room. Once the vault is full, a deposit of Sonic's USDC (a bridge from Sonic) fails on the hub; a
   bridge to Sonic deposits the source's hub asset (under that member's own cap) and needs the vault to hold the USDC
   it withdraws. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation `0xda89…e41a`, 11,422 bytes)
-  owned by Sodax's Safe on Sonic, not on the upgrade watch yet. Its verified source (read for the USDT bridge
+  owned by Sodax's Safe on Sonic, on the upgrade watch since the USDT bridge piece (`sodax-vault-rate-limits`). Its verified source (read for the USDT bridge
   piece, `RateLimits` on SonicScan) limits a vault's share supply and a holder's share balance, nothing per token:
   the USDC vault has a floor of 100,000 sodaUSDC of supply, which a bridge can't trip (it mints and burns the same
   shares), and any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults. A bridge
@@ -5126,6 +5126,57 @@ trailing bytes, and a fifth call, refused; without the member nothing changes; t
 single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differential.test.ts` (every recorded and
 built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
 only the bridges to Sonic differ, and only with it).
+
+### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge piece; built, no listing reads it, nothing signs on 146)
+
+The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
+Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault
+`0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: neither the demo's
+listing nor the partner cards' has a `hub` member, and neither lists Base's or Arbitrum's USDT, so every caller reads
+every request exactly as before. Piece D5b adds USDT to the demo (its tokens, approvals and window lines).
+- **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
+  hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
+  `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with
+  `SODAX_USDT_VAULT_MEMBERS` (Base's USDT hub asset `0x2388…240F` and Arbitrum's `0x3C0a…5eE9`, 6 decimals each) and
+  `SODAX_USDT_VAULT_HUB_MEMBER` (Sonic's USDT, 6 decimals). The vault has 16 more members on chain; none is listed, so
+  none is a destination. Stellar, Sui and Solana have no USDT member. `checkSodaxBridgeVaults` (run when the module
+  loads) refuses a table where a vault, a symbol or any member's hub asset is in two rows, a vault is a member, or USDC's
+  row isn't first, and runs `checkSodaxVaultMembers` on each row.
+- **The check.** `sodax-deposit.ts` `bridgeVaultsOf(listing)` is USDC's row for every caller, and USDT's too when the
+  listing's own `hub` member's own `tokens` list Sonic's USDT. `checkBridgeCalls` finds the deposited hub asset among
+  those rows' members on the deposit's own network; that row's vault is then the only one the four calls may name (the
+  approval's spender, the `deposit` and `withdraw` targets), and the destination is a member of that row only:
+  another listed spoke network's (delivered by the hub asset manager, as for USDC) or the row's member on Sonic
+  (`sonicBridgeDelivery`, the plain `transfer` on that very token). So nothing crosses vaults: USDT in and USDC out, or
+  the other way, matches no member or names another contract. A deposit of no row's member is "a bridge of an asset
+  other than USDC" (or "USDC or USDT" when the caller reads both). `SodaxBridge.symbol` is the row's, `'USDC' | 'USDT'`.
+- **From Sonic.** `sodax-sonic-bridge.ts` `SODAX_SONIC_BRIDGE_TOKENS` is each row's member on Sonic with its row.
+  Call 1's target picks the token among those the listing reads; `asset` is the listing's own entry for it; calls 2
+  to 5 go to `checkBridgeVaultCalls` bound to that token's row. A listing without Sonic's USDT reads a USDT route as
+  before ("a bridge of an asset other than USDC").
+- **The SDK's crossings.** In raw mode `bridge.createBridgeIntent` builds a bridge between the two vaults' tokens too
+  (USDT to Stellar USDC, Base USDT to Sonic USDC, Sonic USDC to Base USDT, and the rest): it deposits into the source's
+  vault and withdraws from the destination's. Each is refused at the withdrawal ("a bridge call on another contract").
+- **What it rests on.** `reviewed-programs.ts` `SODAX_USDT_BRIDGE_READING`: the vault (the USDC vault's implementation
+  `0xba52…bee8` and code hash at another proxy, the same owner Safe), the rate-limit contract both vaults call, and
+  its `records`: the vault, `sodax-hub-asset-base-usdt`, `sodax-hub-asset-arbitrum-usdt`, `sodax-vault-rate-limits`,
+  the hub's records, the router's, and Base's and Arbitrum's own. `SODAX_SONIC_BRIDGE_READING.records` gains the
+  vault, its two members and the rate-limit contract. Sonic's USDT is pinned by address only, as Sonic's USDC is.
+- **The vault, read 2026-12-21** (Sonic block 84,405,578, both providers, the same answers;
+  `packages/core/test/fixtures/sodax-usdt-vault-reads.json`): each member supported with no deposit or withdrawal fee
+  and 6 decimals; `maxDeposit` caps what the vault holds of each in total (Sonic's USDT 500,000, about 493,739 of room;
+  Base's 20,000, about 6,864 of room; Arbitrum's 100,000); the two vaults take neither's Sonic token; the rate-limit
+  contract was not paused. Once Base's room is used up, a USDT bridge from Base fails on the hub after the Base
+  deposit, and the USDT waits in the user's hub wallet, as for any bridge today.
+
+Tests: `packages/core/test/sodax-usdt-bridge.test.ts` (the table and its load-time check; the recorded reads; the SDK's
+own USDT bridges, `fixtures/sodax-usdt-bridges.json` built offline by `capture-sodax-usdt-bridges.mjs` with @sodax/sdk
+2.4.0, each read as the exact amount to the user's address; every crossing refused; one refusal per field; every
+single-byte change; without the member every USDT bridge reads as before), `packages/core/test/sodax-s6d5a-differential.test.ts`
+(every recorded and built request and route against frozen copies of both readers from before, `test/sodax-before-s6d5a/`,
+with and without the member: only the requests that deposit or pull USDT differ, and only with it, plus one real
+Solana deposit of SOL with bridge-shaped hub data, whose refusal now names both tokens), and
+`scripts/test/reviewed-programs-check.test.ts` (the new records fail on an upgrade, other code or a new owner).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

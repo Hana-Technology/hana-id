@@ -30,6 +30,7 @@
 import { base58 } from '@scure/base';
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
+import { SODAX_USDT_VAULT_MEMBERS } from './sodax-networks.ts';
 import { SODAX_SOLANA, SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, paysOutOnSonic, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, REVIEWED_SODAX_SOLANA_PAYOUTS, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
@@ -847,6 +848,9 @@ function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDeposit
   };
 }
 
+/** The upgrade watch's record of each sodaUSDT vault member's hub asset: `sodax-hub-asset-{network}-usdt`. */
+const USDT_MEMBER_RECORDS: readonly string[] = SODAX_USDT_VAULT_MEMBERS.map((m) => `sodax-hub-asset-${m.network}-usdt`);
+
 /**
  * What a bridge that starts on Sonic is read against (sodax-sonic-bridge.ts readSodaxSonicBridge): Sodax's wallet
  * router and the code its wallets run, read from their source on 2026-12-21 (the Sodax integration doc, section 13),
@@ -878,6 +882,43 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     'sodax-usdc-vault',
     ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
     ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
+    // The USDT bridge piece: a route of Sonic's USDT runs through the sodaUSDT vault and its members (their networks are already
+    // above), and both vaults through the one rate-limit contract (SODAX_USDT_BRIDGE_READING).
+    'sodax-usdt-vault',
+    ...USDT_MEMBER_RECORDS,
+    'sodax-vault-rate-limits',
+  ]) as readonly string[],
+  /** The day of the reading. */
+  date: '2026-12-21',
+});
+
+
+/**
+ * What a USDT bridge is read against (the USDT bridge piece; sodax-deposit.ts checkBridgeVaultCalls with the sodaUSDT vault's row,
+ * read only for a listing whose `hub` member lists Sonic's USDT, which no listing does yet): Sodax's sodaUSDT vault
+ * on Sonic, read 2026-12-21 at Sonic block 84,405,578 from both Sonic providers (test/fixtures/sodax-usdt-vault-reads.json).
+ * It is the sodaUSDC vault's code at another proxy: the same 163-byte proxy build, the same implementation and code
+ * hash, the same owner (Sodax's Safe on Sonic, UUPS, no timelock), the same fee recipient and the same rate-limit
+ * contract, so the USDC vault's source reading carries over. That rate-limit contract (`rateLimits()` of both vaults)
+ * limits share supply and holders' balances, and any of its admins can pause it, which stops every deposit and
+ * withdrawal of both vaults; it is watched here for the first time. `records` are the upgrade watch's records of all a
+ * USDT bridge goes through: the vault, its members' hub assets, the rate-limit contract, the hub (its wallets, both
+ * kinds: the hub wallet a spoke deposit runs from and the router wallet a route from Sonic runs from), and each member
+ * network's own records. Sonic's USDT itself is pinned by address only, as Sonic's USDC is (not recorded). A change in
+ * any of them names this reading; the record and this pin change together, after the new code has been read again.
+ */
+export const SODAX_USDT_BRIDGE_READING = Object.freeze({
+  vault: Object.freeze({ code: 'sodax-usdt-vault', proxy: '0xbdf1f453fcb61424011bbddcb96cfdb30f3fe876', implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8', implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22' }),
+  rateLimits: Object.freeze({ code: 'sodax-vault-rate-limits', proxy: '0xa1986e8b7fe5657822e593297cfa1a85354911cc', implementation: '0xda891dcefab4c8faa85be7e66d952e01d9d6e41a', implementationCodeHash: '0xd278361e9db9c7e29eff6bdc1c78a9286298cf4a0dce3d1cab265d1a995e9265' }),
+  records: Object.freeze([
+    'sodax-usdt-vault',
+    ...USDT_MEMBER_RECORDS,
+    'sodax-vault-rate-limits',
+    ...HUB,
+    'sodax-sonic-wallet-router',
+    'sodax-sonic-router-wallet',
+    'sodax-sonic-wallet-router-settings',
+    ...SODAX_USDT_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
   ]) as readonly string[],
   /** The day of the reading. */
   date: '2026-12-21',

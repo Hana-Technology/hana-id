@@ -8062,7 +8062,10 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   checked by COINBASE), the base block's hash and number come from ArbSys (`arbBlockHash`, `arbBlockNumber()` = N + 1,
   each call required to succeed with exactly 32 bytes or the reader reverts), NUMBER must equal the base block's
   `l1BlockNumber` (strict in the header, and the same on both providers), and there is no blob base fee to check
-  (BLOBBASEFEE fails on Nitro). Not caught,
+  (BLOBBASEFEE fails on Nitro). On a Sonic chain (Sonic testnet, a candidate, probe only) no time is sent: Sonic's
+  simulation ignores a `time` override and always puts the simulated block 12 s after the base block, so the engine
+  requires exactly that, in the returned block and in both readings (any other time, as from a provider that changed
+  its rule, fails closed); every other check is Ethereum's. Not caught,
   and documented by fixtures: behaviour switched by time (the run is the next block, not the future), by the owner
   after signing, by `blockhash` or other state, and an unlisted token whose balance changes with no log at all.
   Phase 2 keeps the window's own red line for unknown calls in every case.
@@ -8079,11 +8082,12 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   request for a collection that calls itself "USDC" and has a `data:` picture); a collectible's only name is one on
   Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call. Phase 6's
-  candidates, OP Sepolia and Arbitrum Sepolia (`PREVIEW_CANDIDATE_CHAINS`), run only for the provider probe, which
+  candidates, OP Sepolia, Arbitrum Sepolia and Sonic testnet (`PREVIEW_CANDIDATE_CHAINS`), run only for the provider probe, which
   asks for them by name (`probeCandidate`); the window never does (web tests read the pages' source for the names and
   the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
-  candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
-  pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
+  candidate with no Permit2 code (a chain without Permit2 is left out, D1096; on Sonic testnet today, `Permit2
+  missing`) and any candidate whose code hash isn't pinned. There is no mode without Permit2: a chain is switched on
+  only once the standard Permit2 is deployed there and pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
@@ -8295,10 +8299,10 @@ behave well in the test run and drain only when it sees more gas, as on the real
 and one not (sandbox-dev's Base Sepolia pair) that showed "didn't agree"; with two capping providers it would have
 been silent. The engine now refuses, before any call, a transaction whose gas limit is above the chain's
 per-transaction limit (`MAX_TX_GAS`: Sepolia, Base Sepolia and OP Sepolia 16,777,216; Arbitrum Sepolia 32,000,000,
-for later): the transaction's doing, the amber "couldn't try this out first" line on a double-check window and the
+for later; Sonic testnet 16,777,216, the engine's own, for later): the transaction's doing, the amber "couldn't try this out first" line on a double-check window and the
 quiet line on an estimate's. At or under it no call of a round asks for more than that limit and the whole round (both
 reads at their largest beside it) stays under 50,000,000, the lowest provider cap seen (one request's calls share one
-pool), so a capping and a non-capping provider run the call with the same gas. A provider whose cap for one
+pool; on Sonic testnet under 31,000,000, Sonic Labs' endpoint's silent cap, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, `PROVIDER_GAS_CAPS`), so a capping and a non-capping provider run the call with the same gas. A provider whose cap for one
 request is below that (none seen) would still lower a call's gas silently; the probe's gas checks find one (the call
 at the limit, and the engine's whole round in one request, each must get all its gas; a fail is named) and are run
 for every pair before a manifest names it. **Gas at the first opcode** (the security review of PR 461): a contract
@@ -8343,6 +8347,25 @@ pass; gate A2). The Permit2 pin awaits the Tech Lead's re-derive and is on
 on it, and the build and deploy checks refuse an env naming one. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
 probe run its price was in fact non-zero and each fee run matched what left the account to the wei on both
 providers, but the probe says on every run whether it was exercised.
+
+**Sonic testnet (a candidate: probe only, on in no manifest; an independent security review before merge).** What a
+run there does not prove, beyond the Ethereum family's: **the clock** is the simulation's, not the chain's: a run's
+block is always 12 s after its base block, while real blocks come 0 to 13 s apart (600 testnet blocks on 2026-12-21:
+87% under 12 s, under 1% over), so the clock a contract reads differs from the real send's by seconds, either way. A
+time-gated call can run clean and then revert in a sooner real block (or show "would fail" for a send that succeeds),
+and a price that falls with time can read lower in the run than the one paid. So for a contract keyed on time a false
+clean result is possible, within those seconds. **The gas charged** includes a tenth of the gas the call left unused (Sonic's rule,
+in a run as on the chain), so the fee shown is what leaves the account, but a partner who pads the gas limit makes the
+user pay for it (the window shows that fee). The rules rest on one day's measurement (2026-12-21) of the two keyless
+providers on one node version (`Sonic/v2.2.8`) and on two real receipts; no anvil lane can act as Sonic (anvil honours
+`time` and has no unused-gas charge), so the semantics rest on the probe's real answers, which check the time (for
+information, and the engine's runs fail closed on another), the charge on a call at the chain's limit, and the charge
+on a real transfer charged for its unused gas (a limit 10 or more over 21,000), replayed against its receipt (the probe searches up to 1,200 blocks for one,
+since few leave gas unused, and fails `not proven` without one). If Sonic starts honouring the override or changes either rule, runs
+fail closed (`unavailable`) until a reviewed change follows. Only two keyless providers with CORS answered
+`eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. Permit2 is not deployed on 14601, so the
+probe fails there and the chain stays out until the standard Permit2 is deployed and its pin re-derived by the Tech
+Lead (operations.md "Sonic testnet").
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

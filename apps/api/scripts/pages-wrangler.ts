@@ -153,6 +153,8 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             API_URL: m.apiUrl,
             NEAR_RPC: m.rpc,
             ...(m.rpcFallback ? { NEAR_RPC_FALLBACK: m.rpcFallback } : {}),
+            // The export and home pages' later second providers (rpcFallbackSpares), for their connect-src.
+            ...(m.rpcFallbackSpares ? { NEAR_RPC_FALLBACK_SPARES: JSON.stringify(m.rpcFallbackSpares) } : {}),
             // Email login (D230): /login/email's connect-src names the issuer's own origin.
             ...(m.emailIssuer ? { EMAIL_ISSUER_URL: emailIssuerUrl(m) } : {}),
             // Batch C11: the logo pages' img-src names the files origin (the build's meta policy does too).

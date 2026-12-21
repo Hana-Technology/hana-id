@@ -39,6 +39,7 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     relayer: m.relayer,
     rpc: m.rpc,
     ...(m.rpcFallback ? { rpcFallback: m.rpcFallback } : {}),
+    ...(m.rpcFallbackSpares ? { rpcFallbackSpares: [...m.rpcFallbackSpares] } : {}),
     ckdNetworkKey: m.ckdNetworkKey,
     devEnv: isDevEnv(m.name),
     // Email login: the issuer's origin (its own URL, D230, or the API's) and the tokens' iss.

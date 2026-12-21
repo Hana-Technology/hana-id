@@ -1,3 +1,4 @@
+import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,6 +66,7 @@ describe('hanaEnv', () => {
       relayer: sandbox.relayer,
       rpc: sandbox.rpc,
       rpcFallback: sandbox.rpcFallback,
+      rpcFallbackSpares: sandbox.rpcFallbackSpares,
       ckdNetworkKey: sandbox.ckdNetworkKey,
       devEnv: true,
       // Present exactly when the manifest has an emailIssuer block.
@@ -89,10 +91,18 @@ describe('hanaEnv', () => {
     expect(sandbox.rpcFallback).toBe('https://near-testnet.drpc.org');
     // With an emailIssuer block rpcFallback is required (D263), so the no-fallback case drops the block too (and the
     // passkey block, which needs both).
-    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, emailIssuer: undefined, passkey: undefined }))).not.toHaveProperty('rpcFallback');
+    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, rpcFallbackSpares: undefined, emailIssuer: undefined, passkey: undefined }))).not.toHaveProperty('rpcFallback');
     const withFallback = manifest({ name: 'sandbox-fb', rpcFallback: 'https://rpc.fallback.example' });
     expect(hanaEnv(withFallback)?.rpcFallback).toBe('https://rpc.fallback.example');
     expect((await generated([withFallback]))['sandbox-fb']?.rpcFallback).toBe('https://rpc.fallback.example');
+  });
+
+  it('passes rpcFallbackSpares through in order when the manifest sets them, and leaves them out otherwise', async () => {
+    expect(sandbox.rpcFallbackSpares).toEqual(['https://api.zan.top/near-testnet']);
+    const two = manifest({ name: 'sandbox-sp', rpcFallbackSpares: ['https://rpc.b.example', 'https://rpc.a.example'] });
+    expect(hanaEnv(two)?.rpcFallbackSpares).toEqual(['https://rpc.b.example', 'https://rpc.a.example']);
+    expect((await generated([two]))['sandbox-sp']?.rpcFallbackSpares).toEqual(['https://rpc.b.example', 'https://rpc.a.example']);
+    expect(hanaEnv(manifest({ name: 'sandbox-nosp', rpcFallbackSpares: undefined }))).not.toHaveProperty('rpcFallbackSpares');
   });
 
   it('mirrors isDevEnv as devEnv', () => {
@@ -769,7 +779,9 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     // In /approve's connect-src only, and only with the sub-blocks.
     expect(connectSources(hanaEnv(on)!, 'approve')).toEqual(expect.arrayContaining(previewOrigins(hanaEnv(on)!)));
     for (const page of ['login', 'email', 'export', 'home', 'share'] as const) expect(connectSources(hanaEnv(on)!, page).join(' '), page).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
-    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
+    // Sonic's PublicNode endpoint is a demo balance origin, there in every dev testnet build; Solana's is not.
+    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/solana-rpc\.publicnode|tatum|suiscan|mainnet\.sui/u);
+    expect(connectSources(hanaEnv(plain)!, 'approve')).toEqual([...MAINNET_DEMO_BALANCE_ORIGINS]);
   });
 
   it('an endpoint the vault’s or the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {

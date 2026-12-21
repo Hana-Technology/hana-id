@@ -22,6 +22,13 @@ export interface HanaEnv {
    * fails or times out (never mixing answers within one read; src/near-call.ts).
    */
   readonly rpcFallback?: string;
+  /**
+   * Manifest `rpcFallbackSpares`, when set: more second providers, asked after `rpcFallback` only when it FAILED a
+   * read that must come from two providers (a linked identity's path, a passkey, a partner's contract code hash, a
+   * test app's block and key reads). Never for the plain fallback. In the vault's and the export and home pages'
+   * connect-src.
+   */
+  readonly rpcFallbackSpares?: readonly string[];
   /** Pinned MPC CKD public key (`bls12381g2:…`). */
   readonly ckdNetworkKey: string;
   /** `isDevEnv(name)` from @hana-id/env (`local*`/`sandbox*`): dev-only privileges such as same-site Hana origins. */

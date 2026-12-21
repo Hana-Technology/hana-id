@@ -134,12 +134,12 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
 
   it('lists exactly SOL and Circle’s USDC on Solana, SUI and Circle’s USDC on Sui, with the hub assets Sodax lists, each at the fixed table’s price (M3a)', () => {
     expect(MAINNET_DEMO.solana).toEqual({
-      native: { symbol: 'SOL', decimals: 9, priceUsdMicros: 300_000_000n, sodaxHubAsset: SOL_HUB },
-      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SOL_USDC_HUB } },
+      native: { symbol: 'SOL', priceAsset: 'SOL', decimals: 9, priceUsdMicros: 300_000_000n, sodaxHubAsset: SOL_HUB },
+      tokens: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SOL_USDC_HUB } },
     });
     expect(MAINNET_DEMO.sui).toEqual({
-      native: { symbol: 'SUI', decimals: 9, priceUsdMicros: 3_000_000n, sodaxHubAsset: SUI_HUB },
-      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SUI_USDC_HUB } },
+      native: { symbol: 'SUI', priceAsset: 'SUI', decimals: 9, priceUsdMicros: 3_000_000n, sodaxHubAsset: SUI_HUB },
+      tokens: { '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': { symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: 1_050_000n, sodaxHubAsset: SUI_USDC_HUB } },
     });
     for (const l of [MAINNET_DEMO.solana, MAINNET_DEMO.sui]) {
       expect(Object.isFrozen(l) && Object.isFrozen(l.native) && Object.isFrozen(l.tokens) && Object.values(l.tokens).every((t) => Object.isFrozen(t))).toBe(true);
@@ -169,7 +169,7 @@ describe('the reviewed config for Solana and Sui as payout networks', () => {
       expect(Object.keys(state)).toEqual(['evmChains', 'stellarNetworkPassphrase', 'txCapUsdMicros', 'pricesReviewedAt', 'pricesValidUntilMs']);
       expect(JSON.stringify(state)).not.toMatch(/solana|sui/iu);
     }
-    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'SOL', 'SUI', 'USDC', 'XLM']);
+    expect(Object.keys(PRICES.assets).sort()).toEqual(['ETH', 'EURC', 'S', 'SOL', 'SUI', 'USDC', 'USDT', 'XLM']);
     expect(Object.keys(mainnetDemoPagePrices(PRICES).assets).sort()).toEqual(['ETH', 'EURC', 'USDC', 'XLM']);
   });
 });

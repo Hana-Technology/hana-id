@@ -63,8 +63,8 @@ function nextDown(x: number): number {
   return v.getFloat64(0);
 }
 
-/** CoinGecko's id for each demo asset (apps/api mainnet-demo-prices.ts asks for these six). */
-const COINGECKO_IDS: Readonly<Record<MainnetDemoAsset, string>> = Object.freeze({ ETH: 'ethereum', XLM: 'stellar', USDC: 'usd-coin', EURC: 'euro-coin', SOL: 'solana', SUI: 'sui' });
+/** CoinGecko's id for each demo asset (apps/api mainnet-demo-prices.ts asks for these eight). */
+const COINGECKO_IDS: Readonly<Record<MainnetDemoAsset, string>> = Object.freeze({ ETH: 'ethereum', XLM: 'stellar', USDC: 'usd-coin', EURC: 'euro-coin', SOL: 'solana', SUI: 'sui', S: 'sonic-3', USDT: 'tether' });
 
 /**
  * The market price, per CoinGecko id, whose × 1.05 is exactly the fixed table's price (core mainnet-demo-prices.ts

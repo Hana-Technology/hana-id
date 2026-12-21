@@ -251,6 +251,24 @@ requests a second by its own page. `rpc.testnet.near.org` is run by FastNear, as
 proof of a different operator. That dRPC is another operator than FastNear is assumed, not verified: dRPC routes each
 request to one of several node providers.
 
+`rpcFallbackSpares` (optional, D1209): 1 or 2 more second providers after `rpcFallback`, `https` only (http only for
+a loopback host in `local*` envs). A read that must come from two providers (a linked identity's path, the passkey
+check, a partner label's code hash, a test app's block and key reads) asks `rpc` and `rpcFallback`, each alone; only
+when `rpcFallback`'s read FAILS (a network error, HTTP 429 or 5xx, an error answer, no answer in time) is the next
+spare asked, alone, and so on. An answer ends the list whatever it says: a disagreeing or malformed one is never
+skipped past, and `rpc` is never replaced. The whole list shares that read's one limit (8 s), so a sign-in waits no
+longer than with `rpcFallback` alone. Each spare stands in for `rpcFallback`, so the schema holds it to the same
+rules: not `rpc`'s host and, outside `local*` envs, not `rpc`'s registrable domain; no host twice in the list
+(`rpcFallback` included); refused without `rpcFallback`. Its host must be a plain DNS name under a registrable domain
+(or loopback): no wildcard (`*.zan.top`), no `;` or other punctuation that would widen or split the pages'
+`connect-src`, no IP, and no user name or password in the URL; `rpc` and `rpcFallback` get the same host rule
+(`nearHostProblem`). The plain fallback, the warm-up, the API's own list and the
+operators' scripts don't read it. It is built into the pages and their CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change
+needs a page build and a redeploy of the API and both page Workers (`pnpm deploy:env`). sandbox-dev:
+`https://api.zan.top/near-testnet` (ZAN, Ant Group's node service, another operator than FastNear), after dRPC.
+`rpcFallbackSpareOperators` names who runs each spare, in order: optional on testnet; on a production network
+required, and none may be `rpcOperator`'s (`nearOperatorProblems`, `deploy-check`).
+
 `rpcOperator`, `rpcFallbackOperator` (optional on testnet, required on a production network; D903): who runs `rpc` and
 `rpcFallback`, the company or project operating each endpoint as its own terms name it ("FastNear"), not the domain;
 trimmed, 1 to 64 characters with a letter or digit and no control, bidi, zero-width or other invisible character. The pages' "both providers agree" checks (a member's path, D263; a

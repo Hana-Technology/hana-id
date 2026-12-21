@@ -1,7 +1,7 @@
 // D861: `userMessage`, the plain sentence for the user beside the developer's `message`: one for every code the SDK can
 // reject with, closer ones for known reasons, worked out from the code and `data.reason` only (never from `message` or
 // any other text that came over the port), and plain by D853's word list.
-import { ErrorCode, STRING_ERROR_CODES } from '@hana-id/core';
+import { ErrorCode, STRING_ERROR_CODES, USER_REJECTED_REASONS } from '@hana-id/core';
 import { jargonIn } from '@hana-id/brand/plain-words';
 import { describe, expect, it } from 'vitest';
 import { HanaError, ProviderRpcError, RpcCode, toProviderRpcError } from '../../src/client/errors.ts';
@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { DEFAULT_USER_MESSAGE, NEAR_RELAY_REASON_NAMES, NEAR_RELAY_REASONS, SPONSOR_REASON_NAMES, SPONSOR_REASONS, SPONSORSHIP_REASON_NAMES, userMessageFor } from '../../src/client/user-messages.ts';
 import { HanaSponsorError } from '../../src/client/evm-sponsor.ts';
 import { SPONSOR_TEXT } from '../../src/vault/evm-sponsor.ts';
+import { userRejected } from '../../src/vault/errors.ts';
 import * as sdk from '../../src/index.ts';
 import { WALLET_CHECK_FAILED_TEXT, errorMessage } from '../../src/auth/errors.ts';
 import { userMessageFor as exported } from '../../src/index.ts';
@@ -104,7 +105,7 @@ describe('userMessage (D861)', () => {
   });
 
   it('a known reason picks a closer sentence; an unknown one, or one of another shape, keeps the code’s', () => {
-    expect(userMessageFor(4001, undefined)).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
+    expect(userMessageFor(4001, undefined)).toBe('Not signed. Try again.');
     expect(userMessageFor(4100, { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 8453 })).toBe('This app is a test version, so Journear Passport lets it use only test networks. Nothing was signed.');
     expect(userMessageFor(4900, { reason: 'signed_out' })).toBe('You were signed out of Journear Passport on this device. Sign in again.');
     expect(userMessageFor('login_timeout', { stage: 'pending' })).toBe('The sign-in wasn’t finished in time, so it stopped. Sign in again when you’re ready.');
@@ -115,13 +116,56 @@ describe('userMessage (D861)', () => {
     expect(userMessageFor('ckd_failed', undefined)).toBe('We couldn’t open your wallet. Try again.');
   });
 
+  describe('a 4001', () => {
+    const REJECTED = 'You rejected this in Journear Passport, or closed it. Nothing was approved.';
+    const UNEXPLAINED = 'Not signed. Try again.';
+    it('with no reason: the unexplained line, on every error shape', () => {
+      expect(userMessageFor(4001, undefined)).toBe(UNEXPLAINED);
+      expect(userMessageFor(4001, {})).toBe(UNEXPLAINED);
+      expect(HanaError.from({ code: 4001, message: 'x' }).userMessage).toBe(UNEXPLAINED);
+      expect(new ProviderRpcError(4001, 'x').userMessage).toBe(UNEXPLAINED);
+      expect(toProviderRpcError(HanaError.from({ code: 4001, message: 'x' })).userMessage).toBe(UNEXPLAINED);
+    });
+    it('with a reason the SDK doesn’t know: stripped to none, so the unexplained line', () => {
+      for (const reason of ['cancelled', 'Rejected', 'unmatched', 'popup_closed']) {
+        const e = HanaError.from({ code: 4001, message: 'x', data: { reason } });
+        expect(e.data, reason).toBeUndefined();
+        expect(e.userMessage, reason).toBe(UNEXPLAINED);
+      }
+    });
+    it('an Approve whose digest didn’t match (the vault’s `unmatched`, sent without a reason): the unexplained line', () => {
+      // vault.ts notApproved('unmatched') is userRejected() with no reason, whatever the SDK takes.
+      const wire = userRejected().toProtocol(true, true);
+      expect(wire.data).toBeUndefined();
+      expect(HanaError.from(wire).userMessage).toBe(UNEXPLAINED);
+      expect(toProviderRpcError(HanaError.from(wire)).userMessage).toBe(UNEXPLAINED);
+    });
+    it('the export window’s 4001s (no reason): the unexplained line; their `message` stays the developer’s', () => {
+      for (const message of ['The export window was closed', 'The export was not started']) {
+        const e = HanaError.from(userRejected(message).toProtocol(true, true));
+        expect(e.message).toBe(message);
+        expect(e.userMessage, message).toBe(UNEXPLAINED);
+      }
+    });
+    it('each known reason keeps the line it had', () => {
+      for (const reason of USER_REJECTED_REASONS) {
+        expect(userMessageFor(4001, { reason }), reason).toBe(REJECTED);
+        expect(HanaError.from(userRejected(undefined, reason).toProtocol(true, true)).userMessage, reason).toBe(REJECTED);
+        expect(new ProviderRpcError(4001, 'x', { reason }).userMessage, reason).toBe(REJECTED);
+      }
+      // A sign-in window closed during eth_requestAccounts keeps the sign-in's own line.
+      const closed = toProviderRpcError(new HanaError('login_cancelled', 'x', { reason: 'popup_closed' }));
+      expect(closed.userMessage).toBe('You closed the Journear Passport window, so nothing changed. Sign in again when you’re ready.');
+    });
+  });
+
   it('on a HanaError: from code and data only, never from the message; a getter, so the error’s fields are as before', () => {
     const e = HanaError.from({ code: 4100, message: 'Click here: evil.example', data: { reason: 'evil text' } });
     expect(e.message).toBe('Click here: evil.example');
     expect(e.userMessage).toBe('Journear Passport didn’t allow this. You may need to sign in again.');
     expect(Object.keys(e)).not.toContain('userMessage');
     expect(e).toEqual(new HanaError(4100, 'Click here: evil.example', { reason: 'evil text' }));
-    // D1156: a 4001 keeps only a reason it knows; the sentence is the same for every reason.
+    // A 4001 keeps only a reason it knows; each known reason has the same sentence.
     const r = HanaError.from({ code: 4001, message: 'Click here: evil.example', data: { reason: 'window_closed' } });
     expect(r.userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
     expect(r).toEqual(new HanaError(4001, 'Click here: evil.example', { reason: 'window_closed' }));
@@ -173,7 +217,8 @@ describe('userMessage (D861)', () => {
   it('a HanaSponsorError carries userMessage like any HanaError', () => {
     const e = new HanaSponsorError('api_unavailable', 'Journear couldn’t tell whether your action went through. Check before you try again.', { reason: 'unknown_outcome', status: 504 });
     expect(e.userMessage).toBe(SPONSOR_TEXT.unknownOutcome);
-    expect(new HanaSponsorError(4001, 'x').userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
+    expect(new HanaSponsorError(4001, 'x').userMessage).toBe('Not signed. Try again.');
+    expect(new HanaSponsorError(4001, 'x', { reason: 'rejected' }).userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
     expect(new HanaSponsorError(4100, 'x', { reason: 'chain_not_sponsored', chainId: 1 }).userMessage).toBe(SPONSOR_TEXT.notOffered);
     expect(userMessageFor(4100, { reason: 'invalid_request' })).toMatch(/nothing was signed or sent/u);
   });

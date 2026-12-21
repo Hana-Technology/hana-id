@@ -26,6 +26,8 @@ afterEach(() => vi.restoreAllMocks());
 
 const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
 const fixed = fixedMainnetDemoPrices();
+/** The fixed table with S's price live: a payout into S is refused while S is fixed (mainnet-demo-sonic-fixed-s.test.ts). */
+const sLive = { ...fixed, assets: { ...fixed.assets, S: { ...fixed.assets.S, source: 'live' as const } } };
 const WALLETS = { evm: PAYOUTS.evmUser, stellar: PAYOUTS.stellarUser, sui: PAYOUTS.suiUser, solana: PAYOUTS.solanaUser };
 type SuiPayout = { name: string; fee: string; transactionData: string };
 type SolanaPayout = { name: string; fee: string; tx: { from: string; data: string }; relayData: { payload: string } };
@@ -70,11 +72,11 @@ describe('Sui → Sonic and Solana → Sonic: refused by the demo, with the Soni
     const stellar = PAYOUTS.stellar as unknown as Captured[];
     for (const name of ['Base ETH → Sonic S', 'Arbitrum ETH → Sonic S', 'Base USDC → Sonic USDC', 'Arbitrum USDC → Sonic WETH']) {
       const c = evm.find((x) => x.name === name && x.fee === 'none')!;
-      const r = assessMainnetDemo(subjectOf(c), Number(PAYOUTS.nowSeconds.evm) * 1000, fixed, { wallets: WALLETS }, undefined, undefined, FULL);
+      const r = assessMainnetDemo(subjectOf(c), Number(PAYOUTS.nowSeconds.evm) * 1000, sLive, { wallets: WALLETS }, undefined, undefined, FULL);
       expect(r.ok ? r.swap?.toChain : r, name).toBe('Sonic');
     }
     const c = stellar.find((x) => x.name === 'Stellar XLM → Sonic S' && x.fee === 'none')!;
-    const r = assessMainnetDemo(subjectOf(c), Number(PAYOUTS.nowSeconds.evm) * 1000, fixed, { wallets: WALLETS }, undefined, undefined, FULL);
+    const r = assessMainnetDemo(subjectOf(c), Number(PAYOUTS.nowSeconds.evm) * 1000, sLive, { wallets: WALLETS }, undefined, undefined, FULL);
     expect(r.ok ? r.swap?.toChain : r).toBe('Sonic');
   });
 

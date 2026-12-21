@@ -126,6 +126,11 @@ const live = (): MainnetDemoPriceBook => {
   const b = fixedMainnetDemoPrices();
   return { ...b, assets: Object.fromEntries(Object.entries(b.assets).map(([k, v]) => [k, { ...v, source: 'live' }])) } as MainnetDemoPriceBook;
 };
+/** The fixed table with S's price live: a swap valued at S's price is refused while S is fixed (refuseOnFixedS). */
+const sLive = (): MainnetDemoPriceBook => {
+  const b = fixedMainnetDemoPrices();
+  return { ...b, assets: { ...b.assets, S: { ...b.assets.S, source: 'live' } } } as MainnetDemoPriceBook;
+};
 const assess = (tx: Tx, o: { demo?: MainnetDemoConfig; prices?: MainnetDemoPriceBook; now?: number; recipients?: Parameters<typeof assessMainnetDemo>[3]; address?: string; chainId?: number } = {}): DemoAssessment =>
   assessMainnetDemo(subject(tx, o.chainId ?? 146, o.address ?? USER), o.now ?? NOW, o.prices ?? fixedMainnetDemoPrices(), o.recipients ?? { wallets: WALLETS }, undefined, undefined, o.demo ?? FULL);
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
@@ -231,13 +236,13 @@ describe('a swap from Sonic, with the Sonic config', () => {
       // The same token paying out on Base is read (an amount well under the cap).
       expect(assess(swapTx(name, (i) => toBase({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n }))).ok, name).toBe(true);
     }
-    for (const name of ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM', 'Sonic USDC → Arbitrum ETH']) expect(assess(swapTx(name, (i) => ({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n }))).ok, name).toBe(true);
+    for (const name of ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM', 'Sonic USDC → Arbitrum ETH']) expect(assess(swapTx(name, (i) => ({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n })), { prices: sLive() }).ok, name).toBe(true);
   });
 
   it.each(FIVE)('%s: valued on its own (what it spends and its fee at its most), at the cap to the cent', (name, symbol, decimals, price, route) => {
     const room = MAINNET_DEMO.txCapUsdMicros - usdOfFee;
     const most = (room * 10n ** BigInt(decimals)) / price;
-    const at = assess(swapTx(name, (i) => route({ ...i, inputAmount: most, minOutputAmount: 1n })));
+    const at = assess(swapTx(name, (i) => route({ ...i, inputAmount: most, minOutputAmount: 1n })), { prices: sLive() });
     expect(at.ok, name).toBe(true);
     if (at.ok) {
       expect(at.movements).toEqual([
@@ -402,12 +407,12 @@ describe('a payout on Sonic, from another network', () => {
     for (const c of [fixture(EVM, 'Base USDC → Sonic USDC'), fixture(EVM, 'Arbitrum ETH → Sonic S'), fixture(STELLAR, 'Stellar XLM → Sonic S')]) {
       const off = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
       expect(refusal(off), c.name).toEqual(wrongDestination('a swap to a chain the demo doesn’t list'));
-      const on = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
+      const on = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
       expect(on.ok ? on.swap?.toChain : refusal(on), c.name).toBe('Sonic');
     }
     // Today's Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
-    expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
+    expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
   });
 
   it('L1 of B2’s review: a payout on Sonic whose minimum is worth under 80% is mainnet_demo_low_minimum (live prices)', async () => {

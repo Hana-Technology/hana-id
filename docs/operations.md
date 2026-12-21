@@ -11420,6 +11420,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     for its 4001, and leaves none open itself. A window that doesn't reload or a Try again that can't be pressed is "ours". A failure is
     "ours" unless the ledger names a provider (the vault's NEAR reads) or one of our hosts; the files the check
     blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`.
+    - `login-policy` (once per run, no window): `GET {authOrigin}/login`; its policy must name none of the preview's
+      providers.
     - The EVM preview, per chain (84532, then 11155111), each in the real approval window (`runner/checks/preview.ts`):
       - `unknown-call-<chain>` (1 wei into the chain's pinned WETH9): "Checking what this would do…" first, then the
         "Test run" card, complete, with two rows: "You send less than 0.000001 ETH" and "You get 1 unit of an
@@ -11428,8 +11430,6 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
       - `plain-send-<chain>` (1 wei to the burn address `0x000000000000000000000000000000000000dEaD`): the window as without the preview, no line
         and no card, never red or amber ("Check after the deploy" above). Each of the chain's two providers must get a
         POST of `eth_simulateV1` (the silent check). Rejected; must come back `rejected`.
-    - `login-policy` (once per run, no window): `GET {authOrigin}/login`; its policy must name none of the preview's
-      providers.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.

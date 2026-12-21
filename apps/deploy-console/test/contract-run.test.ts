@@ -20,6 +20,7 @@ import { renderDeploy } from '../public/render.js';
 import { type CheckRpc, type ContractKind, type ContractRunContext, NO_SEND, type PendingCheck, READ_METHODS, RPC_TIMEOUT_MS, SETTLE_NOT_SENT_MS, STOPPED, type SignRunDeps, actionsProblem, checkSend, consoleRpc, hashInError, runContractStep, runSigningStep, settleLook, spawnCargo, stoppableRpc } from '../src/contract-run.ts';
 import { LOCK_FILE, NOT_SURE, UNSURE_FILE, deployController } from '../src/deploy.ts';
 import { tempDir } from './temp.ts';
+import { manifestForSharedPreflight } from '../../../scripts/test/sonic-switch-manifest.ts';
 
 const ENV = 'sandbox-dev';
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -256,6 +257,9 @@ describe('Build and Check in the console\'s one run slot', () => {
 
 const m: Manifest = loadEnv(ENV);
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
+// contract:prepare shares deploy:env's pre-flight: without sandbox-dev's mainnet-demo block while its pins await the
+// Tech Lead (scripts/test/sonic-switch-manifest.ts). The signing steps check the committed manifest itself.
+const PREPARE_MANIFEST = manifestForSharedPreflight(MANIFEST);
 const PIN = readPin();
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
 const TREE = '266ac008bdae0000000000000000000000000000';
@@ -309,7 +313,7 @@ beforeEach(() => {
 
 /** The lib's deps the tests stand in for (git, the chain, the folders); the console adds log, onEvent, ask, interactive. */
 const extra = (): UpgradeDeps => ({
-  readManifestText: () => MANIFEST,
+  readManifestText: () => PREPARE_MANIFEST,
   git: fakeGit(),
   readStamp: () => stamp(),
   env: {},

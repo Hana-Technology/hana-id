@@ -131,7 +131,7 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
   });
 
-  test(`the USDC bridge Base → Sonic: ${usdcAwaiting ? 'Sonic’s USDC awaits the Tech Lead, so no bridge line and no preview' : 'the bridge line, previewed on Base'}`, async ({ page, context }) => {
+  test(`the USDC bridge Base → Sonic: ${usdcAwaiting ? 'Sonic’s USDC awaits the Tech Lead, so it can’t be valued: no amount, no bridge line, no preview' : 'the bridge line, previewed on Base'}`, async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(8453);
     const b = TO_SONIC.evm.find((x) => x.name === 'Base USDC → Sonic USDC (1000000)')!;
@@ -139,6 +139,11 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     await show(popup, { ...GAS, chainId: '0x2105', to: b.tx.to, value: '0x0', data: b.tx.data }, TO_SONIC.evmUser);
     await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
     if (usdcAwaiting) {
+      // The refusal state: the window can't value it (its token is on no list), so it shows the limit alone, no amount,
+      // no bridge line and no preview. The vault, which values every request again before the key is used, refuses it
+      // as unpriced (core mainnet-demo-sonic.test.ts, "every awaiting token refused").
+      await expect(popup.locator('.mainnet-demo')).toContainText('Journear’s limit is $9.99 each time.');
+      await expect(popup.getByText(/This can move about/u)).toHaveCount(0);
       await popup.waitForTimeout(500);
       await expect(popup.locator('.demo-bridge')).toHaveCount(0);
       expect(providers.calls).toEqual([]);

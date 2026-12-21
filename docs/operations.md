@@ -4736,20 +4736,29 @@ Each step that removes a row is its own reviewed PR into `next`; the switch-on P
 5. Base mainnet's Permit2 pin: re-derive it ("Permit2 code hash pins" below). Removes 8453 from
    `PERMIT2_PINS_AWAITING_TECH_LEAD`.
 6. Sonic mainnet's Permit2 pin: the same. Removes 146. After this, `pnpm --filter @hana-id/web gen:envs` passes.
-7. The provider probe on both pairs with sandbox-dev's real auth origin; for Sonic, note its "block cadence" and
-   "block gap" lines (under about 0.6 s a block needs `MAX_BLOCK_GAPS[146]` sized to about 5 s, in a reviewed change).
-8. The watch: run it; add the sodaUSDC vault's `rateLimits()` contract to it, and re-read the vault's
-   `tokenInfo(Sonic's USDC)` and `rateLimits()` (no fee, supported, room under `maxDeposit`, not paused).
-9. The S fixed-price rule (the Tech Lead's pending answer): either alert on `mainnet_demo_price_unusable` for S, or
-   refuse Sonic swaps while S is on the fixed table.
-10. Mark the switch-on PR ready, merge it, then deploy: `pnpm deploy:all sandbox-dev`. The vault and the auth pages go
-    out from the same commit (never one alone).
-11. SDK 0.10.0: remove `0.10.0` from `HELD_SDK_VERSIONS` (`scripts/lib/sdk-version.ts`) in a PR, then tag
-    `sdk-v0.10.0` on the deployed commit ("Releasing the SDK packages").
-12. The sample partner app: vendor the 0.10.0 tarballs into `hana-id-sample-partner`.
-13. Hand tests, each under $9.99: S → USDC on Base; USDC on Base → S; S → USDC on Sonic; one swap with USDT and one
-    with WETH (if their rows were kept); a plain send on Base (to see the preview there); the USDC bridge Base → Sonic
-    and Sonic → Base. Note whether an unfilled swap comes back.
+7. The provider probe on both pairs with sandbox-dev's real auth origin; note Sonic's "block cadence" and "block gap"
+   lines. Under about 0.6 s a block, `MAX_BLOCK_GAPS[146]` (today only 8453 has an entry) sized to about 5 s must be
+   merged before step 10, in a reviewed change.
+8. The watch: run it. The sodaUSDC vault's `rateLimits()` contract must be in it, merged before step 10; then re-read
+   the vault's `tokenInfo(Sonic's USDC)` and `rateLimits()` (no fee, supported, room under `maxDeposit`, not paused).
+9. PR 674 (refuse S swaps while S's price is fixed) merged before the deploy.
+10. Mark the switch-on PR ready and merge it. It also lifts SDK 0.10.0's hold (`HELD_SDK_VERSIONS` in
+    `scripts/lib/sdk-version.ts` is empty from it on), so the deployed commit is the one that gets tagged. Then deploy:
+    `pnpm deploy:all sandbox-dev`. The vault and the auth pages go out from the same commit (never one alone).
+11. Hand tests on the sandbox-dev demo, each under $9.99, before anything is tagged or published (a publish can't be
+    undone): S → USDC on Base; USDC on Base → S; S → USDC on Sonic; one swap with USDT and one with WETH (if their rows
+    were kept); a plain send on Base (to see the preview there); the USDC bridge Base → Sonic and Sonic → Base. Note
+    whether an unfilled swap comes back. Before the S swaps, check that S's price is live (the demo's price book); if
+    it isn't, the expected result is a refusal with the "can't tell how much this moves" line, not a signature.
+12. If a hand test goes wrong, switch Sonic off: remove `"146"` from `evm.mainnet.preview.chains` in
+    `envs/sandbox-dev.json` in a PR (Base's entry stays), merge it, and deploy again with `pnpm deploy:all sandbox-dev`,
+    so the vault and the auth pages go out together from that commit. The vault then refuses 146 as any other mainnet
+    (`mainnet_not_allowed`), and the window has no Sonic providers. Tag nothing until Sonic is back on and tested.
+13. SDK 0.10.0: tag `sdk-v0.10.0` on the deployed commit ("Releasing the SDK packages"). The deploy console's tag and
+    tarball steps check the version against `HELD_SDK_VERSIONS` as the console's own checkout has it (read when it
+    starts), so start it from a checkout at or after the switch-on merge; a console started earlier still refuses
+    0.10.0.
+14. The sample partner app: build the 0.10.0 tarballs in the console and vendor them into `hana-id-sample-partner`.
 
 Sonic to or from Solana and Sui stays held back in this switch-on, so the `hub_signers` reading is not needed for it.
 
@@ -15133,11 +15142,11 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
    rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
    lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
-   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202): no `sdk-v0.10.0` tag and no 0.10.0 tarball for any partner or
-   the sample app until the Tech Lead releases it with Sonic.** The hold is enforced: `HELD_SDK_VERSIONS`
-   (`scripts/lib/sdk-version.ts`) lists 0.10.0, and the deploy console's SDK tag step and tarball step both refuse a
-   listed version, naming why ("SDK 0.10.0 is held: …"; tested in `apps/deploy-console/test/release.test.ts`). The PR
-   that finishes Sonic removes its line; a hand-made tag is still refused by the tarball step. A tarball built from a commit before the Sonic price
+   `sdk-v0.10.0`. **0.10.0 was held for Sonic (D1202) until Sonic's switch-on PR, which empties `HELD_SDK_VERSIONS`
+   (`scripts/lib/sdk-version.ts`); tag it only after that PR's deploy and its hand tests ("Sonic switch-on on
+   sandbox-dev").** The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
+   <version> is held: …"; tested in `apps/deploy-console/test/release.test.ts`), checked against the list as the
+   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step. A tarball built from a commit before the Sonic price
    and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
    naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the

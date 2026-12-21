@@ -138,6 +138,12 @@ export function portsFrom(base: number) {
     solsuiVault: base + 46,
     solsuiAuth: base + 47,
     solsuiApi: base + 48,
+    /**
+     * The preview env's auth pages (PREVIEW_ENV's build, the EVM preview switched on) served behind E2E_ENV's own auth
+     * origin, like the reject-first pages: the live smoke runner's own test (apps/live-smoke runner/e2e) routes that
+     * origin here, so the test calls page's real flow (page → SDK → vault → this window) runs with the preview on.
+     */
+    liveSmokePreviewAuth: base + 49,
     evm: base + 50,
   });
 }

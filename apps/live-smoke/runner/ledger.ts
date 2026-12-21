@@ -147,8 +147,22 @@ export class RequestLedger {
       void this.#finished(r);
     });
     context.on('requestfailed', (r) => {
-      this.failed(r, r.failure()?.errorText ?? 'failed');
+      void this.#failedAfter(r);
     });
+  }
+
+  /**
+   * A failed request whose answer was not a 2xx is that answer: a page that cancels a refused answer's body (the
+   * preview's transport on any non-2xx) makes Chromium report the request as failed (`net::ERR_ABORTED`) after its 429
+   * or 403 arrived, and that refusal must count as one. A 2xx that then failed (reset mid-body, or the page's own time
+   * limit after the headers) stays a failure: the provider was slow or broke off, it didn't answer.
+   */
+  async #failedAfter(r: LedgerRequest): Promise<void> {
+    const at = this.#now();
+    const res = await r.response().catch(() => null);
+    const status = res?.status();
+    if (status !== undefined && (status < 200 || status > 299)) this.answered(r, status, false, at);
+    else this.failed(r, r.failure()?.errorText ?? 'failed', at);
   }
 
   async #finished(r: LedgerRequest): Promise<void> {

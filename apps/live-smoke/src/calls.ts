@@ -1,7 +1,7 @@
 // The test calls: a fixed table, the only requests this page can make. Nothing here comes from the URL, the page or
 // the runner: each button sends exactly the request its row builds for the signed-in wallet. Every request is signed
 // only (eth_signTransaction, personal_sign), never broadcast, and each would be harmless if someone broadcast it: a
-// 0-value transfer to yourself, 1 wei wrapped into the chain's own WETH9, or a message.
+// 1 wei sent to the burn address, 1 wei wrapped into the chain's own WETH9, or a message.
 //
 // The runner (the live smoke test's Playwright project) clicks `[data-call="<id>"]` and reads the outcome from the same
 // button's `data-result` (page.ts). The ids are part of that contract: renaming one breaks the runner.
@@ -11,6 +11,13 @@ export { LIVE_SMOKE_CHAIN_IDS };
 
 /** `deposit()`'s selector on WETH9 (keccak-256 of `deposit()`, first 4 bytes). */
 export const WETH9_DEPOSIT_SELECTOR = '0xd0e30db0';
+
+/**
+ * Where the plain send's 1 wei goes, on both chains: the well-known burn address, nobody's account and not one of
+ * ours. Another address, not yourself: a send to yourself moves nothing, so it has no exact card and the window would
+ * show the "nothing moved" estimate instead of checking the send in silence.
+ */
+export const PLAIN_SEND_TO = '0x000000000000000000000000000000000000dEaD';
 
 /** The message personal_sign signs: proves nothing, moves nothing. */
 export const TEST_MESSAGE = 'Journear Passport live smoke test (test networks): this signature proves nothing and moves nothing.';
@@ -38,7 +45,7 @@ export interface TestEvmTx {
   maxFeePerGas: Hex;
   maxPriorityFeePerGas: Hex;
   to: string;
-  value: '0x0' | '0x1';
+  value: '0x1';
   data: '0x' | typeof WETH9_DEPOSIT_SELECTOR;
 }
 
@@ -78,7 +85,7 @@ export function testCalls(chainIds: readonly number[] = LIVE_SMOKE_CHAIN_IDS): T
     const name = CHAIN_NAMES[id];
     if (!name) throw new Error(`chain ${id} is not a live smoke chain`);
     calls.push({ id: `unknown-call-${id}`, kind: 'unknown-call', chainId: id, label: `Unknown call on ${name} (1 wei into WETH9)` });
-    calls.push({ id: `plain-send-${id}`, kind: 'plain-send', chainId: id, label: `Plain send on ${name} (0 to yourself)` });
+    calls.push({ id: `plain-send-${id}`, kind: 'plain-send', chainId: id, label: `Plain send on ${name} (1 wei to the burn address)` });
   }
   calls.push({ id: 'personal-sign', kind: 'personal-sign', chainId: null, label: 'Sign a message' });
   return calls;
@@ -100,7 +107,8 @@ export function callRequests(call: TestCall, self: string): CallRequest[] {
     call.kind === 'unknown-call'
       ? // WETH9 deposit() costs about 45 000 gas; 100 000 leaves room on both chains.
         { ...fees, gas: quantity(100_000), to: weth9On(call.chainId), value: '0x1', data: WETH9_DEPOSIT_SELECTOR }
-      : { ...fees, gas: quantity(21_000), to: self, value: '0x0', data: '0x' };
+      : // 1 wei to another address: a coin send with a value has an exact card, so the preview checks it in silence.
+        { ...fees, gas: quantity(21_000), to: PLAIN_SEND_TO, value: '0x1', data: '0x' };
   return [
     { method: 'wallet_switchEthereumChain', params: [{ chainId }] },
     { method: 'eth_signTransaction', params: [tx] },

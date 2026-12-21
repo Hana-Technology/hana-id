@@ -9232,12 +9232,16 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   signer, `sodaxSonicRouterWallet`), then the deposit reader's own four bridge calls from Sonic's USDC
   (`checkBridgeVaultCalls`, split out of `checkBridgeCalls` with no change to any other bridge): `approve(vault,
   amount)`, `deposit(USDC, amount)`, `withdraw(a listed member's USDC hub asset on another network, amount × 10^12)`
-  and the hub asset manager's `transfer` of exactly the converted amount, no data, to the user's own wallet there.
+  and the hub asset manager's `transfer` of exactly the converted amount, no data, to the user's own wallet there
+  (bound only with `receivers: { wallets }`, the vault's mode; with `'shown'` the recipient is read, not bound).
   Everything else is `unread` (a cancel, a swap through the router, any other list), with "a Sodax call other than a
   bridge" or, for a pull from or into another wallet, "a bridge from another wallet". What it rests on: the router
   takes the wallet from the sender alone and reverts whole when a call reverts; a call that returns `false` or hits
   an address with no code is not caught, so every target is pinned (Sonic's USDC, the vault, the hub asset manager,
-  each reverting on failure). Exact amounts mean the route spends exactly what it pulls and leaves nothing in the
+  each reverting on failure). Sonic's USDC is pinned by address only: Circle's upgradeable proxy, whose code is
+  Circle's and not on the watch (not in the reading's records). The vault's facts for it (supported, no fees, 6
+  decimals) were read on 2026-12-21 but are not recorded yet (the bridge-to-Sonic piece records them); a fee added
+  later fails closed, as the exact calls would no longer add up and the route reverts whole. Exact amounts mean the route spends exactly what it pulls and leaves nothing in the
   router wallet. USDC only: S, wS, USDT and WETH are not bridged (USDT's bridge needs its own vault reading first).
   `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and the hub asset
   manager equal to the watch's records, and lists every record the reading rests on (the router's three, the hub's,

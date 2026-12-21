@@ -708,6 +708,8 @@ interface BridgeSource {
  * for anything else. The caller has already pinned the source and the amount (above 0) and required the receivers.
  */
 function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing): Omit<SodaxBridge, 'fromChain'> {
+  // Exactly the four calls, whatever the caller has counted.
+  if (items.length !== 4) unknownCall('Sodax hub calls of an unexpected shape');
   const b = SODAX.bridge;
   const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
   // The destination is a member on a listed network.

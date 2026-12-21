@@ -14,14 +14,17 @@
 // In that code `route` takes the wallet from the sender alone, runs every call from it and reverts whole if any call
 // reverts; a call that returns `false` without reverting, or a call to an address with no code, is not caught. So the
 // reader holds exactly five calls, each with value 0, each on a pinned contract that reverts on failure (Sonic's USDC,
-// Sodax's sodaUSDC vault, Sodax's hub asset manager), and the transaction's value 0:
+// Sodax's sodaUSDC vault, Sodax's hub asset manager), and the transaction's value 0. Sonic's USDC is pinned by its
+// address only: it is Circle's upgradeable proxy, its code is Circle's and the upgrade watch doesn't record it (it is
+// not among SODAX_SONIC_BRIDGE_READING.records), as for USDC on every network the demo uses:
 // 1. on Sonic's USDC, `transferFrom(the signer, the signer's own router wallet, amount)`, amount above 0: the router
 //    wallet pulls exactly the approved amount from the user, and from no one else;
 // 2. to 5. the USDC bridge's four vault calls from Sonic's USDC (sodax-deposit.ts checkBridgeVaultCalls, the deposit
 //    reader's own check, in its order and with its words): `approve(vault, amount)` on Sonic's USDC,
 //    `deposit(Sonic's USDC, amount)` and `withdraw(a listed member's hub asset on another network, amount × 10^12)` on
 //    the vault, `transfer(that hub asset, the user's own wallet there, delivered exactly, no data)` on the hub asset
-//    manager.
+//    manager. "The user's own wallet" holds only with `receivers: { wallets }`; with 'shown' the recipient is read
+//    (canonically, to be shown), never bound, as for every bridge (SodaxReceivers).
 // Every amount is exact, so the calls spend exactly what call 1 pulled and nothing stays in the router wallet. USDC
 // only: no other Sonic token is bridged. The listing's `hub` member must list Sonic's USDC; without it nothing is read.
 import { parseFunctionSignature } from './decode/abi.ts';
@@ -48,8 +51,11 @@ import { SODAX_SONIC, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 
 /**
  * Sonic's USDC (Circle's, sodax-sonic.ts SODAX_SONIC_TOKENS), as the sodaUSDC vault takes it: a member of the vault
- * itself (no hub asset in front of it), 6 decimals (the vault's `tokenInfo`, read 2026-12-21). The one Sonic token a
- * bridge from Sonic moves.
+ * itself (no hub asset in front of it), 6 decimals. The vault's `tokenInfo` for it (supported, no deposit or
+ * withdrawal fee, 6 decimals) was read on 2026-12-21 for the plan but is not recorded in the repository; recording the
+ * vault's facts is the bridge-to-Sonic piece's. A fee the vault later charged would fail closed: the withdrawal would no
+ * longer cover the exact delivery, so the route reverts whole. Pinned by address only: Circle's upgradeable proxy,
+ * whose code is Circle's and unwatched. The one Sonic token a bridge from Sonic moves.
  */
 export const SODAX_SONIC_USDC = Object.freeze({ address: '0x29219dd400f2Bf60E5a23d13Be72B486D4038894', decimals: 6 });
 

@@ -15,7 +15,8 @@ import type { DecodedEvmTx } from '../src/decode/evm.ts';
 import { type DecodedApproval, decodeApprovalRequest } from '../src/decode/request.ts';
 import { MAINNET_DEMO, assessMainnetDemo } from '../src/mainnet-demo.ts';
 import { REVIEWED_PROGRAMS, SODAX_SONIC_BRIDGE_READING } from '../src/reviewed-programs.ts';
-import { SODAX, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { decodeFunctionData as coreDecode, parseFunctionSignature } from '../src/decode/abi.ts';
+import { SODAX, bridgeReading, checkBridgeVaultCalls, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_SONIC, SODAX_SONIC_ROUTER_READING, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import { SODAX_SONIC_USDC, type SodaxSonicBridgeOptions, readSodaxSonicBridge } from '../src/sodax-sonic-bridge.ts';
@@ -411,6 +412,47 @@ describe('calls 2 to 5: the bridge’s vault calls (the deposit reader’s own c
     const exact = legsOf(TO_STELLAR.tx.data)[4]!.args[2] as bigint;
     expect(exact).toBe(20_000_010n);
     for (const dust of [exact + 1n, exact - 1n, exact + 9n]) expect(read(withArg(TO_STELLAR, 4, 2, dust)), `${dust}`).toEqual(unread('unknown_call', 'a bridge delivering a different amount'));
+  });
+});
+
+describe('the shared vault-call check, called directly', () => {
+  // It is exported for this reader, so it counts the calls itself rather than trusting the caller.
+  const [list] = coreDecode(parseFunctionSignature('route((address,uint256,bytes)[])'), Buffer.from(TO_BASE.tx.data.slice(2), 'hex'));
+  const items = list!.kind === 'array' ? list!.items : [];
+  const src = { hubAsset: USDC, decimals: 6, network: 'sonic' };
+  const check = (calls: typeof items) => bridgeReading(() => checkBridgeVaultCalls(calls, src, 5_000_000n, { wallets: WALLETS }, LISTING));
+  it('reads exactly four calls, and refuses three, five or none', () => {
+    expect(items.length).toBe(5);
+    expect(check(items.slice(1))).toEqual({ symbol: 'USDC', amount: '5', toChain: 'Base', recipient: EVM_USER });
+    for (const calls of [items.slice(2), items, [...items.slice(1), items[4]!], []]) expect(check(calls), `${calls.length} calls`).toEqual(unread('unknown_call', 'Sodax hub calls of an unexpected shape'));
+  });
+});
+
+describe('two fields broken at once: the refusal is the first check’s (the order is held)', () => {
+  // In the reader's order: call 1's wallets, then the shared vault calls' own order. Every pair is broken together, so
+  // moving any check ahead of another changes the refusal and fails here.
+  const BREAKS: readonly [string, (l: Leg[]) => Leg[], ReturnType<typeof unread>][] = [
+    ['a pull from another address', (l) => ((l[0]!.args[0] = OTHER_EVM), l), unread('wrong_destination', OTHER_WALLET)],
+    ['the approval on another contract', (l) => ((l[1]!.addr = OTHER_EVM), l), unread('unknown_call', 'a bridge call on another contract')],
+    ['an approval to another spender', (l) => ((l[1]!.args[0] = OTHER_EVM), l), unread('unknown_call', 'a bridge approval that differs from the deposit')],
+    ['a deposit of another asset', (l) => ((l[2]!.args[0] = USDT), l), unread('unknown_call', 'a bridge deposit that differs from the deposit')],
+    ['a withdrawal one unit over', (l) => ((l[3]!.args[1] = (l[3]!.args[1] as bigint) + 1n), l), unread('unknown_call', 'a bridge withdrawal that differs from the deposit')],
+    ['a delivery of another asset', (l) => ((l[4]!.args[0] = member('arbitrum')), l), unread('unknown_call', 'a bridge delivering another asset')],
+    ['a delivery one unit over', (l) => ((l[4]!.args[2] = (l[4]!.args[2] as bigint) + 1n), l), unread('unknown_call', 'a bridge delivering a different amount')],
+    ['delivery data', (l) => ((l[4]!.args[3] = '0x00'), l), unread('unknown_call', 'a bridge transfer carrying data')],
+    ['a recipient that isn’t the user’s', (l) => ((l[4]!.args[1] = OTHER_EVM), l), unread('wrong_destination', 'a recipient that isn’t yours')],
+  ];
+  it('each alone gives its own refusal', () => {
+    for (const [what, change, want] of BREAKS) expect(read(withLegs(TO_BASE, change)), what).toEqual(want);
+  });
+  it('each pair gives the earlier one’s', () => {
+    for (let i = 0; i < BREAKS.length; i++) {
+      for (let j = i + 1; j < BREAKS.length; j++) {
+        const [a, first, want] = BREAKS[i]!;
+        const [b, second] = BREAKS[j]!;
+        expect(read(withLegs(TO_BASE, (l) => second(first(l)))), `${a} and ${b}`).toEqual(want);
+      }
+    }
   });
 });
 

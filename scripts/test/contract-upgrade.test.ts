@@ -1810,6 +1810,7 @@ describe('contract:approve reads the proposal on two providers (the pinned Sputn
     // (The schema asks for rpcFallback with passkeys and an email issuer: a manifest without those.)
     delete j.rpcFallback;
     delete j.rpcFallbackOperator;
+    delete j.rpcFallbackSpares;
     delete j.passkey;
     delete j.emailIssuer;
     const r = await approve(0, B, { manifest: JSON.stringify(j) });

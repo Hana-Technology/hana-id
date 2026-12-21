@@ -222,6 +222,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `ckdSourceOperators` (optional on testnet) | who runs each CKD source host: `{"<host>": "<operator>"}`, keyed as `rpcs` records it (D904) | required on a production network for every recorded host, three different operators among them (not in force until the schema admits another network); declare a host before pinning from it; one operator per host across every field that names it, on every network; a declaration a reviewer checks, not proof |
 | `rpc`, `apiUrl` | NEAR RPC; the deployed Worker URL | https (the schema allows http only for a loopback host in `local*` envs); `apiUrl` is known only after the first deploy |
 | `rpcFallback` (optional) | a second NEAR RPC from another provider, https; the vault and the export window read from it only when `rpc` fails or times out | not `rpc` itself; built into the vault and auth bundles and in the API's and auth Worker's CSP (`NEAR_RPC_FALLBACK`), so a change needs `gen`, a page build and a redeploy of the API and both page Workers, and it is also in the email issuer's, the admin's and the watchdog's config and the demo and stamps sites' CSP: `deploy:env` covers all of it (D65). A provider must answer browsers (CORS) and the reads within its own request limit. sandbox-dev: `near-testnet.drpc.org` (dRPC, about 0.25 s a read; its free plan ends a request after about 2 s with HTTP 408), since D977; before, `rpc.testnet.near.org` (3.2 to 3.7 s a read) |
+| `rpcFallbackSpares` (optional, D1209) | 1–2 more second NEAR providers after `rpcFallback`, https: a read that must come from two providers (a linked identity's path, the passkey check, a partner's contract code, a test app's block and key reads) asks the next one only when the one before failed (network, timeout, HTTP 429 or 5xx, an error answer), never for an answer; all of them within that read's one 8 s limit | needs `rpcFallback`; not `rpc`'s host or (outside `local*` envs) its registrable domain, no host twice in the list (`rpcFallback` included), at most 2; a plain DNS host (no wildcard or punctuation, no IP) and no user name or password, as `rpc` and `rpcFallback` now must; a spare is trusted as `rpcFallback` is, since an attacker can make the entries before it fail; `rpcFallbackSpareOperators` (one per spare, in order) required on a production network, none `rpcOperator`'s. Built into the vault and auth bundles and in the vault page's and the export and home pages' CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change needs `gen`, a page build and a redeploy of the API and both page Workers (`deploy:env`, or `deploy:pages` plus the API). Not the warm-up's, not the plain fallback's, not the API's own list, not the operators' scripts. A provider must answer browsers (CORS). sandbox-dev: `api.zan.top/near-testnet` (ZAN, Ant Group's node service), after dRPC |
 | `apiRpcFallbacks` (optional) | the API's own NEAR RPC fallbacks, 1–3 https URLs asked in order after `rpc` when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer (D435) | unset: the API falls back to `rpcFallback` alone. The API's alone (`NEAR_RPC_FALLBACKS`): a change needs only `gen` and an API redeploy. Not `rpc`, no repeats; each is trusted like `rpc` for the API's views when the ones before it fail. sandbox-dev: `near-testnet.drpc.org`, `api.zan.top/near-testnet`, `testnet-rpc.intea.rs` (D1082; `rpc.testnet.near.org` until then, deprecated), so the API's first two endpoints, the passkey pair, are fastnear and dRPC; the sessions floor reads all four ("Ending every session reaches the unlock") |
 | `vaultOrigin`, `authOrigin` | Hana page origins (batch B) | both or neither; `gen` refuses an env without them |
 | `googleClientIds` | Hana's own app clients → reserved `global` scope | |
@@ -888,8 +889,18 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    corepack pnpm --filter @hana-id/scripts run deploy-check <env> --d1   # every piece on this commit, no migration pending
    ```
 
-   Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `apiUrl`,
-   `ckdNetworkKey` or origins change: the bundles inline them.
+   Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
+   `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
+
+   **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
+   (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
+   network its name in `rpcFallbackSpareOperators` at the same place). Check first that the new endpoint answers a
+   browser's preflight (`Access-Control-Allow-Origin` for the vault and auth origins) and a `query` view of the signer
+   within a few seconds. Then `pnpm -r test` for the env package (it refuses a bad list), and a pages deploy plus the
+   API's (`deploy:env <env>`, or `deploy:pages` and the API's deploy): until both are out, the old bundles read the
+   old list and the CSP may block a new entry. Removing one is the same edit and deploy. To swap `rpcFallback` itself,
+   move the spare into `rpcFallback` and the old one into the spares, then the same deploy. The change of 2026-12-21
+   (ZAN as sandbox-dev's spare) needs this pages deploy by the Tech Lead after its release.
 10. **Google redirect URI**: add `{authOrigin}/login/callback` on the shared client and on every partner's own client
     that logs in through Hana's pages (table above).
 11. **Register apps** (next section), then **smoke test**.
@@ -4518,8 +4529,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 (D1100).
 
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
-grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://arb1.arbitrum.io
-https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
+grep -i content-security-policy` shows `connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com
+https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (by hand in Chrome only until mainnet preparation; Firefox and
 Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
@@ -4695,6 +4706,8 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 | Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 | Sonic testnet (14601), a candidate: **re-derived by the Tech Lead on 2026-12-21** (below) | `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` | read on 2026-12-21, after its deploy ("Sonic testnet (14601)" below), from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network`, `sonic-testnet.gateway.tenderly.co` | none: Sourcify had no verified copy for 14601 on 2026-12-21, so the check is the byte comparison with Base Sepolia's pinned code (only the two immutables differ) and the deploy transaction's input being Sepolia's |
+| Base mainnet (8453), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Sonic mainnet (146), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -4785,6 +4798,29 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 6977` and `6984` to `7015`; the chain id word read `14601`; and the last three lines each printed
 `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. 14601 then left
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change.
+
+**Base and Sonic mainnet's pins (the staff mainnet demo's) await the Tech Lead's re-derive.** Committed so the probe can
+check the providers' code (Base mainnet; Sonic mainnet once its engine profile lands); neither chain is in
+`PREVIEW_CHAINS` or the manifest's list, so no build, deploy or window takes them, and both are on
+`PERMIT2_PINS_AWAITING_TECH_LEAD`. A test checks that their committed code (`permit2-code.json`) is the test networks'
+Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
+above (read-only mainnet calls, no key), every Base line must print `8453` and its pin, every Sonic line `146` and its:
+
+```
+for u in https://mainnet.base.org https://base-rpc.publicnode.com https://rpc.soniclabs.com https://sonic-rpc.publicnode.com; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The verified source (Sourcify), per chain: match, name, compiler, and its on-chain code's hash.
+for id in 8453 146; do
+  curl -s "https://sourcify.dev/server/v2/contract/$id/$P?fields=runtimeBytecode,compilation" \
+    | jq -r '"\(.match) \(.compilation.fullyQualifiedName) \(.compilation.compilerVersion)", .runtimeBytecode.onchainBytecode' \
+    | { read -r l; echo "sourcify $id $l $(codehash "$(cat)")"; }; done
+```
+
+Each Sourcify line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and its chain's pin (an agent's
+run on 2026-12-21 printed exactly that; it is a check, not the re-derive). A third provider, if wanted, is the
+Tech Lead's choice (dRPC refused keyless calls on Base). Then check by eye that
+`basescan.org` and `sonicscan.org` show the address verified as `Permit2`. When all agree, the Tech Lead says so in a
+PR that takes the chain off the list and marks the table "re-derived by <who> on <date>" (the switch-on piece).
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
@@ -4934,6 +4970,33 @@ and third; Permit2's code at the address 9,152 bytes and byte for byte equal on 
 `PERMIT2_PINS_AWAITING_TECH_LEAD` (and the code in `scripts/test/fixtures/permit2-code.json`); an agent's read is a check,
 never the re-derive. The Tech Lead re-derived it the same day ("Permit2 code hash pins") and it left the list. Next: the
 probe (steps 2 and 4).
+
+#### Base mainnet (8453), the staff mainnet demo's
+
+Not a candidate and not a preview chain: core's `PREVIEW_MAINNET_DEMO_CHAINS` (`limits.ts`), a table of its own, so
+`PREVIEW_CHAINS`, `isPreviewChain` and the manifest's list stay test networks only. The engine runs on it only when asked
+with `mainnetDemo: true` (the probe today; the demo's window in a later piece). Profile: Ethereum's family,
+`maxTxGas` 16,777,216, as Base Sepolia (measured 2026-12-21: the `time` override honoured, a plain call 21,000 gas,
+40,000,000 block gas limit refusing a larger simulated call with an error rather than capping it). Blocks come about
+0.2 s apart (4,000 in 800 s on both providers; whole-second timestamps, 3 to 5 blocks to one), so the simulated block
+is the base block's + 1 s and the providers' latest blocks may be 25 apart (`MAX_BLOCK_GAPS`, about 5 s). Base Sepolia
+is as fast but keeps + 2 s and 8 blocks for now (live on sandbox-dev; a later change looks at both). Providers:
+`https://mainnet.base.org` (Coinbase) and `https://base-rpc.publicnode.com` (PublicNode), both keyless with CORS; the
+same node build, and dRPC refused keyless calls (no spare). Sonic mainnet (146) joins the table in its own piece; its
+Permit2 pin is committed now. The probe, run by a person with the env's real auth origin (read-only: nothing is signed
+or sent; it says `chain 8453 is a mainnet, for the staff mainnet demo only …`):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --origin <the env's authOrigin> \
+  --rpc https://mainnet.base.org --rpc https://base-rpc.publicnode.com --record /tmp/evm-preview-8453
+```
+
+For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
+awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
+burn address holds ETH on Base, so they run. Any other mainnet, Sonic's included for now, is refused before any call.
+Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 
@@ -5641,7 +5704,7 @@ set from these: **now that piece 3 is on sandbox-dev (2026-12-10), take at least
 and email, Chrome and Safari on a Mac, an iPhone and an Android phone), read the two marks in each profile as in
 "Instant sign-in: timing the early display" below, and set the threshold to the 95th percentile rounded up to a
 whole second, never under 8 s or over 20 s. Two so far (2026-12-10, a returning Google user): 6,217 and 6,072 ms. Changing it is a vault deploy. Locally
-`instant-signin-timing.spec.ts` prints the span with the other marks.
+`instant-signin-timing.spec.ts` prints the span with the other marks (with `HANA_E2E_TIMING=1`; `pnpm verify` skips it).
 
 ### Sign-in step 4: the email match in the background (D995; live on sandbox-dev since 2026-12-10)
 
@@ -5863,8 +5926,8 @@ What each line proves, and why it changes nothing:
 ### Instant sign-in: timing the early display (after the sandbox-dev deploy)
 
 The spec asks how long a returning user waits, from Google's token to the early display (the shortened addresses in
-the sign-in window, and on an opted-in page). Locally, `apps/e2e/tests/instant-signin-timing.spec.ts` prints it per
-run (report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
+the sign-in window, and on an opted-in page). Locally, `HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts` prints it per
+run (off without the flag, so `pnpm verify` skips it: its checks are in `instant-signin.spec.ts` too; report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
 deployed environment's). On sandbox-dev the Tech Lead takes five timed sign-ins by hand once the deploy is done and
 the environment is switched on (with the demo's app switched on too):
 
@@ -6340,7 +6403,21 @@ gets them from CoinGecko: with the optional Worker secret `COINGECKO_API_KEY` it
 refused as Pro, the public host with it as a Demo key; then, or without a key, the public host with no key; then the
 fixed table. Each price is live × 1.05, rounded up, clamped to a per-asset floor and ceiling (the ceiling is the fixed
 table; see `docs/security.md`). The prices are cached for 5 minutes (Cache API and the Worker's isolate), used for up to
-15, and refreshed in the background.
+15, and refreshed in the background. One call asks for all eight assets: ETH, XLM, USDC, EURC, SOL, SUI, S (Sonic's
+coin, CoinGecko id `sonic-3`; `sonic` is an older, unrelated token) and USDT (`tether`); a missing or odd row puts that
+asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3` since the book has eight assets), so an
+older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
+ETH (nothing signs on Sonic yet).
+
+**The balance line's endpoints.** The popup reads the wallet's balance from public endpoints Hana pins
+(`packages/core/src/demo-config.ts` `MAINNET_DEMO_BALANCE_ENDPOINTS`), never the partner's RPC: one each for Base
+(`mainnet.base.org`), Arbitrum (`arb1.arbitrum.io/rpc`) and Stellar (`horizon.stellar.org`), and a pair for Sonic
+mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publicnode.com`); dRPC is not used. Sonic's
+two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
+20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
+"Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
+only. Nothing reads Sonic's pair yet: the popup reads a balance only on a network the demo signs on, and Sonic isn't
+one until the Sonic demo piece adds it.
 
 - **Setting the key** (the user does this, never Claude; the key is the same for every Hana project using it, so don't
   paste it anywhere else). From the repo root of the main checkout, after `gen` for the env (the generated
@@ -6366,7 +6443,8 @@ table; see `docs/security.md`). The prices are cached for 5 minutes (Cache API a
   `priceSource` and CoinGecko's status and code), `mainnet_demo_price_clamped` (`what`: the asset, `code`: floor or
   ceiling), `mainnet_demo_price_unusable`, `mainnet_demo_prices_unavailable`. Never a key, a URL or a price.
 - **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK tarballs. Any order
-  degrades safely: an older vault ignores the API's field, a newer vault with an older API uses the fixed table.
+  degrades safely: an older vault ignores the API's field, and when the asset list changes (six to eight assets) a
+  vault and an API on either side of it refuse each other's book whole and use the fixed table, the strictest values.
 
 **Applying it on sandbox-dev** (the user runs this, from the main checkout at the `develop` being deployed; additive:
 one column with two triggers and one table, no rollback step). Take a Time Travel bookmark first ("Restoring a D1
@@ -10593,14 +10671,14 @@ a third: then at least two must answer and all that answer agree, "Three provide
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com`, and `sonic.drpc.org` (dRPC, the spare: at least two of the three answering and all agreeing, D1188; read 2026-12-18 at block 84,274,160: chain 146, the same block hash and the same intents implementation and code hash as PublicNode) | Intents `0x6382…96ef`, the wallet router `0xC67C…4733` (`sodax-sonic-wallet-router`, recorded 2026-12-21: a Sonic user's own Sodax wallet derives from it), Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com`, and `sonic.gateway.tenderly.co` (Tenderly, the spare: at least two of the three answering and all agreeing, D1188; dRPC's `sonic.drpc.org` until 2026-12-21, moved off once dRPC's free tier rate-limited the office IP; Tenderly read that day: chain 146 and the same block hash as PublicNode) | Intents `0x6382…96ef`, the wallet router `0xC67C…4733` (`sodax-sonic-wallet-router`, recorded 2026-12-21: a Sonic user's own Sodax wallet derives from it), Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3` and the message layer `0x4555…88eD`, the same reads; the message layer's `chainId`, validators and threshold (Base checks every delivery from the hub against them); the same Safe on Base; the Asset Manager's own settings (slots 0 to 3: `connection`, which must be the network's message layer, `rateLimit`, `hubAssetManager`, `hubChainId`; the Safe changes the first two with `setConnection` and `setRateLimit`, no upgrade) and the rate-limit contract `rateLimit` names (`0x674A…FFaB`, a UUPS proxy owned by the Safe: the same proxy reads) |
 | Arbitrum | `arb1.arbitrum.io/rpc` (Offchain Labs; the root path redirects), `arbitrum-one-rpc.publicnode.com` | the same reads as on Base, at the same addresses (Asset Manager `0x348B…7Bc3`, message layer `0x4555…88eD`, the Safe) |
 | Optimism | `mainnet.optimism.io` (OP Labs), `optimism-rpc.publicnode.com` | the same reads as on Base, at the same addresses |
-| Polygon | `polygon.drpc.org` (dRPC), `polygon-bor-rpc.publicnode.com` | the same reads as on Base, at the same addresses |
+| Polygon | `polygon.gateway.tenderly.co` (Tenderly; dRPC's `polygon.drpc.org` until 2026-12-21), `polygon-bor-rpc.publicnode.com` | the same reads as on Base, at the same addresses |
 | BNB Chain | `bsc-dataseed.bnbchain.org` (BNB Chain), `bsc-rpc.publicnode.com` | the same reads as on Base, but its message layer is at its own address `0xa143…8484` (the network record's `messageLayer`) |
 | Avalanche | `api.avax.network/ext/bc/C/rpc` (Ava Labs; its C-Chain path), `avalanche-c-chain-rpc.publicnode.com` | the same reads as on Base: its own Asset Manager `0x5bDD…af86`, the message layer `0x4555…88eD`, the Safe |
-| Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
+| Ethereum | `ethereum-rpc.publicnode.com`, `mainnet.gateway.tenderly.co` (Tenderly; dRPC's `eth.drpc.org` until 2026-12-21) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
 | Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); **every dynamic field of each shared object** (Config, State, rate limits' state), listed whole on each provider with `StateService/ListDynamicFields`, every page (50 a page, at most 20 pages), each field's kind, id, name (type and BCS bytes), value type and, for an object field, its child: compared with the record's `dynamicFields` (the Config has one, the executor; the State and the rate limits' state none, read 2026-12-18), so a field added (a second executor, say), removed or changed fails on that provider; the check fails when a provider leaves out a recorded field, or disagrees with the other, and when a listing fails on a later page, lists a field twice, repeats a page token or runs past 20 pages (a provider that stops early and agrees with the other on a list that matches the record can't be told apart; for the Config, emptied of its executor by both, the asset manager `AdminCap`'s `moveFails` is the backstop); the record check requires a listing on every shared object, in field id order, each value field at the id its name makes, every listed field's value read by a record of its own (a value field's record at its id under the same key, an object field's child) unless its entry says why not (`unread`), and every dynamic field recorded on its own in the listing; each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
 | Solana (piece M6c) | `solana-rpc.publicnode.com` (Allnodes PublicNode), `api.mainnet-beta.solana.com` (Solana Foundation), JSON-RPC at `finalized` | The three upgradeable programs (asset manager `AnCC…8qKH`, connection `GxS8…kUXB`, rate limit `Dv2e…mCPk`): each program account must name its program-data account (derived offline), and that account's last-deploy slot, upgrade authority, size and the sha256 of its code (every byte after the loader's 45-byte head) are compared (`solana-program`); the asset manager's and the connection's heads and sizes must also be gate 1's pins (`SODAX_SOLANA_UPGRADE_PINS`, a record problem when not); the accounts the deposit runs through, each at the address its seeds give (derived offline), its owner, size and every field decoded and compared (`solana-account`): the asset manager's config `5FnN…yBkL` (its whole sha256 is gate 1's pin: the owner, hub chain 146 and hub asset manager, the connection program, the rate-limit program and state it names, which must be recorded), the connection's config `4sjR…VYms` (its admin, relay id 1, the two validators and their threshold, 2 of 2; the message counter is left out), the rate-limit state `DhbJ…jeQ6` (named by the asset manager's config, not by Sodax's SDK: `paused`, the asset manager and connection, the hub admin, manager and signers, its `authority`), each token's limit on payouts under that rate-limit program (SOL `4BEP…rPNQ`, USDC `E3xN…9qPb`, seeds `rate_limit` and the token: the rate per second, the cap, the token, initialized; `available` and `last_updated` move with every payout and are left out), the SOL vault `FRNR…V4aY` and the USDC vault `28Mr…Bvhg` (mint, owner the config, no delegate, no close authority; the balance is left out), the USDC account-creation fee `BceG…26Rb` (seeds `ta_creation_account_seed` and the mint: 0.296 USDC, taken from a payout to a wallet with no USDC account); the Squads v4 multisig `c76N…STmE` (`solana-squads`: 2 of 3, its members and their permissions, time lock 0, no config authority, its creator (the create key) and rent collector), whose vault 0 `5eJY…h715` is every program's upgrade authority and every config's owner or admin, its address derived again offline from the multisig; the Squads v4 program `SQDS…pCf` itself (`sodax-solana-squads-program`, a `solana-program` like Sodax's: its program data `Fy3Y…sh8n`, frozen with no upgrade authority since slot 302,582,236, its size and code sha256; the multisig's rules are its code; the record must hold it frozen, beside the multisig on the same network, or that is a record problem); the connection's two validator keys must each be, as an EVM address, a hub validator for relay id 1 in the message layer's own record on Sonic (a `perChain[1] validators[i]` word below its recorded length, at its real storage slot, holding an address: 12 zero bytes, then the 20; a record problem when not), with a threshold between 1 and the number of keys; the three published interfaces (Anchor IDL accounts) are watched for a NOTICE only |
@@ -10754,8 +10832,8 @@ only a provider not answering is left out. Every read is at the lowest head that
 named it then doesn't answer at that height, the check couldn't run (exit 2, `<provider>, whose latest block N is the
 height every read is at, didn't answer at it: run the check again`) rather than read at a height no counted provider
 named. Networks with two providers keep the rule above: both. Residual (kept, D1188): when `rpc.soniclabs.com` doesn't
-answer, a Sonic pass rests on the other two, and dRPC may route to PublicNode, as on Polygon and Ethereum (dRPC and
-PublicNode there); later the watch also runs from a second network where Sonic's own RPC answers (its runner is its own
+answer, a Sonic pass rests on the other two (Tenderly and PublicNode), the same pairing as on Polygon and Ethereum;
+the record only checks that the operators' names differ, not where a gateway gets its answers; later the watch also runs from a second network where Sonic's own RPC answers (its runner is its own
 decision).
 
 **The 2-day limit (D1189).** When a network has had no full check for more than 2 days, switch the reviewed calls off
@@ -14637,7 +14715,9 @@ one-line `import { … } from '…';` imports, and may use what an earlier sampl
 
 **Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
-`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag:
+`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag (never for a version listed in
+`HELD_SDK_VERSIONS`, `scripts/lib/sdk-version.ts`: the console refuses those, and these commands don't check; the hold
+matches the exact version only, as read from the checkout you pack from):
 
 ```sh
 corepack pnpm run pack:check                         # must pass
@@ -14698,16 +14778,24 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
    first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
    `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
-   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). One is
-   `0.10.0`, the first release that carries it, checked at that release (the 0.10.0 bump PR):
-   `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices` check,
-   `parseMainnetDemoPricesEvent`, takes the whole six-asset book; 0.9.0's takes only the four-asset view, so the
-   vault sends an older SDK that view). Never cut a release at or above it from a commit without that check, as an
-   older SDK drops the whole book. `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS`
-   (`scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed
-   but not shipped, by the vault's rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). The list
-   is empty since 0.10.0: add a constant there when its SDK side lands before its release, and take it out in the
-   bump PR that reaches it, not after tagging. Say what changed for partners in the PR. Merge it into `next`, and
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Two are
+   `0.10.0`, the first release that carries them (`demo-config.ts`): `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and
+   `MAINNET_DEMO_SONIC_SDK_MIN`. From 0.10.0 the SDK's `mainnetDemoPrices` check (`parseMainnetDemoPricesEvent`) takes
+   the whole eight-asset book (SOL, SUI, S and USDT included; a six-asset book is refused) or the four-asset view, and
+   its `mainnetDemo` check takes Sonic (146, `MAINNET_DEMO_SDK_EVM_CHAINS`); 0.9.0's takes only the four-asset view and
+   Base and Arbitrum, so the vault sends an older SDK exactly those. Never cut a release at or above them from a commit
+   without those checks, as an older SDK drops the whole book, or the whole demo event once it names 146.
+   `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS` (`scripts/lib/sdk-version.ts`,
+   tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
+   rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
+   lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
+   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202): no `sdk-v0.10.0` tag and no 0.10.0 tarball for any partner or
+   the sample app until the Tech Lead releases it with Sonic.** The hold is enforced: `HELD_SDK_VERSIONS`
+   (`scripts/lib/sdk-version.ts`) lists 0.10.0, and the deploy console's SDK tag step and tarball step both refuse a
+   listed version, naming why ("SDK 0.10.0 is held: …"; tested in `apps/deploy-console/test/release.test.ts`). The PR
+   that finishes Sonic removes its line; a hand-made tag is still refused by the tarball step. A tarball built from a commit before the Sonic price
+   and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
+   naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
    - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that
@@ -14986,7 +15074,7 @@ What follows is the original checklist; where it disagrees with the state above,
   | Command | Runs | When |
   |---|---|---|
   | `pnpm verify --quick` | `pnpm install --frozen-lockfile` (a lockfile out of step fails, as in CI); gitleaks over the history, and over the uncommitted changes when there are any, plus the rule self-test; no merge conflict markers in tracked files (`scripts/conflict-markers.mjs`: a line starting `<<<<<<< ` or `>>>>>>> `, or a bare `=======` between them, in the working tree's copy of every file git tracks; under a second); typecheck and unit tests of the affected packages; the docs checks (`@hana-id/playbooks`: `docs/playbooks.md` generated, its `LAST_VERIFIED` date, and the commands and decisions the playbooks cite; `examples/identity-verify` and `@hana-id/core`'s `integration-doc` test: `docs/integration.md`; `@hana-id/scripts`'s `docs-records` test: the notes in `docs/verified/`, every current-state doc's fixed "Last verified" line, the decision files in `docs/decisions/` and every decision number the code and the docs name, D1015) | while working; the pre-push hook |
-  | `pnpm verify` | `--quick`, plus what CI runs on a PR, by CI's rules (`scripts/ci-changes.mjs`, the table below): the contract (`cargo test --locked`, `cargo near build non-reproducible-wasm`) and the sandbox e2e when Rust changed; `pnpm run pack:check` and Playwright on Chromium when web code changed; the EVM delegate (`forge fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, D841) when it, the lockfile or the core signer's EVM vector changed, skipped with the reason when Foundry isn't installed; the anvil lane (`test:anvil`, D868) when EVM sponsorship code changed (`EVM_SPONSOR_INPUTS`), skipped with the reason when `anvil` isn't installed | **before every merge into `develop`** (and into `next`). Since 2026-12-08 (D985): reviewed branches may be merged together and given one standard run on the result; a docs-only branch needs only `--quick`; anything touching sign-in, keys or the approval window gets its standard run before it reaches `next` |
+  | `pnpm verify` | `--quick`, plus what CI runs on a PR, by CI's rules (`scripts/ci-changes.mjs`, the table below): the contract (`cargo test --locked`, `cargo near build non-reproducible-wasm`) and the sandbox e2e when Rust changed; `pnpm run pack:check` when web code changed, and Playwright on Chromium when the change can reach its stack (below); the EVM delegate (`forge fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, D841) when it, the lockfile or the core signer's EVM vector changed, skipped with the reason when Foundry isn't installed; the anvil lane (`test:anvil`, D868) when EVM sponsorship code changed (`EVM_SPONSOR_INPUTS`), skipped with the reason when `anvil` isn't installed. A tree that already passed the same run (same steps, commands, tools and settings, within a day) runs only the lockfile and gitleaks again ("Same tree, same run" below); `--rerun` runs everything | **before every merge into `develop`** (and into `next`). Since 2026-12-08 (D985): reviewed branches may be merged together and given one standard run on the result; a docs-only branch needs only `--quick`; anything touching sign-in, keys or the approval window gets its standard run before it reaches `next` |
   | `pnpm verify --full` | every package and every job whatever changed, and dependency advisories (D454); the passkey verifier's longer differential run (step `passkey-diff`, D1000, since 2026-12-09: 40,000 seeded proofs written with the TypeScript verifier's verdicts, then given to the contract's verifier built natively; about 70 seconds, in the contract lane after its builds; `PASSKEY_DIFF` in `scripts/verify.mjs`); Playwright on Chromium, Firefox and WebKit; a pass that starts and ends on a clean tree is recorded in `.git/hana-verify/` for `pnpm deploy:env` (D958, "One-command deploy"); after a failure, `--full --resume` runs only the steps without a pass (D985, below) | **before every deploy**, and before a release |
 
   - **One run at a time: the verify lock** (2026-12-07, D413's dated line; `scripts/verify-lock.mjs`). Every run but
@@ -15051,15 +15139,51 @@ What follows is the original checklist; where it disagrees with the state above,
       Removing the whole folder (`rm -rf "$LOCK"`) while no verify runs is safe too: the next run makes it again.
   - The change: from `merge-base(origin/develop, HEAD)` to the working tree, untracked files included (`--base
     <ref>` for another base, `--all` to ignore the diff). Run `git fetch` first; a stale `origin/develop` only widens
-    the diff. A change to `ci.yml`, `scripts/ci-changes.mjs` or the verify files runs everything.
-  - Affected packages: a package's change runs it, the packages that depend on it or whose code names a path in it,
-    transitively, and the packages whose tests or test configs name a path in those (the admin's vitest config
-    bundles the API, console and issuer Workers); a doc outside the packages (`docs/`, root Markdown) runs only the
-    suites that name it; any other file outside the packages (`contracts/`, `envs/`, the lockfile, root config) runs
-    every package, since the tests read such files. The workspace is densely linked (nearly every package depends on
-    `@hana-id/env` or `@hana-id/core`, and `scripts` reads most apps), so most code changes still run every package;
-    docs-only changes and leaf packages (`examples/*`) run a few. `pnpm verify --plan` prints the selection and the
-    commands without running them.
+    the diff. A change to `ci.yml`, `scripts/ci-changes.mjs`, `scripts/change-reach.mjs` or the verify files runs
+    everything.
+  - Affected packages (since 2026-12-21, file by file: `scripts/change-reach.mjs` reads every file's imports and the
+    paths it names into a file graph):
+    - a change to a package's code (any file but its tests and test configs) runs it and, transitively, the packages
+      that depend on it or whose code imports or loads a changed file (the admin's vitest config bundles the API,
+      console and issuer Workers);
+    - a change to a package's tests only runs that package, and the packages whose tests name the changed file (the
+      e2e specs import `packages/core/test/helpers.ts`): nothing imports a test, so its dependents don't run;
+    - a path another package names reaches that path (the file, what it imports, the packages those import), not the
+      whole package it is in: `@hana-id/core`'s `build:lib` names `scripts/sdk-build.ts`, so a change to that file
+      runs core (and web, react, sodax: the same script), and other script changes don't. A package's script
+      reaches only the package itself;
+    - a doc outside the packages (`docs/`, root Markdown) runs only the suites that name it; any other file outside
+      the packages (`contracts/`, `envs/`, the lockfile, root config) runs every package, since the tests read such
+      files;
+    - a package with a test that walks the whole checkout runs for every change but docs: such a guard reads files no
+      path names (core's checks that nothing outside its tests passes `allowPlaceholderDelegateInTests` or imports the
+      partner labels, the wallet fingerprint's version texts). A test counts as one when it lists or searches the files
+      (`git ls-files`, `git grep`, `rg`, `--show-toplevel`), looks for `pnpm-workspace.yaml`, climbs to the repo root
+      from its own folder or its package's (`new URL('../../../', import.meta.url)`, `join(here, '..', '..', '..')`,
+      `resolve(process.cwd(), '../..')`, since vitest runs in the package's folder; `dirname(dirname(…))`; a folder
+      climbed again through the name it was given), reads `` `../../../${file}` ``, or walks `repoRoot` or a top folder
+      (`scripts/change-reach.mjs` `scansRepo`). `scripts/test/verify-routine.test.ts` fails if a test in the checkout
+      climbs to the root and isn't counted, or if a package that scans nothing has a test with a recursive walk that
+      isn't counted or listed there as walking its own folders. 11 packages have one (core, web, the API, the console,
+      the stamps site, the e2e unit tests, scripts and others).
+    A core code change still runs 21 packages; an API change, a script or a batch of scripts about 11; a unit test
+    about 10 (its own package and the scanners). `pnpm verify --plan` prints the selection, with how many packages
+    scan the whole checkout, and the commands without running them (`--plan --files <path>...` for a list of your own).
+  - **Playwright only when the change can reach its stack** (since 2026-12-21, `reachesE2e` in
+    `scripts/ci-changes.mjs`). The stack's reach is traced on every run from what `apps/e2e` starts and imports: its
+    specs, fixtures, Playwright config and server (`src/server/main.ts` and its lanes), the bundles `src/build.ts`
+    builds (the vault and auth pages, the partner app, the demo, the stamps site, the console's SPA) and every file
+    those import, load (`new URL(…, import.meta.url)`, the lanes' `SRC('api', 'index.ts')`) or name as a whole path
+    string (the delegate's artifact the mocked chain serves, `contracts/hana-signer/src/test_fixture.json` through
+    `packages/core/test/helpers.ts`). Any file in that reach runs every spec. Of the rest, these skip Playwright:
+    `scripts/` (run by people and by verify, never by the stack: the reach holds no script today), `contracts/` (the
+    Rust and Solidity sources: the stack has no toolchain for them; the sandbox lanes test them), `apps/deploy-console`
+    and `apps/watchdog`, and unit tests and test configs (`apps/e2e`'s own `test/` and `vitest.config.ts` included).
+    Anything else (root config, `envs/`, any other app or package code, reached or not) still runs it, and so does a
+    path the checkout no longer has on disk (deleted, staged or not, or the old name of a rename), docs apart: whatever named it may still be
+    in the stack (renaming `contracts/hana-signer/src/test_fixture.json`, which the EVM lane reads). The SDK pack
+    check keeps the old rule (anything but docs and contracts). `scripts/test/ci-changes.test.ts` checks the reach and
+    real change sets (batches 616 and 617).
   - Order (D423, D942): four phases, cheapest first; a phase's lanes run side by side, a lane's steps one after
     another, and a step may wait for another lane's step (`after`): (0) the lockfile; (1) gitleaks, the typecheck, the
     contract, the sandbox suite's compile (`cargo test --locked --no-run` in `contracts/integration-tests`), the EVM
@@ -15249,11 +15373,28 @@ What follows is the original checklist; where it disagrees with the state above,
     refuses a resume (above). A run that
     isn't `--full` keeps nothing; `--resume` without `--full` is a usage error. A changed tree (a fix) has a different
     hash and starts from nothing: `--resume` saves the steps that already passed only when nothing changed.
-  - **Playwright's workers follow the machine's load (D985).** When verify plans the run it reads the 1-minute load
-    average (other agents' runs, builds and browsers; its own steps haven't started). Up to half the cores busy, the
-    workers are as on an idle machine; from there to every core busy they fall in step, to 2 per stack. The header
-    says what it chose (`workers:  2 per browser (load 17.6 on 16 cores; HANA_E2E_WORKERS sets it)`).
-    `HANA_E2E_WORKERS=<n>` (1 to 64) sets the number per stack outright.
+  - **Playwright's workers are sized as each stack starts** (since 2026-12-21; D985 read the load average once, at
+    planning, and loads of 16 to 25 dropped every run to 2 workers: 16.5 minutes against 4.4 on 8, with the same
+    failure rate). Just before a browser's step starts, verify takes a 1.5 s CPU sample (`busyCores`) and subtracts
+    what its own running steps use (`ownCores`: a sandbox lane, another browser's stack). Up to half the cores busy
+    with other work, the workers are the cap: half the cores for one stack (Playwright's own default), the cores
+    shared between the stacks in `--full`; from there to every core busy they fall in step, to 4 per stack while the
+    run holds the verify lock (2 without it), never over the cap. It runs at normal priority. Each start says what it
+    chose (`size   Playwright (chromium): 8 workers (6.2 of 16 cores busy, 3.1 of them verify's own; at least 4
+    under the verify lock)`). `HANA_E2E_WORKERS=<n>` (1 to 64) sets the number per stack outright.
+  - **Same tree, same run** (since 2026-12-21, `routineCarry` in `scripts/verify.mjs`). A default-tier or `--quick`
+    run that passes on a clean checkout keeps `.git/hana-verify/pass-<mode>-<tree>.json`: the tree, the commit, the
+    checkout's real path, and a hash of what ran (each step's id, whether it ran or why not, its commands but the port base and the workers, the
+    tools' versions and the settings, as `--resume` fingerprints them). The next run of the same mode on the same tree
+    (another commit of it, such as the merge commit of a batch that passed) in the same checkout with the same hash,
+    within 24 hours, runs
+    only the lockfile and gitleaks' full history scan again and carries every other step (`carry` in the log, `pass,
+    carried over` in the summary, with any test that passed only on a retry named again). Another base that selects
+    other packages, a step that now runs, a new tool version: another hash, so everything runs. The folder is shared
+    by every worktree of the repository, so a pass from another worktree (its own installed packages and built files)
+    never counts in this one. `--rerun` runs every
+    step (and keeps the new pass). `--full` never reads or writes one, and `pnpm deploy:env` reads only
+    `full-<tree>.json`, so a routine pass never stands in for a full one.
   - **The unit tests' vitest workers follow it too (D985, 2026-12-09).** The unit stage runs 4 packages at a time,
     each with vitest's own number of workers (the cores less one). Up to half the cores busy that is unchanged; from
     there to every core busy each package's workers fall in step, to 2 (1 on a 1- or 2-core machine: never more than
@@ -15387,8 +15528,9 @@ What follows is the original checklist; where it disagrees with the state above,
   | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
   | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise), SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | Playwright: about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18); pack check 1–2 min | 55 each, 15 |
-  | everything | a change to `ci.yml` or `scripts/ci-changes.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
+  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
   cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count

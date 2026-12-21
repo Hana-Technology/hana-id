@@ -30,6 +30,12 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // 2026-12-21): the engine's own limit, Sepolia's 2^24, keeps a whole round's gas limits under that (PROVIDER_GAS_CAPS;
   // no call is charged more than its limit).
   14601: 16_777_216n,
+  // Base mainnet (OP Stack; the staff mainnet demo's table, PREVIEW_MAINNET_DEMO_CHAINS): the same 2^24 as Base Sepolia.
+  // Both keyless providers (Coinbase's and PublicNode's, the same reth build) gave a simulated call all of the gas it
+  // asked for up to 30,000,000, and refused 45,000,000 with an error ("Block gas limit exceeded": the block's
+  // 40,000,000) rather than capping it (measured 2026-12-21). A whole round asks for at most 30.2 million, under the
+  // block's limit, which the source's room check holds it to.
+  8453: 16_777_216n,
 });
 
 /**
@@ -94,12 +100,16 @@ export const previewChain = (blockSeconds: number, id: number, family: ChainFami
 };
 
 /**
- * The only chains the engine runs on: test networks (decision 1 of D976: test networks only, decided again before
- * any mainnet), each with its block time and its MAX_TX_GAS.
+ * The test networks the engine runs on for every caller, each with its block time and its MAX_TX_GAS. Test networks
+ * only: the other chains it may run on are the probe's candidates (PREVIEW_CANDIDATE_CHAINS) and the staff mainnet
+ * demo's (PREVIEW_MAINNET_DEMO_CHAINS), each only for a caller that asks for it by name.
  */
 export const PREVIEW_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
   11155111: previewChain(12, 11155111), // Ethereum Sepolia
-  84532: previewChain(2, 84532), // Base Sepolia
+  // Base Sepolia: blocks come about 0.2 s apart, not 2 s (4,000 blocks spanned 800 s on both of its providers on
+  // 2026-12-21, and 3 to 5 blocks in a row share one whole-second timestamp: the next block's is the base block's or one
+  // more). The simulated block's +2 s is kept as it is live; it deserves the same look as Base mainnet's 1 s below.
+  84532: previewChain(2, 84532),
 });
 
 /** Whether the engine runs on this chain. */
@@ -128,6 +138,28 @@ export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = 
 /** Whether the probe may try this chain before the preview runs there. */
 export const isPreviewCandidateChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, chainId);
 
+/**
+ * The staff mainnet demo's chains: mainnets the engine may run on only for the demo's window and the provider probe,
+ * each asking for it by name (`previewSource`'s `mainnetDemo`). Apart from PREVIEW_CHAINS on purpose: PREVIEW_CHAINS and
+ * `isPreviewChain` stay test networks only, so every "test networks only" check (the window's `previewWanted`, the
+ * manifest's `evm.preview`, the build's checks) keeps meaning it, and none of them takes a chain from here. Nothing
+ * switches the preview on for a chain here yet: no manifest block can name one, and each chain's Permit2 pin awaits the
+ * Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD). A chain is added in a reviewed change after a person's probe
+ * run on its two providers (docs/operations.md "Adding a chain to the preview").
+ */
+export const PREVIEW_MAINNET_DEMO_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
+  // Base mainnet: as Base Sepolia to the engine (measured 2026-12-21 on Coinbase's and PublicNode's endpoints): the
+  // `time` override honoured (+0, +1, +2 and +7 asked, given), a plain call charged 21,000 gas; Ethereum's family. Its
+  // blocks come about 0.2 s apart (4,000 blocks spanned 800 s on both; of 59 consecutive steps, 47 were +0 s and 12
+  // were +1 s: timestamps are whole seconds, 3 to 5 blocks to a second), so 1 s, as Arbitrum's: the next block's time
+  // is the base block's or one more, and +1 is the nearest that is always later than the base block's (+0 was accepted
+  // by both providers, but a simulated block at its parent's time is refused by other node builds).
+  8453: previewChain(1, 8453),
+});
+
+/** Whether this is one of the staff mainnet demo's chains (never a test network: see PREVIEW_MAINNET_DEMO_CHAINS). */
+export const isPreviewMainnetDemoChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, chainId);
+
 /** JSON-RPC calls to one endpoint in one run: its latest block, the common base block, and two simulation rounds. */
 export const MAX_CALLS_PER_ENDPOINT = 4;
 /** ERC-20 tokens read in one run: Journear's listed tokens for the chain plus those the run's logs nominate. */
@@ -152,6 +184,28 @@ export const PERMIT2_ADDRESS = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 export const MAX_ANSWER_BYTES = 512 * 1024;
 /** The furthest apart the two providers' latest blocks may be (the lower one is used). */
 export const MAX_BLOCK_GAP = 8n;
+
+/**
+ * Chains whose blocks come so fast that MAX_BLOCK_GAP would leave a provider almost no lag, with their own gap (in
+ * blocks). Base mainnet: about 5 blocks a second, so 8 blocks would be 1.6 s; 25 is about 5 s, room for a provider a
+ * few seconds behind (the two keyless providers' latest blocks were 0 or 1 apart in 8 reads on 2026-12-21) while the
+ * state a run starts from stays at most about 5 s old. Over it, as everywhere, the run is stale (no estimate).
+ */
+export const MAX_BLOCK_GAPS: Readonly<Record<number, bigint>> = Object.freeze({
+  8453: 25n,
+});
+
+/**
+ * The furthest apart the two providers' latest blocks may be on `chainId`: MAX_BLOCK_GAPS's, or MAX_BLOCK_GAP. Only a
+ * positive bigint entry counts; anything else (a cast `undefined`, a number) falls back to MAX_BLOCK_GAP, so a bad
+ * entry can never switch the stale check off.
+ */
+export const maxBlockGap = (chainId: number): bigint => blockGapFrom(MAX_BLOCK_GAPS, chainId);
+/** maxBlockGap's rule over any table (exported for its tests). */
+export function blockGapFrom(table: Readonly<Record<number, unknown>>, chainId: number): bigint {
+  const v: unknown = Object.hasOwn(table, chainId) ? table[chainId] : undefined;
+  return typeof v === 'bigint' && v > 0n ? v : MAX_BLOCK_GAP;
+}
 /**
  * Gas one read may use (a token's `balanceOf`, an `allowance`, `isApprovedForAll`, Permit2's `allowance`, an item's
  * `ownerOf`, `balanceOf(user, id)` or `getApproved`). A read that needs more fails (an item left out: the run partial).

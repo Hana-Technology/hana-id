@@ -85,12 +85,13 @@ describe('page Worker configs', () => {
     // sandbox-dev sets rpcFallback, which joins the export page's connect-src.
     // A dev env on testnet: /approve may read a mainnet demo wallet's balance (D429).
     const demo = { MAINNET_DEMO_BALANCE: '1' };
-    expect(config.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: manifest.rpcFallback, ...demo });
+    // Its spares (rpcFallbackSpares) join it there, as one JSON array.
+    expect(config.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: manifest.rpcFallback, NEAR_RPC_FALLBACK_SPARES: JSON.stringify(['https://api.zan.top/near-testnet']), ...demo });
     expect(config).not.toHaveProperty('services');
-    const { rpcFallback: _, ...noFallback } = manifest;
+    const { rpcFallback: _, rpcFallbackSpares: _spares, ...noFallback } = manifest;
     expect(pagesWranglerConfig(manifestSchema.parse(noFallback), 'auth', COMPATIBILITY_DATE).vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, ...demo });
     // rpcFallback joins the export page's connect-src when the manifest sets it.
-    const fb = pagesWranglerConfig(variant({ rpcFallback: 'https://rpc.fallback.example' }), 'auth', COMPATIBILITY_DATE);
+    const fb = pagesWranglerConfig(variant({ rpcFallback: 'https://rpc.fallback.example', rpcFallbackSpares: undefined }), 'auth', COMPATIBILITY_DATE);
     expect(fb.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: 'https://rpc.fallback.example', ...demo });
     // Not on testnet (a future mainnet manifest; a production name can't use workers.dev hosts here): no balance reads.
     expect(pagesWranglerConfig({ ...manifest, network: 'mainnet' } as unknown as Manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('MAINNET_DEMO_BALANCE');

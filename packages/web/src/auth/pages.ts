@@ -4,6 +4,7 @@
 // (frame-ancestors only works as a header).
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
+import { SAFE_NEAR_ORIGIN_RE } from '../near-origin.ts';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { GOOGLE_TOKENINFO_ORIGIN } from './google-origins.ts';
 import { LOAD_WATCH_HASH } from './load-watch.ts';
@@ -62,8 +63,32 @@ export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
+/**
+ * The `rpcFallbackSpares` origins not already `rpc`'s or `rpcFallback`'s, each once, in order (only with
+ * `rpcFallback`); one that isn't a plain origin (SAFE_NEAR_ORIGIN_RE: a `*` or `;` would widen or split the
+ * directive) is never listed, as the reader never asks it.
+ */
+const spareOrigins = (env: Pick<HanaEnv, 'rpc' | 'rpcFallback'> & Partial<Pick<HanaEnv, 'rpcFallbackSpares'>>): string[] => {
+  if (!env.rpcFallback) return [];
+  const out: string[] = [];
+  const taken = new Set([originOf(env.rpc), originOf(env.rpcFallback)]);
+  for (const url of env.rpcFallbackSpares ?? []) {
+    let o: string;
+    try {
+      o = originOf(url);
+    } catch {
+      continue;
+    }
+    if (SAFE_NEAR_ORIGIN_RE.test(o) && !taken.has(o)) {
+      taken.add(o);
+      out.push(o);
+    }
+  }
+  return out;
+};
+
 type PreviewFields = 'evmPreview' | 'solanaPreview' | 'suiPreview' | 'solanaMainnetPreview' | 'suiMainnetPreview';
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey'>>;
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey' | 'rpcFallbackSpares'>>;
 
 /**
  * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2), of
@@ -122,7 +147,8 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
     case 'export':
     case 'home':
       // Both NEAR providers: the page falls back to rpcFallback, and a linked identity's path is read on both
-      // (D263). The Worker's header policy lists the same; a browser enforces both policies, so the meta one must too.
+      // (D263), the second of them from rpcFallback or, when it fails, a spare (rpcFallbackSpares): every one listed.
+      // The Worker's header policy lists the same; a browser enforces both policies, so the meta one must too.
       // Hana Home reads them only once the user opens a wallet (home-export.ts); listing and viewing read no chain.
       // Hana Home also calls the email issuer for its email sign-in (H10), in an env that has one: the export window's
       // list plus that origin.
@@ -130,6 +156,7 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
         originOf(env.apiUrl),
         originOf(env.rpc),
         ...(env.rpcFallback && originOf(env.rpcFallback) !== originOf(env.rpc) ? [originOf(env.rpcFallback)] : []),
+        ...spareOrigins(env),
         GOOGLE_CERTS_ORIGIN,
         ...(page === 'home' && env.emailIssuerUrl ? [originOf(env.emailIssuerUrl)] : []),
       ];
@@ -138,9 +165,9 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
       return [originOf(env.apiUrl)];
     case 'approve':
       // The popup decodes and renders what the vault sent. In a dev testnet build it also reads a mainnet demo wallet's
-      // balance from Hana's two pinned public endpoints (D429). With the EVM transaction preview switched on (D976
-      // phase 2, manifest `evm.preview`) it also asks the preview's providers, and only those; switched off, nothing
-      // more. A production build without the preview fetches nothing.
+      // balance from Hana's pinned public endpoints: one each for Base, Arbitrum and Stellar, and Sonic's pair (Sonic
+      // Labs and PublicNode, which must agree; read only once Sonic is a demo network, which it is not yet). With the
+      // EVM transaction preview switched on (manifest `evm.preview`) it also asks the preview's providers, and only those; switched off, nothing more. A production build without the preview fetches nothing.
       // The header policy (apps/api host.ts) lists the same, in the same order.
       return [...new Set([...(demoBalanceBuild(env) ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...previewOrigins(env)])];
     case 'share':

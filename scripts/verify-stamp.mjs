@@ -274,3 +274,70 @@ export function assembled(parts, { now, maxAgeMs = PARTS_MAX_AGE_MS }) {
     problem: stale ? `a carried pass (${stale.finishedAt}) became older than ${Math.round(maxAgeMs / 3_600_000)} hours before this run ended` : null,
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Routine passes: `pnpm verify` and `--quick` on a tree that already passed the same run (docs/operations.md "CI and
+// git"). A run that passes on a clean checkout records `pass-<mode>-<tree>.json` with a hash of what it ran (each
+// step's commands, the tools, the settings: verify.mjs routinePlan); the next run of that mode on the same tree, with the
+// same hash, runs only the lockfile and the secrets scan (NEVER_CARRIED: the history can change with the tree the same)
+// and carries the rest. --full never writes or reads one: its record is `full-<tree>.json` alone, which deploy:env
+// reads, so a routine pass can never stand in for a full one.
+
+/** The modes a routine pass is kept for. */
+export const PASS_MODES = Object.freeze(['quick', 'default']);
+/** How long a routine pass counts: the next day's run checks again (a clock-dependent test, a flaky one). */
+export const PASS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The routine pass file of a mode and tree. */
+export function passFile(dir, mode, tree) {
+  if (!PASS_MODES.includes(mode)) throw new Error(`no routine pass for ${mode === 'full' ? '--full (its record is the full stamp)' : JSON.stringify(mode)}`);
+  if (!HASH.test(tree)) throw new Error('not a tree hash');
+  return join(dir, `pass-${mode}-${tree}.json`);
+}
+
+/**
+ * Writes a routine pass; returns its path. `plan`: verify.mjs routinePlan's hash; `steps`: the ids of the steps that ran
+ * and passed; `flaky`: per step id, the tests that passed only on their retry (carried and named again by a skipped run);
+ * `checkout`: the real path of the checkout it ran in. The folder is shared by every worktree of the repository, and
+ * another worktree of the same tree has its own installed packages and built files, so a pass counts in its own only.
+ */
+export function writePass(dir, { mode, tree, commit, finishedAt, plan, steps, flaky = {}, checkout }) {
+  if (typeof checkout !== 'string' || !isAbsolute(checkout)) throw new Error('a routine pass needs the absolute path of its checkout');
+  const path = passFile(dir, mode, tree);
+  mkdirSync(dir, { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify({ kind: 'verify routine pass', mode, tree, commit, checkout, finishedAt, plan, steps, flaky }, null, 2)}\n`);
+  renameSync(tmp, path);
+  return path;
+}
+
+/** The routine pass of a mode and tree, or null when there is none or it isn't one verify wrote. */
+export function readPass(dir, mode, tree) {
+  let v;
+  try {
+    v = JSON.parse(readFileSync(passFile(dir, mode, tree), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (v?.kind !== 'verify routine pass' || v.mode !== mode || v.tree !== tree || typeof v.commit !== 'string' || !HASH.test(v.commit)) return null;
+  if (!isTime(v.finishedAt) || typeof v.plan !== 'string' || !Array.isArray(v.steps)) return null;
+  const flaky = {};
+  for (const [k, list] of Object.entries(v.flaky && typeof v.flaky === 'object' ? v.flaky : {})) flaky[k] = strings(list, 500);
+  const checkout = typeof v.checkout === 'string' && isAbsolute(v.checkout) ? v.checkout : null;
+  return { mode, tree, commit: v.commit, checkout, finishedAt: v.finishedAt, plan: v.plan, steps: strings(v.steps), flaky };
+}
+
+/** Why a routine pass doesn't let this run skip its steps, or null when it does. */
+export function passProblem(pass, { mode, tree, plan, steps, now, checkout, maxAgeMs = PASS_MAX_AGE_MS }) {
+  if (!PASS_MODES.includes(mode)) return `${mode} runs every step`;
+  if (!pass) return 'no earlier pass of this tree';
+  if (pass.mode !== mode || pass.tree !== tree) return 'the earlier pass is of another run';
+  if (!pass.checkout || pass.checkout !== checkout) return `it ran in another checkout (${pass.checkout ?? 'not recorded'})`;
+  if (pass.plan !== plan) return 'it ran other steps or commands, or with other tools or settings';
+  const age = now - Date.parse(pass.finishedAt);
+  if (age > maxAgeMs) return `it is older than ${Math.round(maxAgeMs / 3_600_000)} hours`;
+  if (age < -5 * 60_000) return 'it is in the future';
+  const missing = steps.filter((id) => !pass.steps.includes(id));
+  if (missing.length) return `it has no pass for ${missing.join(', ')}`;
+  return null;
+}

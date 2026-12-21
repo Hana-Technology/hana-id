@@ -1,0 +1,5 @@
+# Verified on 2026-12-21: `feat/s6-a5-sonic-balance`
+
+- `docs/operations.md`: the balance line's endpoints (one each for Base, Arbitrum and Stellar; Sonic's pair, Sonic Labs and PublicNode, read at the lower of their latest blocks, at most 20 apart, all five amounts agreeing, else unknown; nothing reads Sonic yet) and the "Check after the deploy" `/approve` policy checked against `MAINNET_DEMO_BALANCE_ENDPOINTS`, `MAINNET_DEMO_BALANCE_ORIGINS` and `auth/demo-balance.ts` (not merged, not deployed)
+- `docs/security.md`: the lying-balance row (Sonic's two providers, chain id, one block, all five amounts agreeing, only the address out) and the `/approve` `connect-src` note (five balance origins, dev testnet env only) checked against `auth/demo-balance.ts`, `auth/pages.ts` and `apps/api/src/pages/host.ts` (not merged, not deployed)
+- `docs/api.md`: the auth Worker's `MAINNET_DEMO_BALANCE` line (the five balance origins in `/approve`'s `connect-src`) checked against `apps/api/src/pages/host.ts` and `MAINNET_DEMO_BALANCE_ORIGINS` (not merged, not deployed)

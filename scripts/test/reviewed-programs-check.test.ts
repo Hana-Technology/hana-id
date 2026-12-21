@@ -29,6 +29,9 @@ import {
   EIP1967_IMPLEMENTATION_SLOT,
   MAX_HEAD_AGE_S,
   OZ_OWNABLE_SLOT,
+  OZ_OWNABLE2STEP_SLOT,
+  PLAIN_KEY_OWNER,
+  hubManagerTieProblems,
   MIN_ANSWERS,
   OUTAGE_LIMIT_MS,
   PROGRAMS_EXIT,
@@ -62,6 +65,10 @@ import {
   type ReviewedProgramRecord,
   type SafeRecord,
   type StellarContractRecord,
+  type SolanaAccountRecord,
+  type SuiObjectRecord,
+  HUB_ADMIN,
+  HUB_MANAGER,
   REVIEWED_PROGRAM_RECORD,
   ZERO_ADDRESS,
 } from '../lib/reviewed-programs-record.ts';
@@ -1481,7 +1488,7 @@ describe('an empty answer is a loud failure, never a value', () => {
     }
     const word0x = await check(world(both([SONIC_A, SONIC_B], (m) => (m === 'eth_getStorageAt' ? empty('0x') : undefined))));
     expect(word0x.failures.some((f) => /eth_getStorageAt 0x[0-9a-f]{40} 0x[0-9a-f]+: an empty answer/u.test(f))).toBe(true);
-    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(RECORD.programs.filter((p) => p.network === 'sonic').length);
+    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(RECORD.programs.filter((p) => p.network === 'sonic' && p.kind !== 'evm-key').length);
     const noBlock = await check(world(both([BASE_B], (m) => (m === 'eth_getBlockByNumber' ? empty(null) : undefined))));
     expect(noBlock.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_getBlockByNumber: an empty answer`);
     const noHealth = await check(world(both([XLM_A], (m) => (m === 'getHealth' ? empty({}) : undefined))));
@@ -1552,7 +1559,14 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(recordNetworkProblems(withoutWords(id, (l) => l === 'assets[27][USDC]'))).toEqual([`reviewed-programs ${id}: no assets[27][…] word names the hub asset ${usdc.hubAsset} (Stellar USDC)`]);
     // A hub asset the record watches under another relay id doesn't count for this one.
     expect(recordNetworkProblems(RECORD, SODAX_NETWORKS, [...SODAX_HUB_ASSETS, { ...usdc, network: 'base' }])).toEqual([`reviewed-programs ${id}: no assets[30][…] word names the hub asset ${usdc.hubAsset} (Base USDC)`]);
-    expect(recordNetworkProblems(withPrograms((p) => (p.id === id ? null : p)))).toEqual(['reviewed-programs: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)']);
+    // Missing: the rule says so, and everything held to it fails too (slot 0, the Sui and Solana configs' hub asset manager).
+    const HAM = HAM_SETTINGS.contract;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === id ? null : p))).sort()).toEqual([
+      'reviewed-programs: the record watches no hub asset manager settings on Sonic (a storage record sodax-hub-asset-manager-settings with a "connection" word)',
+      'reviewed-programs sodax-hub-manager-settings: no hub asset manager settings (sodax-hub-asset-manager-settings) with a connection word are recorded to hold slot 0 to',
+      `reviewed-programs sodax-sui-asset-manager-config: hub_asset_manager ${HAM} isn't the hub asset manager the record watches on Sonic`,
+      `reviewed-programs sodax-solana-asset-manager-config: hubAssetManager ${HAM} isn't the row's ${(SODAX_NETWORKS.find((n) => n.kind === 'solana') as unknown as { hub: { assetManager: string } }).hub.assetManager} and the hub asset manager the record watches on Sonic`,
+    ].sort());
   });
 
   it('the message layer and its validator sets must be recorded on the hub and on every EVM spoke, the hub’s per Sodax network', () => {
@@ -1594,9 +1608,9 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(sonicOnly).toEqual(RECORD.programs.filter((x) => x.kind === 'evm-proxy' && x.network === 'base').map((x) => `reviewed-programs ${x.id}: its owner ${(x as EvmProxyRecord).owner} is no Safe or proxy recorded on "base"`));
     // A hub asset owned by an unrecorded contract; the factory's pointed code and a storage record on something not recorded.
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-asset-base-usdc' && p.kind === 'evm-proxy' ? { ...p, owner: other } : p)))).toEqual([`reviewed-programs sodax-hub-asset-base-usdc: its owner ${other} is no Safe or proxy recorded on "sonic"`]);
-    expect(recordNetworkProblems(withPrograms((p) => (p.kind === 'evm-pointed-code' ? { ...p, holder: other } : p)))).toEqual([`reviewed-programs sodax-sonic-router-wallet: ${other} is no recorded proxy on "sonic"`, `reviewed-programs sodax-hub-wallet: ${other} is no recorded proxy on "sonic"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.kind === 'evm-pointed-code' ? { ...p, holder: other } : p)))).toEqual([`reviewed-programs sodax-hub-wallet: sodax-sonic-router-wallet is already a evm-pointed-code record of ${other} slot 0x0 on "sonic"`, `reviewed-programs sodax-sonic-router-wallet: ${other} is no recorded proxy on "sonic"`, `reviewed-programs sodax-hub-wallet: ${other} is no recorded proxy on "sonic"`]);
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-sonic-wallet-router-settings' && p.kind === 'evm-storage' ? { ...p, contract: other } : p)))).toEqual([`reviewed-programs sodax-sonic-wallet-router-settings: ${other} is no recorded proxy on "sonic"`]);
-    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-validators-base' && p.kind === 'evm-storage' ? { ...p, network: 'sonic' } : p)))).toEqual([`reviewed-programs Base: the message layer ${(RECORD.programs.find((x) => x.id === 'sodax-message-layer-base') as EvmProxyRecord).proxy} isn't recorded on it (its proxy and its validator set)`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-validators-base' && p.kind === 'evm-storage' ? { ...p, network: 'sonic' } : p)))).toEqual([`reviewed-programs sodax-message-validators-base: sodax-message-validators-sonic is already a evm-storage record of 0x4555ac13d7338d9e671584c1d118c06b2a3c88ed on "sonic"`, `reviewed-programs Base: the message layer ${(RECORD.programs.find((x) => x.id === 'sodax-message-layer-base') as EvmProxyRecord).proxy} isn't recorded on it (its proxy and its validator set)`]);
   });
 
   it('Arbitrum’s owner Safe must be recorded on Arbitrum itself: the same Safe address recorded on Base does not count', () => {
@@ -1605,7 +1619,7 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     const missing = arbProxies.map((x) => `reviewed-programs ${x.id}: its owner ${x.owner} is no Safe or proxy recorded on "arbitrum"`);
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-arbitrum' ? null : p)))).toEqual(missing);
     // Its record keyed to Base (a second Base Safe at the same address): Arbitrum's proxies still have no owner record.
-    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-arbitrum' && p.kind === 'evm-safe' ? { ...p, network: 'base' } : p)))).toEqual(missing);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-arbitrum' && p.kind === 'evm-safe' ? { ...p, network: 'base' } : p)))).toEqual([`reviewed-programs sodax-owner-safe-arbitrum: sodax-owner-safe-base is already a evm-safe record of 0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f on "base"`, ...missing]);
     expect(safes.find((f) => f.id === 'sodax-owner-safe-arbitrum')).toMatchObject({ network: 'arbitrum', address: '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f', threshold: 3, singleton: '0x29fcb43b46531bca003ddc8fcb67ffe91900c762' });
   });
 
@@ -1818,14 +1832,16 @@ describe('the record', () => {
     // Not programs a user's transaction names, so not on the verified list: the code those programs run the deposit
     // through, each pinned in core (the shared reader's vault and hub-asset table).
     const hubAssets = new Set(SODAX_HUB_ASSETS.map((h) => h.hubAsset.toLowerCase()));
-    // The message layer is the address the hub asset manager's own slot 0 names (its `connection`, recorded below).
+    // The message layer is the address the hub asset manager's own slot 0 names (its `connection`, recorded below). The
+    // hub manager sends the hub's admin messages to the Solana and Sui rate limits: no user transaction names it.
     const messageLayer = R.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-hub-asset-manager-settings')!.words.find((w) => w.label === 'connection')!.value;
     const inner = (p: (typeof R.programs)[number]) =>
-      p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
+      p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy)) || p.id === 'sodax-hub-manager'));
     for (const p of R.programs) {
       // Sui's package and Solana's asset manager are on the verified list (below); their objects, accounts, caps,
       // multisigs and the other Solana programs are no program a user calls.
-      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
+      // A plain key (evm-key) is no program at all.
+      if (p.kind === 'evm-safe' || p.kind === 'evm-key' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
@@ -1968,8 +1984,14 @@ describe('the record', () => {
         for (const a of [p.proxy, p.implementation, p.owner, p.eip1967Admin, p.eip1967Beacon]) expect(a).toMatch(addr);
         for (const h of [p.proxyCodeHash, p.implementationCodeHash]) expect(h).toMatch(hash);
         expect(p.implementation).not.toBe(ZERO_ADDRESS);
+        if (p.pendingOwner !== undefined) expect(p.pendingOwner).toMatch(addr);
         // The owner is a recorded Safe, or a recorded program on the same chain (the hub assets' owner is the hub asset
-        // manager, which the Safe upgrades and acts through): either way watched.
+        // manager, which the Safe upgrades and acts through): either way watched. The one exception, a known risk: the
+        // hub manager on Sonic, owned by the plain key `hubAdmin`, with no pending owner.
+        if (p.id === 'sodax-hub-manager') {
+          expect([p.network, p.proxy, p.owner, p.pendingOwner]).toEqual(['sonic', '0x84173cb4dc74686fd15054edc7ade9bd3b66cb77', '0x6be3a4afbd5983604385bcba71aaa3645918e2e2', ZERO_ADDRESS]);
+          continue;
+        }
         const owner = R.programs.find((s) => s.network === p.network && ((s.kind === 'evm-safe' && s.address === p.owner) || (s.kind === 'evm-proxy' && s.proxy === p.owner && s.id !== p.id)));
         expect(owner, `${p.id}'s owner`).toBeDefined();
         if (owner?.kind === 'evm-proxy') expect(R.programs.some((s) => s.kind === 'evm-safe' && s.network === p.network && s.address === owner.owner), `${owner.id}'s owner Safe`).toBe(true);
@@ -2725,3 +2747,400 @@ describe('the 2-day limit: the last full pass per network', () => {
   });
 });
 
+
+// The hub manager on Sonic (added 2026-12-21): the contract the Solana and Sui rate limits take their admin messages
+// from. Its code, owner and pending owner are watched; its owner is one plain key (`hubAdmin`), a known risk accepted by
+// the Tech Lead, so it is the one proxy the ownership rule lets a key own, and only it, only that key.
+describe('the hub manager on Sonic: watched like any proxy, its plain-key owner a narrow exception', () => {
+  const HM = proxies.find((p) => p.id === 'sodax-hub-manager')!;
+  const SONIC = [SONIC_A, SONIC_B];
+  const OTHER = '0x9999999999999999999999999999999999999999';
+  const NEW_IMPL = '0x1212121212121212121212121212121212121212';
+  const main = async (w: ReturnType<typeof world>) => {
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: w.fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: passStore(), record: RECORD });
+    return { code, lines };
+  };
+  /** The check on `tweak`'s world: its result, and the CLI's exit code on a fresh copy of that world. */
+  const run = async (tweak: (h: Record<string, HostStub>) => void) => ({ r: await check(world(tweak)), ...(await main(world(tweak))) });
+  const setSlot = (h: Record<string, HostStub>, hosts: string[], slot: string, value: string) => {
+    for (const x of hosts) h[x]!.evm!.storage.get(HM.proxy)!.set(slotKey(slot), value);
+  };
+  const withPrograms = (f: (p: (typeof RECORD.programs)[number]) => (typeof RECORD.programs)[number] | null): ReviewedProgramRecord => ({ ...RECORD, programs: RECORD.programs.flatMap((p) => f(p) ?? []) });
+  const hubManagerAs = (change: Partial<EvmProxyRecord>) => withPrograms((p) => (p.id === HM.id && p.kind === 'evm-proxy' ? { ...p, ...change } : p));
+
+  it('is recorded as read on 2026-12-21: the proxy, its implementation and code, the plain-key owner, no pending owner', () => {
+    const real = REVIEWED_PROGRAM_RECORD.programs.find((p): p is EvmProxyRecord => p.id === 'sodax-hub-manager')!;
+    expect(real).toEqual({
+      kind: 'evm-proxy',
+      id: 'sodax-hub-manager',
+      name: 'Sodax hub manager',
+      network: 'sonic',
+      proxy: '0x84173cb4dc74686fd15054edc7ade9bd3b66cb77',
+      proxyCodeHash: '0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2',
+      implementation: '0xd7021edbc7e6a0cbb343eb0806cc624f492e07b6',
+      implementationCodeHash: '0xa5b892cefb6de80563cf053269e9f82db45f58093127d20e1d1d3c8e1bc568a3',
+      owner: '0x6be3a4afbd5983604385bcba71aaa3645918e2e2',
+      pendingOwner: ZERO_ADDRESS,
+      eip1967Admin: ZERO_ADDRESS,
+      eip1967Beacon: ZERO_ADDRESS,
+    });
+    expect(PLAIN_KEY_OWNER).toEqual({ id: 'sodax-hub-manager', network: 'sonic', proxy: HUB_MANAGER, owner: HUB_ADMIN });
+    // The pending owner's slot, derived again: ERC-7201's formula on OpenZeppelin v5's Ownable2Step namespace.
+    const erc7201 = (ns: string) => {
+      const inner = BigInt(`0x${bytesToHex(keccak_256(new TextEncoder().encode(ns)))}`) - 1n;
+      return `0x${(BigInt(`0x${bytesToHex(keccak_256(hexToBytes(inner.toString(16).padStart(64, '0'))))}`) & ~0xffn).toString(16).padStart(64, '0')}`;
+    };
+    expect(erc7201('openzeppelin.storage.Ownable2Step')).toBe(OZ_OWNABLE2STEP_SLOT);
+    expect(erc7201('openzeppelin.storage.Ownable')).toBe(OZ_OWNABLE_SLOT);
+    // Every entry names it: each delivers on Sui, whose rate limits it can change.
+    for (const e of REVIEWED_PROGRAMS) expect(e.code, e.id).toContain('sodax-hub-manager');
+  });
+
+  it('unchanged passes; both providers read it, the pending owner only for it', async () => {
+    const w = world();
+    const r = await check(w);
+    expect(r.failures).toEqual([]);
+    for (const h of SONIC) expect(r.lines.some((l) => l.includes(`Sodax hub manager ${HM.proxy} on Sonic via ${h} `) && l.includes(`implementation ${HM.implementation}`) && l.includes(`owner ${HUB_ADMIN}, pending owner none,`)), h).toBe(true);
+    const pendingReads = w.seen.filter((x) => x.method === 'eth_getStorageAt' && BigInt((x.params as string[])[1]!) === BigInt(OZ_OWNABLE2STEP_SLOT));
+    // The proxy reads it for the hub manager only; the wallet router's pending owner is its own storage record's word.
+    const routerSettings = stored.find((p): p is EvmStorageRecord => p.id === 'sodax-sonic-wallet-router-settings' && p.kind === 'evm-storage')!;
+    const pendingOf = pendingReads.map((x) => (x.params as string[])[0]!.toLowerCase());
+    expect(pendingOf.filter((a) => a !== routerSettings.contract)).toEqual([HM.proxy, HM.proxy]);
+    expect(pendingOf.filter((a) => a === routerSettings.contract)).toHaveLength(SONIC.length);
+    // Another proxy's line has no pending owner.
+    expect(r.lines.some((l) => l.includes(`${INTENTS.name} ${INTENTS.proxy}`) && l.includes('pending owner'))).toBe(false);
+  });
+
+  it('an upgrade (another implementation): exit 1, naming it and every entry', async () => {
+    const { r, code, lines } = await run((h) => {
+      setSlot(h, SONIC, EIP1967_IMPLEMENTATION_SLOT, word(NEW_IMPL));
+      for (const x of SONIC) h[x]!.evm!.code.set(NEW_IMPL, '0x60806040feedface');
+    });
+    expect(r.failures).toContain(`reviewed-programs sodax-hub-manager: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${HM.implementation}`);
+    expect(r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-manager: implementationCodeHash is `))).toBe(true);
+    expect(r.failures.every((f) => f.startsWith('reviewed-programs sodax-hub-manager: '))).toBe(true);
+    expect(r.affects).toEqual([`sodax-hub-manager differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: .*switch the reviewed calls off/u);
+  });
+
+  it('other code at the same implementation, or other proxy code: exit 1', async () => {
+    const impl = await run((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(HM.implementation, '0x6080600011');
+    });
+    expect(impl.r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-manager: implementationCodeHash is 0x`) && f.endsWith(`the record says ${HM.implementationCodeHash}`))).toBe(true);
+    expect(impl.code).toBe(1);
+    const proxy = await run((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(HM.proxy, '0x6080600022');
+    });
+    expect(proxy.r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-manager: proxyCodeHash is 0x`))).toBe(true);
+    expect(proxy.code).toBe(1);
+  });
+
+  it('a new owner, or a pending owner set (a takeover started): exit 1', async () => {
+    const owner = await run((h) => setSlot(h, SONIC, OZ_OWNABLE_SLOT, word(OTHER)));
+    expect(owner.r.failures).toContain(`reviewed-programs sodax-hub-manager: owner is ${OTHER} on ${SONIC_A}, the record says ${HUB_ADMIN}`);
+    expect(owner.code).toBe(1);
+    const pending = await run((h) => setSlot(h, SONIC, OZ_OWNABLE2STEP_SLOT, word(OTHER)));
+    expect(pending.r.failures).toEqual([
+      `reviewed-programs sodax-hub-manager: pendingOwner is ${OTHER} on ${SONIC_A}, the record says none`,
+      `reviewed-programs sodax-hub-manager: pendingOwner is ${OTHER} on ${SONIC_B}, the record says none`,
+    ]);
+    expect(pending.code).toBe(1);
+    // The owner handing over to itself still sets the slot: a change too.
+    expect((await run((h) => setSlot(h, SONIC, OZ_OWNABLE2STEP_SLOT, word(HUB_ADMIN)))).code).toBe(1);
+  });
+
+  it('a provider lying (one shows another owner or pending owner, one the record): exit 1, the two disagree', async () => {
+    for (const slot of [OZ_OWNABLE_SLOT, OZ_OWNABLE2STEP_SLOT, EIP1967_IMPLEMENTATION_SLOT]) {
+      const { r, code } = await run((h) => {
+        setSlot(h, [SONIC_B], slot, word(OTHER));
+        h[SONIC_B]!.evm!.code.set(OTHER, '0x6080600033');
+      });
+      expect(r.failures.some((f) => f.startsWith('reviewed-programs sodax-hub-manager: the two providers disagree (')), slot).toBe(true);
+      expect(code, slot).toBe(1);
+    }
+  });
+
+  it('a provider down for its reads: exit 2 when nothing differs, exit 1 when the other shows a change', async () => {
+    const downOnHm = (h: Record<string, HostStub>) => {
+      h[SONIC_A]!.raw = (m, p) => (m !== 'eth_chainId' && m !== 'eth_getBlockByNumber' && Array.isArray(p) && String(p[0]).toLowerCase() === HM.proxy ? timeOut() : undefined);
+    };
+    const down = await run(downOnHm);
+    expect(down.code).toBe(2);
+    expect(down.r.verdict).toBe('unavailable');
+    expect(down.lines.at(-1)).toMatch(new RegExp(`^UNAVAILABLE: the check couldn’t run: no answer from ${SONIC_A.replace(/\./gu, '\\.')} \\(Sonic\\)`, 'u'));
+    expect(down.lines.join('\n')).not.toMatch(/switch the reviewed calls off/u);
+    const downAndChanged = await run((h) => {
+      downOnHm(h);
+      setSlot(h, [SONIC_B], OZ_OWNABLE_SLOT, word(OTHER));
+    });
+    expect(downAndChanged.r.failures).toContain(`reviewed-programs sodax-hub-manager: owner is ${OTHER} on ${SONIC_B}, the record says ${HUB_ADMIN}`);
+    expect(downAndChanged.code).toBe(1);
+    // Down with a pending owner set on the other: exit 1 too.
+    expect((await run((h) => {
+      downOnHm(h);
+      setSlot(h, [SONIC_B], OZ_OWNABLE2STEP_SLOT, word(OTHER));
+    })).code).toBe(1);
+  });
+
+  it('the plain-key exception: only this record, only this owner, only with no pending owner recorded', () => {
+    expect(recordNetworkProblems(RECORD)).toEqual([]);
+    const notOwned = (id: string, owner: string, network = 'sonic') => `reviewed-programs ${id}: its owner ${owner} is no Safe or proxy recorded on ${JSON.stringify(network)}`;
+    // Another proxy owned by the same key, even with a pending owner of none recorded.
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === INTENTS.id && p.kind === 'evm-proxy' ? { ...p, owner: HUB_ADMIN, pendingOwner: ZERO_ADDRESS } : p)))).toEqual([notOwned(INTENTS.id, HUB_ADMIN)]);
+    // A copy of the hub manager's record under another id.
+    const copy = { ...HM, id: 'sodax-hub-manager-copy' };
+    expect(recordNetworkProblems({ ...RECORD, programs: [...RECORD.programs, copy] })).toContain(notOwned(copy.id, HUB_ADMIN));
+    // The hub manager owned by another key; with no pending owner recorded; with one; at another address; elsewhere.
+    expect(recordNetworkProblems(hubManagerAs({ owner: OTHER }))).toContain(notOwned(HM.id, OTHER));
+    expect(recordNetworkProblems(hubManagerAs({ pendingOwner: undefined }))).toEqual([notOwned(HM.id, HUB_ADMIN)]);
+    expect(recordNetworkProblems(hubManagerAs({ pendingOwner: OTHER }))).toEqual([notOwned(HM.id, HUB_ADMIN)]);
+    expect(recordNetworkProblems(hubManagerAs({ proxy: OTHER }))).toContain(notOwned(HM.id, HUB_ADMIN));
+    expect(recordNetworkProblems(hubManagerAs({ network: 'base' }))).toContain(notOwned(HM.id, HUB_ADMIN, 'base'));
+    // Upper case is the same address: still the exception.
+    expect(recordNetworkProblems(hubManagerAs({ owner: HUB_ADMIN.toUpperCase().replace('0X', '0x'), proxy: HM.proxy.toUpperCase().replace('0X', '0x') }))).toEqual([]);
+  });
+
+  it('the plain-key exception reaches no other record: every other proxy, owned by hubAdmin, fails', () => {
+    const others = RECORD.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && p.id !== HM.id);
+    expect(others.length).toBeGreaterThan(20);
+    for (const o of others) {
+      const as = (change: Partial<EvmProxyRecord>) => recordNetworkProblems(withPrograms((p) => (p.id === o.id && p.kind === 'evm-proxy' ? { ...p, ...change } : p)));
+      const want = `reviewed-programs ${o.id}: its owner ${HUB_ADMIN} is no Safe or proxy recorded on ${JSON.stringify(o.network)}`;
+      // With every condition but the id met where it can be (Sonic proxies at their own address).
+      expect(as({ owner: HUB_ADMIN, pendingOwner: ZERO_ADDRESS }), o.id).toContain(want);
+      expect(as({ owner: HUB_ADMIN }), o.id).toContain(want);
+    }
+  });
+
+  it('the Solana and Sui rate limits’ hubManager and hubAdmin are tied to the record, offline', () => {
+    const SOL = RECORD.programs.find((p): p is SolanaAccountRecord => p.id === 'sodax-solana-rate-limit-state')!;
+    const SUI = RECORD.programs.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limits-state')!;
+    expect([SOL.fields.hubManager, SOL.fields.hubAdmin]).toEqual([HUB_MANAGER, HUB_ADMIN]);
+    const b64 = (a: string) => Buffer.from(a.slice(2), 'hex').toString('base64');
+    expect([SUI.fields.hub_manager, SUI.fields.hub_admin]).toEqual([b64(HUB_MANAGER), b64(HUB_ADMIN)]);
+    const solAs = (f: Record<string, string>) => withPrograms((p) => (p.id === SOL.id && p.kind === 'solana-account' ? { ...p, fields: { ...p.fields, ...f } } : p));
+    const suiAs = (f: Record<string, unknown>) => withPrograms((p) => (p.id === SUI.id && p.kind === 'sui-object' ? { ...p, fields: { ...p.fields, ...f } } : p));
+    const not = (id: string, k: string, v: string, what: string, want: string) => `reviewed-programs ${id}: ${k} is ${v}, not the ${what} ${want} the record watches on Sonic (sodax-hub-manager)`;
+    expect(recordNetworkProblems(solAs({ hubManager: OTHER }))).toEqual([not(SOL.id, 'hubManager', OTHER, 'hub manager', HUB_MANAGER)]);
+    expect(recordNetworkProblems(solAs({ hubAdmin: OTHER }))).toEqual([not(SOL.id, 'hubAdmin', OTHER, "hub manager's owner", HUB_ADMIN)]);
+    expect(recordNetworkProblems(suiAs({ hub_manager: b64(OTHER) }))).toEqual([not(SUI.id, 'hub_manager', OTHER, 'hub manager', HUB_MANAGER)]);
+    expect(recordNetworkProblems(suiAs({ hub_admin: b64(OTHER) }))).toEqual([not(SUI.id, 'hub_admin', OTHER, "hub manager's owner", HUB_ADMIN)]);
+    expect(recordNetworkProblems(suiAs({ hub_admin: 'not base64' }))).toEqual([not(SUI.id, 'hub_admin', '"not base64" (not 20 bytes in base64)', "hub manager's owner", HUB_ADMIN)]);
+    // The hub manager's record moved to another key: its owner fails, and both rate limits' hubAdmin no longer match.
+    const moved = recordNetworkProblems(hubManagerAs({ owner: OTHER }));
+    expect(moved).toContain(not(SOL.id, 'hubAdmin', HUB_ADMIN, "hub manager's owner", OTHER));
+    expect(moved).toContain(not(SUI.id, 'hub_admin', HUB_ADMIN, "hub manager's owner", OTHER));
+    // No hub manager recorded: both states name one the watch doesn't follow (and its slot 0's record sits on nothing).
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === HM.id ? null : p))).sort()).toEqual([
+      `reviewed-programs sodax-hub-manager-settings: ${HUB_MANAGER} is no recorded proxy on "sonic"`,
+      `reviewed-programs ${SUI.id}: it names the hub manager ${HUB_MANAGER}, but the record watches no hub manager on Sonic (an evm-proxy sodax-hub-manager)`,
+      `reviewed-programs ${SOL.id}: it names the hub manager ${HUB_MANAGER}, but the record watches no hub manager on Sonic (an evm-proxy sodax-hub-manager)`,
+    ].sort());
+  });
+
+  it('its slot 0, pinned raw: unchanged passes; a re-point fails (exit 1); a provider down is exit 2', async () => {
+    const SLOT0 = stored.find((p) => p.id === 'sodax-hub-manager-settings')!;
+    expect(SLOT0).toMatchObject({ network: 'sonic', contract: HUB_MANAGER, words: [{ label: 'hub manager slot 0 (message layer)', slot: '0x0', value: word('0x4555ac13d7338d9e671584c1d118c06b2a3c88ed') }] });
+    // The same message layer the hub asset manager's settings name.
+    expect(SLOT0.words[0]!.value).toBe(HAM_SETTINGS.words.find((w) => w.label === 'connection')!.value);
+    for (const e of REVIEWED_PROGRAMS) expect(e.code, e.id).toContain('sodax-hub-manager-settings');
+    const ok = await check(world());
+    expect(ok.failures).toEqual([]);
+    for (const h of SONIC) expect(ok.lines.some((l) => l.includes(`Sodax hub manager slot 0 ${HUB_MANAGER} on Sonic via ${h} `)), h).toBe(true);
+    const repointed = await run((h) => setSlot(h, SONIC, '0x0', word(OTHER)));
+    expect(repointed.r.failures).toContain(`reviewed-programs sodax-hub-manager-settings: hub manager slot 0 (message layer) is ${word(OTHER)} on ${SONIC_A}, the record says ${SLOT0.words[0]!.value}`);
+    expect(repointed.r.affects).toEqual([`sodax-hub-manager-settings differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
+    expect(repointed.code).toBe(1);
+    // One provider re-pointed, the other not: they disagree, exit 1.
+    const split = await run((h) => setSlot(h, [SONIC_B], '0x0', word(OTHER)));
+    expect(split.r.failures.some((f) => f.startsWith('reviewed-programs sodax-hub-manager-settings: the two providers disagree ('))).toBe(true);
+    expect(split.code).toBe(1);
+    // A provider down for slot 0 only: exit 2; with a re-point on the other: exit 1.
+    const downOnSlot0 = (h: Record<string, HostStub>) => {
+      h[SONIC_A]!.raw = (m, p) => (m === 'eth_getStorageAt' && Array.isArray(p) && String(p[0]).toLowerCase() === HUB_MANAGER && BigInt(String(p[1])) === 0n ? timeOut() : undefined);
+    };
+    const down = await run(downOnSlot0);
+    expect(down.code).toBe(2);
+    expect(down.r.verdict).toBe('unavailable');
+    expect(down.r.failures).toContain(`reviewed-programs sodax-hub-manager-settings: ${SONIC_A} eth_getStorageAt: timed out`);
+    expect(down.lines.some((l) => l.startsWith('  affected: sodax-hub-manager-settings wasn’t checked: a provider didn’t answer: '))).toBe(true);
+    expect((await run((h) => {
+      downOnSlot0(h);
+      setSlot(h, [SONIC_B], '0x0', word(OTHER));
+    })).code).toBe(1);
+  });
+
+  it('its slot 0’s record rules: recorded, on the hub manager, one word at 0x0, the hub’s message layer', () => {
+    const SLOT0 = stored.find((p) => p.id === 'sodax-hub-manager-settings')!;
+    const slot0As = (change: Partial<EvmStorageRecord>) => withPrograms((p) => (p.id === SLOT0.id && p.kind === 'evm-storage' ? { ...p, ...change } : p));
+    const w = SLOT0.words[0]!;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === SLOT0.id ? null : p)))).toEqual([`reviewed-programs sodax-hub-manager: its slot 0 (the message layer it sends through) isn't recorded (an evm-storage sodax-hub-manager-settings)`]);
+    expect(recordNetworkProblems(slot0As({ words: [{ ...w, value: word(OTHER) }] }))).toEqual([`reviewed-programs sodax-hub-manager-settings: slot 0 is recorded as ${word(OTHER)}, not the message layer the hub asset manager's settings name (${w.value})`]);
+    expect(recordNetworkProblems(slot0As({ words: [{ ...w, slot: '0x1' }] }))).toEqual([`reviewed-programs sodax-hub-manager-settings: it must hold one word, "hub manager slot 0 (message layer)" at slot 0x0`]);
+    expect(recordNetworkProblems(slot0As({ words: [w, { label: 'slot 1', slot: '0x1', value: ZERO_WORD }] }))).toEqual([`reviewed-programs sodax-hub-manager-settings: it must hold one word, "hub manager slot 0 (message layer)" at slot 0x0`]);
+    expect(recordNetworkProblems(slot0As({ contract: INTENTS.proxy }))).toEqual([`reviewed-programs sodax-hub-manager-settings: it isn't on the hub manager ${HUB_MANAGER} on Sonic`]);
+    // Labelled `connection`, it would be taken for the hub asset manager's settings: its own label is required.
+    expect(recordNetworkProblems(slot0As({ words: [{ ...w, label: 'connection' }] }))).toContain(`reviewed-programs sodax-hub-manager-settings: it must hold one word, "hub manager slot 0 (message layer)" at slot 0x0`);
+  });
+
+  it('an owning proxy must be a Safe’s itself: a proxy recorded as owned by the hub manager fails', () => {
+    const a = HUB_ASSETS[0]!;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === a.id && p.kind === 'evm-proxy' ? { ...p, owner: HUB_MANAGER } : p)))).toEqual([
+      `reviewed-programs ${a.id}: its owner ${HUB_MANAGER} is the recorded proxy sodax-hub-manager, whose own owner ${HUB_ADMIN} is no Safe recorded on "sonic"`,
+    ]);
+    // Today's owning proxy, the hub asset manager, is the Safe's: every hub asset passes (the real record has no problem).
+    expect(recordNetworkProblems(RECORD)).toEqual([]);
+  });
+
+  it('Sui’s tie follows the Config’s rate_limit_state_id, not the object’s type', () => {
+    const SUI = RECORD.programs.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limits-state')!;
+    const renamed = (f: Record<string, unknown>) => withPrograms((p) => (p.id === SUI.id && p.kind === 'sui-object' ? { ...p, type: '0x1::other::Thing', fields: { ...p.fields, ...f } } : p));
+    const b64 = (x: string) => Buffer.from(x.slice(2), 'hex').toString('base64');
+    expect(recordNetworkProblems(renamed({ hub_manager: b64(OTHER) }))).toContain(`reviewed-programs ${SUI.id}: hub_manager is ${OTHER}, not the hub manager ${HUB_MANAGER} the record watches on Sonic (sodax-hub-manager)`);
+    expect(recordNetworkProblems(renamed({ hub_admin: b64(OTHER) }))).toContain(`reviewed-programs ${SUI.id}: hub_admin is ${OTHER}, not the hub manager's owner ${HUB_ADMIN} the record watches on Sonic (sodax-hub-manager)`);
+    // Another object of the rate limits' type that the Config doesn't name isn't tied (nothing reads it).
+    const stray = { ...SUI, id: 'stray-rate-limits', object: `0x${'ab'.repeat(32)}`, fields: { ...SUI.fields, hub_manager: b64(OTHER) } };
+    expect(recordNetworkProblems({ ...RECORD, programs: [...RECORD.programs, stray] }).some((p) => p.includes('stray-rate-limits: hub_manager'))).toBe(false);
+  });
+
+  it('Solana’s tie follows the config’s rateLimitConfig, not the account’s layout', () => {
+    const SOL = RECORD.programs.find((p): p is SolanaAccountRecord => p.id === 'sodax-solana-rate-limit-state')!;
+    const CONFIG = RECORD.programs.find((p): p is SolanaAccountRecord => p.id === 'sodax-solana-asset-manager-config')!;
+    expect(CONFIG.fields.rateLimitConfig).toBe(SOL.address);
+    // The state relabelled with another layout is still tied (its own rules fail on the layout too).
+    const relaid = (f: Record<string, unknown>) => hubManagerTieProblems(withPrograms((p) => (p.id === SOL.id && p.kind === 'solana-account' ? ({ ...p, layout: 'anchor-idl', fields: { ...p.fields, ...f } } as SolanaAccountRecord) : p)));
+    expect(relaid({})).toEqual([]);
+    expect(relaid({ hubManager: OTHER })).toEqual([`reviewed-programs ${SOL.id}: hubManager is ${OTHER}, not the hub manager ${HUB_MANAGER} the record watches on Sonic (sodax-hub-manager)`]);
+    expect(relaid({ hubAdmin: OTHER })).toEqual([`reviewed-programs ${SOL.id}: hubAdmin is ${OTHER}, not the hub manager's owner ${HUB_ADMIN} the record watches on Sonic (sodax-hub-manager)`]);
+    // Another account of the state's layout that the config doesn't name isn't tied (nothing reads it), but fails as
+    // a state no config names.
+    const stray = { ...SOL, id: 'stray-rate-limit-state', address: '11111111111111111111111111111111', fields: { ...SOL.fields, hubManager: OTHER } };
+    expect(hubManagerTieProblems({ ...RECORD, programs: [...RECORD.programs, stray] })).toEqual([`reviewed-programs stray-rate-limit-state: it is recorded as a rate-limit state, but the asset manager config names ${SOL.address}`]);
+  });
+
+  it('the tie points at the hub manager’s record by id: a proxy under another id, or settings on another contract, aren’t used', () => {
+    expect(hubManagerTieProblems(RECORD)).toEqual([]);
+    const HMR = RECORD.programs.find((p): p is EvmProxyRecord => p.id === HM.id && p.kind === 'evm-proxy')!;
+    // A decoy first in the list, at another address with another owner: the tie still uses sodax-hub-manager.
+    const decoy: EvmProxyRecord = { ...HMR, id: 'decoy-hub-manager', proxy: OTHER, owner: OTHER };
+    expect(hubManagerTieProblems({ ...RECORD, programs: [decoy, ...RECORD.programs] })).toEqual([]);
+    // The hub manager's record renamed: no hub manager is watched, whatever sits at its address.
+    const renamed = hubManagerTieProblems(withPrograms((p) => (p.id === HM.id && p.kind === 'evm-proxy' ? { ...p, id: 'not-the-hub-manager' } : p)));
+    expect(renamed).toContain(`reviewed-programs sodax-solana-rate-limit-state: it names the hub manager ${HUB_MANAGER}, but the record watches no hub manager on Sonic (an evm-proxy sodax-hub-manager)`);
+    expect(renamed).toContain(`reviewed-programs sodax-sui-rate-limits-state: it names the hub manager ${HUB_MANAGER}, but the record watches no hub manager on Sonic (an evm-proxy sodax-hub-manager)`);
+    // Slot 0 is held to the hub asset manager settings' connection, found by that record's id: a storage record with a
+    // `connection` word on another contract, listed first, changes nothing.
+    const HAM = stored.find((p) => p.id === 'sodax-hub-asset-manager-settings')!;
+    const other: EvmStorageRecord = { ...HAM, id: 'other-settings', contract: INTENTS.proxy, words: [{ ...HAM.words.find((w) => w.label === 'connection')!, value: word(OTHER) }] };
+    expect(hubManagerTieProblems({ ...RECORD, programs: [other, ...RECORD.programs] })).toEqual([]);
+    // And the hub asset manager settings' own connection moved: slot 0 no longer matches it.
+    const moved = hubManagerTieProblems(withPrograms((p) => (p.id === HAM.id && p.kind === 'evm-storage' ? { ...p, words: p.words.map((w) => (w.label === 'connection' ? { ...w, value: word(OTHER) } : w)) } : p)));
+    expect(moved).toEqual([`reviewed-programs sodax-hub-manager-settings: slot 0 is recorded as ${HAM.words.find((w) => w.label === 'connection')!.value}, not the message layer the hub asset manager's settings name (${word(OTHER)})`]);
+  });
+
+  it('the hub asset manager settings are found by id everywhere: renamed, they are missing; a decoy listed last changes nothing', () => {
+    const HAM = stored.find((p) => p.id === 'sodax-hub-asset-manager-settings')!;
+    // Renamed: slot 0 isn't held to anything, which fails (it is never skipped), as do the settings rule and both configs.
+    const renamed = recordNetworkProblems(withPrograms((p) => (p.id === HAM.id ? { ...p, id: 'renamed-settings' } : p)));
+    expect(renamed).toContain('reviewed-programs sodax-hub-manager-settings: no hub asset manager settings (sodax-hub-asset-manager-settings) with a connection word are recorded to hold slot 0 to');
+    expect(renamed).toContain('reviewed-programs: the record watches no hub asset manager settings on Sonic (a storage record sodax-hub-asset-manager-settings with a "connection" word)');
+    expect(renamed.some((l) => l.startsWith('reviewed-programs sodax-sui-asset-manager-config: hub_asset_manager '))).toBe(true);
+    expect(renamed.some((l) => l.startsWith('reviewed-programs sodax-solana-asset-manager-config: hubAssetManager '))).toBe(true);
+    // A decoy with every word of the settings (validators' message layer, relay modes, spokes, assets) on another
+    // contract, listed first or last: the real record still passes, and the decoy's values are never used.
+    const decoy: EvmStorageRecord = { ...HAM, id: 'decoy-settings', contract: OTHER, words: HAM.words.map((w) => (w.label === 'connection' ? { ...w, value: word(OTHER) } : w)) };
+    const decoyProblems = (r: ReviewedProgramRecord) => recordNetworkProblems(r).filter((l) => !l.startsWith('reviewed-programs decoy-settings: '));
+    expect(decoyProblems({ ...RECORD, programs: [decoy, ...RECORD.programs] })).toEqual([]);
+    expect(decoyProblems({ ...RECORD, programs: [...RECORD.programs, decoy] })).toEqual([]);
+    // With the real settings renamed, the decoy listed last isn't taken for them.
+    const onlyDecoy = recordNetworkProblems({ ...RECORD, programs: [...RECORD.programs.map((p) => (p.id === HAM.id ? { ...p, id: 'renamed-settings' } : p)), decoy] });
+    expect(onlyDecoy).toContain('reviewed-programs: the record watches no hub asset manager settings on Sonic (a storage record sodax-hub-asset-manager-settings with a "connection" word)');
+    // The Solana and Sui hub validators come from the real settings' message layer: the decoy's points nowhere recorded.
+    expect(onlyDecoy.some((l) => l.includes('validator') && l.includes(OTHER))).toBe(false);
+  });
+
+  it('the hub asset manager settings on another contract: the Solana and Sui configs fail (their hub asset manager is the settings’ contract)', () => {
+    const HAM = stored.find((p) => p.id === 'sodax-hub-asset-manager-settings')!;
+    const moved = recordNetworkProblems(withPrograms((p) => (p.id === HAM.id && p.kind === 'evm-storage' ? { ...p, contract: INTENTS.proxy } : p)));
+    const solRow = SODAX_NETWORKS.find((n) => n.kind === 'solana') as unknown as { hub: { assetManager: string } };
+    expect(moved).toContain(`reviewed-programs sodax-solana-asset-manager-config: hubAssetManager ${HAM.contract} isn't the row's ${solRow.hub.assetManager} and the hub asset manager the record watches on Sonic`);
+    expect(moved).toContain(`reviewed-programs sodax-sui-asset-manager-config: hub_asset_manager ${HAM.contract} isn't the hub asset manager the record watches on Sonic`);
+  });
+
+  it('each record once: a repeated id, or a second record of a kind at one address, fails', () => {
+    const SLOT0 = stored.find((p) => p.id === 'sodax-hub-manager-settings')!;
+    // A second sodax-hub-manager-settings, re-pointed: the copy is named, whatever its place.
+    const second = { ...SLOT0, words: [{ ...SLOT0.words[0]!, value: word(OTHER) }] };
+    for (const programs of [[...RECORD.programs, second], [second, ...RECORD.programs]]) {
+      expect(recordNetworkProblems({ ...RECORD, programs })).toContain('reviewed-programs sodax-hub-manager-settings: the id is recorded more than once');
+    }
+    // A duplicate Solana asset-manager config listed first, under another id with another rate-limit state.
+    const CONFIG = RECORD.programs.find((p): p is SolanaAccountRecord => p.id === 'sodax-solana-asset-manager-config')!;
+    const dupConfig: SolanaAccountRecord = { ...CONFIG, id: 'decoy-config', fields: { ...CONFIG.fields, rateLimitConfig: '11111111111111111111111111111111' } };
+    expect(recordNetworkProblems({ ...RECORD, programs: [dupConfig, ...RECORD.programs] })).toContain(`reviewed-programs sodax-solana-asset-manager-config: decoy-config is already a solana-account record of ${CONFIG.address} on "solana"`);
+    // A second proxy record at the hub manager's address, upper case, under another id.
+    const HMR = RECORD.programs.find((p): p is EvmProxyRecord => p.id === HM.id && p.kind === 'evm-proxy')!;
+    const twin: EvmProxyRecord = { ...HMR, id: 'twin-hub-manager', proxy: HUB_MANAGER.toUpperCase().replace('0X', '0x'), owner: OTHER };
+    expect(recordNetworkProblems({ ...RECORD, programs: [...RECORD.programs, twin] })).toContain(`reviewed-programs twin-hub-manager: sodax-hub-manager is already a evm-proxy record of ${twin.proxy} on "sonic"`);
+    // A record of another kind at the same address is no duplicate: the hub manager's proxy and its slot 0 share one.
+    expect(recordNetworkProblems(RECORD)).toEqual([]);
+  });
+
+  it('hubAdmin and hubSigners: no code at either, read live; code appearing (a contract or a delegation) is exit 1', async () => {
+    const SIGNERS = '0x8fef11ba874bc63f39df816369bf72ac414eea89';
+    expect(RECORD.programs.filter((p) => p.kind === 'evm-key')).toEqual([
+      { kind: 'evm-key', id: 'sodax-hub-admin-key', name: 'Sodax hubAdmin (the hub manager’s owner)', network: 'sonic', address: HUB_ADMIN, code: 'none' },
+      { kind: 'evm-key', id: 'sodax-hub-signers-key', name: 'Sodax hubSigners', network: 'sonic', address: SIGNERS, code: 'none' },
+    ]);
+    for (const e of REVIEWED_PROGRAMS) for (const id of ['sodax-hub-admin-key', 'sodax-hub-signers-key']) expect(e.code, e.id).toContain(id);
+    const ok = await check(world());
+    expect(ok.failures).toEqual([]);
+    for (const h of SONIC) for (const a of [HUB_ADMIN, SIGNERS]) expect(ok.lines.some((l) => l.includes(` ${a} on Sonic via ${h} `) && l.endsWith('code none')), `${a} ${h}`).toBe(true);
+    // An EIP-7702 delegation appearing at hubSigners on both providers: exit 1, naming every entry.
+    const delegated = await run((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(SIGNERS, `0xef0100${'11'.repeat(20)}`);
+    });
+    expect(delegated.r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-signers-key: code is 0x`) && f.endsWith(`on ${SONIC_A}, the record says none`))).toBe(true);
+    expect(delegated.r.affects).toEqual([`sodax-hub-signers-key differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
+    expect(delegated.code).toBe(1);
+    // Code at hubAdmin on one provider only: they disagree, exit 1.
+    const split = await run((h) => h[SONIC_B]!.evm!.code.set(HUB_ADMIN, '0x6001600055'));
+    expect(split.r.failures.some((f) => f.startsWith('reviewed-programs sodax-hub-admin-key: the two providers disagree (code: none on '))).toBe(true);
+    expect(split.code).toBe(1);
+  });
+
+  it('every plain key the hub names has an evm-key record; a key record is a lowercase address with no code', () => {
+    const SIGNERS = '0x8fef11ba874bc63f39df816369bf72ac414eea89';
+    const without = (id: string) => recordNetworkProblems(withPrograms((p) => (p.id === id ? null : p)));
+    expect(without('sodax-hub-admin-key')).toEqual([`reviewed-programs sodax-hub-manager: its owner ${HUB_ADMIN} has no evm-key record on Sonic (no code at it, watched)`]);
+    expect(without('sodax-hub-signers-key').sort()).toEqual([
+      `reviewed-programs sodax-solana-rate-limit-state: its hubSigners ${SIGNERS} has no evm-key record on Sonic (no code at it, watched)`,
+      `reviewed-programs sodax-sui-rate-limits-state: its hub_signers entry ${SIGNERS} has no evm-key record on Sonic (no code at it, watched)`,
+    ]);
+    // On another network, it doesn't count for Sonic.
+    const onBase = recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? { ...p, network: 'base' } : p)));
+    expect(onBase).toContain(`reviewed-programs sodax-hub-manager: its owner ${HUB_ADMIN} has no evm-key record on Sonic (no code at it, watched)`);
+    const shape = `reviewed-programs sodax-hub-admin-key: a plain key is recorded as a lowercase address on an EVM network, with code 'none'`;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? ({ ...p, code: '0xabc' } as unknown as typeof p) : p)))).toEqual([shape]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? { ...p, network: 'stellar' } : p)))).toContain(shape);
+  });
+
+  it('a Sui rate_limits::Config no asset manager Config names fails', () => {
+    const SUI = RECORD.programs.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-rate-limits-state')!;
+    const stray = { ...SUI, id: 'stray-rate-limits', object: `0x${'ab'.repeat(32)}` };
+    const CONFIG = RECORD.programs.find((p): p is SuiObjectRecord => p.id === 'sodax-sui-asset-manager-config')!;
+    expect(hubManagerTieProblems({ ...RECORD, programs: [...RECORD.programs, stray] })).toEqual([`reviewed-programs stray-rate-limits: it is recorded as the rate limits' Config, but the asset manager's Config names ${CONFIG.fields.rate_limit_state_id}`]);
+  });
+
+  it('a record problem in the tie fails the run (exit 1), even with a provider down', async () => {
+    const SOL = RECORD.programs.find((p): p is SolanaAccountRecord => p.id === 'sodax-solana-rate-limit-state')!;
+    const bad = { ...RECORD, programs: RECORD.programs.map((p) => (p.id === SOL.id && p.kind === 'solana-account' ? { ...p, fields: { ...p.fields, hubManager: OTHER } } : p)) };
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.down = true)).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: passStore(), record: bad });
+    expect(code).toBe(1);
+    expect(lines.some((l) => l.includes(`${SOL.id}: hubManager is ${OTHER}`))).toBe(true);
+  });
+});

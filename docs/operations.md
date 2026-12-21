@@ -10731,8 +10731,11 @@ the provider and what the record says. Then one `affected:` line per program lef
 or on another fork, or the record's providers of that network) says which case it is in, `<program> wasn’t checked:
 a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
 read`, and names the reviewed readings it carries (the
-reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
-D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
+reviewed calls whose `code` records name it, "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
+D, and "the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)" for each record that reading lists, piece D3 of
+the Sonic plan: the Sonic router's three records, the hub asset manager and its settings, Sonic's message layer,
+validators and owner Safe, the vault, every vault member's USDC hub asset and every member network's own records; that
+reader has no caller yet, so for now the line only says which records it will rest on); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
 other chain), the hub programs, the hub wallet's code, the hub assets it can spend or pay out, the vault for a bridge,
 and both owner Safes; so every record carries at least one reading.

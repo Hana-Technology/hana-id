@@ -682,16 +682,36 @@ function bridgeCall(item: AbiValue, target: string, what: ReturnType<typeof fn>,
  * deposit's spoke `to` has already been checked (hubCalls).
  */
 function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: bigint, receivers: SodaxReceivers | undefined, listing: SodaxAssetListing, source: SodaxNetwork): SodaxBridge {
-  const b = SODAX.bridge;
-  const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
   // The source is the deposit's own network's member (a spoke member: the entry points have already required the
   // listing to have that network, so for EVM and Stellar this is the listed member it always was; Sui as a source
-  // or Solana as a source doesn't need the receivers to name it). The destination is a member on a listed network.
-  const destinations = SODAX_USDC_VAULT_MEMBERS.filter((m) => listed.has(m.network));
+  // or Solana as a source doesn't need the receivers to name it).
   const src = SODAX_USDC_VAULT_MEMBERS.find((m) => eq(m.hubAsset, hubAsset) && m.network === source.id);
   if (!src) return unknownCall('a bridge of an asset other than USDC');
   if (!receivers) return unknownCall('a bridge whose recipient can’t be checked');
   if (amount <= 0n) return unknownCall('a bridge of nothing');
+  const read = checkBridgeVaultCalls(items, src, amount, receivers, listing);
+  return { symbol: read.symbol, amount: read.amount, fromChain: source.name, toChain: read.toChain, recipient: read.recipient };
+}
+
+/** The source of a bridge's vault calls: a vault member's USDC hub asset, its decimals and its network's id. */
+interface BridgeSource {
+  readonly hubAsset: string;
+  readonly decimals: number;
+  readonly network: string;
+}
+
+/**
+ * The four calls of the USDC bridge from `src` (checkBridgeCalls's, in its order, with the same words):
+ * `[approve(vault, amount) on src, deposit(src, amount) on vault, withdraw(dstHub, w) on vault, transfer(dstHub,
+ * recipient, delivered, 0x) on the hub asset manager]`. The destination is a vault member on a network the caller
+ * lists (listedNetworks) other than the source's, delivered to the user's own wallet there (ownRecipient). Throws Unread
+ * for anything else. The caller has already pinned the source and the amount (above 0) and required the receivers.
+ */
+function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing): Omit<SodaxBridge, 'fromChain'> {
+  const b = SODAX.bridge;
+  const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
+  // The destination is a member on a listed network.
+  const destinations = SODAX_USDC_VAULT_MEMBERS.filter((m) => listed.has(m.network));
 
   const [approveCall, depositCall, withdrawCall, transferCall] = items as [AbiValue, AbiValue, AbiValue, AbiValue];
   const approve = bridgeCall(approveCall, src.hubAsset, ERC20_APPROVE, 'approve');
@@ -715,8 +735,24 @@ function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: 
   if (from0xHex(bytesOf(transfer[3])).length !== 0) unknownCall('a bridge transfer carrying data');
 
   const to = networkOf(dst);
-  return { symbol: 'USDC', amount: decimalAmount(amount, src.decimals), fromChain: source.name, toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
+  return { symbol: 'USDC', amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
 }
+
+// ---- shared with the reader of a bridge that starts on Sonic (sodax-sonic-bridge.ts) ----
+
+// Core-internal: no package entry exports these (test/sodax-sonic-bridge.test.ts checks), so nothing outside core can
+// run the bridge's vault calls without a reader's own contract, network and source checks before them.
+export {
+  addressOf as bridgeAddressOf,
+  bytesOf as bridgeBytesOf,
+  checkBridgeVaultCalls,
+  decodeOr as bridgeDecodeOr,
+  reading as bridgeReading,
+  tokenOf as bridgeTokenOf,
+  uintOf as bridgeUintOf,
+  unknownCall as bridgeUnknownCall,
+  wrongDestination as bridgeWrongDestination,
+};
 
 /** The first 12 bytes of an SCV_ADDRESS holding an ed25519 account: type 18, account, public key. */
 const STELLAR_RECIPIENT_PREFIX = '0x000000120000000000000000';

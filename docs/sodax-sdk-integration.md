@@ -826,7 +826,9 @@ transaction reverts whole. Simulated: a `route` of two calls whose second fails 
 **"Fails" means reverts, and only that.** A call to an address with no code succeeds and does nothing. A token whose
 `transfer` or `approve` answers `false` without reverting is not caught: the wallet never reads what a call returns.
 **For the `route` reader (piece D3):** every call's target must be a pinned contract whose calls revert on failure
-(Sonic's USDC, the vault, the hub asset manager), so that "all or nothing" holds for the calls it lets through.
+(Sonic's USDC, the vault, the hub asset manager), so that "all or nothing" holds for the calls it lets through. The
+reader holds this (`packages/core/src/sodax-sonic-bridge.ts`, no caller yet): exactly five calls, each on one of those
+three, with the targets, functions, amounts and recipient exact.
 
 ### 13.6 What the owner can do (question 5)
 

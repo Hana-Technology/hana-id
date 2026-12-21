@@ -167,6 +167,9 @@ const SUI_CHECKPOINT = 357_165_550;
 const ALL_IDS = REVIEWED_PROGRAMS.map((e) => e.id);
 const SWAP_IDS = REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap').map((e) => e.id);
 const BRIDGE_IDS = REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.id);
+/** The reading of a bridge that starts on Sonic (piece D3): named by every record SODAX_SONIC_BRIDGE_READING lists. */
+const SONIC_BRIDGE = 'the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)';
+const ALL_AND_BRIDGE = [...ALL_IDS, SONIC_BRIDGE];
 
 const word = (v: string | bigint | number) => `0x${(typeof v === 'string' ? v.replace(/^0x/u, '') : v.toString(16)).toLowerCase().padStart(64, '0')}`;
 const slotKey = (slot: string) => BigInt(slot).toString(16);
@@ -515,6 +518,8 @@ describe('a difference from the record fails, on every provider that shows it', 
   // The gaps a draft review found on 2026-12-16: the code the hub runs a deposit through.
   const SONIC = [SONIC_A, SONIC_B];
   const ALL_FOUR = `it carries ${ALL_IDS.join(', ')}`;
+  // A record a bridge from Sonic also goes through (its hub asset manager, the delivering networks' own records).
+  const ALL_FIVE = `it carries ${ALL_AND_BRIDGE.join(', ')}`;
 
   it('the hub wallet’s code, unchanged: read from the factory’s slot, hashed, no upgrade opcode, on both providers', async () => {
     const w = world();
@@ -560,7 +565,7 @@ describe('a difference from the record fails, on every provider that shows it', 
   });
 
   it('the Sonic router wallet’s code: the router names other code (`updateWalletImplementation`, which every wallet already made follows), the same address with other code, a pending owner named', async () => {
-    const CARRIES = 'it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING)';
+    const CARRIES = `it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING), ${SONIC_BRIDGE}`;
     const NEW = '0x7777777777777777777777777777777777777777';
     expect(ROUTER_WALLET).toMatchObject({ kind: 'evm-pointed-code', network: 'sonic', holder: ROUTER.proxy, slot: '0x0', upgradeOpcodes: [] });
     expect(ROUTER_SETTINGS).toMatchObject({ kind: 'evm-storage', network: 'sonic', contract: ROUTER.proxy });
@@ -598,7 +603,7 @@ describe('a difference from the record fails, on every provider that shows it', 
   });
 
   it('the Sonic router itself: a new implementation, the same address with other code, a new owner: each fails and names the Sonic router wallet', async () => {
-    const CARRIES = 'sodax-sonic-wallet-router differs or wasn’t read: it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING)';
+    const CARRIES = `sodax-sonic-wallet-router differs or wasn’t read: it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING), ${SONIC_BRIDGE}`;
     const NEW = '0x8888888888888888888888888888888888888888';
     const OWNER = '0x9999999999999999999999999999999999999999';
     const upgraded = await failsWith(
@@ -663,7 +668,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     const r = await check(world());
     for (const h of SONIC) expect(r.lines.some((l) => l.includes(`${VAULT.name} ${VAULT.proxy} on Sonic via ${h} `) && l.includes(`implementation ${VAULT.implementation}`))).toBe(true);
     const up = await failsWith((h) => upgrade(h, SONIC, VAULT.proxy, NEW_IMPL), new RegExp(`sodax-usdc-vault: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${VAULT.implementation}`, 'u'), /sodax-usdc-vault: implementationCodeHash is/u);
-    expect(up.affects).toEqual([`sodax-usdc-vault differs or wasn’t read: it carries ${BRIDGE_IDS.join(', ')}`]);
+    expect(up.affects).toEqual([`sodax-usdc-vault differs or wasn’t read: it carries ${[...BRIDGE_IDS, SONIC_BRIDGE].join(', ')}`]);
     const OTHER = '0x7777777777777777777777777777777777777777';
     await failsWith((h) => {
       for (const x of SONIC) h[x]!.evm!.storage.get(VAULT.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
@@ -693,18 +698,18 @@ describe('a difference from the record fails, on every provider that shows it', 
     const xlm = await check(world((h) => {
       for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.wasm = 'ef'.repeat(32);
     }));
-    expect(xlm.affects).toEqual([`sodax-asset-manager-stellar differs or wasn’t read: ${ALL_FOUR}`]);
+    expect(xlm.affects).toEqual([`sodax-asset-manager-stellar differs or wasn’t read: ${ALL_FIVE}`]);
     const base = await check(world((h) => upgrade(h, [BASE_A, BASE_B], BASE_AM.proxy, NEW_IMPL)));
-    expect(base.affects).toEqual([`sodax-asset-manager-base differs or wasn’t read: ${ALL_FOUR}`]);
+    expect(base.affects).toEqual([`sodax-asset-manager-base differs or wasn’t read: ${ALL_FIVE}`]);
     const arbitrum = await check(world((h) => upgrade(h, [ARB_A, ARB_B], ARB_AM.proxy, NEW_IMPL)));
-    expect(arbitrum.affects).toEqual([`sodax-asset-manager-arbitrum differs or wasn’t read: ${ALL_FOUR}`]);
+    expect(arbitrum.affects).toEqual([`sodax-asset-manager-arbitrum differs or wasn’t read: ${ALL_FIVE}`]);
     for (const e of REVIEWED_PROGRAMS) expect(e.code, e.id).toEqual(expect.arrayContaining(['sodax-asset-manager-base', 'sodax-asset-manager-stellar', 'sodax-asset-manager-arbitrum']));
     // Piece F4: a change on one of the five names every entry that goes there or delivers there; BNB Chain's only the
     // swaps (no bridge reaches it).
     for (const [id, net] of [['optimism', 'optimism'], ['polygon', 'polygon'], ['bnb', 'bnb'], ['avalanche', 'avalanche'], ['ethereum', 'ethereum']] as const) {
       const am = proxies.find((p) => p.id === `sodax-asset-manager-${id}`)!;
       const r = await check(world((h) => upgrade(h, EVM_HOSTS[net]!, am.proxy, NEW_IMPL)));
-      expect(r.affects, id).toEqual([`sodax-asset-manager-${id} differs or wasn’t read: it carries ${(id === 'bnb' ? SWAP_IDS : ALL_IDS).join(', ')}`]);
+      expect(r.affects, id).toEqual([`sodax-asset-manager-${id} differs or wasn’t read: it carries ${(id === 'bnb' ? SWAP_IDS : ALL_AND_BRIDGE).join(', ')}`]);
       expect(r.failures.every((f) => f.startsWith(`reviewed-programs sodax-asset-manager-${id}:`)), id).toBe(true);
     }
   });
@@ -731,7 +736,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     for (const label of ['relayMode[30]', 'relayMode[27]']) {
       const x = wordOf(HAM_SETTINGS, label);
       const r = await failsWith((h) => setWord(h, SONIC, HAM_SETTINGS.contract, x.slot, word(1)), new RegExp(`sodax-hub-asset-manager-settings: ${esc(label)} is ${word(1)} on ${SONIC_A}, the record says ${ZERO_WORD}`, 'u'));
-      expect(r.affects).toEqual([`sodax-hub-asset-manager-settings differs or wasn’t read: ${ALL_FOUR}`]);
+      expect(r.affects).toEqual([`sodax-hub-asset-manager-settings differs or wasn’t read: ${ALL_FIVE}`]);
     }
   });
 
@@ -746,7 +751,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     for (const [id, hosts] of [['sodax-message-layer-sonic', SONIC], ['sodax-message-layer-base', [BASE_A, BASE_B]]] as const) {
       const m = proxies.find((p) => p.id === id)!;
       const r = await failsWith((h) => upgrade(h, [...hosts], m.proxy, NEW_IMPL), new RegExp(`${id}: implementation is ${NEW_IMPL} on ${hosts[0]!.replace(/\./gu, '\\.')}, the record says ${m.implementation}`, 'u'));
-      expect(r.affects).toEqual([`${id} differs or wasn’t read: ${ALL_FOUR}`]);
+      expect(r.affects).toEqual([`${id} differs or wasn’t read: ${ALL_FIVE}`]);
     }
   });
 
@@ -757,7 +762,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     await failsWith((h) => setWord(h, SONIC, VALIDATORS_SONIC.contract, wordOf(VALIDATORS_SONIC, 'perChain[27] validators length').slot, word(4)), /sodax-message-validators-sonic: perChain\[27\] validators length is 0x0{63}4 on /u);
     // Base checks every delivery from the hub against its global set: 2 of 2 today.
     const r = await failsWith((h) => setWord(h, [BASE_A, BASE_B], VALIDATORS_BASE.contract, wordOf(VALIDATORS_BASE, 'validatorsThreshold').slot, word(1)), new RegExp(`sodax-message-validators-base: validatorsThreshold is ${word(1)} on ${BASE_A.replace(/\./gu, '\\.')}, the record says ${word(2)}`, 'u'));
-    expect(r.affects).toEqual([`sodax-message-validators-base differs or wasn’t read: ${ALL_FOUR}`]);
+    expect(r.affects).toEqual([`sodax-message-validators-base differs or wasn’t read: ${ALL_FIVE}`]);
   });
 
   it('a storage word the two providers disagree on fails, even when one matches the record', async () => {
@@ -894,35 +899,37 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
     const ALL = ALL_IDS;
     expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)']);
     // The Sonic router (piece A1 of the Sonic swaps plan): no reviewed call names it yet, only the router wallet's derivation.
-    expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
+    expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)', SONIC_BRIDGE]);
     // The router's own records: the code its wallets run (re-pointed by the owner for every wallet at once) and its pending owner.
-    for (const id of ['sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings']) expect(readingsOn(id), id).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
+    for (const id of ['sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings']) expect(readingsOn(id), id).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)', SONIC_BRIDGE]);
     expect(SONIC_ROUTER_RECORDS.every((id) => REVIEWED_PROGRAM_RECORD.programs.some((p) => p.id === id))).toBe(true);
     // Each asset manager carries the entries that go to it and the ones it delivers for.
-    expect(readingsOn('sodax-asset-manager-base')).toEqual(ALL);
-    expect(readingsOn('sodax-asset-manager-stellar')).toEqual(ALL);
-    expect(readingsOn('sodax-asset-manager-arbitrum')).toEqual(ALL);
+    expect(readingsOn('sodax-asset-manager-base')).toEqual(ALL_AND_BRIDGE);
+    expect(readingsOn('sodax-asset-manager-stellar')).toEqual(ALL_AND_BRIDGE);
+    expect(readingsOn('sodax-asset-manager-arbitrum')).toEqual(ALL_AND_BRIDGE);
     // Who can change the code, and the code every hub call runs through: Arbitrum's message layer and Safe are in every
     // entry, since each may deliver to Arbitrum.
-    for (const id of ['sodax-owner-safe-sonic', 'sodax-owner-safe-base', 'sodax-owner-safe-arbitrum', 'sodax-message-layer-arbitrum', 'sodax-message-validators-arbitrum', 'sodax-hub-wallet', 'sodax-hub-wallet-factory', 'sodax-hub-asset-manager']) expect(readingsOn(id), id).toEqual(ALL);
-    expect(readingsOn('sodax-usdc-vault')).toEqual(BRIDGE_IDS);
-    expect(readingsOn('sodax-hub-asset-base-usdc')).toEqual(ALL);
-    expect(readingsOn('sodax-hub-asset-arbitrum-usdc')).toEqual(ALL);
+    // A bridge from Sonic goes through each of these but the hub wallet and its factory (its router wallet stands in).
+    for (const id of ['sodax-owner-safe-sonic', 'sodax-owner-safe-base', 'sodax-owner-safe-arbitrum', 'sodax-message-layer-arbitrum', 'sodax-message-validators-arbitrum', 'sodax-hub-asset-manager']) expect(readingsOn(id), id).toEqual(ALL_AND_BRIDGE);
+    for (const id of ['sodax-hub-wallet', 'sodax-hub-wallet-factory']) expect(readingsOn(id), id).toEqual(ALL);
+    expect(readingsOn('sodax-usdc-vault')).toEqual([...BRIDGE_IDS, SONIC_BRIDGE]);
+    expect(readingsOn('sodax-hub-asset-base-usdc')).toEqual(ALL_AND_BRIDGE);
+    expect(readingsOn('sodax-hub-asset-arbitrum-usdc')).toEqual(ALL_AND_BRIDGE);
     expect(readingsOn('sodax-hub-asset-stellar-eurc')).toEqual(SWAP_IDS);
     expect(readingsOn('sodax-hub-asset-arbitrum-eth')).toEqual(SWAP_IDS);
     // Piece F4: each network's spoke records in every entry that may reach it; BNB Chain's in the swaps only.
     for (const n of ['optimism', 'polygon', 'avalanche', 'ethereum']) {
-      for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL);
+      for (const id of [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`, `sodax-hub-asset-${n}-usdc`]) expect(readingsOn(id), id).toEqual(ALL_AND_BRIDGE);
     }
     for (const id of ['sodax-asset-manager-bnb', 'sodax-owner-safe-bnb', 'sodax-message-layer-bnb', 'sodax-message-validators-bnb', 'sodax-hub-asset-bnb-bnb', 'sodax-hub-asset-optimism-eth', 'sodax-hub-asset-polygon-pol', 'sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-ethereum-eth']) expect(readingsOn(id), id).toEqual(SWAP_IDS);
     // Every record carries at least one reading: none is watched for nothing (Sui's since its entries, piece M5d;
     // Solana's since its entries, piece M6d).
     for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
     // Sui's and Solana's records are in their own two entries and in every entry that may deliver there: all of them.
-    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-') || x.kind.startsWith('solana-'))) expect(readingsOn(p.id), p.id).toEqual(ALL);
+    for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => x.kind.startsWith('sui-') || x.kind.startsWith('solana-'))) expect(readingsOn(p.id), p.id).toEqual(ALL_AND_BRIDGE);
     // Solana's hub assets: SOL's in every swap entry, USDC's (a vault member) in every entry.
     expect(readingsOn('sodax-hub-asset-solana-sol')).toEqual(SWAP_IDS);
-    expect(readingsOn('sodax-hub-asset-solana-usdc')).toEqual(ALL);
+    expect(readingsOn('sodax-hub-asset-solana-usdc')).toEqual(ALL_AND_BRIDGE);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
     expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
   });

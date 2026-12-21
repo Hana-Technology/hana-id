@@ -8100,7 +8100,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
   (a test over every mainnet Journear knows). The staff mainnet demo's table (`PREVIEW_MAINNET_DEMO_CHAINS`, Base mainnet
   only today) is apart from both lists: the engine runs on it only with `mainnetDemo: true`, which only the probe passes
-  today (the demo's window, a later piece, is the other caller meant for it). `PREVIEW_CHAINS`, `isPreviewChain` and so the window's
+  today (the demo's window, a later piece, is the other caller meant for it); it and `probeCandidate` count only as the
+  options' own fields, so a polluted `Object.prototype` asks for neither (tested). `PREVIEW_CHAINS`, `isPreviewChain` and so the window's
   `previewWanted` stay test networks only, the manifest's `evm.preview` and the build's check refuse 8453 and 146, and
   both chains' Permit2 pins await the Tech Lead (below, "Base mainnet").
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
@@ -8382,8 +8383,16 @@ Lead (operations.md "Sonic testnet").
 
 **Base mainnet (8453), the staff mainnet demo's table (on in no env; an independent security review before merge).**
 To the engine it is Base Sepolia (measured 2026-12-21 on `mainnet.base.org`, Coinbase, and `base-rpc.publicnode.com`,
-PublicNode): Ethereum's family, 2 s blocks, the `time` override honoured, a plain call charged 21,000 gas,
-`maxTxGas` 2^24. Both gave a simulated call all the gas asked up to 30,000,000 and refused 45,000,000 with an error
+PublicNode): Ethereum's family, the `time` override honoured, a plain call charged 21,000 gas, `maxTxGas` 2^24.
+**Its blocks come about 0.2 s apart**, not 2 s: 4,000 blocks spanned 800 s on both providers, and timestamps are whole
+seconds, 3 to 5 blocks sharing one (59 consecutive steps: 47 of +0 s, 12 of +1 s). Base Sepolia measured the same.
+So on 8453 a run's block is the base block's + 1 s (as on Arbitrum: the real next block is + 0 or + 1; + 0 was accepted
+by both providers, but a block at its parent's time is refused by other node builds), and the clock a contract reads
+in the run can be up to a second ahead of the next real block, and behind the real send's, which comes seconds later
+(the time-keyed residual of Sonic testnet's paragraph, smaller here). The providers' latest blocks may be at most 25
+apart there (`MAX_BLOCK_GAPS`: about 5 s; 8 blocks would be 1.6 s; they were 0 or 1 apart in 8 reads), so a run starts
+from state at most about 5 s old; over it, stale. Base Sepolia's run keeps + 2 s and the shared 8 blocks (1.6 s there),
+being live on sandbox-dev: they deserve the same look in a change of their own. Both gave a simulated call all the gas asked up to 30,000,000 and refused 45,000,000 with an error
 (the block's 40,000,000) rather than capping it, so a round (at most 30.2 million) runs with the gas it asks, and the
 source's room check keeps it under the block's limit. What a run there does not prove, beyond Base Sepolia's: **the
 L1 data fee** is not counted, as on Base Sepolia (the real fee is a little higher than the one shown); **the two

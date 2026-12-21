@@ -4901,9 +4901,12 @@ lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the tw
 
 Not a candidate and not a preview chain: core's `PREVIEW_MAINNET_DEMO_CHAINS` (`limits.ts`), a table of its own, so
 `PREVIEW_CHAINS`, `isPreviewChain` and the manifest's list stay test networks only. The engine runs on it only when asked
-with `mainnetDemo: true` (the probe today; the demo's window in a later piece). Profile: Ethereum's family, 2 s,
+with `mainnetDemo: true` (the probe today; the demo's window in a later piece). Profile: Ethereum's family,
 `maxTxGas` 16,777,216, as Base Sepolia (measured 2026-12-21: the `time` override honoured, a plain call 21,000 gas,
-40,000,000 block gas limit refusing a larger simulated call with an error rather than capping it). Providers:
+40,000,000 block gas limit refusing a larger simulated call with an error rather than capping it). Blocks come about
+0.2 s apart (4,000 in 800 s on both providers; whole-second timestamps, 3 to 5 blocks to one), so the simulated block
+is the base block's + 1 s and the providers' latest blocks may be 25 apart (`MAX_BLOCK_GAPS`, about 5 s). Base Sepolia
+is as fast but keeps + 2 s and 8 blocks for now (live on sandbox-dev; a later change looks at both). Providers:
 `https://mainnet.base.org` (Coinbase) and `https://base-rpc.publicnode.com` (PublicNode), both keyless with CORS; the
 same node build, and dRPC refused keyless calls (no spare). Sonic mainnet (146) joins the table in its own piece; its
 Permit2 pin is committed now. The probe, run by a person with the env's real auth origin (read-only: nothing is signed
@@ -4914,7 +4917,8 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
   --rpc https://mainnet.base.org --rpc https://base-rpc.publicnode.com --record /tmp/evm-preview-8453
 ```
 
-A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
+For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
 awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet, Sonic's included for now, is refused before any call.

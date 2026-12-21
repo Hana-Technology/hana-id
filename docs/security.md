@@ -9387,7 +9387,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   router wallet. USDC only: S, wS, USDT and WETH are not bridged (USDT's bridge needs its own vault reading first).
   `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and the hub asset
   manager equal to the watch's records, and lists every record the reading rests on (the router's three, the hub's,
-  the vault and every member's USDC hub asset, every member network's own); `check-reviewed-programs` names "the
+  the hub manager's with its slot 0 and the two plain keys, the vault and every member's USDC hub asset, every member network's own); `check-reviewed-programs` names "the
   Sonic-start bridge reading" when any of them differs. What it does not cover: the separate approval to the router
   wallet (the demo's approval rule, piece D4) and the Safe's powers over a router wallet (above), which bound what
   the Safe could take to the approved amount between the approval and the `route`.

@@ -2820,7 +2820,7 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
     expect(r.failures).toContain(`reviewed-programs sodax-hub-manager: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${HM.implementation}`);
     expect(r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-manager: implementationCodeHash is `))).toBe(true);
     expect(r.failures.every((f) => f.startsWith('reviewed-programs sodax-hub-manager: '))).toBe(true);
-    expect(r.affects).toEqual([`sodax-hub-manager differs or wasn’t read: it carries ${ALL_IDS.join(', ')}`]);
+    expect(r.affects).toEqual([`sodax-hub-manager differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
     expect(code).toBe(1);
     expect(lines.at(-1)).toMatch(/^FAILED: .*switch the reviewed calls off/u);
   });
@@ -2952,7 +2952,7 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
     for (const h of SONIC) expect(ok.lines.some((l) => l.includes(`Sodax hub manager slot 0 ${HUB_MANAGER} on Sonic via ${h} `)), h).toBe(true);
     const repointed = await run((h) => setSlot(h, SONIC, '0x0', word(OTHER)));
     expect(repointed.r.failures).toContain(`reviewed-programs sodax-hub-manager-settings: hub manager slot 0 (message layer) is ${word(OTHER)} on ${SONIC_A}, the record says ${SLOT0.words[0]!.value}`);
-    expect(repointed.r.affects).toEqual([`sodax-hub-manager-settings differs or wasn’t read: it carries ${ALL_IDS.join(', ')}`]);
+    expect(repointed.r.affects).toEqual([`sodax-hub-manager-settings differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
     expect(repointed.code).toBe(1);
     // One provider re-pointed, the other not: they disagree, exit 1.
     const split = await run((h) => setSlot(h, [SONIC_B], '0x0', word(OTHER)));
@@ -3104,7 +3104,7 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
       for (const x of SONIC) h[x]!.evm!.code.set(SIGNERS, `0xef0100${'11'.repeat(20)}`);
     });
     expect(delegated.r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-signers-key: code is 0x`) && f.endsWith(`on ${SONIC_A}, the record says none`))).toBe(true);
-    expect(delegated.r.affects).toEqual([`sodax-hub-signers-key differs or wasn’t read: it carries ${ALL_IDS.join(', ')}`]);
+    expect(delegated.r.affects).toEqual([`sodax-hub-signers-key differs or wasn’t read: it carries ${[...ALL_IDS, SONIC_BRIDGE].join(', ')}`]);
     expect(delegated.code).toBe(1);
     // Code at hubAdmin on one provider only: they disagree, exit 1.
     const split = await run((h) => h[SONIC_B]!.evm!.code.set(HUB_ADMIN, '0x6001600055'));

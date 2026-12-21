@@ -862,7 +862,8 @@ function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDeposit
  * call that reverts reverts the whole `route`, while one that returns `false`, or a call to an address with no code,
  * is not caught, so each call's target is pinned to a contract that reverts on failure. `records` are the upgrade
  * watch's records of all of it: the router, the wallet code and the router's pending owner; the hub asset manager, its
- * settings, its message layer and validators and the owner Safe on Sonic; the vault and every member's USDC hub asset;
+ * settings, its message layer and validators and the owner Safe on Sonic; the hub manager, its slot 0 and the plain keys
+ * hubAdmin and hubSigners (Sui, a member, takes its payout limits from it); the vault and every member's USDC hub asset;
  * and every member network's own records (where the bridge may deliver). A change in any of them names this reading;
  * the record and this pin change together, after the new code has been read again.
  */
@@ -881,6 +882,12 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     'sodax-message-layer-sonic',
     'sodax-message-validators-sonic',
     'sodax-owner-safe-sonic',
+    // The hub manager, its slot 0 and the two plain keys the Solana and Sui rate limits name: a bridge from Sonic may
+    // deliver on Sui (a vault member), whose payout limits the hub manager can change.
+    'sodax-hub-manager',
+    'sodax-hub-manager-settings',
+    'sodax-hub-admin-key',
+    'sodax-hub-signers-key',
     'sodax-usdc-vault',
     ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
     ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),

@@ -1885,14 +1885,22 @@ export function recordNetworkProblems(
     }
   }
 
-  // One word per slot in a storage record: a second word at a slot would be read and compared again under another
-  // label, so the record would hold two values for one word.
+  // A storage record's words: each slot in shape (hex, at most 32 bytes), one word per slot and one per label. A second
+  // word at a slot would hold a second value for one word. A second word under a label would hide the first: the read
+  // keeps one value per label (the last), while these rules see the first, so the first's slot could change unseen.
   for (const r of stored) {
-    const seen = new Map<bigint | string, string>();
+    const slots = new Map<bigint, string>();
+    const labels = new Set<string>();
     for (const w of r.words) {
-      const at = /^0x[0-9a-f]{1,64}$/iu.test(w.slot) ? BigInt(w.slot) : w.slot;
-      const first = seen.get(at);
-      if (first === undefined) seen.set(at, w.label);
+      if (labels.has(w.label)) problems.push(`${TAG} ${r.id}: the label ${w.label} is recorded twice`);
+      labels.add(w.label);
+      if (typeof w.slot !== 'string' || !/^0x[0-9a-f]{1,64}$/iu.test(w.slot)) {
+        problems.push(`${TAG} ${r.id}: ${w.label}'s slot ${JSON.stringify(w.slot)} is out of shape (0x and 1 to 64 hex digits)`);
+        continue;
+      }
+      const at = BigInt(w.slot);
+      const first = slots.get(at);
+      if (first === undefined) slots.set(at, w.label);
       else problems.push(`${TAG} ${r.id}: slot ${w.slot} is recorded twice (${first} and ${w.label})`);
     }
   }

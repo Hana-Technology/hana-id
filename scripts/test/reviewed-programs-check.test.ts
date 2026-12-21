@@ -1528,6 +1528,36 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(r.affects.some((a) => a.startsWith(`${HAM_SETTINGS.id} `))).toBe(true);
   });
 
+  it('no label is recorded twice in a storage record: a second `connection` word would hide the real one, so it is a record problem, exit 1', async () => {
+    // The real record: every storage record's labels each once.
+    for (const r of stored) expect(new Set(r.words.map((w) => w.label)).size, r.id).toBe(r.words.length);
+    const unused = `0x${'f'.repeat(64)}`;
+    // A second `connection` at an unused slot, recorded as what the chain holds there (zero). The read keeps one value
+    // per label (the last word's), so without this rule the real slot 0 could change and the check would pass.
+    const hidden = withPrograms((p) => (p.id === HAM_SETTINGS.id && p.kind === 'evm-storage' ? { ...p, words: [...p.words, { label: 'connection', slot: unused, value: ZERO_WORD }] } : p));
+    const want = `reviewed-programs ${HAM_SETTINGS.id}: the label connection is recorded twice`;
+    expect(recordNetworkProblems(hidden)).toEqual([want]);
+    const repointed = world((h) => {
+      for (const x of EVM_HOSTS.sonic!) h[x]!.evm!.storage.get(HAM_SETTINGS.contract)!.set(slotKey('0x0'), word('0x9999999999999999999999999999999999999999'));
+    });
+    const r = await checkReviewedPrograms({ fetch: repointed.fetch, now: NOW, pause: instant, record: hidden });
+    expect(r.failures).toContain(want);
+    expect(r.verdict).toBe('failed');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    expect(r.affects.some((a) => a.startsWith(`${HAM_SETTINGS.id} `))).toBe(true);
+    // Twice under one label at one slot: both problems.
+    const conn = HAM_SETTINGS.words.find((w) => w.label === 'connection')!;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === HAM_SETTINGS.id && p.kind === 'evm-storage' ? { ...p, words: [...p.words, conn] } : p)))).toEqual([want, `reviewed-programs ${HAM_SETTINGS.id}: slot 0x0 is recorded twice (connection and connection)`]);
+  });
+
+  it('a slot out of shape (not 0x and 1 to 64 hex digits) is a record problem, never compared as text', () => {
+    const add = (slot: string) => withPrograms((p) => (p.id === VALIDATORS_SONIC.id && p.kind === 'evm-storage' ? { ...p, words: [...p.words, { label: 'extra', slot, value: ZERO_WORD }] } : p));
+    for (const slot of ['0', ' 0x0', `0x${'0'.repeat(65)}`, '0x', '0x0g', '']) {
+      expect(recordNetworkProblems(add(slot)), JSON.stringify(slot)).toEqual([`reviewed-programs ${VALIDATORS_SONIC.id}: extra's slot ${JSON.stringify(slot)} is out of shape (0x and 1 to 64 hex digits)`]);
+    }
+    for (const slot of [`0x${'0'.repeat(64)}`, '0xABC', `0x${'f'.repeat(64)}`]) expect(recordNetworkProblems(add(slot)), slot).toEqual([]);
+  });
+
   it('a wrongly keyed spoke fails the whole check, and its programs are affected', async () => {
     const { base, stellar: xlm, sonic } = RECORD.networks;
     const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });

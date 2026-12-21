@@ -10402,7 +10402,9 @@ check holds the record's shape to the tables: the hub asset manager's settings n
 of `packages/core/src/sodax-hub-assets.ts` (an `assets[relay id][…]` word); the message layer `connection` names has
 its proxy and validator set recorded on Sonic and on every EVM spoke (at the network record's own `messageLayer` where
 it has one: BNB Chain's), and Sonic's set has one per Sodax network
-(`perChain[relay id]`); no slot is recorded twice in one storage record (two words at one slot, under two labels);
+(`perChain[relay id]`); in one storage record every slot is in shape (`0x` and 1 to 64 hex digits), and no slot
+and no label is recorded twice (the read keeps one value per label, so a second word under a label would hide the
+first's slot);
 a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
 owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. A
 failure names the record, which is then affected. Each network's owner Safe is

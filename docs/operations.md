@@ -309,13 +309,15 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
   `sui` block; the vault page's policy has no mainnet host; the `/approve` page's `connect-src` is now `https://mainnet.base.org
   https://arb1.arbitrum.io https://horizon.stellar.org` and the four test-network hosts ("Check after the deploy",
   "EVM preview").
-- **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1
-  (Chromium, Firefox and WebKit, "EVM transaction preview", "Check after the deploy"); the Safari approval-reload
-  check; the "Try again" stuck-popup check in real Safari; 3 timed passkey sign-ins with the demo's diagnostics; and
+- **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1,
+  in Chrome only ("EVM transaction preview", "Check after the deploy"); 3 timed passkey sign-ins with the demo's diagnostics; and
   the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
   this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
   governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
   passed.
+- **Paused until mainnet preparation** (D1205, the Tech Lead 2026-12-21): the same preview check in Firefox and
+  Safari/WebKit, the Safari approval-reload check (D1155) and the "Try again" stuck-popup check in real Safari (D1128
+  point 1). The e2e suite still runs all three browsers. They return with `mainnet-readiness.md` 6.10.
 - **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
   stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
 - `envs/sandbox-dev.json` unchanged.
@@ -4518,7 +4520,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://arb1.arbitrum.io
 https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
-https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
+https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (by hand in Chrome only until mainnet preparation; Firefox and
+Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
 Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no

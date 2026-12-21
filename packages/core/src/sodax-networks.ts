@@ -248,7 +248,7 @@ export interface SodaxUsdcVaultHubMember {
  * which the vault holds directly, with no hub asset in front of it. Kept apart from the spoke members: it is on no
  * spoke network, nothing deposits it on a spoke, and a bridge delivers it only for a caller whose listing's `hub`
  * member lists it (sodax-deposit.ts). The vault's `tokenInfo` for it, read 2026-12-21 from both Sonic providers
- * (test/fixtures/sodax-sonic-vault-reads.json): 6 decimals, supported, no deposit or withdrawal fee, at most 1,000,000
- * USDC a deposit.
+ * (test/fixtures/sodax-sonic-vault-reads.json): 6 decimals, supported, no deposit or withdrawal fee, and a cap of
+ * 1,000,000 USDC on what the vault holds of it in total (not on one deposit; about 962,957 USDC of room then).
  */
 export const SODAX_USDC_VAULT_HUB_MEMBER: SodaxUsdcVaultHubMember = Object.freeze({ hubAsset: '0x29219dd400f2Bf60E5a23d13Be72B486D4038894', decimals: 6 });

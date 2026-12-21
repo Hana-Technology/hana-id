@@ -20,9 +20,10 @@ import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
 import { SOLANA_MAINNET_GENESIS_HASH, decodeSolanaTransaction } from '../src/solana/codec.ts';
-import { SODAX, type SodaxAssetListing, type SodaxHubListing, type SodaxReceivers, readSodaxDeposit, readSodaxSolanaDeposit, readSodaxSuiDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { SODAX, type SodaxAssetListing, type SodaxHubListing, type SodaxReceivers, checkSodaxVaultMembers, readSodaxDeposit, readSodaxSolanaDeposit, readSodaxSuiDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
-import { SODAX_USDC_VAULT_HUB_MEMBER, SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
+import { SODAX_USDC_VAULT_HUB_MEMBER, SODAX_USDC_VAULT_MEMBERS, type SodaxUsdcVaultMember } from '../src/sodax-networks.ts';
+import { SODAX_SONIC_USDC } from '../src/sodax-sonic-bridge.ts';
 import { SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/sui/codec.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
@@ -109,6 +110,21 @@ describe('the vault’s member on Sonic', () => {
     expect(SODAX_SONIC_TOKENS.tokens[USDC]).toMatchObject({ symbol: 'USDC', decimals: SODAX_USDC_VAULT_HUB_MEMBER.decimals });
     expect(SODAX_USDC_VAULT_MEMBERS.some((m) => m.hubAsset.toLowerCase() === USDC.toLowerCase())).toBe(false);
     expect(SODAX.bridge.usdc.some((m) => m.hubAsset.toLowerCase() === USDC.toLowerCase())).toBe(false);
+    // One pin for both directions: the reader of a bridge from Sonic takes its USDC from this member.
+    expect(SODAX_SONIC_USDC).toEqual({ address: SODAX_USDC_VAULT_HUB_MEMBER.hubAsset, decimals: SODAX_USDC_VAULT_HUB_MEMBER.decimals });
+  });
+
+  it('the load-time check refuses a spoke member at the hub member’s address, a member twice, or one on no network', () => {
+    expect(() => checkSodaxVaultMembers(SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_HUB_MEMBER)).not.toThrow();
+    const base = SODAX_USDC_VAULT_MEMBERS.find((m) => m.network === 'base')!;
+    const BROKEN: readonly (readonly [string, readonly SodaxUsdcVaultMember[], { hubAsset: string }])[] = [
+      ['the hub member is Base’s hub USDC', SODAX_USDC_VAULT_MEMBERS, { hubAsset: base.hubAsset }],
+      ['the hub member is Base’s hub USDC, in lower case', SODAX_USDC_VAULT_MEMBERS, { hubAsset: base.hubAsset.toLowerCase() }],
+      ['a spoke member at Sonic’s USDC', [...SODAX_USDC_VAULT_MEMBERS.filter((m) => m !== base), { ...base, hubAsset: USDC }], SODAX_USDC_VAULT_HUB_MEMBER],
+      ['two members on one network', [...SODAX_USDC_VAULT_MEMBERS, { ...base, hubAsset: OTHER_EVM }], SODAX_USDC_VAULT_HUB_MEMBER],
+      ['a member on no network', [...SODAX_USDC_VAULT_MEMBERS, { network: 'sonic' as SodaxUsdcVaultMember['network'], hubAsset: OTHER_EVM, decimals: 6 }], SODAX_USDC_VAULT_HUB_MEMBER],
+    ];
+    for (const [what, members, hub] of BROKEN) expect(() => checkSodaxVaultMembers(members, hub), what).toThrow('Sodax networks: a vault member on no network, or listed twice');
   });
 
   it('matches the vault’s recorded tokenInfo: supported, no deposit or withdrawal fee, the same decimals, room for demo amounts', () => {
@@ -119,11 +135,34 @@ describe('the vault’s member on Sonic', () => {
     expect(VAULT_READS.providers.map((p) => p.url)).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com']);
     const info = VAULT_READS['tokenInfo(usdc)'];
     expect(info).toEqual({ decimals: SODAX_USDC_VAULT_HUB_MEMBER.decimals, depositFee: '0', withdrawalFee: '0', maxDeposit: '1000000000000', isSupported: true });
-    // At most 1,000,000 USDC a deposit, and the vault held about 37,042 USDC: far above the demo's $9.99.
-    expect(BigInt(info.maxDeposit)).toBeGreaterThan(10n ** 6n * 10n);
-    expect(BigInt(VAULT_READS['usdc.balanceOf(vault)'])).toBeGreaterThan(10n ** 6n * 10n);
-    // The rate-limit contract: an ERC-1967 proxy owned by Sodax's Safe on Sonic (its limits not read).
+    // `maxDeposit` caps the vault's total holding of Sonic's USDC (not one deposit): the room left is the cap less what
+    // it held, about 962,957 USDC. A bridge to Sonic withdraws: the vault held about 37,042 USDC. Both far above $9.99.
+    const held = BigInt(VAULT_READS['usdc.balanceOf(vault)']);
+    expect(VAULT_READS.maxDeposit.heldUsdc).toBe(VAULT_READS['usdc.balanceOf(vault)']);
+    expect(BigInt(VAULT_READS.maxDeposit.roomUsdc)).toBe(BigInt(info.maxDeposit) - held);
+    expect(BigInt(VAULT_READS.maxDeposit.roomUsdc)).toBeGreaterThan(10n ** 6n * 10n);
+    expect(held).toBeGreaterThan(10n ** 6n * 10n);
+    // The rate-limit contract: an ERC-1967 proxy owned by Sodax's Safe on Sonic.
     expect(VAULT_READS['rateLimits()']).toMatchObject({ proxyBytes: 163, eip1967Admin: ZERO, 'owner()': '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f' });
+  });
+});
+
+describe('the vault’s withdraw pays its caller (a real withdrawal on Sonic, recorded)', () => {
+  const W = VAULT_READS.withdrawPaysTheCaller;
+  const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const word = (a: string): string => `0x${a.slice(2).toLowerCase().padStart(64, '0')}`;
+
+  it('the caller burns its sodaUSDC and the vault sends it the USDC, rounded down to 6 decimals: so call four is needed', () => {
+    expect([W.status, W.block, W.tx]).toEqual(['0x1', 84_400_837, '0xd40868b4d4ffb904b10d1cd8e963fecf0eb6c922c1d883884f616893b4b3fc60']);
+    // The burn: a sodaUSDC (the vault's own share token) Transfer from the caller to the zero address.
+    expect(W.logs.burn).toMatchObject({ address: VAULT.toLowerCase(), topics: [TRANSFER, word(W.caller), word(ZERO)] });
+    expect(BigInt(W.logs.burn.data)).toBe(BigInt(W.sharesBurned));
+    // The payout: Sonic's USDC Transfer from the vault straight to that same caller, no one in between.
+    expect(W.logs.payout).toMatchObject({ address: USDC.toLowerCase(), topics: [TRANSFER, word(VAULT), word(W.caller)] });
+    expect(BigInt(W.logs.payout.data)).toBe(BigInt(W.usdcReceived));
+    // 4.925e18 − 1 shares for 4,924,999 USDC: the 18-decimal amount divided by 10^12, rounded down.
+    expect(BigInt(W.sharesBurned)).toBe(4_925n * 10n ** 15n - 1n);
+    expect(BigInt(W.usdcReceived)).toBe(BigInt(W.sharesBurned) / 10n ** 12n);
   });
 });
 

@@ -161,13 +161,19 @@ function checkedNetworks(): { readonly stellar: SodaxStellarNetwork; readonly su
   ) {
     throw new Error('Sodax networks: the reader reads exactly one Solana network, named exactly');
   }
-  // One member per network, each hub asset once: the bridge finds a network's member by its network.
-  const members = SODAX_USDC_VAULT_MEMBERS;
-  // The hub member is no spoke member's hub asset: a withdrawal names one member or the other, never both.
-  if (!members.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique([...members, SODAX_USDC_VAULT_HUB_MEMBER].map((m) => m.hubAsset.toLowerCase())) || !unique(members.map((m) => m.network))) {
+  checkSodaxVaultMembers(SODAX_USDC_VAULT_MEMBERS, SODAX_USDC_VAULT_HUB_MEMBER);
+  return { stellar: stellar[0] as SodaxStellarNetwork, sui: sui[0] as SodaxSuiNetwork, solana: solana[0] as SodaxSolanaNetwork };
+}
+/**
+ * The vault's members as the bridge needs them, checked when this module loads (and by test, with sets that break each
+ * rule): each spoke member on a Sodax network, one per network, and every hub asset once, the hub member's (Sonic's
+ * USDC) included, so a withdrawal names one member or the other, never both. Throws for anything else.
+ */
+export function checkSodaxVaultMembers(members: readonly SodaxUsdcVaultMember[], hubMember: { readonly hubAsset: string }): void {
+  const unique = (values: readonly unknown[]): boolean => new Set(values).size === values.length;
+  if (!members.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique([...members, hubMember].map((m) => m.hubAsset.toLowerCase())) || !unique(members.map((m) => m.network))) {
     throw new Error('Sodax networks: a vault member on no network, or listed twice');
   }
-  return { stellar: stellar[0] as SodaxStellarNetwork, sui: sui[0] as SodaxSuiNetwork, solana: solana[0] as SodaxSolanaNetwork };
 }
 const { stellar: STELLAR_NETWORK, sui: SUI_NETWORK, solana: SOLANA_NETWORK } = checkedNetworks();
 export { SUI_NETWORK as SODAX_SUI, SOLANA_NETWORK as SODAX_SOLANA };

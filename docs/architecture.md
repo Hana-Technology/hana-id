@@ -5060,8 +5060,9 @@ on the source network, and the user's hub wallet runs the hub calls.
 - **The bridge's members.** `sodax-networks.ts` `SODAX_USDC_VAULT_MEMBERS` are the vault's spoke members (one per
   network, each a network's USDC hub asset and its decimals), as before. `SODAX_USDC_VAULT_HUB_MEMBER` is the vault's
   member on Sonic itself, kept apart from them: Sonic's own USDC `0x2921…8894` (Circle's), 6 decimals, which the vault
-  holds directly with no hub asset in front of it. `checkedNetworks` refuses a spoke member with the same address.
-  `SODAX.bridge.usdc` (the spoke members with their networks' facts) is unchanged.
+  holds directly with no hub asset in front of it. `checkSodaxVaultMembers` (run when the module loads) refuses a spoke
+  member with the same address. `SODAX.bridge.usdc` (the spoke members with their networks' facts) is unchanged. The
+  reader of a bridge from Sonic (`sodax-sonic-bridge.ts` `SODAX_SONIC_USDC`) derives its USDC from this member: one pin.
 - **The check.** `sodax-deposit.ts` `checkBridgeCalls` finds the source (the deposit's own network's member) and hands
   the four hub calls to `checkBridgeVaultCalls` (the same order and words as before; the reader of a bridge that starts
   on Sonic will share it). The first two calls are today's: `approve(vault, amount)` on the source's hub asset and
@@ -5074,13 +5075,22 @@ on the source network, and the user's hub wallet runs the hub calls.
   other withdrawal is read as before.
 - **The reading.** Today's `SodaxBridge`, with `toChain` "Sonic" (`SODAX_HUB_DESTINATION.name`) and the recipient the
   user's EVM address (EIP-55).
+- **Why the fourth call.** The vault's `withdraw` pays its caller: a real withdrawal on Sonic (tx `0xd408…fc60`,
+  recorded in the fixture below, both providers) burned the caller's sodaUSDC and sent the USDC from the vault straight
+  to that caller, rounded down to 6 decimals. So the withdrawal leaves the USDC in the user's hub wallet, and only the
+  plain transfer after it delivers it to the user.
 - **The vault, read 2026-12-21** (both Sonic providers, `packages/core/test/fixtures/sodax-sonic-vault-reads.json`):
-  `tokenInfo(Sonic's USDC)` 6 decimals, no deposit or withdrawal fee, at most 1,000,000 USDC a deposit, supported;
-  the vault held about 37,042 USDC of it. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation
-  `0xda89…e41a`, 11,422 bytes) owned by Sodax's Safe on Sonic. Its source was not read, so its limit for Sonic's USDC
-  is not known, and it is not on the upgrade watch yet. A bridge to Sonic that the vault can't pay (short of USDC, or
-  over a limit) fails on the hub after the source deposit, and the USDC waits in the user's hub wallet, as for any
-  bridge today.
+  `tokenInfo(Sonic's USDC)` 6 decimals, no deposit or withdrawal fee, supported, and `maxDeposit` 1,000,000 USDC. That
+  is a cap on what the vault holds of Sonic's USDC in total, not on one deposit: it held about 37,042 USDC, so about
+  962,957 USDC of room. Once the vault is full, a deposit of Sonic's USDC (a bridge from Sonic) fails on the hub; a
+  bridge to Sonic deposits the source's hub asset (under that member's own cap) and needs the vault to hold the USDC
+  it withdraws. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation `0xda89…e41a`, 11,422 bytes)
+  owned by Sodax's Safe on Sonic, not on the upgrade watch yet. Its verified source (read for the USDT bridge
+  piece, `RateLimits` on SonicScan) limits a vault's share supply and a holder's share balance, nothing per token:
+  the USDC vault has a floor of 100,000 sodaUSDC of supply, which a bridge can't trip (it mints and burns the same
+  shares), and any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults. A bridge
+  to Sonic that the hub can't complete (the vault full or short of USDC, or paused) fails on the hub after the source
+  deposit, and the USDC waits in the user's hub wallet, as for any bridge today.
 
 Tests: `packages/core/test/sodax-bridge-to-sonic.test.ts` (the SDK's own bridges to Sonic from Base, Arbitrum,
 Stellar, Sui and Solana, `fixtures/sodax-sonic-bridges.json` built by `capture-sodax-sonic-bridges.mjs`, each read

@@ -48,7 +48,7 @@ import {
   SUI_MAINNET_CHAIN_IDENTIFIER,
   from0xHex,
 } from '@hana-id/core';
-import { type DecodedApproval, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
+import { type DecodedApproval, type OwnSpender, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
@@ -74,7 +74,7 @@ import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
-import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, sodaxSonicRouterWallet, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
+import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, SODAX_SONIC_OWN_WALLET_NAME, sodaxSonicRouterWallet, sonicOwnRouterWalletSpender, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
 import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
@@ -268,7 +268,7 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
  * Who may spend an approval to the user's own Sodax wallet on Sonic (the approval before a bridge from Sonic), in the
  * "What changes" card's "Who can spend it" row, under the vault's Sonic switch.
  */
-export const OWN_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
+export const OWN_ROUTER_WALLET_NAME = SODAX_SONIC_OWN_WALLET_NAME;
 /** TEST_APP_DEMO_DETAILS with Sonic in its list of networks, under the vault's Sonic switch. */
 export const TEST_APP_DEMO_DETAILS_WITH_SONIC = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum, Sonic and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
@@ -840,13 +840,19 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     demoOn(msg) && msg.mainnetDemoSonic === true && env.evmMainnetPreview !== undefined && Object.hasOwn(env.evmMainnetPreview, String(MAINNET_DEMO_SONIC_CHAIN_ID));
   const demoConfigOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): MainnetDemoConfig => mainnetDemoConfig(demoSonicOn(msg));
   /**
-   * Under the Sonic switch, a request on Sonic names the user's own Sodax wallet there (derived here from the request's
-   * address, the one the approval binds) as "your Sodax wallet on Sonic" wherever it is the spender.
+   * Under the Sonic switch, a request on Sonic names the user's own Sodax wallet there (derived here from the vault's
+   * address for the request, the user's own, the one the approval binds; never from the request's own fields) as "your
+   * Sodax wallet on Sonic" wherever it is the spender. An approval to it of a token the demo allows reads it as a
+   * checked spender too (`ownSpender`), only while the code every router wallet runs is pinned in the upgrade watch's
+   * record (sonicOwnRouterWalletSpender) and only when the window's own assessment accepts the request (`assessedOk`):
+   * an approval the demo refuses (unlimited, an `increaseAllowance`, S sent beside it) never gets the name.
    */
-  const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval): { namedSpender: { id: string; name: string } } | null => {
+  const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval, assessedOk: () => boolean): { namedSpender: { id: string; name: string }; ownSpender?: OwnSpender } | null => {
     if (!demoSonicOn(msg) || decoded.kind !== 'evm_tx' || decoded.chainId !== MAINNET_DEMO_SONIC_CHAIN_ID) return null;
     try {
-      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME } };
+      const own = sonicOwnRouterWalletSpender(msg.address, demoConfigOf(msg));
+      if (own !== null && !assessedOk()) return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME } };
+      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME }, ...(own ? { ownSpender: own } : {}) };
     } catch {
       return null;
     }
@@ -1305,6 +1311,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // The staff mainnet demo's EVM preview: only in a build with `evmMainnetPreview`, for a request on one of its
     // chains that the vault opened under the demo and that the window's own assessment of the bytes accepts (the
     // three-part gate, mainnetDemoPreviewWanted). Otherwise nothing of it runs and nothing is fetched for it.
+    // The window's own assessment of the bytes under the demo (what the vault will hold them to): the preview's gate,
+    // and the router wallet's checked name (only for a request the demo accepts).
+    const demoAssessedOk = (): boolean => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown', undefined, undefined, demoConfigOf(msg)).ok;
     const mainnetPreview =
       decoded?.kind === 'evm_tx' &&
       mainnetDemoPreviewWanted(env, {
@@ -1312,7 +1321,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         testApp: msg.testApp === true,
         mainnetDemo: demoOn(msg),
         demoNetwork: demoNetworkOf(decoded, demoConfigOf(msg)) !== null,
-        assessedOk: () => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown', undefined, undefined, demoConfigOf(msg)).ok,
+        assessedOk: demoAssessedOk,
         pinnedTarget: () => sonicPreviewTarget(decoded.tx, demoConfigOf(msg)),
       });
     const forThis: WindowPreview | null =
@@ -1390,7 +1399,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(routerWalletOf(msg, decoded) ?? {}) })
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(routerWalletOf(msg, decoded, demoAssessedOk) ?? {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

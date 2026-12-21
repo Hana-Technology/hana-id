@@ -265,6 +265,22 @@ export interface SummaryContext {
    * the Tech Lead, or that waits on an open question, is absent (reviewed-programs.ts).
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[]; readonly notes?: Readonly<Record<string, string>> };
+  /**
+   * A spender of the signer's own that the caller has worked out itself, never from the request (the staff demo on
+   * Sonic: the user's own Sodax router wallet, mainnet-demo.ts sonicOwnRouterWalletSpender). Only an EVM transaction
+   * on `chainId` whose call is an `approve` or `increaseAllowance` of one of `tokens` to exactly `address` names it, as
+   * a verified contract is named: "{name} ({address}, checked by Journear)". Anything else reads as before.
+   */
+  readonly ownSpender?: OwnSpender;
+}
+
+/** A spender of the signer's own (SummaryContext.ownSpender). */
+export interface OwnSpender {
+  readonly chainId: number;
+  readonly address: string;
+  readonly name: string;
+  /** The tokens (EVM addresses, any case) whose approval to `address` names it. */
+  readonly tokens: readonly string[];
 }
 
 const APP = { kind: 'app' } as const;
@@ -577,13 +593,28 @@ function tokenName(contract: string, token: KnownToken | null): SummaryText {
 /** For a listed token named by its symbol: which contract that is, so the contract is always in view. */
 const tokenContractLine = (contract: string, token: KnownToken): SummaryText => realTokenLine(contract, token);
 
-/** Who would be allowed to take: a verified contract by name, else its address, said to be unchecked. */
-function spenderOf(chain: ContractChain | null, address: string): SummaryText {
+/**
+ * Who would be allowed to take: a verified contract by name, else its address, said to be unchecked. `approved`: for
+ * an `approve` or `increaseAllowance` (the only calls that may name it), its token and the signer's own spender
+ * (SummaryContext.ownSpender), named only on its own chain, for its own address and one of its tokens.
+ */
+function spenderOf(chain: ContractChain | null, address: string, approved?: { readonly token: string; readonly own: OwnSpender | undefined }): SummaryText {
+  const own = approved?.own;
+  if (own && approved && chain?.kind === 'evm' && chain.chainId === own.chainId && sameEvm(address, own.address) && own.tokens.some((t) => sameEvm(t, approved.token))) return [strong(own.name), ' (', code(address, 'spender'), ', checked by Journear)'];
   const v = chain ? verifiedContract(chain, address) : null;
   if (v) return [strong(v.name), ' (', code(address, 'spender'), ', checked by Journear)'];
   if (ZERO_ADDRESS.test(address)) return [code(address, 'spender'), ' (an address no one controls)'];
   return [code(address, 'spender'), ' (not checked by Journear)'];
 }
+
+/**
+ * A spender that starts a sentence: a name with its first letter as a capital (the signer's own spender's name begins
+ * "your"; every verified contract's name already begins with a capital). Mid-sentence ("Lets …") it is as it is.
+ */
+const sentenceStart = (t: SummaryText): SummaryText => {
+  const [first, ...rest] = t;
+  return first !== undefined && typeof first !== 'string' && first.kind === 'strong' ? [strong(first.text.charAt(0).toUpperCase() + first.text.slice(1)), ...rest] : t;
+};
 
 /**
  * The warning for a permission to spend the user's tokens (ERC-20 approve and increaseAllowance, EIP-2612 and Permit2
@@ -593,6 +624,7 @@ function spenderOf(chain: ContractChain | null, address: string): SummaryText {
  * an NFT's item number.
  */
 function spendWarning(spender: SummaryText, contract: string, token: KnownToken | null, amount: bigint, typeMax: bigint, opts: { more?: boolean; nftToo?: boolean; via?: string; once?: boolean; owner?: string } = {}): SummaryWarning {
+  const lead = sentenceStart(spender);
   const via = opts.via ? ` ${opts.via}` : '';
   // `owner`: the tokens are someone else's (a Soroban approve `from` another account): never "your".
   const yours: SummaryText = opts.owner ? ['the ', ...tokenName(contract, token), ' held by ', code(opts.owner, 'owner')] : token ? [`your ${token.symbol}`] : ['your ', ...tokenName(contract, token)];
@@ -603,7 +635,7 @@ function spendWarning(spender: SummaryText, contract: string, token: KnownToken 
     return {
       level: 'danger',
       code: 'unlimited_spend',
-      text: [how, ' ', ...spender, ' could take all ', ...yours, via, opts.once ? '.' : ', now or later.', ' Approve only if you trust them completely.'],
+      text: [how, ' ', ...lead, ' could take all ', ...yours, via, opts.once ? '.' : ', now or later.', ' Approve only if you trust them completely.'],
       short: ['Lets ', ...spenderShort(spender), ' take all ', ...yours, via],
     };
   }
@@ -613,7 +645,7 @@ function spendWarning(spender: SummaryText, contract: string, token: KnownToken 
   // D974's second pass: one sentence (it was "This lets {spender} take up to {amount} from your account. The permission
   // lasts until they've used it all or you cancel it elsewhere.").
   const lasts: SummaryText = opts.once ? ['.'] : [', until they’ve used it all or you cancel it elsewhere.'];
-  return { level: 'warning', code: 'spend_permission', text: [...spender, ' can', ...bound, via, ...lasts, ...nft], short: ['Lets ', ...spenderShort(spender), ` take ${opts.more ? 'a further ' : 'up to '}`, ...much, via] };
+  return { level: 'warning', code: 'spend_permission', text: [...lead, ' can', ...bound, via, ...lasts, ...nft], short: ['Lets ', ...spenderShort(spender), ` take ${opts.more ? 'a further ' : 'up to '}`, ...much, via] };
 }
 
 // ---- EVM ----
@@ -673,8 +705,8 @@ const demoCheckIn = (to: string, inBatch = false): Draft => ({
  * (title, lines, spend and collection warnings) stays, as what the call says it does; its card is an unknown call's
  * (exactMovement). The same name on a listed token or a verified contract reads as before.
  */
-function evmCall(chainId: number, tx: EvmCallInput, me: string): Draft {
-  const d = evmCallReading(chainId, tx, me);
+function evmCall(chainId: number, tx: EvmCallInput, me: string, own?: OwnSpender): Draft {
+  const d = evmCallReading(chainId, tx, me, own);
   // A reading that is already not explainable already has its red line (multicall, a long batch).
   if (tx.call === null || tx.to === null || !d.explainable || knownContract({ kind: 'evm', chainId }, tx.to)) return d;
   // D1011: a function read only by its name ("use the program …") claims nothing in its title or line, so its red
@@ -710,7 +742,7 @@ function withClaimLine(warnings: readonly SummaryWarning[], line: SummaryWarning
   return [...grants, line, ...warnings.filter((w) => !grants.includes(w))];
 }
 
-function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
+function evmCallReading(chainId: number, tx: EvmCallInput, me: string, own?: OwnSpender): Draft {
   const to = tx.to as string;
   const chain: ContractChain = { kind: 'evm', chainId };
   const lines: SummaryText[] = [];
@@ -767,13 +799,13 @@ function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
         }
         return { headline: [APP, ' wants to cancel ', code(spender, 'permission'), '’s permission to take your ', ...tokenName(to, token)], lines, warnings, explainable: true };
       }
-      warnings.push(spendWarning(spenderOf(chain, spender), to, token, amount, UINT256_MAX, { nftToo: true }));
+      warnings.push(spendWarning(spenderOf(chain, spender, { token: to, own }), to, token, amount, UINT256_MAX, { nftToo: true }));
       return { headline: [APP, ' wants you to let someone else spend your ', ...tokenName(to, token)], lines, warnings, explainable: true };
     }
     case 'increaseAllowance(address,uint256)': {
       const spender = abiAddr(a[0]) as string;
       const amount = abiUint(a[1]) as bigint;
-      if (amount > 0n) warnings.push(spendWarning(spenderOf(chain, spender), to, token, amount, UINT256_MAX, { more: true }));
+      if (amount > 0n) warnings.push(spendWarning(spenderOf(chain, spender, { token: to, own }), to, token, amount, UINT256_MAX, { more: true }));
       return { headline: [APP, ' wants you to let someone else spend more of your ', ...tokenName(to, token)], lines, warnings, explainable: true };
     }
     case 'decreaseAllowance(address,uint256)': {
@@ -825,13 +857,13 @@ function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
   }
 }
 
-function evmTx(chainId: number, tx: DecodedEvmTx, me: string): ApprovalSummary {
+function evmTx(chainId: number, tx: DecodedEvmTx, me: string, own?: OwnSpender): ApprovalSummary {
   const base = { fee: rowValue(upTo(evmNative(chainId, tx.maxFeeWei))), network: evmNetwork(chainId) };
   if (tx.to === null) {
     return { ...base, headline: [APP, ' wants to create a new program'], lines: tx.value > 0n ? [['It also sends ', strong(evmNative(chainId, tx.value)), ' to the new program.']] : [], warnings: [{ ...cannotTell('warning', 'it creates a new program Journear can’t read'), code: 'contract_creation' }], explainable: false };
   }
   if (tx.data === '0x') return { ...base, headline: [APP, ' wants to send ', strong(evmNative(chainId, tx.value)), ' to ', ...evmWho(tx.to, me)], lines: [], warnings: [], explainable: true };
-  return { ...base, ...aloneCall(evmCall(chainId, tx, me), tx.to) };
+  return { ...base, ...aloneCall(evmCall(chainId, tx, me, own), tx.to) };
 }
 
 // ---- sponsored EVM actions (D831, D850) ----
@@ -2612,7 +2644,8 @@ function rawSigning(): ApprovalSummary {
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   switch (decoded.kind) {
     case 'evm_tx':
-      return evmTx(decoded.chainId, decoded.tx, ctx.address);
+      // The signer's own spender is read for a single EVM transaction only (spenderOf checks its chain).
+      return evmTx(decoded.chainId, decoded.tx, ctx.address, ctx.ownSpender);
     case 'evm_sponsored':
       return sponsoredAction(decoded, ctx.address);
     case 'eip712':

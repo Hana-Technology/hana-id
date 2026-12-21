@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type OwnSpender, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1804,10 +1804,20 @@ export interface ApprovalRenderContext extends NearRenderContext {
   /**
    * A spender the page names in its "Who gets the permission" row (the staff mainnet demo on Sonic: the user's own Sodax
    * wallet there, derived from the user's address by the page itself, never taken from the request). A request on
-   * Sonic gets no "What changes" card, so the card never names it.
-   * Display only: the summary, its warnings and the preview read the request as before.
+   * Sonic gets no "What changes" card while Sonic's tokens await the Tech Lead; once one is listed, the card's "Who can
+   * spend it" row shows the address only, as it does for a verified contract.
+   * Display only: the summary, its warnings and the preview read the request as before (`ownSpender` is what the
+   * summary reads).
    */
   readonly namedSpender?: { readonly id: string; readonly name: string };
+  /**
+   * The same wallet as a spender the summary names as checked (core's OwnSpender, from mainnet-demo.ts
+   * sonicOwnRouterWalletSpender: derived by the page from the user's address, never from the request, and only while
+   * the code every router wallet runs is pinned, and only for a request the window's own demo assessment accepts): an
+   * approval of a token the demo allows to it reads "{name} ({address},
+   * checked by Journear)", as a verified contract's does. Absent: as before.
+   */
+  readonly ownSpender?: OwnSpender;
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -2082,6 +2092,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}),
     ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}),
     ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list, notes: ctx.reviewedPrograms.notes } } : {}),
+    ...(ctx.ownSpender ? { ownSpender: ctx.ownSpender } : {}),
   });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its

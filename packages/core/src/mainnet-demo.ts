@@ -926,13 +926,24 @@ export interface SonicSwapTerms {
 const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_DEMO, 'hub') ? (MAINNET_DEMO as { readonly hub?: SodaxHubListing<DemoAsset> }).hub : undefined;
 
 /**
+ * The book's asset `asset` is valued at, as pricedDemoAsset values it: the entry's `priceAsset` where it names one, else
+ * its symbol; undefined when the book has no such asset (then nothing values it).
+ */
+function bookAssetOf(asset: DemoAsset): MainnetDemoAsset | undefined {
+  const name = (asset as { readonly priceAsset?: string }).priceAsset ?? asset.symbol;
+  return (MAINNET_DEMO_ASSETS as readonly string[]).includes(name) ? (name as MainnetDemoAsset) : undefined;
+}
+
+/**
  * A Sonic payout's floor, as liveSwapFloor's (null when either side's price is the fixed table's): the output is the
  * entry of `hub` (default: the demo's own, none yet) that the intent's token names on Sonic, by its address there (S
  * for the zero address), never by hub asset. `unlisted` (nothing to value it with) is refused.
  */
 export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
   const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, terms.outputToken))?.[1];
-  if (!output || !isDemoSymbol(output.symbol) || !isDemoSymbol(terms.input.symbol)) return 'unlisted';
-  if (prices.assets[terms.input.symbol].source !== 'live' || prices.assets[output.symbol].source !== 'live') return null;
+  const outputBook = output === undefined ? undefined : bookAssetOf(output);
+  const inputBook = bookAssetOf(terms.input);
+  if (!output || outputBook === undefined || inputBook === undefined) return 'unlisted';
+  if (prices.assets[inputBook].source !== 'live' || prices.assets[outputBook].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }

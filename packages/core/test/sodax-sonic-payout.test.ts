@@ -260,7 +260,7 @@ describe('the intent’s terms on a payout on Sonic: the same as on every networ
 
 describe('the demo’s swap floor on a Sonic output', () => {
   const usd = (n: number) => BigInt(Math.round(n * 1e6));
-  const priced = (symbol: string, decimals: number, price: number): DemoAsset => ({ symbol, decimals, priceUsdMicros: usd(price) }) as DemoAsset;
+  const priced = (symbol: string, decimals: number, price: number): DemoAsset => ({ symbol, priceAsset: symbol, decimals, priceUsdMicros: usd(price) }) as DemoAsset;
   /** The book with every asset live at the fixed table's prices. */
   const live = (): MainnetDemoPriceBook => {
     const b = fixedMainnetDemoPrices();
@@ -285,7 +285,7 @@ describe('the demo’s swap floor on a Sonic output', () => {
     expect(sonicSwapFloor(terms(OTHER_EVM, 1_000_000n), book, HUB)).toBe('unlisted');
     expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book)).toBe('unlisted');
     expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, undefined)).toBe('unlisted');
-    expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: priced('S', 18, 0.1), tokens: {} })).toBe('unlisted');
+    expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: priced('SODA', 18, 0.1), tokens: {} })).toBe('unlisted');
     // A hub asset is not a Sonic token: never found here, even one the demo lists.
     expect(sonicSwapFloor(terms(USDC.sodaxHubAsset!, 1_000_000n), book, HUB)).toBe('unlisted');
   });

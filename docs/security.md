@@ -8096,8 +8096,10 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
   candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
   pinned. There is no mode without Permit2: a chain is switched on
-  only once the standard Permit2 is deployed there and pinned. Arbitrum Sepolia's and Sonic testnet's pins are committed but await the Tech Lead's re-derive (operations.md "Permit2 code
-  hash pins"); neither reaches a window until its chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
+  only once the standard Permit2 is deployed there and pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
+  hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. Sonic testnet's pin was
+  re-derived by the Tech Lead on 2026-12-21, yet it too reaches no window: moving a chain into `PREVIEW_CHAINS` is a later reviewed change, after
+  a person's passing probe run. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
   the exact card one to one with what the transaction's own bytes promise (its value, the call's recipient and amount),
@@ -8373,9 +8375,10 @@ on a real transfer charged for its unused gas (a limit 10 or more over 21,000), 
 since few leave gas unused, and fails `not proven` without one). If Sonic starts honouring the override or changes either rule, runs
 fail closed (`unavailable`) until a reviewed change follows. Only two keyless providers with CORS answered
 `eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. The standard Permit2 was deployed on 14601 on
-2026-12-21 and its pin is committed, but it awaits the Tech Lead's re-derive (no explorer has its source verified there:
-the check is the code against Base Sepolia's pinned code, only the two immutables differing), so the chain stays out
-until that re-derive and a passing probe run (operations.md "Sonic testnet").
+2026-12-21 and its pin is committed, re-derived by the Tech Lead the same day (no explorer has its source verified there:
+the check is the code against Base Sepolia's pinned code, only the two immutables differing). The chain still stays out
+(not in `PREVIEW_CHAINS` or the manifest's list) until a person's passing probe run and a reviewed change that moves it
+(operations.md "Sonic testnet").
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

@@ -22,8 +22,8 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
   // Sonic testnet, a candidate (probe only; no manifest can name it): the standard Permit2, deployed there on 2026-12-21
   // (block 20,544,169), read the same day from three public endpoints (all equal); Base Sepolia's pinned code but for
-  // the two immutables (Sourcify had no verified copy on 14601 that day). Awaiting the Tech Lead's re-derive
-  // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
+  // the two immutables (Sourcify had no verified copy on 14601 that day). Re-derived by the Tech Lead the same day
+  // (docs/operations.md "Permit2 code hash pins"); it still reaches no window: the chain is not in PREVIEW_CHAINS.
   14601: '0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7',
 });
 
@@ -36,5 +36,4 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
  */
 export const PERMIT2_PINS_AWAITING_TECH_LEAD: readonly number[] = Object.freeze([
   421614, // Arbitrum Sepolia
-  14601, // Sonic testnet
 ]);

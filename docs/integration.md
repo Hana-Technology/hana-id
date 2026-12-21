@@ -358,6 +358,9 @@ a mainnet request is still refused.
   side of your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices
   are live (before, it covered the four EVM and Stellar ones). A demo swap whose minimum output is worth under 80% of
   its deposit is refused with `mainnet_demo_low_minimum` ([section 12](#12-test-and-live-keys)).
+- Changed: a `4001` with no `data.reason` has `userMessage` "Not signed. Try again." (it had "You rejected this in
+  Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`
+  keep). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
 
 **Upgrading from 0.9.0 to 0.10.0:**
 
@@ -3491,6 +3494,7 @@ arrives as the window closes is `'rejected'` if Journear Passport took it first,
 window closed first. Reloading the window is no end: the request shows again. Journear Passport closing its own
 window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never makes it `'window_closed'`. The
 `code`, `message` and `userMessage` are the same for all three, so code that checks `code === 4001` works as before.
+From SDK 0.10.0 a `4001` with no reason has `userMessage` "Not signed. Try again.".
 
 ```ts
 hana.stellar.signTransaction(xdr).catch((e: unknown) => {

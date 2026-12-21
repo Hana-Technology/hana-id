@@ -41,7 +41,7 @@ export function signSolanaTransfer(seed: Uint8Array, messageBytes: Uint8Array, n
   if (checked.send === 'sodax') {
     const receivers = options.sodax?.receivers;
     // Only the session's own receivers (never the window's display-only mode), and both ends of the route reviewed:
-    // the source entry and the payout network's own (sodax-entry.ts liveSolanaRoute).
+    // the source entry and the payout network's own (sodax-route.ts liveSodaxRoute).
     if (!receivers || receivers === 'shown' || !liveSolanaRoute(checked.deposit.kind, solanaRouteTo(checked.deposit))) throw new Error(SOLANA_REFUSALS.solana_other_program);
   }
   const sig = toBytes(ed25519.sign(messageBytes, seed));

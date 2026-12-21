@@ -35,13 +35,14 @@ import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import { type DecodedApproval, UnreadSolanaDeposit, UnreadSuiDeposit, decodeApprovalRequest } from './decode/request.ts';
-import { liveSolanaRoute, solanaRouteTo } from './solana/sodax-entry.ts';
+import { liveSolanaRoute } from './solana/sodax-entry.ts';
+import { sodaxRouteTo } from './sodax-route.ts';
 import { SOLANA_SODAX_NEEDS_DATA } from './solana/sodax-transaction.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
 import type { SolanaCheckNetwork } from './solana/codec.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
 import { suiGasRule } from './sui/codec.ts';
-import { liveSuiDeposit } from './sui/sodax.ts';
+import { liveSuiRoute } from './sui/sodax.ts';
 import { from0xHex } from './bytes.ts';
 import {
   SODAX,
@@ -656,7 +657,8 @@ function assessSodaxSui(decoded: Extract<DemoSuiTx, { send: 'sodax' }>, value: V
   const whole = ctx.suiWholeCoin ? { wholeCoin: ctx.suiWholeCoin } : {};
   const r = readSodaxSuiDeposit(decoded.tx, SODAX_SUI.chainIdentifier, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs, ...whole });
   if (r.kind === 'unread') return refuse(r);
-  if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSuiDeposit(r.kind)) return cantValue('no live review for this Sui deposit');
+  // Both ends of the route reviewed: the source entry and the payout network's own (sodax-route.ts liveSodaxRoute).
+  if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSuiRoute(r.kind, sodaxRouteTo(r))) return cantValue('no live review for this Sui deposit');
   const { amount, asset, maxFee } = readDeposit(ctx, r);
   const sui = MAINNET_DEMO.sui.native;
   return [
@@ -677,8 +679,8 @@ function assessSodaxSolana(decoded: Extract<DemoSolanaTx, { send: 'sodax' }>, va
   // `needs_data` is not a reading: refused here, never valued or capped.
   if (r.kind === 'needs_data') throw new Refusal('mainnet_demo_unknown_call', SOLANA_SODAX_NEEDS_DATA);
   if (r.kind === 'unread') return refuse(r);
-  // Both ends of the route reviewed: the source entry and the payout network's own (sodax-entry.ts liveSolanaRoute).
-  if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSolanaRoute(r.kind, solanaRouteTo(r))) return cantValue('no live review for this Solana deposit');
+  // Both ends of the route reviewed: the source entry and the payout network's own (sodax-route.ts liveSodaxRoute).
+  if ((r.kind !== 'bridge' && r.kind !== 'swap') || !liveSolanaRoute(r.kind, sodaxRouteTo(r))) return cantValue('no live review for this Solana deposit');
   const { amount, asset, maxFee } = readDeposit(ctx, r);
   const sol = MAINNET_DEMO.solana.native;
   return [

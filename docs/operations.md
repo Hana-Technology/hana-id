@@ -309,9 +309,13 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
   `sui` block; the vault page's policy has no mainnet host; the `/approve` page's `connect-src` is now `https://mainnet.base.org
   https://arb1.arbitrum.io https://horizon.stellar.org` and the four test-network hosts ("Check after the deploy",
   "EVM preview").
-- **Owed (not yet done):** the timed passkey sign-in; the Safari approval reload; the EVM preview browser check
-  (Chromium, Firefox and WebKit); the COOP canary; the `sdk-v0.9.0` tag; `floor:refresh`; the Sodax demo's
-  stay-unlocked raise; the Tech Lead's acknowledgement of the watchdog's governance alert for the upgrade.
+- **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1
+  (Chromium, Firefox and WebKit, "EVM transaction preview", "Check after the deploy"); the Safari approval-reload
+  check; the "Try again" stuck-popup check in real Safari; 3 timed passkey sign-ins with the demo's diagnostics; and
+  the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
+  this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
+  governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
+  passed.
 - **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
   stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
 - `envs/sandbox-dev.json` unchanged.
@@ -4408,7 +4412,7 @@ answer as the engine does.
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
 auth pages with `evmPreview` (`HanaEnv`) and deploys them. Only `/approve` changes: its CSP `connect-src` (the meta
-policy and the auth Worker's header) gains the four origins after the mainnet demo's two. No API, vault, SDK,
+policy and the auth Worker's header) gains the four origins after the mainnet demo's three (Base, Arbitrum and Stellar). No API, vault, SDK,
 contract, migration, secret or Worker var outside the auth page Worker. For users: an approval window for an EVM
 transaction on Sepolia or Base Sepolia that Journear can't read exactly (no exact card, or one that says "and maybe
 more") shows "Checking what this would do…" and then the "Test run" card, or a quiet line ("Journear couldn't try
@@ -9143,7 +9147,7 @@ the people who sign in to the partner console and the few testers who must try G
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
 | 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/partner-start-here.md` open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
-| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). The partner checks the files with `shasum -a 256 -c SHA256SUMS` |
+| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them as the GitHub pre-release's addresses (D1195, [Tarballs for a partner](#releasing-the-sdk-packages)) or directly, with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). Send the sums again by a second channel (email or chat). The partner checks the files with `shasum -a 256 -c SHA256SUMS` and compares the sums with that copy |
 | 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
 | 12 | Partner (and staff) | partner console → **Users**, **Usage**, **Audit**; admin console → the organisation's **Recent app changes**, Support → **Users** | look for the tester and the changes | the tester under **Users** with a User ID and a Support ID (sandbox-dev has the screen on, `console.usersScreen`, D702); their logins under **Usage**; each change above under **Audit**, with a request ID to quote; the same app changes on the admin's organisation page |
@@ -10355,7 +10359,7 @@ a third: then at least two must answer and all that answer agree, "Three provide
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
 | Sui (piece M5c) | `fullnode.mainnet.sui.io` (Mysten Labs), `rpc-mainnet.suiscan.xyz` (Suiscan), gRPC-web | The asset manager package `0xc43a…1a72` (version 11, immutable): its version, object digest, each module's bytecode sha256 and its linkage table (the connection and rate-limit code it calls, fixed at publish); its `UpgradeCap` `0x10e0…bfc2`: owner, `package`, `version`, `policy` (a new version fails **before** Sodax switches the Config); the shared Config `0xcb73…8b61` (`latest_package_id`, the version gate, `hub_nid`, `hub_asset_manager`, `rate_limit_state_id`, `owner`, `publisher`, the `token_deposits` table's id), the connection's State `0x3ee7…69bf` (`chain_id` 21, the validators and their threshold, the `receipts` table's id; `conn_sn` and the table's size move with every message and are left out), the rate limits' state `0x63f2…74eb` (its hub admin, manager and signers, `paused`, the per-token table's id and size, the `executed_messages` table's id); dynamic fields, their ids derived offline from the parent and key (`suiDynamicFieldId`): the Config's one executor (`ExecutorKey` → `true`) and every token's rate limit, all 19 of the table (`max_available`, `rate_per_second`; `available` and `last_updated` move with every payout; the record check requires as many limits as the table's recorded size, or else a use of the rate limits' `AdminCap` must fail the check, as the asset manager's does); **every dynamic field of each shared object** (Config, State, rate limits' state), listed whole on each provider with `StateService/ListDynamicFields`, every page (50 a page, at most 20 pages), each field's kind, id, name (type and BCS bytes), value type and, for an object field, its child: compared with the record's `dynamicFields` (the Config has one, the executor; the State and the rate limits' state none, read 2026-12-18), so a field added (a second executor, say), removed or changed fails on that provider; the check fails when a provider leaves out a recorded field, or disagrees with the other, and when a listing fails on a later page, lists a field twice, repeats a page token or runs past 20 pages (a provider that stops early and agrees with the other on a list that matches the record can't be told apart; for the Config, emptied of its executor by both, the asset manager `AdminCap`'s `moveFails` is the backstop); the record check requires a listing on every shared object, in field id order, each value field at the id its name makes, every listed field's value read by a record of its own (a value field's record at its id under the same key, an object field's child) unless its entry says why not (`unread`), and every dynamic field recorded on its own in the listing; each one's type and owner (shared at its first shared version, or its parent); the three admin caps' owners; the UpgradeCaps of the three packages version 11 links to (connection, rate limits, `0x5a6a…f12e`); the multisig `0x06b9…6c79` (2 of 4 in form, in effect 2 of 3: its fourth key, "maven" and zero bytes, is not a valid Ed25519 point; its address recomputed offline from its keys: no provider asked) |
-| Solana (piece M6c) | `solana-rpc.publicnode.com` (Allnodes PublicNode), `api.mainnet-beta.solana.com` (Solana Foundation), JSON-RPC at `finalized` | The three upgradeable programs (asset manager `AnCC…8qKH`, connection `GxS8…kUXB`, rate limit `Dv2e…mCPk`): each program account must name its program-data account (derived offline), and that account's last-deploy slot, upgrade authority, size and the sha256 of its code (every byte after the loader's 45-byte head) are compared (`solana-program`); the asset manager's and the connection's heads and sizes must also be gate 1's pins (`SODAX_SOLANA_UPGRADE_PINS`, a record problem when not); the accounts the deposit runs through, each at the address its seeds give (derived offline), its owner, size and every field decoded and compared (`solana-account`): the asset manager's config `5FnN…yBkL` (its whole sha256 is gate 1's pin: the owner, hub chain 146 and hub asset manager, the connection program, the rate-limit program and state it names, which must be recorded), the connection's config `4sjR…VYms` (its admin, relay id 1, the two validators and their threshold, 2 of 2; the message counter is left out), the rate-limit state `DhbJ…jeQ6` (named by the asset manager's config, not by Sodax's SDK: `paused`, the asset manager and connection, the hub admin, manager and signers, its `authority`), each token's limit on payouts under that rate-limit program (SOL `4BEP…rPNQ`, USDC `E3xN…9qPb`, seeds `rate_limit` and the token: the rate per second, the cap, the token, initialized; `available` and `last_updated` move with every payout and are left out), the SOL vault `FRNR…V4aY` and the USDC vault `28Mr…Bvhg` (mint, owner the config, no delegate, no close authority; the balance is left out), the USDC account-creation fee `BceG…26Rb` (seeds `ta_creation_account_seed` and the mint: 0.296 USDC, taken from a payout to a wallet with no USDC account); the Squads v4 multisig `c76N…STmE` (`solana-squads`: 2 of 3, its members and their permissions, time lock 0, no config authority, its creator (the create key) and rent collector), whose vault 0 `5eJY…h715` is every program's upgrade authority and every config's owner or admin, its address derived again offline from the multisig; the three published interfaces (Anchor IDL accounts) are watched for a NOTICE only |
+| Solana (piece M6c) | `solana-rpc.publicnode.com` (Allnodes PublicNode), `api.mainnet-beta.solana.com` (Solana Foundation), JSON-RPC at `finalized` | The three upgradeable programs (asset manager `AnCC…8qKH`, connection `GxS8…kUXB`, rate limit `Dv2e…mCPk`): each program account must name its program-data account (derived offline), and that account's last-deploy slot, upgrade authority, size and the sha256 of its code (every byte after the loader's 45-byte head) are compared (`solana-program`); the asset manager's and the connection's heads and sizes must also be gate 1's pins (`SODAX_SOLANA_UPGRADE_PINS`, a record problem when not); the accounts the deposit runs through, each at the address its seeds give (derived offline), its owner, size and every field decoded and compared (`solana-account`): the asset manager's config `5FnN…yBkL` (its whole sha256 is gate 1's pin: the owner, hub chain 146 and hub asset manager, the connection program, the rate-limit program and state it names, which must be recorded), the connection's config `4sjR…VYms` (its admin, relay id 1, the two validators and their threshold, 2 of 2; the message counter is left out), the rate-limit state `DhbJ…jeQ6` (named by the asset manager's config, not by Sodax's SDK: `paused`, the asset manager and connection, the hub admin, manager and signers, its `authority`), each token's limit on payouts under that rate-limit program (SOL `4BEP…rPNQ`, USDC `E3xN…9qPb`, seeds `rate_limit` and the token: the rate per second, the cap, the token, initialized; `available` and `last_updated` move with every payout and are left out), the SOL vault `FRNR…V4aY` and the USDC vault `28Mr…Bvhg` (mint, owner the config, no delegate, no close authority; the balance is left out), the USDC account-creation fee `BceG…26Rb` (seeds `ta_creation_account_seed` and the mint: 0.296 USDC, taken from a payout to a wallet with no USDC account); the Squads v4 multisig `c76N…STmE` (`solana-squads`: 2 of 3, its members and their permissions, time lock 0, no config authority, its creator (the create key) and rent collector), whose vault 0 `5eJY…h715` is every program's upgrade authority and every config's owner or admin, its address derived again offline from the multisig; the Squads v4 program `SQDS…pCf` itself (`sodax-solana-squads-program`, a `solana-program` like Sodax's: its program data `Fy3Y…sh8n`, frozen with no upgrade authority since slot 302,582,236, its size and code sha256; the multisig's rules are its code; the record must hold it frozen, beside the multisig on the same network, or that is a record problem); the connection's two validator keys must each be, as an EVM address, a hub validator for relay id 1 in the message layer's own record on Sonic (a `perChain[1] validators[i]` word below its recorded length, at its real storage slot, holding an address: 12 zero bytes, then the 20; a record problem when not), with a threshold between 1 and the number of keys; the three published interfaces (Anchor IDL accounts) are watched for a NOTICE only |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth`,
 `getLedgerEntries`, Sui's `GetServiceInfo` and `GetObject`, and Solana's `getGenesisHash`, `getSlot`, `getBlockTime` and
@@ -10402,7 +10406,10 @@ check holds the record's shape to the tables: the hub asset manager's settings n
 of `packages/core/src/sodax-hub-assets.ts` (an `assets[relay id][…]` word); the message layer `connection` names has
 its proxy and validator set recorded on Sonic and on every EVM spoke (at the network record's own `messageLayer` where
 it has one: BNB Chain's), and Sonic's set has one per Sodax network
-(`perChain[relay id]`); a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
+(`perChain[relay id]`); in one storage record every slot is in shape (`0x` and 1 to 64 hex digits), and no slot
+and no label is recorded twice (the read keeps one value per label, so a second word under a label would hide the
+first's slot);
+a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
 owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. A
 failure names the record, which is then affected. Each network's owner Safe is
 its own record (`safe(network, { nonce, singleton })`: its transaction counter as last accepted, and a network whose
@@ -10665,9 +10672,25 @@ holds the asset manager's 32-byte program id, `assets[1][…]` for SOL and USDC,
 and `perChain[1]`, the same three validators, three of three) and Solana's two hub assets `0x0c09…f636` (SOL) and
 `0xc3f0…8a5e` (USDC), read 2026-12-18 at Sonic block 84,276,509 from two providers.
 
+**When the Squads v4 program fails** (`FAIL reviewed-programs sodax-solana-squads-program: upgradeAuthority is
+<key> ...`, or `lastDeploySlot`, `size`, `codeSha256`, or the program or its program data missing): the code that
+decides what Sodax's multisig may do is no longer what was recorded. It is frozen, so no one should be able to
+change it: treat a failure as serious whatever the cause. Exit 1, as for any change: tell the Tech
+Lead, keep the reviewed calls on Solana off, and keep the new code (`solana-program-keep
+SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf --out <file>`) for the review. Exit 2 (a provider didn't answer) means it
+wasn't checked: run the check again later, as for every record.
+
+**When a validator key isn't a hub validator** (`reviewed-programs sodax-solana-connection-config: the validator key
+… isn't one of the hub's validators for relay id 1 recorded on Sonic`): a record problem, exit 1, before any provider
+is asked. The record was edited on one side only: Solana's connection config and the hub's `perChain[1]` set move
+together in one reviewed PR.
+
 **Not watched on Solana yet:** who holds the rate-limit state's `authority` (`4u62…GpU`, an ordinary account, not
-the multisig: what it can change is to be read with the review; any change to the state itself fails the check), and
-the code of the Squads v4 program the multisig runs on. Since Sodax's Solana entries (piece M6d) every Solana record
+the multisig: what it can change is to be read with the review; any change to the state itself fails the check). The
+state's hub addresses (`hubAdmin` `0x6be3…e2e2`, `hubManager` `0x8417…cb77`, `hubSigners` `0x8fef…ea89`; Sui's rate
+limits name the same three) are compared, so a change fails, but no Sonic record holds them: on Sonic `0x8417…cb77` is
+an upgradeable contract (`sendMessage`, `encodePause`) owned by `0x6be3…e2e2`, an ordinary account, not the Safe, and
+`0x8fef…ea89` is an ordinary account (read 2026-12-21, two providers). Waiting on the Tech Lead. Since Sodax's Solana entries (piece M6d) every Solana record
 is in Solana's two entries and in every entry that delivers on Solana, so a Solana failure names them all (while
 `REVIEWED_SODAX_SOLANA_PAYOUTS` is on; off, only Solana's own two).
 
@@ -14336,8 +14359,9 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71) but **not published**: they are still `"private": true`, and the registry is an open decision
-(below). Until then a partner gets tarballs. Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
+repository (D71) but **not on npm**: they are still `"private": true`. Until then a partner gets tarballs, as a GitHub
+pre-release on this public repository (D1195, below) or sent directly; public npm under `@hana-id` comes later (D1195,
+"Publishing: what is left to enable it"). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
 
@@ -14383,6 +14407,34 @@ with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 2
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
+**The GitHub pre-release (D1195, the way a partner gets an SDK now).** After the tag exists and the tarballs are built
+as above (so `pack:check` has passed), the files go on a GitHub pre-release of the public repository
+`Hana-Technology/hana-id`, tag `sdk-v<x>`. The pre-release is a publication on GitHub, so **the Tech Lead approves each
+one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
+
+```sh
+cd /tmp/hana-sdk            # or ~/Documents/hana-id-releases/sdk-<x>/ from the console; exactly the four .tgz
+shasum -a 256 *.tgz > SHA256SUMS      # skip if the console already wrote it; the sums must be of these files
+gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prerelease \
+  --title "SDK <x> (testnet)" --notes-file notes.md
+```
+
+- `--verify-tag` makes `gh` refuse to create the tag itself: the tag is the one pushed in "A release" step 2, on the
+  commit that was deployed. The notes (`notes.md`, outside the repository) say what changed for partners, that this is
+  a testnet SDK, the install lines (below), and the four sums, pasted from `SHA256SUMS`.
+- **The partner installs from the release addresses**: `https://github.com/Hana-Technology/hana-id/releases/download/sdk-v<x>/hana-id-<package>-<x>.tgz`
+  for `core`, `web`, `react` and `sodax`: `npm install <the addresses>`. **A pnpm user also adds `overrides`** for
+  `@hana-id/core` and `@hana-id/web`, set to the same two addresses, because `react` and `sodax` depend on those two
+  by version range and pnpm would otherwise fetch them from public npm (`docs/partner-start-here.md`, "Your first
+  sign-in" step 1).
+- **The sums go to the partner by a second channel too** (email or chat, not the repository): anyone with write
+  access to the repository could swap a release's files, and a `SHA256SUMS` beside them would then match the swap.
+  Confirm the partner compared them.
+- **Optional hardening (the Tech Lead, a repository setting, not changed from here):** turn on the "Immutable
+  releases" setting (repository Settings → General) before publishing: a release made after it can't have its
+  files changed or its tag moved afterwards. Without it a mistake in a release is fixed by deleting it and cutting the next
+  version, never by replacing files under the same tag (the sums already sent would stop matching).
+
 **A release.**
 
 0. Run the COOP canary ([Before each release](#before-each-release-the-coop-canary)) against each env whose pages
@@ -14416,17 +14468,45 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
-3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
-   with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
-   the listing, then run again without dry run.
+3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Then the GitHub pre-release (D1195, "The
+   GitHub pre-release" above): the Tech Lead approves, `gh release create sdk-v<x> … --prerelease`, and the sums
+   go to the partner by a second channel. npm publishing is not enabled yet: when it is (below), Actions → "Publish
+   SDK packages" → run with the version, a dist-tag (`next` until a release should be the default install) and **dry
+   run** first; check the listing, then run again without dry run. (Today the workflow still runs only on `main`,
+   which doesn't exist; the release point it moves to is not decided.)
 
 **Publishing: what is left to enable it** (`.github/workflows/publish-sdk.yml`, manual dispatch only; its `gate` job
-skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages):
+skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
-- **Registry** (decision): public npm under an `@hana-id` org (anyone can install), or private (a paid npm org with
-  restricted access, or GitHub Packages). Then add to each package's `publishConfig` (which today holds only the
-  dist `exports`, `main` and `types`): `"access": "public"` (or `"restricted"`), and `"registry": "<url>"` if not
-  npmjs.org; set `NPM_ACCESS` and `registry-url` in the workflow to match.
+**State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. CI stays off. Nothing is on npm yet;
+until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above).
+
+1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
+   npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
+   path written down. Publish nothing. Why now: until the name is ours, a stranger can publish `@hana-id/core`, and a
+   pnpm install (which asks public npm for a name it can't find in the workspace) would fetch it: dependency
+   confusion. Check afterwards: `npm access list packages @hana-id` shows nothing public yet, and the organisation
+   page shows the 2FA requirement.
+2. **Later, in this order** (not before the release point below is decided):
+   - Remove `"private": true` from the four `package.json` files, add `"access": "public"` to each `publishConfig`,
+     and set `NPM_ACCESS` in the workflow to match (the licence and provenance bullets below still apply).
+   - Publish the **first version of each package by hand** (the Tech Lead, from a checkout of the tag, with 2FA):
+     npm lets a trusted publisher be linked only to a package that exists.
+   - Link each package's **trusted publisher** on npmjs.com (this repository, the workflow file `publish-sdk.yml`, the
+     `npm-publish` environment); the workflow publishes with `--provenance` and an OIDC identity, no token. Then
+     delete any npm token that was created and never keep one as a secret.
+   - Move the workflow's `main`-only gate (the `github.ref == 'refs/heads/main'` condition and the environment's
+     branch limit, below) to the **release point**: **still to be decided** (there is no `main`, D1024: it could be
+     the `sdk-v*` tags or a `main` created before the first outside release). The environment's limit and the
+     workflow's check must name the same thing.
+3. **`@hana-id/core` stays `BUSL-1.1`** (D747 unchanged): its npm page carries that licence.
+
+What follows is the original checklist; where it disagrees with the state above, the state above wins.
+
+- **Registry** (decided, D1195): public npm under `@hana-id`. (Private options, a paid npm org with restricted access
+  or GitHub Packages, were not chosen.) Then add to each package's `publishConfig` (which today holds only the
+  dist `exports`, `main` and `types`): `"access": "public"`; set `NPM_ACCESS` in the workflow to match.
 - **Licence** (D747): `"license": "Apache-2.0"` and an Apache `LICENSE` in `packages/web`, `react` and `sodax`;
   `"BUSL-1.1"` in `packages/core` until the user decides whether it moves to Apache-2.0 too (then its own Apache
   `LICENSE`, so pnpm stops copying the root one). npm packs `LICENSE` whatever `files` says. `pack:check` refuses a
@@ -14434,10 +14514,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   one. 0.4.1 and earlier were cut as `UNLICENSED` with no `LICENSE`: partners get the licences from the next release
   (0.4.2), the partner guide's "After 0.4.1".
 - **Provenance**: the workflow publishes with `--provenance` (`id-token: write`). npm accepts provenance only from a
-  public source repository; while `Hana-Technology/hana-id` is private, publish from a public mirror, or drop
-  `--provenance` for a private registry. npm trusted publishing (OIDC, no token) is the alternative to a token once
-  the repository is public.
-- **Token** (required, D452): a granular npm token that can only publish the `@hana-id` packages, as the secret
+  public source repository, and `Hana-Technology/hana-id` has been public since 2026-11-13. npm trusted publishing
+  (OIDC, no token) is the chosen route (D1195); it replaces the token below once the first versions exist.
+- **Token** (D452; only if a token is used before trusted publishing is linked, and then deleted, D1195): a granular npm token that can only publish the `@hana-id` packages, as the secret
   `NPM_TOKEN` of a GitHub environment named `npm-publish`, never a repository or organisation secret (the `gate` job
   fails the run on one). Create it in Settings → Environments, with Deployment branches set to Selected branches and
   only `main`: GitHub then gives the secret only to a run on `main`, whatever a branch's copy of the workflow says, and

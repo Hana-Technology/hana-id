@@ -69,6 +69,8 @@ describe('the router wallet (sodaxSonicRouterWallet)', () => {
       owner: READS.walletRouter.ownerSlot,
       eip1967Admin: READS.walletRouter.eip1967Admin,
       eip1967Beacon: READS.walletRouter.eip1967Beacon,
+      // Sodax's: a change to it is a note, never a failure.
+      trusted: 'sodax',
     });
     expect(READS.walletRouter['owner()']).toBe(READS.walletRouter.ownerSlot);
     expect(SODAX_SONIC_ROUTER_READING).toMatchObject({ proxy: READS.walletRouter.proxy, implementation: READS.walletRouter.implementation, implementationCodeHash: READS.walletRouter.implementationCodeHash });

@@ -24,9 +24,11 @@ import {
   suiMultisigAddress,
   suiStringKey,
 } from '../lib/sui-program-read.ts';
+import { untrusted } from './untrusted-record.ts';
 import { SUI_FIXTURE, type SuiTweak, askedOf, grpcWebResponse, encodeDynamicFieldsPage, encodeHead, encodeJson, encodeObject, listingAskedOf, recordedHead, recordedListing, recordedObject, suiReplay } from './sui-programs-fixture.ts';
 
-const R = REVIEWED_PROGRAM_RECORD;
+// With no program trusted (untrusted-record.ts): every difference below fails, as a record of anyone but Sodax would.
+const R = untrusted(REVIEWED_PROGRAM_RECORD);
 const [MYSTEN, SUISCAN] = R.networks.sui.providers.map((p) => new URL(p.url).origin) as [string, string];
 const HOST = (o: string) => new URL(o).host;
 const NOW_S = recordedHead(MYSTEN).timestampS + 30;
@@ -125,6 +127,18 @@ describe('a new package version fails, before and after Sodax switches the Confi
     expect(r.notices[0]).toMatch(/The check fails on this program/u);
   });
 
+  it("on the real record (Sodax's, trusted) the same new version is a note: verdict ok, nothing fails", async () => {
+    const r = await run(objectTweak(CAP.cap, (o) => ({ ...o, version: o.version + 5n, json: { ...o.json, package: NEW_PACKAGE, version: '12' } })), REVIEWED_PROGRAM_RECORD);
+    expect(r.verdict).toBe('ok');
+    expect(r.failures).toEqual([]);
+    expect(r.trustedNotes).toContain(`reviewed-programs ${CAP.id}: version is 12 on ${HOST(MYSTEN)}, the record says 11`);
+    expect(r.trustedAffects).toEqual([expect.stringMatching(new RegExp(`^${CAP.id} \\(trusted: sodax\\) differs: it carries `, 'u'))]);
+    // One provider only: the two disagree, which fails on a trusted record too.
+    const one = await run(objectTweak(CAP.cap, (o) => ({ ...o, json: { ...o.json, version: '12' } }), [SUISCAN]), REVIEWED_PROGRAM_RECORD);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures.some((f) => f.startsWith(`reviewed-programs ${CAP.id}: the two providers disagree`))).toBe(true);
+  });
+
   it('the Config switched to the new package (`update_package`), or its version gate moved (`migrate`)', async () => {
     const r = await run(objectTweak(CONFIG.object, (o) => ({ ...o, json: { ...o.json, latest_package_id: NEW_PACKAGE.slice(2), version: '8' } })));
     expect(r.failures).toHaveLength(2);
@@ -171,6 +185,23 @@ describe('the UpgradeCap or an admin cap changed fails', () => {
     expect(used.failures).toHaveLength(2);
     for (const f of used.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${ADMIN.id}: object version ${ADMIN.objectVersion + 3} on .*, the record says ${ADMIN.objectVersion}: it was used since the record`, 'u'));
     expect(used.notices).toEqual([]);
+    for (const f of used.failures) expect(f).toMatch(/so any use counts as a difference; read its transactions/u);
+  });
+
+  it("on Sodax's trusted record a use on both providers is a note; a use seen on one provider only fails (they disagree)", async () => {
+    const both = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n })), REVIEWED_PROGRAM_RECORD);
+    expect(both.verdict).toBe('ok');
+    expect(both.failures).toEqual([]);
+    expect(both.trustedNotes).toHaveLength(2);
+    expect(both.passed).toContain('sui');
+    const one = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n }), [SUISCAN]), REVIEWED_PROGRAM_RECORD);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures).toEqual([`reviewed-programs ${ADMIN.id}: the providers disagree on its object version (${ADMIN.objectVersion} on ${HOST(MYSTEN)}, ${ADMIN.objectVersion + 3} on ${HOST(SUISCAN)}; the record says ${ADMIN.objectVersion})`]);
+    expect(one.trustedNotes).toEqual([expect.stringMatching(new RegExp(`^reviewed-programs ${ADMIN.id}: object version ${ADMIN.objectVersion + 3} on ${HOST(SUISCAN)}, `, 'u'))]);
+    expect(one.passed).not.toContain('sui');
+    // Untrusted, the same one-provider use fails twice: the use and the disagreement.
+    const untrustedOne = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n }), [SUISCAN]));
+    expect(untrustedOne.failures).toHaveLength(2);
   });
 });
 

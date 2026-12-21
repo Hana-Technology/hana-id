@@ -19,6 +19,7 @@ import { REVIEWED_PROGRAMS, SODAX_BRIDGE_VAULTS, SODAX_FEE_READING, SODAX_USDT_B
 import { WATCHED_SODAX_HUB_ASSETS as SODAX_HUB_ASSETS, WATCHED_SODAX_NETWORKS as SODAX_NETWORKS } from '../lib/reviewed-programs-check.ts';
 import { grpcWebResponse, suiReplay } from './sui-programs-fixture.ts';
 import { SOLANA_FIXTURE, solanaReplay, solanaTestRecord } from './solana-programs-fixture.ts';
+import { untrusted } from './untrusted-record.ts';
 import { base58Decode } from '../lib/sui-bcs.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
@@ -44,6 +45,7 @@ import {
   SAFE_NONCE_SLOT,
   checkReviewedPrograms,
   recordNetworkProblems,
+  unavailableSummary,
   checkReviewedProgramsMain,
   codeHash,
   safeCall,
@@ -110,10 +112,11 @@ const WALLET_CODE = '0x608060405261f4fff100';
 // two, the three-provider rule on all three ("three providers on a network" below).
 const SONIC_PROVIDERS = REVIEWED_PROGRAM_RECORD.networks.sonic.providers;
 // Solana's programs run stand-in code of their recorded sizes (solana-programs-fixture.ts): the copy names its hash.
+// With no program trusted (untrusted-record.ts): every difference below fails, as a record of anyone but Sodax would.
 const RECORD: ReviewedProgramRecord<typeof REVIEWED_PROGRAM_RECORD.networks> = {
-  ...solanaTestRecord(REVIEWED_PROGRAM_RECORD),
+  ...solanaTestRecord(untrusted(REVIEWED_PROGRAM_RECORD)),
   networks: { ...REVIEWED_PROGRAM_RECORD.networks, sonic: { ...REVIEWED_PROGRAM_RECORD.networks.sonic, providers: [SONIC_PROVIDERS[0], SONIC_PROVIDERS[1]] as never } },
-  programs: solanaTestRecord(REVIEWED_PROGRAM_RECORD).programs.map((p) =>
+  programs: solanaTestRecord(untrusted(REVIEWED_PROGRAM_RECORD)).programs.map((p) =>
     p.kind === 'evm-proxy'
       ? { ...p, proxyCodeHash: codeHash(proxyCodeOf(p.proxyCodeHash), 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') }
       : p.kind === 'evm-safe'
@@ -1903,7 +1906,7 @@ describe('the record', () => {
       ['sodax-solana-asset-manager', 'Sodax Asset Manager'],
       ['sodax-solana-connection', null],
       ['sodax-solana-rate-limit', null],
-      ['sodax-solana-squads-program', null],
+      ['squads-v4-program', null],
     ]);
     // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
     // the recorded wallet factory.
@@ -2760,7 +2763,7 @@ describe('the 2-day limit: the last full pass per network', () => {
       // Not JSON: the parser's own text (which can quote the file) isn't passed on.
       writeFileSync(join(dir, 'garbled.json'), '{"sonic": secret-looking text');
       expect(() => fileLastPassStore(join(dir, 'garbled.json')).read()).toThrow(/^not valid JSON$/u);
-      const lines = outageLimit({ lines: [], failures: [], at: {}, affects: [], notices: [], verdict: 'ok', down: [], passed: ['sonic'] }, RECORD, fileLastPassStore(join(dir, 'garbled.json')), NOW());
+      const lines = outageLimit({ lines: [], failures: [], at: {}, affects: [], trustedNotes: [], trustedAffects: [], notices: [], verdict: 'ok', down: [], passed: ['sonic'] }, RECORD, fileLastPassStore(join(dir, 'garbled.json')), NOW());
       expect(lines).toEqual([`NOTE the record of each network's last full check can't be read (not valid JSON): the 2-day limit isn't told this run; fix or delete ${LAST_PASS_FILE}`]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -2785,7 +2788,7 @@ describe('the 2-day limit: the last full pass per network', () => {
   });
 
   it('outageLimit on its own: a network with no programs is never named', () => {
-    const r = { lines: [], failures: ['x'], at: {}, affects: [], notices: [], verdict: 'failed' as const, down: [], passed: [] };
+    const r = { lines: [], failures: ['x'], at: {}, affects: [], trustedNotes: [], trustedAffects: [], notices: [], verdict: 'failed' as const, down: [], passed: [] };
     const rec = { ...RECORD, programs: RECORD.programs.filter((p) => p.network !== 'sonic') };
     expect(outageLimit(r, rec, passStore({ sonic: at(5 * DAY) }), NOW())).toEqual([]);
   });
@@ -2828,6 +2831,7 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
       pendingOwner: ZERO_ADDRESS,
       eip1967Admin: ZERO_ADDRESS,
       eip1967Beacon: ZERO_ADDRESS,
+      trusted: 'sodax',
     });
     expect(PLAIN_KEY_OWNER).toEqual({ id: 'sodax-hub-manager', network: 'sonic', proxy: HUB_MANAGER, owner: HUB_ADMIN });
     // The pending owner's slot, derived again: ERC-7201's formula on OpenZeppelin v5's Ownable2Step namespace.
@@ -3186,5 +3190,267 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
     const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.down = true)).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: passStore(), record: bad });
     expect(code).toBe(1);
     expect(lines.some((l) => l.includes(`${SOL.id}: hubManager is ${OTHER}`))).toBe(true);
+  });
+});
+
+describe("a trusted partner's record (Sodax's): what differs is a note, never a failure", () => {
+  // The record as it really is: each program trusted exactly when the real record trusts it (every Sodax one).
+  const TRUSTED: ReviewedProgramRecord = { ...RECORD, programs: RECORD.programs.map((p) => ({ ...p, ...(REVIEWED_PROGRAM_RECORD.programs.find((x) => x.id === p.id)?.trusted ? { trusted: 'sodax' as const } : {}) })) };
+  const SONIC_HOSTS = EVM_HOSTS.sonic!;
+  const SONIC_SAFE_ADDRESS = safes.find((p) => p.network === 'sonic')!.address;
+  // A record of someone else on Sonic, with no `trusted` field: a stand-in for Circle's USDC, Tether's USDT or Permit2.
+  const FOREIGN_IMPL = '0x7a11000000000000000000000000000000000001';
+  const foreign = (id: string): EvmProxyRecord => ({
+    kind: 'evm-proxy',
+    id,
+    name: `not Sodax's: ${id}`,
+    network: 'sonic',
+    proxy: '0x7a11000000000000000000000000000000000002',
+    proxyCodeHash: codeHash(proxyCodeOf(PROXY_BUILDS[0]!), 'proxy'),
+    implementation: FOREIGN_IMPL,
+    implementationCodeHash: codeHash(implCode(FOREIGN_IMPL), 'impl'),
+    owner: SONIC_SAFE_ADDRESS,
+    eip1967Admin: ZERO_ADDRESS,
+    eip1967Beacon: ZERO_ADDRESS,
+  });
+  const withForeign = (id: string): ReviewedProgramRecord => ({ ...TRUSTED, programs: [...TRUSTED.programs, foreign(id)] });
+  const foreignOnChain = (h: Record<string, HostStub>, p: EvmProxyRecord) => {
+    for (const x of SONIC_HOSTS) {
+      h[x]!.evm!.code.set(p.proxy, proxyCodeOf(PROXY_BUILDS[0]!));
+      h[x]!.evm!.code.set(p.implementation, implCode(p.implementation));
+      h[x]!.evm!.storage.set(p.proxy, new Map([[slotKey(EIP1967_IMPLEMENTATION_SLOT), word(p.implementation)], [slotKey(OZ_OWNABLE_SLOT), word(p.owner)]]));
+    }
+  };
+  const upgradeOn = (h: Record<string, HostStub>, proxy: string, impl: string) => {
+    for (const x of SONIC_HOSTS) {
+      h[x]!.evm!.storage.get(proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(impl));
+      h[x]!.evm!.code.set(impl, '0x60806040deadbeef');
+    }
+  };
+  const NEW_IMPL = '0x8888888888888888888888888888888888888888';
+  const run = async (record: ReviewedProgramRecord, tweak: (h: Record<string, HostStub>) => void) => {
+    const r = await checkReviewedPrograms({ fetch: world(tweak).fetch, now: NOW, pause: instant, record });
+    const lines: string[] = [];
+    const store = passStore();
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: store, record });
+    return { r, lines, code, store };
+  };
+
+  it("the test record trusts exactly the real record's Sodax programs (all but the Squads v4 program)", () => {
+    expect(TRUSTED.programs.filter((p) => p.trusted !== 'sodax').map((p) => p.id)).toEqual(['squads-v4-program']);
+    expect(TRUSTED.programs.every((p) => p.trusted === (p.id.startsWith('sodax-') ? 'sodax' : undefined))).toBe(true);
+    expect(recordNetworkProblems(withForeign('circle-usdc-sonic'))).toEqual([]);
+  });
+
+  it('a Sodax-only change (the intents contract upgraded): exit 0, the note names the program and its readings', async () => {
+    const { r, lines, code, store } = await run(TRUSTED, (h) => upgradeOn(h, INTENTS.proxy, NEW_IMPL));
+    expect(r.verdict).toBe('ok');
+    expect(r.failures).toEqual([]);
+    expect(r.affects).toEqual([]);
+    expect(r.trustedNotes).toEqual(expect.arrayContaining([`reviewed-programs sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${INTENTS.implementation}`]));
+    expect(r.trustedNotes.every((f) => f.startsWith('reviewed-programs sodax-intents: '))).toBe(true);
+    expect(r.trustedAffects).toEqual([`sodax-intents (trusted: sodax) differs: it carries ${readingsOn('sodax-intents').join(', ')}`]);
+    // Sonic was read in full: it counts for the 2-day limit like a pass.
+    expect(r.passed).toContain('sonic');
+    expect(store.passes.sonic).toBe(NOW().toISOString());
+    expect(code).toBe(0);
+    expect(lines.some((l) => l.startsWith('FAIL '))).toBe(false);
+    expect(lines.find((l) => l.startsWith('Note (trusted partner): '))).toMatch(/Not a failure: Sodax is trusted/u);
+    expect(lines).toContain(`  NOTE reviewed-programs sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${INTENTS.implementation}`);
+    expect(lines).toContain(`  noted: ${r.trustedAffects[0]}`);
+    expect(lines.at(-1)).toMatch(/^OK: nothing that blocks differs, on both providers; what differs is Sodax's, a trusted partner's; \d+ trusted-partner notes above \(not failures\)$/u);
+  });
+
+  it("a Sodax Safe's new owner, a settings word and a Stellar Wasm hash: notes, exit 0", async () => {
+    const safe = safes.find((p) => p.network === 'sonic')!;
+    const settings = HAM_SETTINGS.words[0]!;
+    const { r, code } = await run(TRUSTED, (h) => {
+      for (const x of SONIC_HOSTS) h[x]!.evm!.storage.get(safe.address)!.set(slotKey('0x4'), word(1));
+      for (const x of SONIC_HOSTS) h[x]!.evm!.storage.get(HAM_SETTINGS.contract)!.set(slotKey(settings.slot), word('0x1234'));
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.wasm = 'ab'.repeat(32);
+    });
+    expect(r.verdict).toBe('ok');
+    expect(r.trustedNotes.some((f) => f.startsWith(`reviewed-programs ${safe.id}: threshold is 1`))).toBe(true);
+    expect(r.trustedNotes.some((f) => f.startsWith(`reviewed-programs ${HAM_SETTINGS.id}: `))).toBe(true);
+    expect(r.trustedNotes).toContain(`reviewed-programs ${stellar.id}: wasmHash is ${'ab'.repeat(32)} on ${XLM_A}, the record says ${stellar.wasmHash}`);
+    expect(r.passed).toEqual(expect.arrayContaining(['sonic', 'stellar']));
+    expect(code).toBe(0);
+  });
+
+  it.each(['circle-usdc-sonic', 'tether-usdt-sonic', 'permit2-sonic'])('%s (no trusted field) upgraded still fails: exit 1', async (id) => {
+    const p = foreign(id);
+    const { r, lines, code } = await run(withForeign(id), (h) => {
+      foreignOnChain(h, p);
+      upgradeOn(h, p.proxy, NEW_IMPL);
+    });
+    expect(r.verdict).toBe('failed');
+    expect(r.failures).toEqual(expect.arrayContaining([`reviewed-programs ${id}: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${FOREIGN_IMPL}`]));
+    expect(r.trustedNotes).toEqual([]);
+    expect(r.affects).toEqual([`${id} differs or wasn’t read: no reviewed reading names it`]);
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: /u);
+  });
+
+  it('the same record of someone else, unchanged: passes', async () => {
+    const p = foreign('circle-usdc-sonic');
+    const { r, code } = await run(withForeign(p.id), (h) => foreignOnChain(h, p));
+    expect(r.failures).toEqual([]);
+    expect(r.trustedNotes).toEqual([]);
+    expect(code).toBe(0);
+  });
+
+  it('a mixed change (Sodax and Circle upgraded): fails, and shows both the failure and the note', async () => {
+    const p = foreign('circle-usdc-sonic');
+    const { r, lines, code } = await run(withForeign(p.id), (h) => {
+      foreignOnChain(h, p);
+      upgradeOn(h, p.proxy, NEW_IMPL);
+      upgradeOn(h, INTENTS.proxy, NEW_IMPL);
+    });
+    expect(r.verdict).toBe('failed');
+    expect(r.failures.every((f) => f.startsWith('reviewed-programs circle-usdc-sonic: '))).toBe(true);
+    expect(r.trustedNotes.length).toBeGreaterThan(0);
+    expect(r.trustedNotes.every((f) => f.startsWith('reviewed-programs sodax-intents: '))).toBe(true);
+    expect(code).toBe(1);
+    expect(lines.some((l) => l.startsWith('FAIL reviewed-programs circle-usdc-sonic: '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Note (trusted partner): '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('  NOTE reviewed-programs sodax-intents: '))).toBe(true);
+    expect(lines.at(-1)).toMatch(/^FAILED: .*; \d+ trusted-partner notes above \(not failures\)$/u);
+    // Sonic isn't fully passed: a blocking record on it failed.
+    expect(r.passed).not.toContain('sonic');
+  });
+
+  it('trust is exactly `sodax`: a record whose field is false, null or another name fails on a difference', async () => {
+    for (const bad of [false, null, 'circle', '', 'Sodax']) {
+      const record: ReviewedProgramRecord = { ...TRUSTED, programs: TRUSTED.programs.map((p) => (p.id === INTENTS.id ? ({ ...p, trusted: bad } as unknown as typeof p) : p)) };
+      const r = await checkReviewedPrograms({ fetch: world((h) => upgradeOn(h, INTENTS.proxy, NEW_IMPL)).fetch, now: NOW, pause: instant, record });
+      expect(r.verdict, String(bad)).toBe('failed');
+      expect(r.trustedNotes, String(bad)).toEqual([]);
+      expect(r.failures, String(bad)).toContain(`reviewed-programs sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${INTENTS.implementation}`);
+    }
+  });
+
+  it('only a comparison is a note: providers disagreeing on a Sodax record fails (exit 1), and the network is not fully checked', async () => {
+    // One provider shows an upgrade: its comparison is a note, the disagreement a failure.
+    const { r, lines, code, store } = await run(TRUSTED, (h) => {
+      h[SONIC_B]!.evm!.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(NEW_IMPL));
+      h[SONIC_B]!.evm!.code.set(NEW_IMPL, '0x60806040deadbeef');
+    });
+    expect(r.verdict).toBe('failed');
+    expect(r.failures.some((f) => f.startsWith('reviewed-programs sodax-intents: the two providers disagree (implementation: '))).toBe(true);
+    expect(r.trustedNotes).toContain(`reviewed-programs sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_B}, the record says ${INTENTS.implementation}`);
+    expect(r.passed).not.toContain('sonic');
+    expect(store.passes.sonic).toBeUndefined();
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: /u);
+    // Stellar: one provider's Wasm hash.
+    const xlm = await run(TRUSTED, (h) => (h[XLM_B]!.stellar!.wasm = 'cd'.repeat(32)));
+    expect(xlm.code).toBe(1);
+    expect(xlm.r.failures.some((f) => f.startsWith(`reviewed-programs ${stellar.id}: the two providers disagree (wasmHash: `))).toBe(true);
+    expect(xlm.r.passed).not.toContain('stellar');
+  });
+
+  it("a value that can't be read on a Sodax record (an empty answer) fails, exit 1, never \"run it again later\"", async () => {
+    const emptyCode = (hosts: string[]) => (h: Record<string, HostStub>) => {
+      for (const x of hosts) h[x]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation ? Response.json({ jsonrpc: '2.0', id: 1, result: '0x' }) : undefined);
+    };
+    for (const hosts of [[SONIC_B], [SONIC_A, SONIC_B]]) {
+      const { r, lines, code } = await run(TRUSTED, emptyCode(hosts));
+      expect(r.verdict, hosts.join()).toBe('failed');
+      expect(code, hosts.join()).toBe(1);
+      expect(r.trustedNotes, hosts.join()).toEqual([]);
+      expect(r.failures.some((f) => f.includes(`eth_getCode ${INTENTS.implementation}: no code at ${INTENTS.implementation} (an empty answer is never hashed)`)), hosts.join()).toBe(true);
+      expect(r.passed, hosts.join()).not.toContain('sonic');
+      expect(lines.at(-1), hosts.join()).toMatch(/^FAILED: /u);
+    }
+  });
+
+  it('a network problem on Sodax records still fails: a provider behind, stuck, or on another chain; Stellar answers from ledgers apart', async () => {
+    const behind = await checkReviewedPrograms({ fetch: world((h) => (h[BASE_B]!.evm!.block = h[BASE_A]!.evm!.block + RECORD.networks.base.maxHeightGap + 1)).fetch, now: NOW, pause: instant, record: TRUSTED });
+    expect(behind.verdict).toBe('failed');
+    expect(behind.failures.some((f) => f.startsWith("reviewed-programs Base: the providers' latest blocks are "))).toBe(true);
+    const stuck = await checkReviewedPrograms({ fetch: world((h) => (h[SONIC_B]!.evm!.timestamp = NOW_S - MAX_HEAD_AGE_S - 1)).fetch, now: NOW, pause: instant, record: TRUSTED });
+    expect(stuck.verdict).toBe('failed');
+    expect(stuck.failures.some((f) => f.includes('the provider may be stuck'))).toBe(true);
+    const chain = await checkReviewedPrograms({ fetch: world((h) => (h[BASE_A]!.evm!.chainId = 84532)).fetch, now: NOW, pause: instant, record: TRUSTED });
+    expect(chain.verdict).toBe('failed');
+    expect(chain.failures).toContain(`reviewed-programs Base: ${BASE_A} is on chain 84532, the record says Base (8453)`);
+    for (const r of [behind, stuck, chain]) expect(r.trustedNotes).toEqual([]);
+    // The Stellar contract's own "answered from ledgers apart" line names the contract, and still fails.
+    const gap = RECORD.networks.stellar.maxHeightGap;
+    let calls = 0;
+    const apart = await checkReviewedPrograms({
+      fetch: world((h) => {
+        const base = h[XLM_B]!.stellar!;
+        h[XLM_B]!.raw = (m, p) => {
+          if (m !== 'getLedgerEntries' || xdr.LedgerKey.fromXDR((p as { keys: string[] }).keys[0]!, 'base64').switch().name !== 'contractData' || calls++ > 0) return undefined;
+          return Response.json({ jsonrpc: '2.0', id: 1, result: { entries: [{ key: (p as { keys: string[] }).keys[0], xdr: instanceXdr(base), lastModifiedLedgerSeq: base.lastModified }], latestLedger: base.ledger + gap + 1 } });
+        };
+      }).fetch,
+      now: NOW,
+      pause: instant,
+      record: TRUSTED,
+    });
+    expect(apart.verdict).toBe('failed');
+    expect(apart.failures.some((f) => f.startsWith(`reviewed-programs ${stellar.id}: the providers answered from ledgers ${gap + 1} apart`))).toBe(true);
+    expect(apart.trustedNotes).toEqual([]);
+  });
+
+  it('one provider down while the other shows a Sodax upgrade: exit 2, and the last line no longer says nothing differs', async () => {
+    const { r, lines, code } = await run(TRUSTED, (h) => {
+      h[SONIC_A]!.raw = () => timeOut();
+      h[SONIC_B]!.evm!.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(NEW_IMPL));
+      h[SONIC_B]!.evm!.code.set(NEW_IMPL, '0x60806040deadbeef');
+    });
+    expect(r.verdict).toBe('unavailable');
+    expect(code).toBe(2);
+    expect(r.trustedNotes.length).toBeGreaterThan(0);
+    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: .*Nothing read differs but the trusted partner’s notes above\. /u);
+    expect(unavailableSummary([], 0)).toContain('Nothing read differs. ');
+  });
+
+  it("a provider that doesn't answer, or a record problem, still fails even on a trusted partner's records", async () => {
+    const down = await checkReviewedPrograms({ fetch: world((h) => (h[SONIC_A]!.raw = () => timeOut())).fetch, now: NOW, pause: instant, record: TRUSTED });
+    expect(down.verdict).toBe('unavailable');
+    expect(down.trustedNotes).toEqual([]);
+    const twice = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...TRUSTED, programs: [...TRUSTED.programs, TRUSTED.programs[0]!] } });
+    expect(twice.verdict).toBe('failed');
+    expect(twice.failures).toContain(`reviewed-programs ${TRUSTED.programs[0]!.id}: the id is recorded more than once`);
+  });
+
+  it('deploy-check passes with only a Sodax note, and warns', async () => {
+    const lines: string[] = [];
+    const code = await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], {
+      fetch: world((h) => upgradeOn(h, INTENTS.proxy, NEW_IMPL)).fetch,
+      loadManifest: () => env,
+      log: (l) => lines.push(l),
+      env: {},
+      localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
+      programRecord: TRUSTED,
+      programPause: instant,
+      programLastPass: passStore(),
+      now: NOW,
+    });
+    expect(code).toBe(0);
+    expect(lines.some((l) => l.startsWith('  reviewed-programs  Note (trusted partner): '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('  reviewed-programs    NOTE reviewed-programs sodax-intents: '))).toBe(true);
+    expect(lines.some((l) => l.includes('trusted-partner note') && l.includes('not failures'))).toBe(true);
+    // A Circle change in the same run blocks it.
+    const p = foreign('circle-usdc-sonic');
+    const mixed = await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], {
+      fetch: world((h) => {
+        foreignOnChain(h, p);
+        upgradeOn(h, p.proxy, NEW_IMPL);
+        upgradeOn(h, INTENTS.proxy, NEW_IMPL);
+      }).fetch,
+      loadManifest: () => env,
+      log: () => undefined,
+      env: {},
+      localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
+      programRecord: withForeign(p.id),
+      programPause: instant,
+      programLastPass: passStore(),
+      now: NOW,
+    });
+    expect(mixed).toBe(1);
   });
 });

@@ -423,7 +423,7 @@ describe('a one-byte change to a fixture', () => {
             const intent = intentOf(tx.data as Hex);
             // What the rules check: the fixture's own, whatever the seed.
             expect([tx.chainId, same(tx.to ?? '', SODAX_SONIC.intents)], at).toEqual([146n, true]);
-            for (const k of ['creator', 'inputToken', 'outputToken', 'srcAddress', 'solver', 'data', ...(receivers === 'shown' ? [] : ['dstAddress'])] as const) expect(same(intent[k], first[k]), `${at}: ${k}`).toBe(true);
+            for (const k of ['creator', 'inputToken', 'outputToken', 'srcAddress', 'solver', 'data', ...(receivers === 'shown' ? [] : (['dstAddress'] as const))] as const) expect(same(intent[k], first[k]), `${at}: ${k}`).toBe(true);
             expect([intent.srcChain, intent.dstChain, intent.allowPartialFill], at).toEqual([first.srcChain, first.dstChain, first.allowPartialFill]);
             if (receivers !== 'shown') expect(intent.deadline > NOW_SECONDS && intent.deadline <= NOW_SECONDS + 3_600n, at).toBe(true);
             expect(tx.value, `${at}: the value`).toBe(want.native ? intent.inputAmount : 0n);

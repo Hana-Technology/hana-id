@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BrowserContext, Page } from '@playwright/test';
 import { Budget } from '../budget.ts';
 import type { SmokeCheck } from '../checks.ts';
-import { debugFlagsSet, runSmoke, SMOKE_CONTEXT_OPTIONS, type RunOptions } from '../run.ts';
+import { debugFlagsSet, redactedError, runSmoke, SMOKE_CONTEXT_OPTIONS, type RunOptions } from '../run.ts';
 import { NO_SIGN_IN, type SignIn } from '../signin-seam.ts';
 import { ORIGINS } from './fixtures.ts';
 
@@ -121,6 +121,7 @@ describe('runSmoke', () => {
     for (const v of ['*', 'pw*', 'pw:api', 'vite:*']) expect(debugFlagsSet({ DEBUG: v }), v).toBe('DEBUG is set');
     expect(debugFlagsSet({ PWDEBUG: '1' })).toBe('PWDEBUG is set');
     expect(debugFlagsSet({ DEBUG_FILE: '/tmp/x' })).toBe('DEBUG_FILE is set');
+    expect(debugFlagsSet({ NODE_DEBUG: 'http' })).toBe('NODE_DEBUG is set');
     expect(debugFlagsSet({})).toBeNull();
     expect(debugFlagsSet({ DEBUG: '' })).toBeNull();
     let signIns = 0;
@@ -134,6 +135,33 @@ describe('runSmoke', () => {
     const b = fakeBrowser('signed-out', undefined, (attrs) => Object.assign(attrs, { state: 'signed-in', address: '0xabc' }));
     const out = await runSmoke(opts({ settleMs: 10, launch: async () => b.context, signIn: async () => (signIns++, { ok: true, address: '0xabc' }) }));
     expect(out.results.map((r) => r.verdict.kind)).toEqual(['passed']);
+    expect(signIns).toBe(0);
+  });
+
+  it('signed in as another wallet than the sign-in step reported: ours', async () => {
+    const b = fakeBrowser('signed-out', { state: 'signed-in', address: '0xother' });
+    const out = await runSmoke(opts({ launch: async () => b.context, signIn: async () => (b.signedIn(), { ok: true, address: '0xabc' }) }));
+    expect(out.results[0]?.verdict).toMatchObject({ kind: 'ours', reason: expect.stringContaining('not signed in as that wallet') });
+  });
+
+  it('a sign-in step that throws is reported with a fixed phrase, never its error', async () => {
+    const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-out').context, signIn: async () => Promise.reject(new Error('code 123456 for Bearer abc.def')) }));
+    expect(out.results[0]?.verdict).toEqual({ kind: 'harness', reason: 'the sign-in step threw (its error is not reported: it may hold a code or a token)' });
+  });
+
+  it('a check that throws keeps its first line, with tokens and 6-digit numbers taken out', async () => {
+    const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-in').context, checks: [passing('boom', { run: async () => Promise.reject(new Error('fill 654321 with Bearer sk.abc failed; jwt eyJhbGciOi.eyJzdWIi.sig\nsecond line')) })] }));
+    expect(out.results[0]?.verdict).toEqual({ kind: 'harness', reason: 'the check threw: fill [redacted] with Bearer [redacted] failed; jwt [redacted]' });
+    expect(redactedError(new Error('timeout 30000ms, port 1234567'))).toBe('timeout 30000ms, port 1234567');
+  });
+
+  it('does not start a sign-in when every NEAR host is at its cap or refused', async () => {
+    const budget = new Budget(new Map(ORIGINS.nearHosts.map((h) => [h, 1])));
+    for (const h of ORIGINS.nearHosts.slice(1)) budget.spend(h);
+    budget.refuse(ORIGINS.nearHosts[0] as string, 'HTTP 429');
+    let signIns = 0;
+    const out = await runSmoke(opts({ budget, launch: async () => fakeBrowser('signed-out').context, signIn: async () => (signIns++, { ok: true, address: '0xabc' }) }));
+    expect(out.results[0]?.verdict).toMatchObject({ kind: 'not-run-budget', reason: expect.stringContaining('sign-in not started') });
     expect(signIns).toBe(0);
   });
 });

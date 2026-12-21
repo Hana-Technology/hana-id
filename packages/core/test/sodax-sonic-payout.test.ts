@@ -10,7 +10,7 @@
 // - the demo's swap floor values a Sonic output by its token there; the demo itself (no `hub` member) refuses them all.
 // The partner cards' listing reads every one as before (sodax-s6b2-differential.test.ts, reviewed-programs.test.ts).
 import { StrKey } from '@stellar/stellar-base';
-import type { Hex } from 'viem';
+import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { base64Decode, from0xHex, toHex } from '../src/bytes.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
@@ -31,6 +31,8 @@ import {
 } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
 import { SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
+import { readSodaxSonicIntent } from '../src/sodax-sonic-intent.ts';
+import type { DecodedApproval } from '../src/decode/request.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/sui/codec.ts';
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 import { fromHex } from './solana-sodax-fixtures.ts';
@@ -340,5 +342,57 @@ describe('the demo’s swap floor on a Sonic output', () => {
       expect(r.ok, c.name).toBe(false);
       if (!r.ok) expect([r.reason, r.message], c.name).toEqual(['mainnet_demo_wrong_destination', 'This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it']);
     }
+  });
+});
+
+// With the createIntent reader (piece B1): a swap that starts and ends on Sonic, the SDK's own (`sonic` in the
+// fixture), read through that reader's own source checks and this destination check.
+describe('Sonic to Sonic, through the createIntent reader', () => {
+  const INTENTS = parseAbi([
+    'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
+  ]);
+  type Tx = { to: Hex; value: string; data: Hex };
+  type Intent = Extract<ReturnType<typeof decodeFunctionData<typeof INTENTS>>, { functionName: 'createIntent' }>['args'][0];
+  const SONIC = PAYOUTS.sonic as unknown as readonly { name: string; amount: string; tx: Tx & { from: string } }[];
+  const readSonic = (tx: Tx, o: { receivers?: SodaxReceivers; listing?: SodaxAssetListing } = {}) => {
+    const decoded = decodeApprovalRequest(evmSubject(tx, 146)) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
+    return readSodaxSonicIntent(decoded.tx, EVM_USER, { listing: o.listing ?? LISTING, receivers: o.receivers ?? OWN, nowMs: NOW });
+  };
+  const withIntent = (tx: Tx, change: (i: Intent) => Intent): Tx => {
+    const intent = change(decodeFunctionData({ abi: INTENTS, data: tx.data }).args[0] as Intent);
+    return { ...tx, data: encodeFunctionData({ abi: INTENTS, functionName: 'createIntent', args: [intent] }), value: intent.inputToken.toLowerCase() === ZERO ? intent.inputAmount.toString() : '0' };
+  };
+  const named = (name: string) => SONIC.find((s) => s.name === name)!.tx;
+
+  it('are the SDK’s S → USDC, USDT → WETH and USDC → S on Sonic, created by the user’s router wallet', () => {
+    expect(SONIC.map((s) => s.name)).toEqual(['Sonic S → Sonic USDC', 'Sonic USDT → Sonic WETH', 'Sonic USDC → Sonic S']);
+    for (const s of SONIC) expect((decodeFunctionData({ abi: INTENTS, data: s.tx.data }).args[0] as Intent).creator, s.name).toBe(sodaxSonicRouterWallet(EVM_USER));
+  });
+
+  it.each(SONIC.map((s) => [s.name, s] as const))('%s: a swap to the user’s own address on Sonic', (_n, s) => {
+    const r = readSonic(s.tx);
+    expect(r.kind).toBe('swap');
+    if (r.kind !== 'swap') return;
+    expect(r.swap).toMatchObject({ ...expected(s), approved: BigInt(s.amount) });
+    expect(readSonic(s.tx, { receivers: 'shown' })).toStrictEqual(r);
+  });
+
+  it('refuses the router wallet, another address and the address padded to a word as the recipient', () => {
+    for (const s of SONIC) {
+      expect(readSonic(withIntent(s.tx, (i) => ({ ...i, dstAddress: sodaxSonicRouterWallet(EVM_USER) as Hex }))), s.name).toEqual(NOT_YOURS);
+      expect(readSonic(withIntent(s.tx, (i) => ({ ...i, dstAddress: OTHER_EVM as Hex }))), s.name).toEqual(NOT_YOURS);
+      expect(readSonic(withIntent(s.tx, (i) => ({ ...i, dstAddress: `0x${'00'.repeat(12)}${EVM_USER.slice(2)}` as Hex }))), s.name).toEqual(WRONG_LENGTH);
+    }
+  });
+
+  it('refuses a swap into the very token it spends: S into S, USDT into USDT, USDC into USDC', () => {
+    for (const s of SONIC) {
+      const input = (decodeFunctionData({ abi: INTENTS, data: s.tx.data }).args[0] as Intent).inputToken;
+      for (const outputToken of [input, input.toLowerCase() as Hex]) expect(readSonic(withIntent(s.tx, (i) => ({ ...i, outputToken }))), s.name).toEqual(unread('unknown_call', 'a swap into the asset it spends'));
+    }
+  });
+
+  it('without the listing’s `hub` member nothing on Sonic is read', () => {
+    for (const s of SONIC) expect(readSonic(s.tx, { listing: MAINNET_DEMO }).kind, s.name).toBe('unread');
   });
 });

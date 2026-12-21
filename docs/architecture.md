@@ -4893,8 +4893,8 @@ that fails gives the refusal): exactly `createIntent`, canonical, nothing traili
 source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAddress` the signer's 20 bytes; then
 `sodax-deposit.ts` `checkSwapDestination` and `checkSwapTerms`, shared with the deposit readers (exported from that
 module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
-refused. A destination of Sonic itself is still "a swap to a chain the demo doesn't list" (the Sonic payout piece adds
-it). `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
+refused. A destination of Sonic itself is read by the shared check (a swap from Sonic to Sonic: "Sodax on Sonic
+itself: paying out there", below), never into the token the intent spends. `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
 and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
 now also names "the Sonic-start swap reading". Nothing calls the reader: the demo's EVM path doesn't reach it, and
 the demo still refuses every Sonic request.
@@ -5013,14 +5013,16 @@ chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET
   network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
 - **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
   `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (none listed
-  yet, so it is `unlisted` and refused), at the book's live price as `liveSwapFloor` does.
+  yet, so it is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
+  ETH's), as `liveSwapFloor` does, never at the entry's own price; a refusal while valuing it is the request's.
 - **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
   fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0
   builds them). The Intents contract's fill pays the output straight to that address on Sonic (`sendToken` to the hub's
   own id), so no asset manager or message layer is involved on the way out. Not yet seen in a real fill.
 
 Tests: `packages/core/test/sodax-sonic-payout.test.ts` (the SDK's own payouts on Sonic from Base, Arbitrum, Stellar,
-Sui and Solana into each of the five, with and without fees, `fixtures/sodax-sonic-payouts.json` built by
+Sui and Solana into each of the five, with and without fees, and from Sonic itself through the `createIntent` reader
+(S to USDC, USDT to WETH, USDC to S), `fixtures/sodax-sonic-payouts.json` built by
 `capture-sodax-sonic-payouts.mjs`; each wrong recipient, token, chain and term refused; a session without Solana or
 Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` (every recorded and built request
 against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and

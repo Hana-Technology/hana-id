@@ -155,6 +155,22 @@ async function swap(fromName, toName, fee) {
 for (const from of Object.keys(SOURCES)) for (const to of Object.keys(SONIC)) await swap(from, to);
 for (const fee of FEES.slice(1)) for (const from of ['Base USDC', 'Stellar USDC', 'Sui USDC', 'Solana USDC']) await swap(from, 'Sonic USDC', fee);
 
+// Sonic to Sonic, as `sonic` (read by the createIntent reader, sodax-sonic-intent.ts): a plain createIntent from the
+// user's own address, created by the user's Sodax router wallet on Sonic (the one sodax-sonic-sdk-built.json records,
+// which core's sodaxSonicRouterWallet derives; the tests check it). Built last, so the earlier parts keep their bytes.
+const ROUTER_WALLET = JSON.parse(readFileSync(new URL('./sodax-sonic-sdk-built.json', import.meta.url), 'utf8')).routerWallet;
+sodax.hubProvider.hubAddressMap.set(`${EVM_USER}:${ChainKeys.SONIC_MAINNET}`, ROUTER_WALLET);
+out.sonic = [];
+for (const [from, to, amount] of [['Sonic S', 'Sonic USDC', 10n ** 18n], ['Sonic USDT', 'Sonic WETH', 1_000_000n], ['Sonic USDC', 'Sonic S', 1_000_000n]]) {
+  const params = { srcChainKey: ChainKeys.SONIC_MAINNET, dstChainKey: ChainKeys.SONIC_MAINNET, srcAddress: EVM_USER, dstAddress: EVM_USER, inputToken: SONIC[from], outputToken: SONIC[to], inputAmount: amount, minOutputAmount: 900_000n, deadline: NOW_SECONDS.evm + 600n, allowPartialFill: false, solver: S, data: '0x' };
+  const r = await sodax.swaps.createIntent({ params, raw: true, skipSimulation: true });
+  if (!r.ok) throw new Error(`${from} → ${to}: ${json(r.error)}`);
+  const i = r.value.intent;
+  if (i.srcChain !== 146n || i.dstChain !== 146n || i.creator !== ROUTER_WALLET || i.outputToken !== SONIC[to]) throw new Error(`${from} → ${to}: ${json(i)}`);
+  const tx = r.value.tx;
+  out.sonic.push({ name: `${from} → ${to}`, built: true, fee: 'none', amount: amount.toString(), tx: { from: tx.from, to: tx.to, value: tx.value.toString(), data: tx.data } });
+}
+
 const sdk = JSON.parse(readFileSync(`${SAMPLE}/@sodax/sdk/package.json`, 'utf8')).version;
 process.stdout.write(
   `${JSON.stringify(

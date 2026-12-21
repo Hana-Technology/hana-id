@@ -1,0 +1,4 @@
+# Verified on 2026-12-21: `feat/sonic-permit2-pin-14601`
+
+- `docs/operations.md`: Sonic testnet's Permit2 deploy record (tx 0x087604c2…2c98, block 20,544,169, status 1), the pin's table row and its re-derive commands checked against a read-only re-read from rpc.testnet.soniclabs.com, rpc.testnet.soniclabs.network and sonic-testnet.gateway.tenderly.co (dRPC answered 429), the byte comparison with Base Sepolia's pinned code from sepolia.base.org, `cast`'s domain separator for 14601 and `permit2-pins.ts` (pin committed, on PERMIT2_PINS_AWAITING_TECH_LEAD; no manifest names 14601); the re-derive block run as written (not merged, not deployed)
+- `docs/security.md`: the Sonic testnet Permit2 lines (pin committed, awaiting the Tech Lead's re-derive, chain still out of PREVIEW_CHAINS and every window) checked against `permit2-pins.ts`, `limits.ts` and the core, web and probe tests (not merged, not deployed)

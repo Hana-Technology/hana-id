@@ -6392,7 +6392,11 @@ gets them from CoinGecko: with the optional Worker secret `COINGECKO_API_KEY` it
 refused as Pro, the public host with it as a Demo key; then, or without a key, the public host with no key; then the
 fixed table. Each price is live × 1.05, rounded up, clamped to a per-asset floor and ceiling (the ceiling is the fixed
 table; see `docs/security.md`). The prices are cached for 5 minutes (Cache API and the Worker's isolate), used for up to
-15, and refreshed in the background.
+15, and refreshed in the background. One call asks for all eight assets: ETH, XLM, USDC, EURC, SOL, SUI, S (Sonic's
+coin, CoinGecko id `sonic-3`; `sonic` is an older, unrelated token) and USDT (`tether`); a missing or odd row puts that
+asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3` since the book has eight assets), so an
+older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
+ETH (nothing signs on Sonic yet).
 
 - **Setting the key** (the user does this, never Claude; the key is the same for every Hana project using it, so don't
   paste it anywhere else). From the repo root of the main checkout, after `gen` for the env (the generated
@@ -6418,7 +6422,8 @@ table; see `docs/security.md`). The prices are cached for 5 minutes (Cache API a
   `priceSource` and CoinGecko's status and code), `mainnet_demo_price_clamped` (`what`: the asset, `code`: floor or
   ceiling), `mainnet_demo_price_unusable`, `mainnet_demo_prices_unavailable`. Never a key, a URL or a price.
 - **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK tarballs. Any order
-  degrades safely: an older vault ignores the API's field, a newer vault with an older API uses the fixed table.
+  degrades safely: an older vault ignores the API's field, and when the asset list changes (six to eight assets) a
+  vault and an API on either side of it refuse each other's book whole and use the fixed table, the strictest values.
 
 **Applying it on sandbox-dev** (the user runs this, from the main checkout at the `develop` being deployed; additive:
 one column with two triggers and one table, no rollback step). Take a Time Travel bookmark first ("Restoring a D1
@@ -14689,7 +14694,9 @@ one-line `import { … } from '…';` imports, and may use what an earlier sampl
 
 **Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
-`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag:
+`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag (never for a version listed in
+`HELD_SDK_VERSIONS`, `scripts/lib/sdk-version.ts`: the console refuses those, and these commands don't check; the hold
+matches the exact version only, as read from the checkout you pack from):
 
 ```sh
 corepack pnpm run pack:check                         # must pass
@@ -14750,16 +14757,24 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    without the SDK's passkey side (an older SDK refuses a whole answer naming one). Four minimums are `0.9.0`, the
    first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
    `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
-   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). One is
-   `0.10.0`, the first release that carries it, checked at that release (the 0.10.0 bump PR):
-   `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices` check,
-   `parseMainnetDemoPricesEvent`, takes the whole six-asset book; 0.9.0's takes only the four-asset view, so the
-   vault sends an older SDK that view). Never cut a release at or above it from a commit without that check, as an
-   older SDK drops the whole book. `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS`
-   (`scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed
-   but not shipped, by the vault's rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). The list
-   is empty since 0.10.0: add a constant there when its SDK side lands before its release, and take it out in the
-   bump PR that reaches it, not after tagging. Say what changed for partners in the PR. Merge it into `next`, and
+   `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). Two are
+   `0.10.0`, the first release that carries them (`demo-config.ts`): `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and
+   `MAINNET_DEMO_SONIC_SDK_MIN`. From 0.10.0 the SDK's `mainnetDemoPrices` check (`parseMainnetDemoPricesEvent`) takes
+   the whole eight-asset book (SOL, SUI, S and USDT included; a six-asset book is refused) or the four-asset view, and
+   its `mainnetDemo` check takes Sonic (146, `MAINNET_DEMO_SDK_EVM_CHAINS`); 0.9.0's takes only the four-asset view and
+   Base and Arbitrum, so the vault sends an older SDK exactly those. Never cut a release at or above them from a commit
+   without those checks, as an older SDK drops the whole book, or the whole demo event once it names 146.
+   `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS` (`scripts/lib/sdk-version.ts`,
+   tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
+   rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
+   lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
+   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202): no `sdk-v0.10.0` tag and no 0.10.0 tarball for any partner or
+   the sample app until the Tech Lead releases it with Sonic.** The hold is enforced: `HELD_SDK_VERSIONS`
+   (`scripts/lib/sdk-version.ts`) lists 0.10.0, and the deploy console's SDK tag step and tarball step both refuse a
+   listed version, naming why ("SDK 0.10.0 is held: …"; tested in `apps/deploy-console/test/release.test.ts`). The PR
+   that finishes Sonic removes its line; a hand-made tag is still refused by the tarball step. A tarball built from a commit before the Sonic price
+   and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
+   naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
    - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that

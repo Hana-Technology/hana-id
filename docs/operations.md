@@ -222,6 +222,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `ckdSourceOperators` (optional on testnet) | who runs each CKD source host: `{"<host>": "<operator>"}`, keyed as `rpcs` records it (D904) | required on a production network for every recorded host, three different operators among them (not in force until the schema admits another network); declare a host before pinning from it; one operator per host across every field that names it, on every network; a declaration a reviewer checks, not proof |
 | `rpc`, `apiUrl` | NEAR RPC; the deployed Worker URL | https (the schema allows http only for a loopback host in `local*` envs); `apiUrl` is known only after the first deploy |
 | `rpcFallback` (optional) | a second NEAR RPC from another provider, https; the vault and the export window read from it only when `rpc` fails or times out | not `rpc` itself; built into the vault and auth bundles and in the API's and auth Worker's CSP (`NEAR_RPC_FALLBACK`), so a change needs `gen`, a page build and a redeploy of the API and both page Workers, and it is also in the email issuer's, the admin's and the watchdog's config and the demo and stamps sites' CSP: `deploy:env` covers all of it (D65). A provider must answer browsers (CORS) and the reads within its own request limit. sandbox-dev: `near-testnet.drpc.org` (dRPC, about 0.25 s a read; its free plan ends a request after about 2 s with HTTP 408), since D977; before, `rpc.testnet.near.org` (3.2 to 3.7 s a read) |
+| `rpcFallbackSpares` (optional, D1209) | 1–2 more second NEAR providers after `rpcFallback`, https: a read that must come from two providers (a linked identity's path, the passkey check, a partner's contract code, a test app's block and key reads) asks the next one only when the one before failed (network, timeout, HTTP 429 or 5xx, an error answer), never for an answer; all of them within that read's one 8 s limit | needs `rpcFallback`; not `rpc`'s host or (outside `local*` envs) its registrable domain, no host twice in the list (`rpcFallback` included), at most 2; a plain DNS host (no wildcard or punctuation, no IP) and no user name or password, as `rpc` and `rpcFallback` now must; a spare is trusted as `rpcFallback` is, since an attacker can make the entries before it fail; `rpcFallbackSpareOperators` (one per spare, in order) required on a production network, none `rpcOperator`'s. Built into the vault and auth bundles and in the vault page's and the export and home pages' CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change needs `gen`, a page build and a redeploy of the API and both page Workers (`deploy:env`, or `deploy:pages` plus the API). Not the warm-up's, not the plain fallback's, not the API's own list, not the operators' scripts. A provider must answer browsers (CORS). sandbox-dev: `api.zan.top/near-testnet` (ZAN, Ant Group's node service), after dRPC |
 | `apiRpcFallbacks` (optional) | the API's own NEAR RPC fallbacks, 1–3 https URLs asked in order after `rpc` when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer (D435) | unset: the API falls back to `rpcFallback` alone. The API's alone (`NEAR_RPC_FALLBACKS`): a change needs only `gen` and an API redeploy. Not `rpc`, no repeats; each is trusted like `rpc` for the API's views when the ones before it fail. sandbox-dev: `near-testnet.drpc.org`, `api.zan.top/near-testnet`, `testnet-rpc.intea.rs` (D1082; `rpc.testnet.near.org` until then, deprecated), so the API's first two endpoints, the passkey pair, are fastnear and dRPC; the sessions floor reads all four ("Ending every session reaches the unlock") |
 | `vaultOrigin`, `authOrigin` | Hana page origins (batch B) | both or neither; `gen` refuses an env without them |
 | `googleClientIds` | Hana's own app clients → reserved `global` scope | |
@@ -888,8 +889,18 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    corepack pnpm --filter @hana-id/scripts run deploy-check <env> --d1   # every piece on this commit, no migration pending
    ```
 
-   Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `apiUrl`,
-   `ckdNetworkKey` or origins change: the bundles inline them.
+   Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
+   `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
+
+   **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
+   (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
+   network its name in `rpcFallbackSpareOperators` at the same place). Check first that the new endpoint answers a
+   browser's preflight (`Access-Control-Allow-Origin` for the vault and auth origins) and a `query` view of the signer
+   within a few seconds. Then `pnpm -r test` for the env package (it refuses a bad list), and a pages deploy plus the
+   API's (`deploy:env <env>`, or `deploy:pages` and the API's deploy): until both are out, the old bundles read the
+   old list and the CSP may block a new entry. Removing one is the same edit and deploy. To swap `rpcFallback` itself,
+   move the spare into `rpcFallback` and the old one into the spares, then the same deploy. The change of 2026-12-21
+   (ZAN as sandbox-dev's spare) needs this pages deploy by the Tech Lead after its release.
 10. **Google redirect URI**: add `{authOrigin}/login/callback` on the shared client and on every partner's own client
     that logs in through Hana's pages (table above).
 11. **Register apps** (next section), then **smoke test**.

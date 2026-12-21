@@ -7,7 +7,7 @@ import { type Manifest, manifestSchema } from './schema.ts';
 export { duplicateJsonKey } from './json-duplicates.ts';
 export { parseRemovalAlarm, REMOVAL_ALARM_MAINNET, REMOVAL_ALARM_MAX_LEVEL, REMOVAL_ALARM_TESTNET, REMOVAL_ALARM_WINDOWS, removalAlarmDefaults, removalAlarmProblems, type RemovalAlarmLevels, type RemovalAlarmWindow, type RemovalWindowLevels } from './removal-alarm.ts';
 
-export { apiRpcFallbacksOf, ckdSourceOperatorProblems, DO_LOCATION_HINTS, endpointUrlProblem, MAX_API_RPC_FALLBACKS, MAX_CKD_SOURCE_OPERATORS, MAX_OPERATOR_NAME, type Manifest, manifestSchema, MIN_CKD_SOURCES, nearOperatorProblems, nearRelaySchema, operatorConflictProblems, nearSchema, operatorKey, PAGER_PROVIDERS, longSessionsDevEnvProblem, longSessionsProblem, partnerLabelsProblem, approvalWindowProblems, passkeyEmailIssuerProblem, passkeyProblems, TEST_PUBLISHABLE_KEY_RE, deployConfirmationsOf, deployConfirmationsProblem } from './schema.ts';
+export { apiRpcFallbacksOf, ckdSourceOperatorProblems, DO_LOCATION_HINTS, endpointUrlProblem, MAX_API_RPC_FALLBACKS, MAX_RPC_FALLBACK_SPARES, nearHostProblem, rpcFallbackSpareProblems, MAX_CKD_SOURCE_OPERATORS, MAX_OPERATOR_NAME, type Manifest, manifestSchema, MIN_CKD_SOURCES, nearOperatorProblems, nearRelaySchema, operatorConflictProblems, nearSchema, operatorKey, PAGER_PROVIDERS, longSessionsDevEnvProblem, longSessionsProblem, partnerLabelsProblem, approvalWindowProblems, passkeyEmailIssuerProblem, passkeyProblems, TEST_PUBLISHABLE_KEY_RE, deployConfirmationsOf, deployConfirmationsProblem } from './schema.ts';
 export {
   checksumEvmAddress,
   EVM_SPONSOR_BOUNDS,

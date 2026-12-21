@@ -4,9 +4,23 @@
 
 /**
  * The EVM mainnets a `pk_test_` app with Hana's mainnet demo on may sign for: Base and Arbitrum (42161), under the same
- * cap and checks. Stellar's public network is the other one. Every other mainnet is refused.
+ * cap and checks, and Sonic (MAINNET_DEMO_SONIC_CHAIN_ID) only under its switch (mainnetDemoEvmChains). Stellar's public
+ * network is the other one. Every other mainnet is refused.
  */
 export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 42161]);
+
+/**
+ * Sonic mainnet. Signed on under the demo only with the one Sonic switch: the build's `evm.mainnet.preview` names it
+ * (so the window can preview it) and the SDK is MAINNET_DEMO_SONIC_SDK_MIN or later (core mainnet-demo.ts
+ * mainnetDemoSonicOn); the API takes its event only where the env's manifest names it there (`MAINNET_DEMO_SONIC`).
+ */
+export const MAINNET_DEMO_SONIC_CHAIN_ID = 146;
+
+/** MAINNET_DEMO_EVM_CHAINS with Sonic, under its switch. */
+export const MAINNET_DEMO_EVM_CHAINS_WITH_SONIC: readonly number[] = Object.freeze([...MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_SONIC_CHAIN_ID]);
+
+/** The EVM mainnets the demo signs on: with Sonic only for exactly `true` (the switch's answer). */
+export const mainnetDemoEvmChains = (sonic: boolean | undefined): readonly number[] => (sonic === true ? MAINNET_DEMO_EVM_CHAINS_WITH_SONIC : MAINNET_DEMO_EVM_CHAINS);
 
 /**
  * The first SDK version whose `mainnetDemo` event check takes Arbitrum (42161) in `evmChains`. An older SDK's check
@@ -22,7 +36,7 @@ export const MAINNET_DEMO_ARBITRUM_SDK_MIN = '0.9.0';
  */
 export const MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN = '0.10.0';
 
-// Sonic mainnet (146): the SDK's side only. The vault signs nothing on 146 until 146 joins MAINNET_DEMO_EVM_CHAINS.
+// Sonic mainnet (146): the vault signs on it only under the Sonic switch (MAINNET_DEMO_EVM_CHAINS_WITH_SONIC).
 
 /**
  * The first SDK version whose checks take Sonic: 146 in the `mainnetDemo` event's `evmChains`
@@ -44,8 +58,8 @@ export const MAINNET_DEMO_TX_CAP_USD_MICROS = 9_990_000n;
 
 /**
  * Sonic mainnet's (146) balance providers: Sonic Labs' own endpoint and PublicNode's, which must agree. Both are read
- * at the same block, or the balance is unknown. Nothing reads them until 146 joins MAINNET_DEMO_EVM_CHAINS: the
- * popup reads a balance only on a network the demo signs on.
+ * at the same block, or the balance is unknown. Nothing reads them without the Sonic switch: the popup reads a balance
+ * only on a network the demo signs on.
  */
 export const MAINNET_DEMO_SONIC_BALANCE_PAIR: readonly [string, string] = Object.freeze(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] as const);
 

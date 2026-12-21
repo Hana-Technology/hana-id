@@ -235,7 +235,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPricesForSdk, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -1351,6 +1351,7 @@ export class Vault {
       now: this.deviceNow,
       testApp: this.testApp,
       mainnetDemo: () => this.demoBuild && this.mainnetDemo,
+      mainnetDemoSonic: () => this.demoBuild && this.mainnetDemo && this.demoSonic,
       onStop: () => void this.revokeAutoApprove(),
       onWindow: (open) => this.emit('approvalWindow', { open }),
       partnerLabels: {
@@ -2031,16 +2032,25 @@ export class Vault {
   }
 
   /**
+   * The one Sonic switch (core mainnetDemoSonicOn), in a demo build only: the build's `evmMainnetPreview` names Sonic
+   * (146), and this page's SDK said MAINNET_DEMO_SONIC_SDK_MIN or later in its hello. Off: 146 is any other mainnet, and
+   * no reader is given the listing's Sonic member.
+   */
+  private get demoSonic(): boolean {
+    return this.demoBuild && mainnetDemoSonicOn(this.env.evmMainnetPreview, this.sdkVersion);
+  }
+
+  /**
    * The mainnet demo rule for a request the D39 check would refuse: on only when GET /v1/app confirmed it within
    * POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (fail closed), as raw signing.
    */
-  private async freshMainnetDemo(): Promise<{ nowMs: number; prices: MainnetDemoPriceBook } | null> {
+  private async freshMainnetDemo(): Promise<{ nowMs: number; prices: MainnetDemoPriceBook; sonic: boolean } | null> {
     if (!this.demoBuild) return null;
     if (this.clock.now() - this.mainnetDemoCheckedAt >= POLICY_FRESH_MS) await this.refreshPolicy().catch(() => undefined);
     if (this.clock.now() - this.mainnetDemoCheckedAt >= POLICY_FRESH_MS) {
       throw new VaultError('api_unavailable', 'Could not confirm that the mainnet demo is on for this app', { reason: 'mainnet_demo_unconfirmed' });
     }
-    return this.mainnetDemo ? { nowMs: this.clock.now(), prices: this.mainnetDemoPrices } : null;
+    return this.mainnetDemo ? { nowMs: this.clock.now(), prices: this.mainnetDemoPrices, sonic: this.demoSonic } : null;
   }
 
   /**
@@ -2145,7 +2155,7 @@ export class Vault {
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {
       this.announcedDemo = on;
-      this.emit('mainnetDemo', on ? mainnetDemoState(this.sdkVersion) : null);
+      this.emit('mainnetDemo', on ? mainnetDemoState(this.sdkVersion, this.demoSonic) : null);
     }
   }
 
@@ -5282,7 +5292,7 @@ export class Vault {
       const mainnet = mainnetOfRequest(request);
       if (!still) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet?.chain ?? 'evm'), { reason: 'mainnet_not_allowed', ...mainnet });
       if (mainnet) {
-        const assessed = assessMainnetDemo(subject, still.nowMs, still.prices, { wallets: signingAddresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request));
+        const assessed = assessMainnetDemo(subject, still.nowMs, still.prices, { wallets: signingAddresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request), mainnetDemoConfig(still.sonic));
         if (!assessed.ok) throw demoRefusal(assessed, mainnet);
       }
       if (suiSodax) suiSodax = { ...suiSodax, nowMs: still.nowMs };
@@ -5476,7 +5486,7 @@ export class Vault {
     if (chain !== 'stellar' && chain !== 'evm' && chain !== 'solana' && chain !== 'sui') return;
     // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
     // Sui address is read the same way here, so it is reported.
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin, solanaSodaxData);
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin, solanaSodaxData, mainnetDemoConfig(this.demoSonic));
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
     // Solana's (M3d) and Sui's (M3e) were made with the signature, by the same key, not stored with the session.

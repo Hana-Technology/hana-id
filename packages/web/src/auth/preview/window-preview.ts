@@ -21,6 +21,7 @@ import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
 import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, isPreviewChain, isPreviewMainnetDemoChain, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
+import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
 import { type PreviewSlot, isUnavailableView, previewSlot } from './render-preview.ts';
@@ -91,18 +92,23 @@ export const mainnetPreviewChains = (env: Pick<HanaEnv, 'evmMainnetPreview'>): n
  *   (b) the request is an EVM transaction on a chain the block names and the engine's mainnet-demo table has;
  *   (c) the request is the demo's: the vault opened it under the mainnet demo (`mainnetDemo` with `testApp`, the
  *       message the red "Real money" banner is shown for), its chain is one of the demo's networks, and the window's own
- *       assessment of the bytes (`assessMainnetDemo`) is ok.
+ *       assessment of the bytes (`assessMainnetDemo`) is ok;
+ *   (d) on Sonic (146), the request's target is one the demo has pinned (`pinnedTarget`: core sonicPreviewTarget, the
+ *       intents contract, a listed token, or a plain S send). Sonic's test run is always 12 s after its base block while
+ *       its real blocks come far faster, so a contract that records the time could tell a run from the real send: the
+ *       window builds no Sonic source for any other target.
  * Otherwise nothing of the mainnet preview runs and nothing is fetched for it. It decides only whether the preview
  * runs: never Approve, never the demo's decision.
  */
 export function mainnetDemoPreviewWanted(
   env: Pick<HanaEnv, 'evmMainnetPreview' | 'devEnv' | 'network'>,
-  req: { readonly chainId: number | null; readonly testApp: boolean; readonly mainnetDemo: boolean; readonly demoNetwork: boolean; readonly assessedOk: () => boolean },
+  req: { readonly chainId: number | null; readonly testApp: boolean; readonly mainnetDemo: boolean; readonly demoNetwork: boolean; readonly assessedOk: () => boolean; readonly pinnedTarget?: () => boolean },
 ): boolean {
   if (env.devEnv !== true || env.network !== 'testnet' || env.evmMainnetPreview === undefined) return false;
   if (req.chainId === null || !mainnetPreviewChains(env).includes(req.chainId)) return false;
   if (req.testApp !== true || req.mainnetDemo !== true || req.demoNetwork !== true) return false;
   try {
+    if (req.chainId === MAINNET_DEMO_SONIC_CHAIN_ID && req.pinnedTarget?.() !== true) return false;
     return req.assessedOk() === true;
   } catch {
     return false;
@@ -275,7 +281,18 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     else s.show(view);
   };
   const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
-  const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run, undefined, table);
+  /**
+   * The staff mainnet demo (the Tech Lead's answer to PR 651's review, M1): a run that couldn't be done (a provider down,
+   * refusing or late, one provider only) shows the amber "couldn't try this out first" line rather than the quiet one or
+   * nothing, on an estimate and a double-check alike; it never holds Approve (demoNeverHolds). The test networks keep
+   * the quiet line.
+   */
+  const demo = deps.mainnetDemo === true;
+  const viewOf = (run: PreviewRun): PreviewView => (demo && run.kind === 'unavailable' ? notTriedView() : previewView(summary as ApprovalSummary, decoded, run, undefined, table));
+  /** In the demo, a press is never held because a run couldn't be done (M1): only a run that found something holds it. */
+  const demoNeverHolds = (run: PreviewRun | null): boolean => demo && (run === null || run.kind === 'unavailable');
+  /** The landed first run, for the press that waited on it (demoNeverHolds). */
+  let firstRun: PreviewRun | null = null;
 
   async function runOnce(ms: number): Promise<{ run: PreviewRun; view: PreviewView }> {
     const source = evm ? deps.source(evm.chainId) : null;
@@ -321,6 +338,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return;
         }
         const { run, view } = r;
+        firstRun = run;
         showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
         if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
@@ -349,6 +367,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
             return 'go';
           }
           const v = onShow;
+          // The first run failed closed (null) or couldn't be done: in the demo the amber line is on show, the press goes.
+          if (demo && (firstRun === null || demoNeverHolds(firstRun))) return 'go';
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
         }).catch((): 'ask' => {
           // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours.
@@ -372,7 +392,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           shown = { ...was, at: deps.now() };
           showView(s, notTriedView());
           deps.onAdded();
-          return 'ask';
+          return demoNeverHolds(null) ? 'go' : 'ask';
         }
         const { run, view } = r;
         const verdict = recheckVerdict(was, { run, view });
@@ -393,6 +413,12 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
         // with the amber line but without "This changed since you opened it": nothing is known to have changed.
         const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
+        // The demo (M1): a re-check that couldn't be done shows the amber line and lets the press through.
+        if (demoNeverHolds(run)) {
+          showView(s, fresh);
+          deps.onAdded();
+          return 'go';
+        }
         showView(s, fresh, !slowOnly);
         deps.onAdded();
         return 'ask';

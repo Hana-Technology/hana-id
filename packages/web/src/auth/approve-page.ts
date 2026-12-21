@@ -74,7 +74,8 @@ import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
-import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
+import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
+import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
 /** The account line's chain names. */
@@ -263,6 +264,8 @@ export const TEST_APP_BADGE = Object.freeze({
  * facts, shorter (what the demo signs, its limit, that it always asks, other real networks refused, test keys).
  */
 export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
+/** TEST_APP_DEMO_DETAILS with Sonic in its list of networks, under the vault's Sonic switch. */
+export const TEST_APP_DEMO_DETAILS_WITH_SONIC = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum, Sonic and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
@@ -284,6 +287,8 @@ export const TEST_APP_DEMO_NOT_ONLY_TEST_NOTE = 'Test app, but this signature is
  * any other request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
  */
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base, Arbitrum and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
+/** TEST_APP_DEMO_NOTE with Sonic in its list of networks, under the vault's Sonic switch. */
+export const TEST_APP_DEMO_NOTE_WITH_SONIC = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base, Arbitrum, Sonic and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
 /**
  * The out-of-policy note's first sentence, around the app's name (D853): its automatic approvals didn't cover this one,
  * so the user checks it. D974's second pass: it was "{App} usually signs these without asking, but this one is outside
@@ -422,16 +427,19 @@ export interface TestAppMarks {
  * network notes in view (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
  * keeps the red banner. The badge's name says "test money only" only for a request limited to test money, the demo off.
  */
-export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind }): TestAppMarks {
+export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind; readonly demoSonic?: boolean }): TestAppMarks {
   const N = TEST_APP_BADGE.name;
+  // Sonic in the lists only under the vault's Sonic switch (demoSonic exactly true).
+  const TEST_APP_DEMO_NOTE_HERE = r.demoSonic === true ? TEST_APP_DEMO_NOTE_WITH_SONIC : TEST_APP_DEMO_NOTE;
+  const TEST_APP_DEMO_DETAILS_HERE = r.demoSonic === true ? TEST_APP_DEMO_DETAILS_WITH_SONIC : TEST_APP_DEMO_DETAILS;
   if (!r.testApp) return { badge: null, inView: null, inDetails: null };
   // The red banner says what matters for a real-money request (and the demo's facts): nothing more in the fold. The
   // badge names the demo only when it is on (with it off the vault refuses such a request).
   if (r.demoRequest) return { badge: r.demoOn ? N.demo : N.notOnlyTest, inView: null, inDetails: null };
   if (r.demoOn) {
-    if (r.kind === 'near_delegate') return { badge: N.demo, inView: TEST_APP_DEMO_NOTE, inDetails: null };
-    if (r.kind === 'not_only_test') return { badge: N.demo, inView: TEST_APP_DEMO_NOT_ONLY_TEST_NOTE, inDetails: TEST_APP_DEMO_DETAILS };
-    return { badge: N.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS };
+    if (r.kind === 'near_delegate') return { badge: N.demo, inView: TEST_APP_DEMO_NOTE_HERE, inDetails: null };
+    if (r.kind === 'not_only_test') return { badge: N.demo, inView: TEST_APP_DEMO_NOT_ONLY_TEST_NOTE, inDetails: TEST_APP_DEMO_DETAILS_HERE };
+    return { badge: N.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS_HERE };
   }
   switch (r.kind) {
     case 'here':
@@ -818,6 +826,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * the badge's demo name and fold line then, and the consent window's demo note.
    */
   const demoOn = (msg: { mainnetDemo?: true }): boolean => msg.mainnetDemo === true && env.devEnv && env.network === 'testnet';
+  /**
+   * The vault's one Sonic switch, as this window takes it: the demo on, the vault saying its switch is on
+   * (`mainnetDemoSonic`), and this build's own `evmMainnetPreview` naming Sonic (146). Then a request is read with the
+   * Sonic config, and the lists of networks name Sonic.
+   */
+  const demoSonicOn = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): boolean =>
+    demoOn(msg) && msg.mainnetDemoSonic === true && env.evmMainnetPreview !== undefined && Object.hasOwn(env.evmMainnetPreview, String(MAINNET_DEMO_SONIC_CHAIN_ID));
+  const demoConfigOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): MainnetDemoConfig => mainnetDemoConfig(demoSonicOn(msg));
   /** A Solana Sodax deposit's details as the vault sent them (only beside the wide ownAddresses), as bytes. */
   const sodaxDataOf = (msg: WindowMessage<'hana:approve-request'>): Uint8Array | undefined => (msg.chain === 'solana' && msg.sodaxData !== undefined ? from0xHex(msg.sodaxData) : undefined);
   /**
@@ -836,14 +852,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * The consent window's test-app note, as before (D39, D573): the test-app badge (2026-12-08) changes the
    * request windows only; the consent window waits for its own redesign.
    */
-  function consentTestAppNote(msg: { testApp?: true; mainnetDemo?: true }): HTMLElement | null {
+  function consentTestAppNote(msg: { testApp?: true; mainnetDemo?: true; mainnetDemoSonic?: true }): HTMLElement | null {
     if (!msg.testApp) return null;
-    return alert(d, 'info', { class: 'note test-app' }, demoOn(msg) ? TEST_APP_DEMO_NOTE : TEST_APP_NOTE);
+    return alert(d, 'info', { class: 'note test-app' }, demoOn(msg) ? (demoSonicOn(msg) ? TEST_APP_DEMO_NOTE_WITH_SONIC : TEST_APP_DEMO_NOTE) : TEST_APP_NOTE);
   }
 
   /** A request's test-app marks (`testAppMarks`): `decoded` null for one the window can't read. */
-  function marksFor(msg: { testApp?: true; mainnetDemo?: true }, decoded: DecodedApproval | null, demoRequest: boolean): TestAppMarks {
-    return testAppMarks({ testApp: msg.testApp === true, demoOn: demoOn(msg), demoRequest, kind: testAppRequestKind(decoded) });
+  function marksFor(msg: { testApp?: true; mainnetDemo?: true; mainnetDemoSonic?: true }, decoded: DecodedApproval | null, demoRequest: boolean): TestAppMarks {
+    return testAppMarks({ testApp: msg.testApp === true, demoOn: demoOn(msg), demoRequest, kind: testAppRequestKind(decoded), demoSonic: demoSonicOn(msg) });
   }
 
   /**
@@ -1107,7 +1123,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ...(env.suiMainnetPreview ? { sui: [env.suiMainnetPreview.grpc, env.suiMainnetPreview.grpcFallback] } : {}),
   });
 
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false, suiWholeCoin: ReturnType<typeof suiWholeCoinOf> = null, sodaxData: Uint8Array | undefined = undefined): HTMLElement {
+  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false, suiWholeCoin: ReturnType<typeof suiWholeCoinOf> = null, sodaxData: Uint8Array | undefined = undefined, demo: MainnetDemoConfig = MAINNET_DEMO): HTMLElement {
     const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
     const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
     // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
@@ -1117,7 +1133,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // M6h: a Solana deposit is valued with the details it carries (their hash is checked against the signed bytes first).
     // Display only: `shown` binds no recipient, so nothing here lets Approve on (the deposit check does; the vault values
     // it again with the user's own wallets before the key is used).
-    const assessed = assessMainnetDemo(input, now(), prices, 'shown', suiWholeCoin ?? undefined, sodaxData);
+    const assessed = assessMainnetDemo(input, now(), prices, 'shown', suiWholeCoin ?? undefined, sodaxData, demo);
     const value = assessed.ok
       ? // D974's second pass: it was "…about $X, fees included."
         `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
@@ -1278,8 +1294,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         chainId: decoded.chainId,
         testApp: msg.testApp === true,
         mainnetDemo: demoOn(msg),
-        demoNetwork: demoNetworkOf(decoded) !== null,
-        assessedOk: () => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown').ok,
+        demoNetwork: demoNetworkOf(decoded, demoConfigOf(msg)) !== null,
+        assessedOk: () => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown', undefined, undefined, demoConfigOf(msg)).ok,
+        pinnedTarget: () => sonicPreviewTarget(decoded.tx, demoConfigOf(msg)),
       });
     const forThis: WindowPreview | null =
       // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
@@ -1331,7 +1348,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let plain = false;
     try {
       // A test app's request the popup itself reads as for a demo mainnet (the vault signs those only under the demo).
-      const demo = msg.testApp && decoded ? demoNetworkOf(decoded) : null;
+      const demo = msg.testApp && decoded ? demoNetworkOf(decoded, demoConfigOf(msg)) : null;
       // The test-app badge (2026-12-08): the badge in the header, a note in view only about this request's
       // signature, and the note about the app in the fold.
       const marks = marksFor(msg, decoded, demo !== null);
@@ -1348,7 +1365,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const own = reviewedOn ? ownAddressesOf(msg) : null;
       const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: renderNowMs, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg), sodaxDataOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg), sodaxDataOf(msg), demoConfigOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among

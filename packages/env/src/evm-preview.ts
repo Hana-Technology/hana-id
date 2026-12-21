@@ -20,10 +20,14 @@ export const PREVIEW_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([1115
 
 /**
  * The staff mainnet demo's chains the window's preview may name (`evm.mainnet.preview`), by chain ID: exactly
- * @hana-id/core's `PREVIEW_MAINNET_DEMO_CHAINS` (Base mainnet; Sonic mainnet joins it with the engine's Sonic support).
- * Mainnets, never in PREVIEW_TEST_EVM_CHAIN_IDS. packages/web's gen-envs checks the two lists agree.
+ * @hana-id/core's `PREVIEW_MAINNET_DEMO_CHAINS` (Base mainnet and Sonic mainnet). Mainnets, never in
+ * PREVIEW_TEST_EVM_CHAIN_IDS. packages/web's gen-envs checks the two lists agree.
+ *
+ * Sonic (146) here is Sonic's one switch in the demo: a build whose block names 146 lets the vault sign on Sonic under
+ * the demo (with SDK 0.10.0 or later), the window preview it, and the API take its events. Every build, `gen api` and
+ * deploy still refuse such a block while 146's Permit2 pin awaits the Tech Lead (PERMIT2_PINS_AWAITING_TECH_LEAD).
  */
-export const PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS: readonly number[] = Object.freeze([8453]);
+export const PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS: readonly number[] = Object.freeze([8453, 146]);
 
 /** One chain's two providers. */
 export const evmPreviewChainSchema = z

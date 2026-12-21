@@ -4737,10 +4737,11 @@ Each step that removes a row is its own reviewed PR into `next`; the switch-on P
    `PERMIT2_PINS_AWAITING_TECH_LEAD`.
 6. Sonic mainnet's Permit2 pin: the same. Removes 146. After this, `pnpm --filter @hana-id/web gen:envs` passes.
 7. The provider probe on both pairs with sandbox-dev's real auth origin; note Sonic's "block cadence" and "block gap"
-   lines. Under about 0.6 s a block, `MAX_BLOCK_GAPS[146]` (today only 8453 has an entry) sized to about 5 s must be
-   merged before step 10, in a reviewed change.
-8. The watch: run it. The sodaUSDC vault's `rateLimits()` contract must be in it, merged before step 10; then re-read
-   the vault's `tokenInfo(Sonic's USDC)` and `rateLimits()` (no fee, supported, room under `maxDeposit`, not paused).
+   lines. PR 680 (`MAX_BLOCK_GAPS[146]` and the Sodax USDC and USDT vault settings watch notes) must be merged before
+   step 10; when to raise the gap is in its "Before Sonic's switch-on" block under
+   ["Sonic mainnet (146), the staff mainnet demo's"](#sonic-mainnet-146-the-staff-mainnet-demos).
+8. The watch: run it, confirming what that same block says for its first run. Then re-read the vault's
+   `tokenInfo(Sonic's USDC)` and `rateLimits()` (no fee, supported, room under `maxDeposit`, not paused).
 9. PR 674 (refuse S swaps while S's price is fixed) merged before the deploy.
 10. Mark the switch-on PR ready and merge it. It also lifts SDK 0.10.0's hold (`HELD_SDK_VERSIONS` in
     `scripts/lib/sdk-version.ts` is empty from it on), so the deployed commit is the one that gets tagged. Then deploy:

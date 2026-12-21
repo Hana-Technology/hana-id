@@ -15132,12 +15132,19 @@ What follows is the original checklist; where it disagrees with the state above,
       `near-sandbox-port<port>.lock` file into the temp folder for every port it tries and never removes it, and a
       sandbox node killed mid-run leaves its `.tmp…` home there (by 2026-12-21 about 9,000 lock files, and 51 homes since 2026-11-25, in
       the shared macOS temp folder, `os.tmpdir()`; the crate is not patched). verify runs every sandbox `cargo test`
-      with `TMPDIR` set to one fixed folder, `<os.tmpdir()>/hana-near-sandbox` (`sandboxTmp` in `scripts/verify.mjs`),
-      the same for every run of every checkout, so the port locks still keep concurrent runs apart; it holds at most
-      one lock file per port. A bare `cargo test` there should set it too:
-      `TMPDIR="$(node -p "require('os').tmpdir()")/hana-near-sandbox"` (the folder must exist). The tests elsewhere
-      (TS) make their temp folders under one private parent per test file and remove it at the end (`scripts/test/temp.ts`,
-      `apps/deploy-console/test/temp.ts`); verify's own `hana-verify-…` log folders are kept on purpose.
+      with `TMPDIR` set to one fixed per-user folder, `~/.cache/hana-id/near-sandbox-tmp` (`sandboxTmp` in
+      `scripts/verify.mjs`, beside the binary cache, whatever `TMPDIR` says: unset over SSH it would be the shared
+      `/tmp`), the same for every run of every checkout, so the port locks still keep concurrent runs apart; it holds at
+      most one lock file per port. Before the sandbox steps verify makes it (0700) and refuses to run unless it is a real
+      folder (not a link) owned by you, clearing its group and other bits if set (`ensureSandboxTmp`). A bare
+      `cargo test` there should use it too: `mkdir -m 700 -p ~/.cache/hana-id/near-sandbox-tmp` once, then
+      `TMPDIR=~/.cache/hana-id/near-sandbox-tmp cargo test …`. The lock files from before stay in the shared temp folder
+      until removed: `find "$(node -p "require('os').tmpdir()")" -maxdepth 1 -name 'near-sandbox-port*.lock' -mtime +1 -delete`
+      (no sandbox run holds one older than a day). The stale sandbox homes there are hidden `.tmp…` folders holding
+      `genesis.json` or `validator_key.json`: check each and remove it by hand (other apps' `.tmp…` folders sit beside
+      them). The tests elsewhere (TS) make their temp folders under one private parent per test file and remove it at
+      the end (`scripts/test/temp.ts`, `apps/deploy-console/test/temp.ts`); verify's own `hana-verify-…` log folders
+      are kept on purpose.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
 

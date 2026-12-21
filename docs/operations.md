@@ -5641,7 +5641,7 @@ set from these: **now that piece 3 is on sandbox-dev (2026-12-10), take at least
 and email, Chrome and Safari on a Mac, an iPhone and an Android phone), read the two marks in each profile as in
 "Instant sign-in: timing the early display" below, and set the threshold to the 95th percentile rounded up to a
 whole second, never under 8 s or over 20 s. Two so far (2026-12-10, a returning Google user): 6,217 and 6,072 ms. Changing it is a vault deploy. Locally
-`instant-signin-timing.spec.ts` prints the span with the other marks.
+`instant-signin-timing.spec.ts` prints the span with the other marks (with `HANA_E2E_TIMING=1`; `pnpm verify` skips it).
 
 ### Sign-in step 4: the email match in the background (D995; live on sandbox-dev since 2026-12-10)
 
@@ -5863,8 +5863,8 @@ What each line proves, and why it changes nothing:
 ### Instant sign-in: timing the early display (after the sandbox-dev deploy)
 
 The spec asks how long a returning user waits, from Google's token to the early display (the shortened addresses in
-the sign-in window, and on an opted-in page). Locally, `apps/e2e/tests/instant-signin-timing.spec.ts` prints it per
-run (report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
+the sign-in window, and on an opted-in page). Locally, `HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts` prints it per
+run (off without the flag, so `pnpm verify` skips it: its checks are in `instant-signin.spec.ts` too; report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
 deployed environment's). On sandbox-dev the Tech Lead takes five timed sign-ins by hand once the deploy is done and
 the environment is switched on (with the demo's app switched on too):
 
@@ -14986,7 +14986,7 @@ What follows is the original checklist; where it disagrees with the state above,
   | Command | Runs | When |
   |---|---|---|
   | `pnpm verify --quick` | `pnpm install --frozen-lockfile` (a lockfile out of step fails, as in CI); gitleaks over the history, and over the uncommitted changes when there are any, plus the rule self-test; no merge conflict markers in tracked files (`scripts/conflict-markers.mjs`: a line starting `<<<<<<< ` or `>>>>>>> `, or a bare `=======` between them, in the working tree's copy of every file git tracks; under a second); typecheck and unit tests of the affected packages; the docs checks (`@hana-id/playbooks`: `docs/playbooks.md` generated, its `LAST_VERIFIED` date, and the commands and decisions the playbooks cite; `examples/identity-verify` and `@hana-id/core`'s `integration-doc` test: `docs/integration.md`; `@hana-id/scripts`'s `docs-records` test: the notes in `docs/verified/`, every current-state doc's fixed "Last verified" line, the decision files in `docs/decisions/` and every decision number the code and the docs name, D1015) | while working; the pre-push hook |
-  | `pnpm verify` | `--quick`, plus what CI runs on a PR, by CI's rules (`scripts/ci-changes.mjs`, the table below): the contract (`cargo test --locked`, `cargo near build non-reproducible-wasm`) and the sandbox e2e when Rust changed; `pnpm run pack:check` and Playwright on Chromium when web code changed; the EVM delegate (`forge fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, D841) when it, the lockfile or the core signer's EVM vector changed, skipped with the reason when Foundry isn't installed; the anvil lane (`test:anvil`, D868) when EVM sponsorship code changed (`EVM_SPONSOR_INPUTS`), skipped with the reason when `anvil` isn't installed | **before every merge into `develop`** (and into `next`). Since 2026-12-08 (D985): reviewed branches may be merged together and given one standard run on the result; a docs-only branch needs only `--quick`; anything touching sign-in, keys or the approval window gets its standard run before it reaches `next` |
+  | `pnpm verify` | `--quick`, plus what CI runs on a PR, by CI's rules (`scripts/ci-changes.mjs`, the table below): the contract (`cargo test --locked`, `cargo near build non-reproducible-wasm`) and the sandbox e2e when Rust changed; `pnpm run pack:check` when web code changed, and Playwright on Chromium when the change can reach its stack (below); the EVM delegate (`forge fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, D841) when it, the lockfile or the core signer's EVM vector changed, skipped with the reason when Foundry isn't installed; the anvil lane (`test:anvil`, D868) when EVM sponsorship code changed (`EVM_SPONSOR_INPUTS`), skipped with the reason when `anvil` isn't installed. A tree that already passed the same run (same steps, commands, tools and settings, within a day) runs only the lockfile and gitleaks again ("Same tree, same run" below); `--rerun` runs everything | **before every merge into `develop`** (and into `next`). Since 2026-12-08 (D985): reviewed branches may be merged together and given one standard run on the result; a docs-only branch needs only `--quick`; anything touching sign-in, keys or the approval window gets its standard run before it reaches `next` |
   | `pnpm verify --full` | every package and every job whatever changed, and dependency advisories (D454); the passkey verifier's longer differential run (step `passkey-diff`, D1000, since 2026-12-09: 40,000 seeded proofs written with the TypeScript verifier's verdicts, then given to the contract's verifier built natively; about 70 seconds, in the contract lane after its builds; `PASSKEY_DIFF` in `scripts/verify.mjs`); Playwright on Chromium, Firefox and WebKit; a pass that starts and ends on a clean tree is recorded in `.git/hana-verify/` for `pnpm deploy:env` (D958, "One-command deploy"); after a failure, `--full --resume` runs only the steps without a pass (D985, below) | **before every deploy**, and before a release |
 
   - **One run at a time: the verify lock** (2026-12-07, D413's dated line; `scripts/verify-lock.mjs`). Every run but
@@ -15051,15 +15051,51 @@ What follows is the original checklist; where it disagrees with the state above,
       Removing the whole folder (`rm -rf "$LOCK"`) while no verify runs is safe too: the next run makes it again.
   - The change: from `merge-base(origin/develop, HEAD)` to the working tree, untracked files included (`--base
     <ref>` for another base, `--all` to ignore the diff). Run `git fetch` first; a stale `origin/develop` only widens
-    the diff. A change to `ci.yml`, `scripts/ci-changes.mjs` or the verify files runs everything.
-  - Affected packages: a package's change runs it, the packages that depend on it or whose code names a path in it,
-    transitively, and the packages whose tests or test configs name a path in those (the admin's vitest config
-    bundles the API, console and issuer Workers); a doc outside the packages (`docs/`, root Markdown) runs only the
-    suites that name it; any other file outside the packages (`contracts/`, `envs/`, the lockfile, root config) runs
-    every package, since the tests read such files. The workspace is densely linked (nearly every package depends on
-    `@hana-id/env` or `@hana-id/core`, and `scripts` reads most apps), so most code changes still run every package;
-    docs-only changes and leaf packages (`examples/*`) run a few. `pnpm verify --plan` prints the selection and the
-    commands without running them.
+    the diff. A change to `ci.yml`, `scripts/ci-changes.mjs`, `scripts/change-reach.mjs` or the verify files runs
+    everything.
+  - Affected packages (since 2026-12-21, file by file: `scripts/change-reach.mjs` reads every file's imports and the
+    paths it names into a file graph):
+    - a change to a package's code (any file but its tests and test configs) runs it and, transitively, the packages
+      that depend on it or whose code imports or loads a changed file (the admin's vitest config bundles the API,
+      console and issuer Workers);
+    - a change to a package's tests only runs that package, and the packages whose tests name the changed file (the
+      e2e specs import `packages/core/test/helpers.ts`): nothing imports a test, so its dependents don't run;
+    - a path another package names reaches that path (the file, what it imports, the packages those import), not the
+      whole package it is in: `@hana-id/core`'s `build:lib` names `scripts/sdk-build.ts`, so a change to that file
+      runs core (and web, react, sodax: the same script), and other script changes don't. A package's script
+      reaches only the package itself;
+    - a doc outside the packages (`docs/`, root Markdown) runs only the suites that name it; any other file outside
+      the packages (`contracts/`, `envs/`, the lockfile, root config) runs every package, since the tests read such
+      files;
+    - a package with a test that walks the whole checkout runs for every change but docs: such a guard reads files no
+      path names (core's checks that nothing outside its tests passes `allowPlaceholderDelegateInTests` or imports the
+      partner labels, the wallet fingerprint's version texts). A test counts as one when it lists or searches the files
+      (`git ls-files`, `git grep`, `rg`, `--show-toplevel`), looks for `pnpm-workspace.yaml`, climbs to the repo root
+      from its own folder or its package's (`new URL('../../../', import.meta.url)`, `join(here, '..', '..', '..')`,
+      `resolve(process.cwd(), '../..')`, since vitest runs in the package's folder; `dirname(dirname(…))`; a folder
+      climbed again through the name it was given), reads `` `../../../${file}` ``, or walks `repoRoot` or a top folder
+      (`scripts/change-reach.mjs` `scansRepo`). `scripts/test/verify-routine.test.ts` fails if a test in the checkout
+      climbs to the root and isn't counted, or if a package that scans nothing has a test with a recursive walk that
+      isn't counted or listed there as walking its own folders. 11 packages have one (core, web, the API, the console,
+      the stamps site, the e2e unit tests, scripts and others).
+    A core code change still runs 21 packages; an API change, a script or a batch of scripts about 11; a unit test
+    about 10 (its own package and the scanners). `pnpm verify --plan` prints the selection, with how many packages
+    scan the whole checkout, and the commands without running them (`--plan --files <path>...` for a list of your own).
+  - **Playwright only when the change can reach its stack** (since 2026-12-21, `reachesE2e` in
+    `scripts/ci-changes.mjs`). The stack's reach is traced on every run from what `apps/e2e` starts and imports: its
+    specs, fixtures, Playwright config and server (`src/server/main.ts` and its lanes), the bundles `src/build.ts`
+    builds (the vault and auth pages, the partner app, the demo, the stamps site, the console's SPA) and every file
+    those import, load (`new URL(…, import.meta.url)`, the lanes' `SRC('api', 'index.ts')`) or name as a whole path
+    string (the delegate's artifact the mocked chain serves, `contracts/hana-signer/src/test_fixture.json` through
+    `packages/core/test/helpers.ts`). Any file in that reach runs every spec. Of the rest, these skip Playwright:
+    `scripts/` (run by people and by verify, never by the stack: the reach holds no script today), `contracts/` (the
+    Rust and Solidity sources: the stack has no toolchain for them; the sandbox lanes test them), `apps/deploy-console`
+    and `apps/watchdog`, and unit tests and test configs (`apps/e2e`'s own `test/` and `vitest.config.ts` included).
+    Anything else (root config, `envs/`, any other app or package code, reached or not) still runs it, and so does a
+    path the checkout no longer has on disk (deleted, staged or not, or the old name of a rename), docs apart: whatever named it may still be
+    in the stack (renaming `contracts/hana-signer/src/test_fixture.json`, which the EVM lane reads). The SDK pack
+    check keeps the old rule (anything but docs and contracts). `scripts/test/ci-changes.test.ts` checks the reach and
+    real change sets (batches 616 and 617).
   - Order (D423, D942): four phases, cheapest first; a phase's lanes run side by side, a lane's steps one after
     another, and a step may wait for another lane's step (`after`): (0) the lockfile; (1) gitleaks, the typecheck, the
     contract, the sandbox suite's compile (`cargo test --locked --no-run` in `contracts/integration-tests`), the EVM
@@ -15249,11 +15285,28 @@ What follows is the original checklist; where it disagrees with the state above,
     refuses a resume (above). A run that
     isn't `--full` keeps nothing; `--resume` without `--full` is a usage error. A changed tree (a fix) has a different
     hash and starts from nothing: `--resume` saves the steps that already passed only when nothing changed.
-  - **Playwright's workers follow the machine's load (D985).** When verify plans the run it reads the 1-minute load
-    average (other agents' runs, builds and browsers; its own steps haven't started). Up to half the cores busy, the
-    workers are as on an idle machine; from there to every core busy they fall in step, to 2 per stack. The header
-    says what it chose (`workers:  2 per browser (load 17.6 on 16 cores; HANA_E2E_WORKERS sets it)`).
-    `HANA_E2E_WORKERS=<n>` (1 to 64) sets the number per stack outright.
+  - **Playwright's workers are sized as each stack starts** (since 2026-12-21; D985 read the load average once, at
+    planning, and loads of 16 to 25 dropped every run to 2 workers: 16.5 minutes against 4.4 on 8, with the same
+    failure rate). Just before a browser's step starts, verify takes a 1.5 s CPU sample (`busyCores`) and subtracts
+    what its own running steps use (`ownCores`: a sandbox lane, another browser's stack). Up to half the cores busy
+    with other work, the workers are the cap: half the cores for one stack (Playwright's own default), the cores
+    shared between the stacks in `--full`; from there to every core busy they fall in step, to 4 per stack while the
+    run holds the verify lock (2 without it), never over the cap. It runs at normal priority. Each start says what it
+    chose (`size   Playwright (chromium): 8 workers (6.2 of 16 cores busy, 3.1 of them verify's own; at least 4
+    under the verify lock)`). `HANA_E2E_WORKERS=<n>` (1 to 64) sets the number per stack outright.
+  - **Same tree, same run** (since 2026-12-21, `routineCarry` in `scripts/verify.mjs`). A default-tier or `--quick`
+    run that passes on a clean checkout keeps `.git/hana-verify/pass-<mode>-<tree>.json`: the tree, the commit, the
+    checkout's real path, and a hash of what ran (each step's id, whether it ran or why not, its commands but the port base and the workers, the
+    tools' versions and the settings, as `--resume` fingerprints them). The next run of the same mode on the same tree
+    (another commit of it, such as the merge commit of a batch that passed) in the same checkout with the same hash,
+    within 24 hours, runs
+    only the lockfile and gitleaks' full history scan again and carries every other step (`carry` in the log, `pass,
+    carried over` in the summary, with any test that passed only on a retry named again). Another base that selects
+    other packages, a step that now runs, a new tool version: another hash, so everything runs. The folder is shared
+    by every worktree of the repository, so a pass from another worktree (its own installed packages and built files)
+    never counts in this one. `--rerun` runs every
+    step (and keeps the new pass). `--full` never reads or writes one, and `pnpm deploy:env` reads only
+    `full-<tree>.json`, so a routine pass never stands in for a full one.
   - **The unit tests' vitest workers follow it too (D985, 2026-12-09).** The unit stage runs 4 packages at a time,
     each with vitest's own number of workers (the cores less one). Up to half the cores busy that is unchanged; from
     there to every core busy each package's workers fall in step, to 2 (1 on a 1- or 2-core machine: never more than
@@ -15387,8 +15440,9 @@ What follows is the original checklist; where it disagrees with the state above,
   | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
   | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise), SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | Playwright: about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18); pack check 1–2 min | 55 each, 15 |
-  | everything | a change to `ci.yml` or `scripts/ci-changes.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
+  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
   cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count

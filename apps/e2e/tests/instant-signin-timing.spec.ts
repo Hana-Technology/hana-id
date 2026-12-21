@@ -18,6 +18,11 @@
 import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
 import { card, control, delay, earlyEvents, googleStart, newSub, openOldSdk, writeAndConfirm } from './instant-signin-steps.ts';
 
+/** Off unless HANA_E2E_TIMING=1 (as the screenshot specs wait for HANA_SHOTS_DIR). Its checks (the card's "Loading your
+ * wallet…", the early display, the sign-in stages, the wallet) are all made in instant-signin.spec.ts too; what it adds
+ * is the timing report, so the routine check skips its four minutes.
+ * `HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts`. */
+const TIMING = process.env.HANA_E2E_TIMING === '1';
 /** How many timed sign-ins after the records are made and confirmed. */
 const RUNS = 3;
 const MARKS = ['hana-early:start', 'hana-early:looked-up', 'hana-early:checked', 'hana-early:released', 'hana-early:settled', 'hana-early:window-left', 'hana-early:wallet-ready'] as const;
@@ -33,6 +38,7 @@ const median = (xs: number[]): number => {
 };
 
 test('instant sign-in timing, report only: from the token to the early display, per run (local stack)', async ({ page, google, browserName }, info) => {
+  test.skip(!TIMING, 'HANA_E2E_TIMING=1: report only');
   test.skip(browserName !== 'chromium', 'Chromium: the numbers are read from one browser');
   test.setTimeout(240_000);
   const sub = newSub();

@@ -559,6 +559,17 @@ describe('nothing switches on: without Sonic’s USDT in the listing’s `hub` m
     }
   });
 
+  it('a `hub` member that lists neither Sonic token is refused first, whatever the call, as before', () => {
+    const { [SONIC_USDC]: _usdc, ...rest } = HUB_WITHOUT_USDT.tokens;
+    const listing = { ...MAINNET_DEMO, hub: { ...HUB_WITHOUT_USDT, tokens: rest } };
+    const want = unread('unlisted_asset', `the token ${SONIC_USDC}`);
+    for (const data of [SONIC_TO_BASE.tx.data, '0x12345678' as Hex, '0x' as Hex]) {
+      const d = decodedOf(routeSubject(data));
+      expect(readSodaxSonicBridge(d, EVM_USER, { listing, receivers: OWN }), data.slice(0, 10)).toEqual(want);
+      expect(readSonicBefore(d, EVM_USER, { listing, receivers: OWN }), data.slice(0, 10)).toEqual(want);
+    }
+  });
+
   it('the demo refuses every USDT bridge, on Base, Arbitrum and Sonic', () => {
     const at = Date.UTC(2026, 11, 21, 12);
     for (const recipients of [{ wallets: WALLETS }, 'shown'] as const) {

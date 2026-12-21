@@ -5130,7 +5130,7 @@ only the bridges to Sonic differ, and only with it).
 ### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge piece; built, no listing reads it, nothing signs on 146)
 
 The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
-Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault
+Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, through Sodax's sodaUSDT vault
 `0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: neither the demo's
 listing nor the partner cards' has a `hub` member, and neither lists Base's or Arbitrum's USDT, so every caller reads
 every request exactly as before. Piece D5b adds USDT to the demo (its tokens, approvals and window lines).

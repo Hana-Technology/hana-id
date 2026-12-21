@@ -413,7 +413,7 @@ describe('Check in', () => {
   it('a rejection in the window is quiet: the SDK’s sentence as a plain line, no error, ready again', async () => {
     await signIn();
     button().click();
-    evm.settle!.reject(sponsorError(4001));
+    evm.settle!.reject(sponsorError(4001, { reason: 'rejected' }));
     await flush();
     expect(visible('gas-free-quiet')).toBe(true);
     expect($('gas-free-quiet')!.textContent).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');

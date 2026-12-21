@@ -297,13 +297,16 @@ export function passFile(dir, mode, tree) {
 
 /**
  * Writes a routine pass; returns its path. `plan`: verify.mjs routinePlan's hash; `steps`: the ids of the steps that ran
- * and passed; `flaky`: per step id, the tests that passed only on their retry (carried and named again by a skipped run).
+ * and passed; `flaky`: per step id, the tests that passed only on their retry (carried and named again by a skipped run);
+ * `checkout`: the real path of the checkout it ran in. The folder is shared by every worktree of the repository, and
+ * another worktree of the same tree has its own installed packages and built files, so a pass counts in its own only.
  */
-export function writePass(dir, { mode, tree, commit, finishedAt, plan, steps, flaky = {} }) {
+export function writePass(dir, { mode, tree, commit, finishedAt, plan, steps, flaky = {}, checkout }) {
+  if (typeof checkout !== 'string' || !isAbsolute(checkout)) throw new Error('a routine pass needs the absolute path of its checkout');
   const path = passFile(dir, mode, tree);
   mkdirSync(dir, { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ kind: 'verify routine pass', mode, tree, commit, finishedAt, plan, steps, flaky }, null, 2)}\n`);
+  writeFileSync(tmp, `${JSON.stringify({ kind: 'verify routine pass', mode, tree, commit, checkout, finishedAt, plan, steps, flaky }, null, 2)}\n`);
   renameSync(tmp, path);
   return path;
 }
@@ -320,14 +323,16 @@ export function readPass(dir, mode, tree) {
   if (!isTime(v.finishedAt) || typeof v.plan !== 'string' || !Array.isArray(v.steps)) return null;
   const flaky = {};
   for (const [k, list] of Object.entries(v.flaky && typeof v.flaky === 'object' ? v.flaky : {})) flaky[k] = strings(list, 500);
-  return { mode, tree, commit: v.commit, finishedAt: v.finishedAt, plan: v.plan, steps: strings(v.steps), flaky };
+  const checkout = typeof v.checkout === 'string' && isAbsolute(v.checkout) ? v.checkout : null;
+  return { mode, tree, commit: v.commit, checkout, finishedAt: v.finishedAt, plan: v.plan, steps: strings(v.steps), flaky };
 }
 
 /** Why a routine pass doesn't let this run skip its steps, or null when it does. */
-export function passProblem(pass, { mode, tree, plan, steps, now, maxAgeMs = PASS_MAX_AGE_MS }) {
+export function passProblem(pass, { mode, tree, plan, steps, now, checkout, maxAgeMs = PASS_MAX_AGE_MS }) {
   if (!PASS_MODES.includes(mode)) return `${mode} runs every step`;
   if (!pass) return 'no earlier pass of this tree';
   if (pass.mode !== mode || pass.tree !== tree) return 'the earlier pass is of another run';
+  if (!pass.checkout || pass.checkout !== checkout) return `it ran in another checkout (${pass.checkout ?? 'not recorded'})`;
   if (pass.plan !== plan) return 'it ran other steps or commands, or with other tools or settings';
   const age = now - Date.parse(pass.finishedAt);
   if (age > maxAgeMs) return `it is older than ${Math.round(maxAgeMs / 3_600_000)} hours`;

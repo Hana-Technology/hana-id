@@ -325,7 +325,8 @@ describe("package selection (this repo's workspace)", () => {
     const leaf = sel('examples/identity-verify/src/verify.ts');
     expect(leaf.all).toBe(false);
     expect(has(leaf, '@hana-id/example-identity-verify')).toBe(true);
-    for (const n of ['@hana-id/api', '@hana-id/web', '@hana-id/core', '@hana-id/admin']) expect(has(leaf, n), n).toBe(false);
+    // Not the packages built on nothing it touches; the ones with a test that walks the whole checkout run (below).
+    for (const n of ['@hana-id/admin', '@hana-id/react', '@hana-id/sodax', '@hana-id/demo']) expect(has(leaf, n), n).toBe(false);
     expect(has(sel('packages/react/src/index.ts'), '@hana-id/react-on-react18')).toBe(true);
   });
 

@@ -77,6 +77,45 @@ export function isTestFile(pathInPackage) {
   );
 }
 
+/**
+ * Whether a test reads the whole checkout (a guard that walks every source for an import, a string or an option), and
+ * how: it lists the files with git (`git ls-files`, `--show-toplevel`), names the repo root by a path of `..` parts
+ * only (`new URL('../../../', import.meta.url)`, `join(dir, '..', '..')`), or walks `repoRoot` itself or joins it with
+ * a name it computes (`readdirSync(repoRoot)`, `join(repoRoot, dir)`, `const root = repoRoot`, `` `../../../${file}` ``). Such a test reads files
+ * no path names, so its package runs for every change but docs. null when the text shows none of these.
+ *
+ * @param {string} file the test's repo path
+ * @param {string} text its text, comments removed (withoutComments)
+ */
+export function scansRepo(file, text) {
+  if (/\bls-files\b|--show-toplevel/u.test(text)) return 'lists the files with git';
+  for (const m of text.matchAll(/(['"`])((?:\.\.\/)*\.\.\/?)\1/gu)) {
+    const at = posix.normalize(posix.join(posix.dirname(file), m[2]));
+    if (at === '.' || at === './' || at.startsWith('..')) return `names the repo root (${m[2]})`;
+  }
+  for (const m of text.matchAll(/`((?:\.\.\/)+)\$\{/gu)) {
+    // `new URL(`../../../${file}`, import.meta.url)`: the root, then a name the test computes (from a table, say).
+    const at = posix.normalize(posix.join(posix.dirname(file), m[1]));
+    if (at === '.' || at === './' || at.startsWith('..')) return `reads computed paths from the repo root (${m[1]}\${…})`;
+  }
+  for (const m of text.matchAll(/(?:(['"])\.\.\1\s*,\s*)+(['"])\.\.\2/gu)) {
+    // `join(here, '..', '..')`, counted from the test's own folder (where `here` mostly is).
+    const ups = m[0].split('..').length - 1;
+    if (ups >= posix.dirname(file).split('/').length) return `names the repo root (${ups} × '..')`;
+  }
+  // A walker over the top folders: `for (const dir of ['apps', 'packages', 'scripts'])`, `dirs('apps', 'src')`.
+  if (WALKS.test(text) && /(['"])(?:apps|packages|scripts|examples|contracts)\1(?!\s*[,)]?\s*['"`/])/u.test(text) && /\b(?:repoRoot|root|repo|ROOT|REPO)\b/u.test(text)) {
+    return 'walks a top folder of the repo';
+  }
+  if (/\b(?:readdirSync|readdir|walk\w*|glob\w*|list\w*|scan\w*)\s*\(\s*repoRoot\b(?!\s*,\s*['"`])/u.test(text)) return 'walks repoRoot';
+  if (/\bjoin\(\s*repoRoot\s*,\s*(?!['"`])[\w$]/u.test(text)) return 'joins repoRoot with a computed name';
+  if (/=\s*repoRoot\s*;/u.test(text)) return 'aliases repoRoot';
+  return null;
+}
+
+/** A recursive directory walk (or a listing of every file): what a repo-wide guard does. */
+export const WALKS = /\breaddir(?:Sync)?\b[\s\S]*\b(?:isDirectory|withFileTypes|recursive\s*:)|\bls-files\b/u;
+
 /** The checkout's files: tracked, and untracked ones not ignored (a new file counts before it is committed). */
 export function checkoutFiles(root) {
   const ls = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });

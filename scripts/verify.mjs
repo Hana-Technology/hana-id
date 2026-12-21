@@ -93,7 +93,7 @@ import { createConnection } from 'node:net';
 import { availableParallelism, cpus as cpuTimes, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closure, e2eReach, fileGraph, isTestFile, pathsNamed, resolveFile, withoutComments } from './change-reach.mjs';
+import { closure, e2eReach, fileGraph, isTestFile, pathsNamed, resolveFile, scansRepo, withoutComments } from './change-reach.mjs';
 import { CI_FILES, EVM_DIR, checkoutReach, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
 import { SKIP_ENV, STALE_ENV, WAIT_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
 import { NEVER_CARRIED, PASS_MODES, assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, passProblem, readParts, readPass, stampRefusal, writeParts, writePass, writeStamp } from './verify-stamp.mjs';
@@ -184,7 +184,7 @@ export function scanReads(pkgs, root = ROOT) {
   if (ls.status !== 0) throw new Error(`git ls-files failed: ${ls.stderr}`);
   const rootFiles = new Set(readdirSync(root));
   const ownDirs = new Map(pkgs.map((p) => [p.name, new Set(readdirSync(join(root, p.dir)))]));
-  const reads = new Map(pkgs.map((p) => [p.name, { code: new Set(), test: new Set(), run: new Set() }]));
+  const reads = new Map(pkgs.map((p) => [p.name, { code: new Set(), test: new Set(), run: new Set(), repo: null }]));
   for (const f of ls.stdout.split('\0')) {
     if (!f || !SCAN_EXT.test(f)) continue;
     const owner = ownerOf(f, pkgs);
@@ -216,7 +216,14 @@ export function scanReads(pkgs, root = ROOT) {
         continue;
       }
     }
-    add(r[isTestFile(f.slice(owner.dir.length + 1)) ? 'test' : 'code'], pathsNamed(f, withoutComments(text), ctx));
+    const bare = withoutComments(text);
+    const isTest = isTestFile(f.slice(owner.dir.length + 1));
+    add(r[isTest ? 'test' : 'code'], pathsNamed(f, bare, ctx));
+    // A guard test that walks the whole checkout reads files no path names: its package runs for every change but docs.
+    if (isTest && !r.repo) {
+      const how = scansRepo(f, bare);
+      if (how) r.repo = `${f} ${how}`;
+    }
   }
   return reads;
 }
@@ -328,6 +335,12 @@ export function selectPackages(files, pkgs, reads, graph = null) {
   }
   const selected = new Set([...affected, ...testChanged]);
   let readers = 0;
+  let scanners = 0;
+  for (const p of pkgs) {
+    if (selected.has(p.name) || !changed.size || !reads.get(p.name)?.repo) continue;
+    selected.add(p.name);
+    scanners++;
+  }
   for (const p of pkgs) {
     if (selected.has(p.name)) continue;
     const run = named(p.name, ['run']).filter((path) => path !== p.dir && !path.startsWith(`${p.dir}/`));
@@ -339,7 +352,7 @@ export function selectPackages(files, pkgs, reads, graph = null) {
   const names = pkgs.map((p) => p.name).filter((n) => selected.has(n));
   const own = new Set([...codeChanged, ...testChanged]);
   const testsOnly = [...testChanged].filter((n) => !codeChanged.has(n)).length;
-  const why = `${own.size} changed${testsOnly ? ` (${testsOnly} in tests only)` : ''}, ${through.size} depend on them, ${readers} read them${docs.length ? ` or the ${docs.length} changed doc(s)` : ''}`;
+  const why = `${own.size} changed${testsOnly ? ` (${testsOnly} in tests only)` : ''}, ${through.size} depend on them, ${readers} read them${docs.length ? ` or the ${docs.length} changed doc(s)` : ''}${scanners ? `, ${scanners} scan the whole checkout` : ''}`;
   if (names.length === pkgs.length) return { all: true, reason: `every package: ${why}` };
   return { all: false, names, reason: why };
 }
@@ -960,7 +973,7 @@ export function plan({
 }) {
   const scope = mode === 'full' ? null : files;
   const sel = selectPackages(scope, pkgs, reads, graph);
-  const e2eReachOf = () => (graph ? { reach: e2eReach(graph), pkgs: graph.pkgs } : checkoutReach());
+  const e2eReachOf = () => (graph ? { reach: e2eReach(graph), pkgs: graph.pkgs, files: graph.files } : checkoutReach());
   const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, e2e: true, evm: true } : { ...classify(scope, e2eReachOf()), evm: evmChanged(scope) };
   const sponsor = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmSponsorChanged(scope);
   const preview = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmPreviewChanged(scope);
@@ -2015,13 +2028,14 @@ export function routinePlan(p, { tools, settings }) {
 /**
  * What a routine run (default or --quick) carries from a pass of the same tree (verify-stamp.mjs passProblem): every
  * step that runs but the lockfile and the secrets scan (NEVER_CARRIED), as schedule's `carried`. Nothing for --full, a
- * checkout with changes, `--rerun`, or a pass that doesn't count (the note says why).
+ * checkout with changes, `--rerun`, or a pass that doesn't count (the note says why), another checkout's among them.
  *
- * @param {{ p: object, before: object | null, rerun: boolean, plan: () => string, read?: typeof readPass, now: number }} o
+ * @param {{ p: object, before: object | null, rerun: boolean, plan: () => string, read?: typeof readPass, now: number,
+ *   checkout?: string }} o checkout: this checkout's real path (default: this script's)
  * @returns {{ carried: Map<string, { finishedAt: string, flaky: string[] }>, note: string | null, keep: boolean }} keep:
  *   whether this run's pass is to be recorded (a routine run on a clean checkout that carried nothing)
  */
-export function routineCarry({ p, before, rerun, plan, read = readPass, now }) {
+export function routineCarry({ p, before, rerun, plan, read = readPass, now, checkout = realpathSync(ROOT) }) {
   const none = (note, keep) => ({ carried: new Map(), note, keep });
   if (!PASS_MODES.includes(p.mode) || !before) return none(null, false);
   if (!before.clean) return none(null, false);
@@ -2029,7 +2043,7 @@ export function routineCarry({ p, before, rerun, plan, read = readPass, now }) {
   const steps = p.steps.filter((s) => !s.skip && !NEVER_CARRIED.includes(s.id)).map((s) => s.id);
   const prev = read(before.dir, p.mode, before.tree);
   if (!prev) return none(null, true);
-  const why = passProblem(prev, { mode: p.mode, tree: before.tree, plan: plan(), steps, now });
+  const why = passProblem(prev, { mode: p.mode, tree: before.tree, plan: plan(), steps, now, checkout });
   if (why) return none(`an earlier pass of this tree doesn't count (${why}): every step runs`, true);
   const carried = new Map(steps.map((id) => [id, { finishedAt: prev.finishedAt, flaky: prev.flaky[id] ?? [] }]));
   const label = p.mode === 'quick' ? '`pnpm verify --quick`' : '`pnpm verify`';
@@ -2077,7 +2091,7 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
       const ran = p.steps.filter((s) => !s.skip).map((s) => s.id);
       const flaky = Object.fromEntries(ran.map((id) => [id, results.get(id)?.flaky ?? []]).filter(([, f]) => f.length));
       try {
-        writePass(before.dir, { mode: p.mode, tree: before.tree, commit: before.head, finishedAt: new Date().toISOString(), plan: routinePlanHash(), steps: ran, flaky });
+        writePass(before.dir, { mode: p.mode, tree: before.tree, commit: before.head, finishedAt: new Date().toISOString(), plan: routinePlanHash(), steps: ran, flaky, checkout: realpathSync(ROOT) });
         console.log(`verify: pass kept for this tree (${before.tree.slice(0, 12)}): the same run on it within a day carries it (\`--rerun\` runs every step)`);
       } catch (e) {
         console.log(`verify: could not keep this run's pass: ${e.message}`);

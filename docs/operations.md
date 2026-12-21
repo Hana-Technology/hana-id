@@ -5620,7 +5620,7 @@ What each line proves, and why it changes nothing:
 
 The spec asks how long a returning user waits, from Google's token to the early display (the shortened addresses in
 the sign-in window, and on an opted-in page). Locally, `HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts` prints it per
-run (off without the flag, so `pnpm verify` skips it; report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
+run (off without the flag, so `pnpm verify` skips it: its checks are in `instant-signin.spec.ts` too; report only: the local stack's chain answers at once, so its numbers are the vault's own cost, never a
 deployed environment's). On sandbox-dev the Tech Lead takes five timed sign-ins by hand once the deploy is done and
 the environment is switched on (with the demo's app switched on too):
 
@@ -14765,10 +14765,17 @@ What follows is the original checklist; where it disagrees with the state above,
       reaches only the package itself;
     - a doc outside the packages (`docs/`, root Markdown) runs only the suites that name it; any other file outside
       the packages (`contracts/`, `envs/`, the lockfile, root config) runs every package, since the tests read such
-      files.
-    A core or API code change still runs most packages; a script runs about 6 (tests that scan every app or script
-    read it: the API's hot-database check, the env manifest checks); a unit test 1 or 2. `pnpm verify --plan` prints
-    the selection and the commands without running them (`--plan --files <path>...` for a list of your own).
+      files;
+    - a package with a test that walks the whole checkout runs for every change but docs: such a guard reads files no
+      path names (core's checks that nothing outside its tests passes `allowPlaceholderDelegateInTests` or imports the
+      partner labels, the wallet fingerprint's version texts). A test counts as one when it lists the files with git
+      (`git ls-files`, `--show-toplevel`), names the repo root by `..` parts (`new URL('../../../', import.meta.url)`,
+      `join(here, '..', '..', '..')`, `` `../../../${file}` ``), or walks `repoRoot` or a top folder (`scripts/change-reach.mjs`
+      `scansRepo`); `scripts/test/verify-routine.test.ts` fails if a test in the checkout climbs to the root and isn't
+      counted. About 10 packages have one (core, web, the API, the console, the e2e unit tests, scripts and others).
+    A core code change still runs 21 packages; an API change, a script or a batch of scripts about 11; a unit test
+    about 10 (its own package and the scanners). `pnpm verify --plan` prints the selection, with how many packages
+    scan the whole checkout, and the commands without running them (`--plan --files <path>...` for a list of your own).
   - **Playwright only when the change can reach its stack** (since 2026-12-21, `reachesE2e` in
     `scripts/ci-changes.mjs`). The stack's reach is traced on every run from what `apps/e2e` starts and imports: its
     specs, fixtures, Playwright config and server (`src/server/main.ts` and its lanes), the bundles `src/build.ts`
@@ -14779,7 +14786,9 @@ What follows is the original checklist; where it disagrees with the state above,
     `scripts/` (run by people and by verify, never by the stack: the reach holds no script today), `contracts/` (the
     Rust and Solidity sources: the stack has no toolchain for them; the sandbox lanes test them), `apps/deploy-console`
     and `apps/watchdog`, and unit tests and test configs (`apps/e2e`'s own `test/` and `vitest.config.ts` included).
-    Anything else (root config, `envs/`, any other app or package code, reached or not) still runs it. The SDK pack
+    Anything else (root config, `envs/`, any other app or package code, reached or not) still runs it, and so does a
+    path the checkout no longer has (deleted, or the old name of a rename), docs apart: whatever named it may still be
+    in the stack (renaming `contracts/hana-signer/src/test_fixture.json`, which the EVM lane reads). The SDK pack
     check keeps the old rule (anything but docs and contracts). `scripts/test/ci-changes.test.ts` checks the reach and
     real change sets (batches 616 and 617).
   - Order (D423, D942): four phases, cheapest first; a phase's lanes run side by side, a lane's steps one after
@@ -14981,13 +14990,16 @@ What follows is the original checklist; where it disagrees with the state above,
     chose (`size   Playwright (chromium): 8 workers (6.2 of 16 cores busy, 3.1 of them verify's own; at least 4
     under the verify lock)`). `HANA_E2E_WORKERS=<n>` (1 to 64) sets the number per stack outright.
   - **Same tree, same run** (since 2026-12-21, `routineCarry` in `scripts/verify.mjs`). A default-tier or `--quick`
-    run that passes on a clean checkout keeps `.git/hana-verify/pass-<mode>-<tree>.json`: the tree, the commit, and a
-    hash of what ran (each step's id, whether it ran or why not, its commands but the port base and the workers, the
+    run that passes on a clean checkout keeps `.git/hana-verify/pass-<mode>-<tree>.json`: the tree, the commit, the
+    checkout's real path, and a hash of what ran (each step's id, whether it ran or why not, its commands but the port base and the workers, the
     tools' versions and the settings, as `--resume` fingerprints them). The next run of the same mode on the same tree
-    (another commit of it, such as the merge commit of a batch that passed) with the same hash, within 24 hours, runs
+    (another commit of it, such as the merge commit of a batch that passed) in the same checkout with the same hash,
+    within 24 hours, runs
     only the lockfile and gitleaks' full history scan again and carries every other step (`carry` in the log, `pass,
     carried over` in the summary, with any test that passed only on a retry named again). Another base that selects
-    other packages, a step that now runs, a new tool version: another hash, so everything runs. `--rerun` runs every
+    other packages, a step that now runs, a new tool version: another hash, so everything runs. The folder is shared
+    by every worktree of the repository, so a pass from another worktree (its own installed packages and built files)
+    never counts in this one. `--rerun` runs every
     step (and keeps the new pass). `--full` never reads or writes one, and `pnpm deploy:env` reads only
     `full-<tree>.json`, so a routine pass never stands in for a full one.
   - **The unit tests' vitest workers follow it too (D985, 2026-12-09).** The unit stage runs 4 packages at a time,

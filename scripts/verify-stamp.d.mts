@@ -91,6 +91,8 @@ export interface RoutinePass {
   mode: 'quick' | 'default';
   tree: string;
   commit: string;
+  /** The real path of the checkout it ran in; null in a record that has none (it counts nowhere). */
+  checkout: string | null;
   finishedAt: string;
   plan: string;
   steps: string[];
@@ -99,6 +101,6 @@ export interface RoutinePass {
 export const PASS_MODES: readonly ['quick', 'default'];
 export const PASS_MAX_AGE_MS: number;
 export function passFile(dir: string, mode: string, tree: string): string;
-export function writePass(dir: string, p: { mode: string; tree: string; commit: string; finishedAt: string; plan: string; steps: string[]; flaky?: Record<string, string[]> }): string;
+export function writePass(dir: string, p: { mode: string; tree: string; commit: string; finishedAt: string; plan: string; steps: string[]; flaky?: Record<string, string[]>; checkout: string }): string;
 export function readPass(dir: string, mode: string, tree: string): RoutinePass | null;
-export function passProblem(pass: RoutinePass | null, o: { mode: string; tree: string; plan: string; steps: string[]; now: number; maxAgeMs?: number }): string | null;
+export function passProblem(pass: RoutinePass | null, o: { mode: string; tree: string; plan: string; steps: string[]; now: number; checkout: string; maxAgeMs?: number }): string | null;

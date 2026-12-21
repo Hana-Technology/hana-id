@@ -2,8 +2,8 @@
 // as each stack starts; the unit packages a change selects with the checkout's file graph (a script naming one file,
 // a test-only change); and a run skipped when the same tree already passed the same mode, which never touches what
 // deploy:env reads.
-import { mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,7 @@ type Selection = { all: true; reason: string } | { all: false; names: string[]; 
 type Pkg = { name: string; dir: string; deps: string[] };
 type Plan = { mode: string; jobs: Record<string, boolean>; steps: Step[] };
 type State = { head: string; tree: string; clean: boolean; dir: string };
-type Pass = { mode: 'quick' | 'default'; tree: string; commit: string; finishedAt: string; plan: string; steps: string[]; flaky: Record<string, string[]> };
+type Pass = { mode: 'quick' | 'default'; tree: string; commit: string; checkout: string | null; finishedAt: string; plan: string; steps: string[]; flaky: Record<string, string[]> };
 const load = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(repoRoot, 'scripts', file)).href)) as T;
 const V = await load<{
   E2E_LOCKED_MIN_WORKERS: number;
@@ -26,24 +26,31 @@ const V = await load<{
   workersAtStart(o?: { cpus?: number; override?: number | null; locked?: boolean; sample?: () => Promise<number>; own?: (pids: number[]) => number; log?: (l: string) => void }): (s: Step, running: Map<string, { pid?: number | null }>) => Promise<Step>;
   schedule(p: { steps: Step[] }, deps: { run: (s: Step, log: string) => { done: Promise<{ ok: boolean; ms: number }>; stop: () => void }; log?: (l: string) => void; logDir?: string; beforeStart?: (s: Step, running: Map<string, unknown>) => Promise<Step> }): Promise<{ results: Map<string, { result: string }> }>;
   workspacePackages(root?: string): Pkg[];
-  scanReads(pkgs: Pkg[], root?: string): Map<string, { code: Set<string>; test: Set<string>; run: Set<string> }>;
+  scanReads(pkgs: Pkg[], root?: string): Map<string, { code: Set<string>; test: Set<string>; run: Set<string>; repo: string | null }>;
+  ownerOf(file: string, pkgs: Pkg[]): Pkg | null;
   selectPackages(files: string[] | null, pkgs: Pkg[], reads: unknown, graph?: unknown): Selection;
   plan(o: Record<string, unknown>): Plan;
   parseArgs(argv: string[]): { rerun: boolean; mode: string };
   routinePlan(p: Plan, o: { tools: string; settings: string }): string;
-  routineCarry(o: { p: Plan; before: State | null; rerun: boolean; plan: () => string; read?: (dir: string, mode: string, tree: string) => Pass | null; now: number }): { carried: Map<string, { finishedAt: string; flaky: string[] }>; note: string | null; keep: boolean };
+  routineCarry(o: { p: Plan; before: State | null; rerun: boolean; plan: () => string; read?: (dir: string, mode: string, tree: string) => Pass | null; now: number; checkout?: string }): { carried: Map<string, { finishedAt: string; flaky: string[] }>; note: string | null; keep: boolean };
 }>('verify.mjs');
 const S = await load<{
   PASS_MODES: readonly string[];
   PASS_MAX_AGE_MS: number;
   passFile(dir: string, mode: string, tree: string): string;
-  writePass(dir: string, p: Omit<Pass, 'flaky'> & { flaky?: Record<string, string[]> }): string;
+  writePass(dir: string, p: Omit<Pass, 'flaky' | 'checkout'> & { flaky?: Record<string, string[]>; checkout: string }): string;
   readPass(dir: string, mode: string, tree: string): Pass | null;
-  passProblem(pass: Pass | null, o: { mode: string; tree: string; plan: string; steps: string[]; now: number }): string | null;
+  passProblem(pass: Pass | null, o: { mode: string; tree: string; plan: string; steps: string[]; now: number; checkout: string }): string | null;
   readStamp(dir: string, tree: string): unknown;
   NEVER_CARRIED: readonly string[];
 }>('verify-stamp.mjs');
-const R = await load<{ fileGraph(o: { root: string }): unknown }>('change-reach.mjs');
+const R = await load<{
+  fileGraph(o: { root: string }): unknown;
+  scansRepo(file: string, text: string): string | null;
+  withoutComments(text: string): string;
+  isTestFile(rel: string): boolean;
+  checkoutFiles(root: string): string[];
+}>('change-reach.mjs');
 
 describe("Playwright's workers, sized as each stack starts", () => {
   it('an idle machine: the cap (half the cores for one stack, the cores shared between three)', () => {
@@ -141,13 +148,13 @@ describe('unit packages, with the file graph', () => {
     const s = sel('scripts/sdk-build.ts');
     expect(s.all).toBe(false);
     for (const n of ['@hana-id/scripts', '@hana-id/core', '@hana-id/web', '@hana-id/react', '@hana-id/sodax']) expect(has(s, n), n).toBe(true);
-    for (const n of ['@hana-id/console', '@hana-id/demo', '@hana-id/stamps', '@hana-id/react-on-react18', '@hana-id/console-core']) expect(has(s, n), n).toBe(false);
+    for (const n of ['@hana-id/demo', '@hana-id/stamps', '@hana-id/react-on-react18', '@hana-id/console-core']) expect(has(s, n), n).toBe(false);
   });
 
   it("another script doesn't run the SDK packages", () => {
     const s = sel('scripts/lib/reviewed-programs-check.ts', 'scripts/test/reviewed-programs-check.test.ts');
     expect(s.all).toBe(false);
-    for (const n of ['@hana-id/core', '@hana-id/web', '@hana-id/react', '@hana-id/sodax', '@hana-id/console']) expect(has(s, n), n).toBe(false);
+    for (const n of ['@hana-id/react', '@hana-id/sodax', '@hana-id/react-on-react18', '@hana-id/console-core']) expect(has(s, n), n).toBe(false);
     expect(has(s, '@hana-id/scripts')).toBe(true);
   });
 
@@ -155,7 +162,7 @@ describe('unit packages, with the file graph', () => {
     const s = sel('packages/core/test/derivation.test.ts');
     expect(s.all).toBe(false);
     expect(has(s, '@hana-id/core')).toBe(true);
-    for (const n of ['@hana-id/web', '@hana-id/api', '@hana-id/react', '@hana-id/console-core', '@hana-id/admin']) expect(has(s, n), n).toBe(false);
+    for (const n of ['@hana-id/react', '@hana-id/sodax', '@hana-id/console-core', '@hana-id/admin']) expect(has(s, n), n).toBe(false);
     // The e2e specs import packages/core/test/helpers.ts: its package runs too.
     expect(has(sel('packages/core/test/helpers.ts'), '@hana-id/e2e')).toBe(true);
   });
@@ -166,9 +173,91 @@ describe('unit packages, with the file graph', () => {
   });
 });
 
+describe('a test that walks the whole checkout runs for every change but docs', () => {
+  const pkgs = V.workspacePackages();
+  const reads = V.scanReads(pkgs);
+  const graph = R.fileGraph({ root: repoRoot });
+  const sel = (...files: string[]) => V.selectPackages(files, pkgs, reads, graph);
+  const has = (s: Selection, n: string) => s.all || s.names.includes(n);
+
+  it('the ways a test names the whole checkout', () => {
+    const f = 'packages/core/test/x.test.ts';
+    expect(R.scansRepo(f, "execSync('git ls-files -co', { cwd })")).toMatch(/git/u);
+    expect(R.scansRepo(f, "execSync('git rev-parse --show-toplevel')")).toMatch(/git/u);
+    expect(R.scansRepo(f, "const root = new URL('../../../', import.meta.url);")).toMatch(/repo root/u);
+    expect(R.scansRepo(f, "const root = fileURLToPath(new URL('../../..', import.meta.url));")).toMatch(/repo root/u);
+    expect(R.scansRepo(f, "const repo = join(here, '..', '..', '..');")).toMatch(/repo root/u);
+    expect(R.scansRepo(f, 'for (const e of readdirSync(repoRoot)) walk(e);')).toMatch(/walks repoRoot/u);
+    expect(R.scansRepo(f, 'for (const d of dirs) walk(join(repoRoot, d));')).toMatch(/computed/u);
+    expect(R.scansRepo(f, 'const root = repoRoot;')).toMatch(/aliases/u);
+    expect(R.scansRepo(f, "readFileSync(new URL(`../../../${row.source}`, import.meta.url))")).toMatch(/computed paths/u);
+    expect(R.scansRepo(f, "for (const dir of ['apps', 'packages']) for (const x of readdirSync(join(root, dir), { recursive: true })) read(x);")).toMatch(/top folder/u);
+    // Its own folder, or a named file under the root: the paths say what it reads.
+    expect(R.scansRepo(f, "const src = new URL('../src/', import.meta.url);")).toBeNull();
+    expect(R.scansRepo(f, "const root = join(here, '..', '..');")).toBeNull();
+    expect(R.scansRepo(f, "readFileSync(join(repoRoot, 'envs', 'sandbox-dev.json'))")).toBeNull();
+  });
+
+  it("core's guards are found: an import, an option or a version text anywhere in the repo", () => {
+    for (const f of ['partner-labels-review.test.ts', 'wallet-fingerprint.test.ts', 'evm-sponsor.test.ts', 'evm-preview/transport.test.ts', 'reviewed-programs.test.ts']) {
+      const path = `packages/core/test/${f}`;
+      expect(R.scansRepo(path, R.withoutComments(readFileSync(join(repoRoot, path), 'utf8'))), path).not.toBeNull();
+    }
+    expect(reads.get('@hana-id/core')?.repo).toBeTruthy();
+  });
+
+  it('every test in the checkout that reaches the repo root is found (a scanner the rules miss fails here)', () => {
+    // A cruder reading than scansRepo's, line by line: git listing the files, or one line climbing to the root.
+    const missed: string[] = [];
+    for (const f of R.checkoutFiles(repoRoot)) {
+      if (!/\.[cm]?[jt]sx?$/u.test(f) || f.startsWith('legacy/')) continue;
+      const owner = V.ownerOf(f, pkgs);
+      if (!owner || !R.isTestFile(f.slice(owner.dir.length + 1))) continue;
+      let text: string;
+      try {
+        text = R.withoutComments(readFileSync(join(repoRoot, f), 'utf8'));
+      } catch {
+        continue;
+      }
+      const depth = dirname(f).split('/').length;
+      const climbs = text.split('\n').some((line) => /import\.meta|__dirname|process\.cwd|\bhere\b/u.test(line) && (line.match(/\.\.(?=['"`/])/gu)?.length ?? 0) >= depth && !/\.\.\/+(?!\.\.)[\w@.-]/u.test(line));
+      const lists = /\bls-files\b|--show-toplevel/u.test(text);
+      if ((climbs || lists) && !R.scansRepo(f, text)) missed.push(f);
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it('a change outside the guarded module still runs the guard (a test-only option passed in a deploy script)', () => {
+    // packages/core/test/evm-sponsor.test.ts lists the files and refuses `allowPlaceholderDelegateInTests` outside tests.
+    for (const f of ['scripts/lib/evm-delegate-deploy.ts', 'apps/watchdog/src/x.ts', 'packages/sodax/src/index.ts', 'apps/files/src/index.ts']) {
+      const s = sel(f);
+      expect(has(s, '@hana-id/core'), f).toBe(true);
+      expect(s.reason, f).toMatch(/scan the whole checkout/u);
+    }
+  });
+
+  it('docs alone run no scanner', () => {
+    const s = sel('docs/operations.md');
+    expect(has(s, '@hana-id/core')).toBe(false);
+  });
+
+  it("a scanner's package runs for any other change, even with no path to it", () => {
+    const tiny: Pkg[] = [
+      { name: '@hana-id/a', dir: 'packages/a', deps: [] },
+      { name: '@hana-id/b', dir: 'packages/b', deps: [] },
+    ];
+    const r = (repo: string | null) => ({ code: new Set<string>(), test: new Set<string>(), run: new Set<string>(), repo });
+    const s = V.selectPackages(['packages/a/src/x.ts'], tiny, new Map([['@hana-id/a', r(null)], ['@hana-id/b', r('packages/b/test/x.test.ts lists the files with git')]]));
+    expect(s.all).toBe(true);
+    const none = V.selectPackages(['packages/a/src/x.ts'], tiny, new Map([['@hana-id/a', r(null)], ['@hana-id/b', r(null)]]));
+    expect(none.all === false && none.names).toEqual(['@hana-id/a']);
+  });
+});
+
 describe('a routine run skipped when the same tree already passed it', () => {
   const TREE = 'a'.repeat(40);
   const HEAD = 'b'.repeat(40);
+  const HERE = '/checkouts/hana-id';
   const step = (id: string, skip: string | null = null): Step => ({ id, title: id, phase: 0, lane: id, skip, run: [{ cmd: 'echo', args: [id], cwd: '.', env: {} }] });
   const plan = (mode: string, steps = ['install', 'secrets', 'typecheck', 'unit', 'e2e'].map((id) => step(id))): Plan => ({ mode, jobs: {}, steps });
   const before = (dir: string, clean = true): State => ({ head: HEAD, tree: TREE, clean, dir });
@@ -183,18 +272,20 @@ describe('a routine run skipped when the same tree already passed it', () => {
     const dir = testTempDir('vr-pass-');
     expect(S.PASS_MODES).toEqual(['quick', 'default']);
     expect(() => S.passFile(dir, 'full', TREE)).toThrow(/--full/u);
-    const at = S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: '2026-12-21T10:00:00.000Z', plan: 'h', steps: ['typecheck'] });
+    const at = S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: '2026-12-21T10:00:00.000Z', plan: 'h', steps: ['typecheck'], checkout: HERE });
     expect(at).toBe(join(dir, `pass-default-${TREE}.json`));
     expect(readdirSync(dir)).toEqual([`pass-default-${TREE}.json`]);
     expect(S.readStamp(dir, TREE)).toBeNull();
     expect(S.readPass(dir, 'quick', TREE)).toBeNull();
     expect(S.readPass(dir, 'default', TREE)?.steps).toEqual(['typecheck']);
+    expect(S.readPass(dir, 'default', TREE)?.checkout).toBe(HERE);
+    expect(() => S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: '2026-12-21T10:00:00.000Z', plan: 'h', steps: [], checkout: 'relative/path' })).toThrow(/absolute path/u);
   });
 
   it('a pass counts for the same mode, tree and plan hash, every step that runs, within a day', () => {
     const now = Date.parse('2026-12-21T12:00:00.000Z');
-    const pass: Pass = { mode: 'default', tree: TREE, commit: HEAD, finishedAt: '2026-12-21T10:00:00.000Z', plan: 'h', steps: ['typecheck', 'unit'], flaky: {} };
-    const o = { mode: 'default', tree: TREE, plan: 'h', steps: ['typecheck', 'unit'], now };
+    const pass: Pass = { mode: 'default', tree: TREE, commit: HEAD, finishedAt: '2026-12-21T10:00:00.000Z', plan: 'h', steps: ['typecheck', 'unit'], flaky: {}, checkout: HERE };
+    const o = { mode: 'default', tree: TREE, plan: 'h', steps: ['typecheck', 'unit'], now, checkout: HERE };
     expect(S.passProblem(pass, o)).toBeNull();
     expect(S.passProblem(null, o)).toMatch(/no earlier pass/u);
     expect(S.passProblem(pass, { ...o, mode: 'full' })).toMatch(/runs every step/u);
@@ -202,6 +293,9 @@ describe('a routine run skipped when the same tree already passed it', () => {
     expect(S.passProblem(pass, { ...o, plan: 'other' })).toMatch(/other steps or commands/u);
     expect(S.passProblem(pass, { ...o, steps: ['typecheck', 'unit', 'e2e'] })).toMatch(/no pass for e2e/u);
     expect(S.passProblem(pass, { ...o, now: now + S.PASS_MAX_AGE_MS })).toMatch(/older than 24 hours/u);
+    // Another worktree of the same tree (its own installed packages and builds), or a record without the field.
+    expect(S.passProblem(pass, { ...o, checkout: '/elsewhere/hana-id' })).toMatch(/another checkout \(\/.+\)/u);
+    expect(S.passProblem({ ...pass, checkout: null }, o)).toMatch(/another checkout \(not recorded\)/u);
   });
 
   it('the plan hash changes with a step that now runs, a command, the tools or the settings; not with the workers', () => {
@@ -221,8 +315,8 @@ describe('a routine run skipped when the same tree already passed it', () => {
     const dir = testTempDir('vr-carry-');
     const p = plan('default');
     const hash = 'h';
-    S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: new Date(Date.now() - 60_000).toISOString(), plan: hash, steps: ['install', 'secrets', 'typecheck', 'unit', 'e2e'], flaky: { unit: ['a flaky test'] } });
-    const c = V.routineCarry({ p, before: before(dir), rerun: false, plan: () => hash, now: Date.now() });
+    S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: new Date(Date.now() - 60_000).toISOString(), plan: hash, steps: ['install', 'secrets', 'typecheck', 'unit', 'e2e'], flaky: { unit: ['a flaky test'] }, checkout: HERE });
+    const c = V.routineCarry({ p, before: before(dir), rerun: false, plan: () => hash, now: Date.now(), checkout: HERE });
     expect([...c.carried.keys()]).toEqual(['typecheck', 'unit', 'e2e']);
     expect(c.carried.get('unit')?.flaky).toEqual(['a flaky test']);
     for (const id of S.NEVER_CARRIED) expect(c.carried.has(id)).toBe(false);
@@ -233,7 +327,7 @@ describe('a routine run skipped when the same tree already passed it', () => {
   it('carries nothing on --full, a checkout with changes, --rerun, or a pass that no longer counts', () => {
     const dir = testTempDir('vr-none-');
     mkdirSync(dir, { recursive: true });
-    S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: new Date().toISOString(), plan: 'h', steps: ['typecheck', 'unit', 'e2e'] });
+    S.writePass(dir, { mode: 'default', tree: TREE, commit: HEAD, finishedAt: new Date().toISOString(), plan: 'h', steps: ['typecheck', 'unit', 'e2e'], checkout: HERE });
     const now = Date.now();
     const full = V.routineCarry({ p: plan('full'), before: before(dir), rerun: false, plan: () => 'h', now });
     expect([full.carried.size, full.keep]).toEqual([0, false]);
@@ -241,10 +335,16 @@ describe('a routine run skipped when the same tree already passed it', () => {
     expect([dirty.carried.size, dirty.keep]).toEqual([0, false]);
     const rerun = V.routineCarry({ p: plan('default'), before: before(dir), rerun: true, plan: () => 'h', now });
     expect([rerun.carried.size, rerun.keep]).toEqual([0, true]);
-    const changed = V.routineCarry({ p: plan('default'), before: before(dir), rerun: false, plan: () => 'other', now });
+    const changed = V.routineCarry({ p: plan('default'), before: before(dir), rerun: false, plan: () => 'other', now, checkout: HERE });
     expect([changed.carried.size, changed.keep]).toEqual([0, true]);
     expect(changed.note).toMatch(/doesn't count \(it ran other steps/u);
     const fresh = V.routineCarry({ p: plan('quick'), before: before(dir), rerun: false, plan: () => 'h', now });
     expect([fresh.carried.size, fresh.keep, fresh.note]).toEqual([0, true, null]);
+    // The stamp folder is the repository's, shared by its worktrees: a pass of this tree in another one carries nothing.
+    const counts = V.routineCarry({ p: plan('default'), before: before(dir), rerun: false, plan: () => 'h', now, checkout: HERE });
+    expect(counts.carried.size).toBe(3);
+    const other = V.routineCarry({ p: plan('default'), before: before(dir), rerun: false, plan: () => 'h', now, checkout: '/elsewhere/hana-id' });
+    expect([other.carried.size, other.keep]).toEqual([0, true]);
+    expect(other.note).toMatch(/another checkout/u);
   });
 });

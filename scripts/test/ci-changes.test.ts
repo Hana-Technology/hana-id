@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const SCRIPT = join(repoRoot, 'scripts', 'ci-changes.mjs');
 type Classification = { rust: boolean; web: boolean; e2e: boolean };
 type Decision = { rust: boolean; web: boolean; e2e: boolean; evm: boolean; reason: string; files: string[] | null };
-type Reach = { reach: Set<string>; pkgs: { name: string; dir: string }[] };
+type Reach = { reach: Set<string>; pkgs: { name: string; dir: string }[]; files?: Set<string> };
 const script = (await import(pathToFileURL(SCRIPT).href)) as {
   classify(f: string[], e2e?: Reach): Classification;
   checkoutReach(root?: string): Reach;
@@ -95,6 +95,22 @@ describe('Playwright: only a change that can reach its stack', () => {
   const reachOf = script.checkoutReach();
   const e2e = (...files: string[]) => script.classify(files, reachOf).e2e;
 
+  it('a reached file deleted or renamed: the checkout no longer has it, so it counts (a skipped dir does not hide it)', () => {
+    // As CI and verify see them: the graph of the checkout without the file, and the old path among the changes.
+    const gone = ['packages/core/test/helpers.ts', 'packages/core/test/fixtures/sodax-sample-requests.json', 'packages/web/test/vault/sui-grpc-fake.ts', 'contracts/hana-signer/src/test_fixture.json', 'contracts/evm-delegate/artifacts/HanaDelegateExecutor.json'];
+    for (const f of gone) {
+      expect(reachOf.files?.has(f), f).toBe(true);
+      const without = { ...reachOf, files: new Set([...(reachOf.files ?? [])].filter((x) => x !== f)) };
+      expect(script.classify([f], without).e2e, f).toBe(true);
+      // A rename lists the old path and the new one.
+      expect(script.classify([f, f.replace(/(\.\w+)$/u, '-renamed$1')], without).e2e, f).toBe(true);
+    }
+    // A gone doc is still a doc; a file still there takes its path's rule.
+    const docs = { ...reachOf, files: new Set([...(reachOf.files ?? [])].filter((x) => x !== 'docs/operations.md')) };
+    expect(script.classify(['docs/operations.md'], docs).e2e).toBe(false);
+    expect(e2e('scripts/lib/contract.ts')).toBe(false);
+  });
+
   it('the stack reaches what apps/e2e starts and imports: its server, the apps it loads, the packages they import', () => {
     for (const f of ['apps/e2e/src/server/main.ts', 'apps/e2e/tests/login.spec.ts', 'apps/e2e/playwright.config.ts', 'apps/api/src/index.ts', 'apps/admin/src/index.ts', 'apps/console/web/index.html', 'apps/demo/src/main.ts', 'packages/web/scripts/build-vault.ts', 'packages/core/src/index.ts', 'packages/env/src/index.ts', 'packages/playbooks/src/index.ts']) {
       expect(reachOf.reach.has(f), f).toBe(true);
@@ -110,7 +126,7 @@ describe('Playwright: only a change that can reach its stack', () => {
   });
 
   it('skips Playwright for scripts, unit tests, the deploy console, the watchdog and contract sources', () => {
-    for (const f of ['scripts/deploy-env.ts', 'scripts/sdk-build.ts', 'scripts/lib/secrets.ts', 'scripts/test/verify.test.ts', 'packages/core/test/derivation.test.ts', 'packages/web/test/vault/vault.test.ts', 'apps/api/test/login.test.ts', 'apps/api/vitest.config.ts', 'apps/e2e/test/no-retry.test.ts', 'apps/e2e/vitest.config.ts', 'apps/deploy-console/src/server.ts', 'apps/watchdog/src/index.ts', 'contracts/hana-signer/src/lib.rs', 'contracts/hana-stamps/src/lib.rs', 'contracts/evm-delegate/src/HanaDelegateExecutor.sol']) {
+    for (const f of ['scripts/deploy-env.ts', 'scripts/sdk-build.ts', 'scripts/lib/secrets.ts', 'scripts/test/verify.test.ts', 'packages/core/test/derivation.test.ts', 'packages/web/test/vault/partner-labels.test.ts', 'apps/api/test/login.test.ts', 'apps/api/vitest.config.ts', 'apps/e2e/test/no-retry.test.ts', 'apps/e2e/vitest.config.ts', 'apps/deploy-console/src/server.ts', 'apps/watchdog/src/index.ts', 'contracts/hana-signer/src/lib.rs', 'contracts/hana-stamps/src/lib.rs', 'contracts/evm-delegate/src/HanaDelegateExecutor.sol']) {
       expect(e2e(f), f).toBe(false);
     }
   });
@@ -123,9 +139,11 @@ describe('Playwright: only a change that can reach its stack', () => {
 
   it("batch 616 (core and vault code with their tests) runs it; batch 617 (a script, its tests, docs) doesn't", () => {
     const b616 = ['docs/architecture.md', 'docs/security.md', 'docs/verified/2026-12-21-fix-sodax-deadline-lower-bound.md', 'packages/core/src/reviewed-programs.ts', 'packages/core/src/sodax-deposit.ts', 'packages/core/test/deadline-floor.ts', 'packages/core/test/mainnet-demo-min-output.test.ts', 'packages/core/test/mainnet-demo.test.ts', 'packages/core/test/sodax-deposit.test.ts', 'packages/core/test/sodax-f1-differential.test.ts', 'packages/core/test/sodax-m5b-differential.test.ts', 'packages/core/test/sodax-m6b-differential.test.ts', 'packages/core/test/sodax-solana-deposit.test.ts', 'packages/core/test/sodax-sui-deposit.test.ts', 'packages/web/src/auth/approve-page.ts', 'packages/web/src/vault/vault.ts', 'packages/web/test/auth/reviewed-programs.test.ts', 'packages/web/test/vault/chains.ts', 'packages/web/test/vault/mainnet-demo.test.ts', 'packages/web/test/vault/solana-sodax-signer.test.ts', 'packages/web/test/vault/solana-sodax-vault.test.ts', 'packages/web/test/vault/sui-sodax-vault.test.ts'];
-    expect(e2e(...b616)).toBe(true);
+    // As that batch's checkout had them: its new files are there (a path gone from the checkout would count).
+    const at = { ...reachOf, files: new Set([...(reachOf.files ?? []), ...b616]) };
+    expect(script.classify(b616, at).e2e).toBe(true);
     // Its tests alone would not: the code is what reaches the stack.
-    expect(e2e(...b616.filter((f) => f.includes('/test/') || f.startsWith('docs/')))).toBe(false);
+    expect(script.classify(b616.filter((f) => f.includes('/test/') || f.startsWith('docs/')), at).e2e).toBe(false);
     const b617 = ['docs/operations.md', 'docs/verified/2026-12-21-chore-watch-record-nits.md', 'scripts/lib/reviewed-programs-check.ts', 'scripts/test/reviewed-programs-check.test.ts', 'scripts/test/reviewed-programs-solana.test.ts', 'scripts/test/reviewed-programs-sui.test.ts'];
     expect(e2e(...b617)).toBe(false);
   });

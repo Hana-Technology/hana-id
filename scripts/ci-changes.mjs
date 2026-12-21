@@ -82,14 +82,17 @@ const NOT_LOADABLE = /^contracts\/.*\.(?:rs|sol|toml|lock)$/u;
  * don't: scripts/ (deploys, the admin CLI, the checks: run by people and by verify, never by the stack), contracts/
  * (the Rust and Solidity sources; the sandbox lanes test them), apps/deploy-console and apps/watchdog, and a package's
  * unit tests and test configs (apps/e2e's own included: test/, vitest.config.ts). Anything else does, reached or not:
- * root config, envs/, every other app's and package's code.
+ * root config, envs/, every other app's and package's code. A path the checkout no longer has (deleted, or the old
+ * name of a rename) does, docs apart: what named it is out of the reach's sight, and the stack may still read it.
  *
  * @param {Set<string>} reach e2eReach of the checkout
  * @param {{ name: string, dir: string }[]} pkgs the workspace's packages (for what is a unit test)
+ * @param {Set<string> | null} [files] the checkout's files (the graph's): a changed path not among them is gone
  */
-export function reachesE2e(file, reach, pkgs) {
+export function reachesE2e(file, reach, pkgs, files = null) {
   if (CI_FILES.includes(file)) return true;
   if (isDocOnly(file)) return false;
+  if (files && !files.has(file)) return true;
   if (reach.has(file) && !NOT_LOADABLE.test(file)) return true;
   if (file.startsWith('scripts/') || file.startsWith('contracts/')) return false;
   if (NOT_E2E_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
@@ -102,20 +105,21 @@ const reachOf = new Map();
 export function checkoutReach(root = resolve(fileURLToPath(new URL('..', import.meta.url)))) {
   if (!reachOf.has(root)) {
     const graph = fileGraph({ root });
-    reachOf.set(root, { reach: e2eReach(graph), pkgs: graph.pkgs });
+    reachOf.set(root, { reach: e2eReach(graph), pkgs: graph.pkgs, files: graph.files });
   }
   return reachOf.get(root);
 }
 
 /**
  * @param {string[]} files changed paths, relative to the repo root
- * @param {{ reach: Set<string>, pkgs: { name: string, dir: string }[] }} [e2e] the checkout's e2e reach (checkoutReach)
+ * @param {{ reach: Set<string>, pkgs: { name: string, dir: string }[], files?: Set<string> }} [e2e] the checkout's e2e
+ *   reach (checkoutReach); with `files`, a changed path gone from the checkout counts as reached
  */
 export function classify(files, e2e = checkoutReach()) {
   const ci = files.some((f) => CI_FILES.includes(f));
   const rust = ci || files.some((f) => (f.startsWith('contracts/') && !f.startsWith(`${EVM_DIR}/`)) || RUST_EXTERNAL_INPUTS.includes(f));
   const web = ci || files.some((f) => !isDocOnly(f) && !f.startsWith('contracts/'));
-  const e2eRuns = ci || files.some((f) => reachesE2e(f, e2e.reach, e2e.pkgs));
+  const e2eRuns = ci || files.some((f) => reachesE2e(f, e2e.reach, e2e.pkgs, e2e.files ?? null));
   return { rust, web, e2e: e2eRuns };
 }
 

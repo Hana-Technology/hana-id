@@ -4560,8 +4560,8 @@ code placed by a state override (one that uses up the gas it is given, one that 
   `…: overhead 21002 (21000 intrinsic gas, 2 for GAS); charged <n>, its use plus a tenth of the gas left`, and a call
   charged otherwise fails (`… was charged <n>, not <m> (its use plus a tenth of the gas left, Sonic's rule) …`). The
   replay counts a transfer as a plain 21,000 one when its receipt shows 21,000 plus a tenth of the rest of its gas
-  limit, and still requires each replay to charge its receipt's gas. Only a transfer that left gas unused (its limit
-  above its receipt's gas) holds the charge, and most Sonic transfers use exactly 21,000 of 21,000, so the search
+  limit, and still requires each replay to charge its receipt's gas. Only a transfer charged at least 1 gas for its unused gas (its
+  limit 10 or more over 21,000; 21,001 to 21,009 leaves gas unused but rounds the charge down to 0) holds the charge, and most Sonic transfers use exactly 21,000 of 21,000, so the search
   reads up to 1,200 blocks there (300 elsewhere) and stops once it has one; a pass needs one such replay to match its
   receipt (a provider without the charge then fails) and ends `; <n> with gas left over (the unused-gas charge as on
   the chain)`. Without one it fails `not proven: no transfer replayed left gas unused …: run the probe again later`.

@@ -8359,7 +8359,7 @@ user pay for it (the window shows that fee). The rules rest on one day's measure
 providers on one node version (`Sonic/v2.2.8`) and on two real receipts; no anvil lane can act as Sonic (anvil honours
 `time` and has no unused-gas charge), so the semantics rest on the probe's real answers, which check the time (for
 information, and the engine's runs fail closed on another), the charge on a call at the chain's limit, and the charge
-on a real transfer that left gas unused, replayed against its receipt (the probe searches up to 1,200 blocks for one,
+on a real transfer charged for its unused gas (a limit 10 or more over 21,000), replayed against its receipt (the probe searches up to 1,200 blocks for one,
 since few leave gas unused, and fails `not proven` without one). If Sonic starts honouring the override or changes either rule, runs
 fail closed (`unavailable`) until a reviewed change follows. Only two keyless providers with CORS answered
 `eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. Permit2 is not deployed on 14601, so the

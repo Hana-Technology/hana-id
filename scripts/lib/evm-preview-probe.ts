@@ -48,7 +48,7 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 /** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
@@ -258,10 +258,16 @@ export const atPlainTransferGas = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: 
   return limit >= PLAIN_TRANSFER_GAS && r.gasUsed === chargedGas(family, PLAIN_TRANSFER_GAS, limit);
 };
 /**
- * The kind of transfer the search wants at least one of: on a Sonic chain one that left gas unused (its receipt's gas
- * below its limit: only then is the unused-gas charge in it), elsewhere one not at a plain transfer's gas.
+ * On a Sonic chain, whether a plain transfer's replay tests the unused-gas charge: its limit leaves at least
+ * SONIC_UNUSED_GAS_DIVISOR gas over the 21,000 it uses, so the charge (a tenth of that, rounded down) is at least 1.
+ * A limit of 21,001 to 21,009 leaves gas unused but is charged nothing for it: no test of the charge.
  */
-export const wantedReplay = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: ChainFamily = 'ethereum'): boolean => (family === 'sonic' ? BigInt(r.tx.gas) > r.gasUsed : !atPlainTransferGas(r, family));
+export const testsUnusedGasCharge = (r: Pick<ReplayTx, 'tx'>): boolean => BigInt(r.tx.gas) - PLAIN_TRANSFER_GAS >= SONIC_UNUSED_GAS_DIVISOR;
+/**
+ * The kind of transfer the search wants at least one of: on a Sonic chain one whose replay tests the unused-gas charge
+ * (testsUnusedGasCharge), elsewhere one not at a plain transfer's gas.
+ */
+export const wantedReplay = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: ChainFamily = 'ethereum'): boolean => (family === 'sonic' ? testsUnusedGasCharge(r) : !atPlainTransferGas(r, family));
 const replaysEnough = (rs: readonly ReplayTx[], family: ChainFamily): boolean => rs.length >= REPLAY_MAX && rs.some((r) => wantedReplay(r, family));
 /** The most transfers collected: REPLAY_MAX of the wanted kind and REPLAY_MAX of the other. */
 const keepReplay = (rs: readonly ReplayTx[], next: ReplayTx, family: ChainFamily): boolean => rs.filter((r) => wantedReplay(r, family) === wantedReplay(next, family)).length < REPLAY_MAX;
@@ -422,9 +428,9 @@ export function replayParams(r: ReplayTx): unknown[] {
  * `overhead` other than the old rules' 21,002, at least one replay must have cost something other than 21,000 (a
  * value transfer costs that under both), else "not proven", a fail. On a Sonic chain a receipt's gas holds a tenth of
  * the gas the transfer left unused, and so must the replay's; "a plain transfer's gas" is then 21,000 plus that
- * (atPlainTransferGas). A pass there also needs a replay that ran of a transfer that left gas unused (its limit above
- * its receipt's gas), the only kind whose receipt holds the unused-gas charge: else "not proven", a fail, as the
- * charge was never compared with the chain's.
+ * (atPlainTransferGas). A pass there also needs a replay that ran of a transfer charged at least 1 gas for its unused
+ * gas (testsUnusedGasCharge: its limit 10 or more over 21,000), the only kind whose receipt shows the charge: else
+ * "not proven", a fail, as the charge was never compared with the chain's.
  */
 export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[], overhead?: bigint, family: ChainFamily = 'ethereum'): { ok: boolean; line: string } {
   if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${replayBlocks(family)} blocks to replay: run the probe again later` };
@@ -443,7 +449,7 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
     if (sim !== r.gasUsed) return { ok: false, line: `intrinsic gas: ${r.tx.hash} (block ${BigInt(r.block.number)}): the chain charged ${r.gasUsed}, this provider's simulation ${sim}: it doesn't run the chain's current gas rules` };
     charged.push(sim);
     if (atPlainTransferGas(r, family)) plain++;
-    if (BigInt(r.tx.gas) > r.gasUsed) withLeftover++;
+    if (testsUnusedGasCharge(r)) withLeftover++;
   }
   const also = skipped.length === 0 ? '' : `; ${skipped.length} not replayed (${skipped.join('; ')})`;
   // Every replay refused: the provider's own limit (PublicNode's Sepolia endpoint often answers -38026 "Client

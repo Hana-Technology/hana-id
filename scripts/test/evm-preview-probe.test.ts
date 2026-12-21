@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -352,6 +352,17 @@ describe('evm-preview-probe: arguments', () => {
     expect(notCompared.line).toContain('not proven: no transfer replayed left gas unused');
     expect(notCompared.line).toContain('1 not replayed');
     expect(describeReplay([...allExact, { r, answer: used(21_900n) }], 21_002n, 'sonic')).toEqual({ ok: true, line: 'intrinsic gas: ok, 4 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000, 21000, 21900); 1 with gas left over (the unused-gas charge as on the chain)' });
+    // A limit of 21,001 to 21,009 leaves gas unused but is charged 0 for it (a tenth, rounded down): no test of the
+    // charge, so alone it is "not proven"; 21,010 is charged 1 and counts.
+    const tiny = (limit: bigint) => ({ ...r, tx: { ...r.tx, gas: `0x${limit.toString(16)}` }, gasUsed: 21_000n + (limit - 21_000n) / 10n });
+    expect(describeReplay([{ r: tiny(21_005n), answer: used(21_000n) }], 21_002n, 'sonic').line).toContain('not proven: no transfer replayed left gas unused');
+    for (const limit of [21_001n, 21_005n, 21_009n]) {
+      expect(testsUnusedGasCharge(tiny(limit)), String(limit)).toBe(false);
+      expect(wantedReplay(tiny(limit), 'sonic'), String(limit)).toBe(false);
+    }
+    expect(testsUnusedGasCharge(tiny(21_010n))).toBe(true);
+    expect(wantedReplay(tiny(21_010n), 'sonic')).toBe(true);
+    expect(describeReplay([{ r: tiny(21_010n), answer: used(21_001n) }], 21_002n, 'sonic')).toMatchObject({ ok: true });
     // The search wants one with gas left over on Sonic (and reads further back for it); elsewhere one not at 21,000.
     expect(wantedReplay(r, 'sonic')).toBe(true);
     expect(wantedReplay(exact, 'sonic')).toBe(false);

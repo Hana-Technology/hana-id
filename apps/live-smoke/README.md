@@ -38,15 +38,17 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
 ```
 
 - Builds this page (through `vite.config.ts`) into `dist/live-smoke-run/` and serves it on `127.0.0.1:5176`.
-- One kept browser profile per env and engine under `.secrets/<env>/live-smoke/profiles/`; engines are a list in
-  `runner/engines.ts` (`chromium` only for now).
+- One kept browser profile per env and engine under `.secrets/<env>/live-smoke/profiles/` of the main checkout
+  (0700, never a symlink, the current user's); `smoke:live <env> --reset-profiles` removes them after you type
+  `reset`. Engines are a list in `runner/engines.ts` (`chromium` only for now).
 - Signs in only when the page shows `signed-out`, through `signIn(page, ctx): Promise<SignInResult>`
   (`runner/signin-seam.ts`); the helper is `runner/signin/` (`index.ts` exports `signIn`: the email login into the env's test inbox, `docs/operations.md` "Live smoke test"). A `signed-out`
-  must hold for 1.5 s first; sign-in is refused while `DEBUG`, `PWDEBUG` or `DEBUG_FILE` is set. Contexts never record video, HAR,
+  must hold for 1.5 s first; sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG` is set. Contexts never record video, HAR,
   traces or screencasts.
 - Counts every request by host (`runner/ledger.ts`: no path, query, header or body), caps provider hosts per run
-  (`runner/budget.json`), refuses to start within 20 minutes of its last start (`--force` overrides), never retries
-  a 429, 403 or limit error.
+  (`runner/budget.json`), refuses to start within 20 minutes of its last start (one stamp per machine:
+  `.secrets/<env>/live-smoke/last-run.json`; `--force` overrides), never retries a 429, 403 or limit error. Caps
+  stop the next check or sign-in, not a request in flight.
 - Writes `reports/<env>-<time>.md` and `.json` (gitignored) and prints one summary line. Exit codes: 0 passed, 1 ours,
   2 provider, harness, wallet or budget trouble, 3 didn't start (`runner/verdicts.ts` `EXIT`).
 - A check: `{ id, title, engines?, uses?(origins), run(ctx) }` (`runner/checks.ts`), registered in

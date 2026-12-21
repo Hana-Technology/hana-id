@@ -18,6 +18,8 @@ const TYPES: Readonly<Record<string, string>> = Object.freeze({
 export interface PageServer {
   /** `http://localhost:<port>`: the page's origin. */
   origin: string;
+  /** The address it listens on: always 127.0.0.1. */
+  host: string;
   port: number;
   close(): Promise<void>;
 }
@@ -57,6 +59,7 @@ export async function startPageServer(dir: string, port: number = LIVE_SMOKE_POR
   const address = server.address();
   const bound = typeof address === 'object' && address ? address.port : port;
   return {
+    host: typeof address === 'object' && address ? address.address : '127.0.0.1',
     origin: `http://localhost:${bound}`,
     port: bound,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

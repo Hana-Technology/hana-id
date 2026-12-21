@@ -7,9 +7,11 @@ export interface CliArgs {
   engines: EngineName[];
   checks: string[];
   headless: boolean;
+  /** Remove the env's kept profiles (after a typed confirmation) and run nothing. */
+  resetProfiles: boolean;
 }
 
-export const USAGE = 'usage: smoke:live <env> [--force] [--engine chromium] [--check <id>,…] [--headless]';
+export const USAGE = 'usage: smoke:live <env> [--force] [--engine chromium] [--check <id>,…] [--headless] | smoke:live <env> --reset-profiles';
 
 /** The arguments, or a thrown Error (the run exits 3 with USAGE). */
 export function parseArgs(argv: readonly string[]): CliArgs {
@@ -17,6 +19,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   let env: string | undefined;
   let force = false;
   let headless = false;
+  let resetProfiles = false;
   let engineArg: string | undefined;
   let checks: string[] = [];
   while (rest.length) {
@@ -28,6 +31,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     };
     if (a === '--force') force = true;
     else if (a === '--headless') headless = true;
+    else if (a === '--reset-profiles') resetProfiles = true;
     else if (a === '--engine') engineArg = value(a);
     else if (a === '--check') checks = value(a).split(',').map((s) => s.trim()).filter(Boolean);
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -35,5 +39,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     else env = a;
   }
   if (!env || !/^[a-z0-9-]+$/u.test(env)) throw new Error('name the env: envs/<env>.json');
-  return { env, force, engines: parseEngines(engineArg), checks, headless };
+  if (resetProfiles && (force || headless || engineArg || checks.length)) throw new Error('--reset-profiles takes no other option');
+  return { env, force, engines: parseEngines(engineArg), checks, headless, resetProfiles };
 }

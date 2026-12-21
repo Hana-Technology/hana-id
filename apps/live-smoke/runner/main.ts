@@ -2,6 +2,7 @@
 //   HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev
 // Exit codes: verdicts.ts EXIT.
 import { existsSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
 import { Budget, capsFor, readBudgetFile } from './budget.ts';
@@ -11,8 +12,8 @@ import { cooldownCheck, markStart, readLastStart } from './cooldown.ts';
 import { smokeOrigins } from './origins.ts';
 import { buildRunPage, RUN_PAGE_DIR } from './page-build.ts';
 import { startPageServer, type PageServer } from './page-server.ts';
-import { profileDir, profilesRoot, REPO_ROOT } from './profiles.ts';
-import { REPORTS_DIR, summaryLine, writeReport } from './report.ts';
+import { lastRunStamp, liveSmokeSecretsDir, privateDir, profileDir, profilesRoot, removeProfiles, REPO_ROOT } from './profiles.ts';
+import { summaryLine, writeReport } from './report.ts';
 import { runSmoke } from './run.ts';
 import { NO_SIGN_IN, type SignIn } from './signin-seam.ts';
 import { EXIT, exitCodeFor } from './verdicts.ts';
@@ -38,6 +39,24 @@ async function warnIfVerifyRuns(): Promise<void> {
   }
 }
 
+/** `--reset-profiles`: removes the env's kept profiles once the person types `reset`. */
+async function resetProfiles(env: string): Promise<number> {
+  const root = profilesRoot(env);
+  if (!existsSync(root)) {
+    console.log(`live smoke ${env}: no kept profiles at ${root}`);
+    return EXIT.passed;
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question(`Remove every kept browser profile at ${root}? The next run signs in again (one mail). Type reset to confirm: `).finally(() => rl.close());
+  if (answer.trim() !== 'reset') {
+    console.log('Nothing removed.');
+    return EXIT.refused;
+  }
+  removeProfiles(root);
+  console.log(`Removed ${root}.`);
+  return EXIT.passed;
+}
+
 async function main(): Promise<number> {
   let args;
   try {
@@ -46,6 +65,7 @@ async function main(): Promise<number> {
     console.error(`${(e as Error).message}\n${USAGE}`);
     return EXIT.refused;
   }
+  if (args.resetProfiles) return resetProfiles(args.env);
   console.log('Not while timed sign-ins are being measured: this run makes real sign-in and provider calls from this network.');
   let origins;
   let budgetFile;
@@ -56,9 +76,18 @@ async function main(): Promise<number> {
     console.error((e as Error).message);
     return EXIT.refused;
   }
-  const stamp = join(REPORTS_DIR, `.last-run-${args.env}.json`);
+  // One stamp per machine (the main checkout's .secrets/), so two worktrees can't each start a run inside the window.
+  let stamp: string;
+  try {
+    privateDir(liveSmokeSecretsDir(args.env));
+    stamp = lastRunStamp(args.env);
+  } catch (e) {
+    console.error(`live smoke ${args.env}: ${(e as Error).message}`);
+    return EXIT.refused;
+  }
   const now = Date.now();
-  const cool = cooldownCheck(readLastStart(stamp), now, budgetFile.cooldownMinutes, args.force);
+  const lastStart = readLastStart(stamp);
+  const cool = cooldownCheck(lastStart, now, budgetFile.cooldownMinutes, args.force);
   if (!cool.ok) {
     console.error(`live smoke ${args.env}: the last run started ${new Date(cool.lastStartMs).toISOString()}; wait ${Math.ceil(cool.waitMs / 60_000)} min more (--force overrides, and the report says so)`);
     return EXIT.refused;
@@ -91,6 +120,7 @@ async function main(): Promise<number> {
     const over = budget.overCap();
     const notes = [
       ...(cool.forced ? ['The cool-down was overridden with --force.'] : []),
+      ...(lastStart === null ? ['No earlier run stamp was found (a first run, or the stamp was removed): the cool-down had nothing to check.'] : []),
       ...(over.length ? [`Over the budget: ${over.join(', ')} (a check used more calls than it planned).`] : []),
       ...budget.table().filter((b) => b.refused).map((b) => `${b.host} refused us (${b.refused}): real sign-ins from this network may be affected too.`),
     ];

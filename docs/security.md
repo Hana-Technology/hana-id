@@ -1800,7 +1800,7 @@ provider's API and types the code, as a person would.
   401 or 403 is "the inbox key was refused"; a 429 is "provider: quota": either stops at once, never retried.
 - **Nothing records the code or the address.** The runner passes the options it created the browser context with, and
   the helper refuses if `recordVideo` or `recordHar` is set, if a page or the sign-in window has a video, if `DEBUG` is
-  non-empty, or if `PWDEBUG` or `DEBUG_FILE` is set (debug logging can print what `fill` types). Playwright can't tell
+  non-empty, or if `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG` is set (debug logging can print what `fill` types). Playwright can't tell
   whether a trace or a screencast is running, so the runner never starts either before sign-in returns, and the helper
   calls `tracing.stop()` with no path (which discards a trace unsaved) before typing the address and again before the
   code. It takes no screenshot. A test against real headless Chromium (`runner/signin/test/playwright.test.ts`) checks

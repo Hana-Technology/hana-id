@@ -267,6 +267,8 @@ describe('signInCore: the secret file and recorders', () => {
     ['PWDEBUG=1', { PWDEBUG: '1' }],
     ['PWDEBUG empty', { PWDEBUG: '' }],
     ['DEBUG_FILE', { DEBUG_FILE: '/tmp/pw.log' }],
+    ['NODE_DEBUG=http', { NODE_DEBUG: 'http' }],
+    ['NODE_DEBUG empty', { NODE_DEBUG: '' }],
   ])('refuses with %s', async (_name, env) => {
     const w = await world();
     expect(await signInCore(w.page, { ...w.ctx, env })).toMatchObject({ failure: 'recording-on' });

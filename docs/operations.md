@@ -11364,11 +11364,15 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
     serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
   - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
-  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` (0700, made by the
-    runner), so most runs find the test wallet signed in. The page stays `loading` until the client is ready, and a
+  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
+    (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
+    symlink) of the current user; the runner makes them 0700 and sets an open one back to 0700. Most runs find the
+    test wallet signed in. `smoke:live <env> --reset-profiles` removes the env's profiles once you type `reset`
+    (exit 0; anything else removes nothing, exit 3); the next run signs in again. The page stays `loading` until the client is ready, and a
     `signed-out` counts only once it has stayed so for 1.5 s; then the sign-in step runs (`runner/signin-seam.ts`;
-    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG` or `DEBUG_FILE` is
-    set (a harness verdict). Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
+    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or
+    `NODE_DEBUG` is set (a harness verdict). A sign-in that throws is reported with a fixed phrase, never its error;
+    a check that throws keeps its first line, with bearer tokens, JWTs and 6-digit numbers taken out. Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
     trace or screencast; the sign-in step gets those options, the vault and page origins and the run's budget.
   - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
     and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
@@ -11377,8 +11381,12 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     provider host, 20 per NEAR RPC host and 32 reads of the test inbox (`api.agentmail.to`; the sign-in helper makes at
     most 31 a sign-in). A check names the calls it plans; one that would pass a cap, or needs a
     host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
-    run, never retried. Cool-down: 20 minutes between starts per env (`apps/live-smoke/reports/.last-run-<env>.json`);
-    `--force` overrides and the report says so.
+    run, never retried. Caps act before a step starts, not on a request in flight: a check, or a sign-in (its NEAR
+    reads go through the vault and are counted like every request), doesn't start when its hosts are spent or
+    refused (for sign-in: every NEAR host); a cap reached during a step stops only the steps after it, and the
+    report lists any host over its cap. Cool-down: 20 minutes between starts per env, one stamp per machine
+    (`.secrets/<env>/live-smoke/last-run.json` of the main checkout); `--force` overrides and the report says so, and
+    the report also says when no stamp was found.
   - Verdicts: passed; ours; provider (named host: quota, CORS, slow or down); harness; wallet low; not run: budget;
     owed by hand. Order of the evidence: a CSP refusal is ours; CORS, 429/403/limit, 5xx or timeout from a provider
     is the provider's; a 5xx from our Workers is ours; every provider answered and the page or window still disagrees
@@ -11425,7 +11433,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - **ours**: a wrong origin, the window or the vault failing, or no address shown.
 
   Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
-  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG` or `DEBUG_FILE`, as the runner does. The
+  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
   first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
 - **The test app** (setup by hand, below): not built yet.

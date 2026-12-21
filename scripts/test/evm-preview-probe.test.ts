@@ -774,9 +774,10 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(text).toContain(`Permit2: the pinned code (${pin}), awaiting the Tech Lead's re-derive`);
       // Sonic's rule: the call at the chain's limit must be charged its use plus a tenth of the gas left; anvil isn't.
       expect(text).toMatch(/gas cap: a call asking for 16777216 started with \d+ and was charged \d+, not \d+ \(its use plus a tenth of the gas left, Sonic's rule\)/u);
-      // The simulated block's + 12 s, Sonic's fixed step, and the shared 8-block gap.
+      // The simulated block's + 12 s, Sonic's fixed step, and Sonic mainnet's own 3-block gap.
       expect(text).toMatch(/the engine's simulated block is the base block's \+ 12 s/u);
-      expect(text).toContain(`(the engine allows ${MAX_BLOCK_GAP})`);
+      expect(text).toContain('(the engine allows 3)');
+      expect(text).not.toContain(`(the engine allows ${MAX_BLOCK_GAP})`);
       expect(lines.at(-1)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
       // Other Permit2 code there fails: Sonic testnet's is not Sonic mainnet's.
       for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[SONIC_TESTNET]!]);

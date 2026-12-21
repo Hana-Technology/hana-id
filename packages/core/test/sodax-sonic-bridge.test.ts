@@ -583,7 +583,7 @@ describe('what the reading rests on (SODAX_SONIC_BRIDGE_READING)', () => {
 
   it('names the Sonic records, the hub’s, the vault and every member’s, and every member network’s own: what each bridge to there names', () => {
     const records = new Set(SODAX_SONIC_BRIDGE_READING.records);
-    for (const id of ['sodax-sonic-wallet-router', 'sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings', 'sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic', 'sodax-hub-manager', 'sodax-hub-manager-settings', 'sodax-hub-admin-key', 'sodax-hub-signers-key', 'sodax-usdc-vault']) expect(records.has(id), id).toBe(true);
+    for (const id of ['sodax-sonic-wallet-router', 'sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings', 'sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic', 'sodax-hub-manager', 'sodax-hub-manager-settings', 'sodax-hub-admin-key', 'sodax-hub-signers-key', 'sodax-usdc-vault', 'sodax-usdc-vault-settings']) expect(records.has(id), id).toBe(true);
     // Not the hub wallet or its factory: a bridge from Sonic runs from the router wallet.
     for (const id of ['sodax-hub-wallet', 'sodax-hub-wallet-factory', 'sodax-intents']) expect(records.has(id), id).toBe(false);
     // Every record of every reviewed bridge entry but the hub wallet's: each such entry's network may be delivered to.

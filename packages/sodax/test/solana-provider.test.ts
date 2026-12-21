@@ -224,10 +224,12 @@ describe('buildV0Txn: what Journear signs', () => {
     expect(hana.tickets[0]!.cancel).not.toHaveBeenCalled();
   });
 
-  it('opens the window in the call, before any await', () => {
+  it('opens the window in the call, before any await', async () => {
     const { provider, hana } = setup();
-    void provider.buildV0Txn([raw(transfer())]);
+    const built = provider.buildV0Txn([raw(transfer())]);
     expect(hana.prepareApproval).toHaveBeenCalledTimes(1);
+    // Its node reads run on this test's stubbed fetch: wait for them (left running, they reached the next test's fetch).
+    await built;
   });
 
   it('a token send (open the recipient’s account if missing, then TransferChecked)', async () => {

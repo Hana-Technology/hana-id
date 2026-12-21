@@ -15450,6 +15450,32 @@ What follows is the original checklist; where it disagrees with the state above,
     `promisify`, or `spawn`): `scripts/test/contract-test-only.test.ts` runs its real cargo checks (about a minute of
     cargo, 85 s at load 30) in a process of its own, `scripts/test/sources-read-child.ts`. vitest 4 (the other
     packages) has no such timeout.
+  - **No live network in the unit tests (2026-12-21).** Every `vitest` command's config loads
+    `scripts/vitest-network.mjs` (`scripts/test/vitest-network-coverage.test.ts` checks each one, however the command
+    names its config, from the source without comments). A Node pool's first `setupFiles` entry is `NETWORK_GUARD`
+    (`scripts/vitest-network-setup.mjs`): `fetch`, `net` and `tls` connections, `http(s).request` / `get`, `dns`
+    (lookup, lookupService, reverse, every resolve, the Resolver class, the promise API) and `dgram` sends refuse every host but
+    the loopback (`localhost`, 127.0.0.0/8, ::1 and the IPv4-mapped loopback; no other name, `*.localhost` included),
+    and an `afterEach` fails the test during which anything was refused, even when the code under test caught the
+    error. A workerd pool names `outboundService: refuseOutbound` for miniflare's own Worker and every entry of
+    `workers:` (miniflare passes neither on; a loopback fetch, such as the anvil lane's node, goes on intact: method,
+    headers, body, redirect mode and the answer; a config built on another, as the API's anvil lane is, keeps the base's
+    Workers and must still name `NETWORK_TEARDOWN` in its own `globalSetup`; or `answerOutbound`, which answers a listed URL with the config's own
+    stand-in: the admin suite's Workers get a 503 for Google's JWKS) and `NETWORK_TEARDOWN` in `globalSetup`: a fetch
+    to a live host gets a 502 that names the guard, and the run fails (exit 1) listing each URL; workerd can't say
+    which test file made the call. Only fetches: a Worker's sockets (`cloudflare:sockets` `connect()`, which `pg` uses
+    for a Hyperdrive binding) are not refused, so the coverage test also checks that every Postgres connection string
+    in a workerd suite's config and tests names the loopback (the stand-ins use `127.0.0.1:9`, where a dial fails). `*.invalid` (RFC 6761) is refused before any
+    DNS query but never counts: a test binds an RPC there to mean "down". `HANA_TEST_NETWORK_LOG=<file>` also writes
+    each refusal there, one JSON line: the host; what was refused (for a fetch the method, origin and path, never a
+    query; otherwise the API, such as `a DNS lookup`); the test file (Node pools; null in workerd); whether it counts;
+    the pid; a short stack. The only opt-out is `NETWORK_ALLOWED`, one test file per entry with its reason, in Node
+    pools only; it is empty: no test needs a network. Not covered: workerd's sockets (above), child processes a test
+    starts and `worker_threads` Workers (each a fresh, unguarded Node), `net.connect` with its own `lookup` that maps
+    a loopback name elsewhere, the Playwright browsers (their routes answer the stack's hosts) and the Rust sandbox lanes (a local `near-sandbox` with no boot
+    nodes or telemetry, the pinned binary, nothing downloaded). Why: on 2026-12-21 dRPC's free tier rate-limited the
+    office IP; the check that followed found no test reaching dRPC, and Google's JWKS reached live from the API's
+    identity suite (now answered by a stub) and from the admin suite's Workers (now the 503 stand-in).
   - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
     into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
     checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,

@@ -6442,7 +6442,7 @@ Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev
 may sign on **Base (8453)** and **Stellar's public network**, nothing else, **at most $9.99 per transaction** (its
 maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
 value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174). It exists only in a
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a Sonic swap with S or wS on either side while S's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -6479,7 +6479,10 @@ chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused ev
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` are listed (today none: S alone). The block is refused today by the page build,
 `gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
-comes later together.
+comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
+book), every swap with S or wS on either side is refused ("The demo can’t value this, so it won’t sign it", D1216): with
+S fixed there is no 80% floor. It signs again once the API reads S live; plain S sends, the USDC bridges and swaps with S
+on neither side carry on as before.
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
 Base or Arbitrum to the user's own EVM address on Sonic (a deposit on Base or Arbitrum, as every bridge today) and a
@@ -11364,11 +11367,15 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
     serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
   - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
-  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` (0700, made by the
-    runner), so most runs find the test wallet signed in. The page stays `loading` until the client is ready, and a
+  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
+    (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
+    symlink) of the current user; the runner makes them 0700 and sets an open one back to 0700. Most runs find the
+    test wallet signed in. `smoke:live <env> --reset-profiles` removes the env's profiles once you type `reset`
+    (exit 0; anything else removes nothing, exit 3); the next run signs in again. The page stays `loading` until the client is ready, and a
     `signed-out` counts only once it has stayed so for 1.5 s; then the sign-in step runs (`runner/signin-seam.ts`;
-    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG` or `DEBUG_FILE` is
-    set (a harness verdict). Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
+    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or
+    `NODE_DEBUG` is set (a harness verdict). A sign-in that throws is reported with a fixed phrase, never its error;
+    a check that throws keeps its first line, with bearer tokens, JWTs and 6-digit numbers taken out. Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
     trace or screencast; the sign-in step gets those options, the vault and page origins and the run's budget.
   - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
     and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
@@ -11377,8 +11384,12 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     provider host, 20 per NEAR RPC host and 32 reads of the test inbox (`api.agentmail.to`; the sign-in helper makes at
     most 31 a sign-in). A check names the calls it plans; one that would pass a cap, or needs a
     host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
-    run, never retried. Cool-down: 20 minutes between starts per env (`apps/live-smoke/reports/.last-run-<env>.json`);
-    `--force` overrides and the report says so.
+    run, never retried. Caps act before a step starts, not on a request in flight: a check, or a sign-in (its NEAR
+    reads go through the vault and are counted like every request), doesn't start when its hosts are spent or
+    refused (for sign-in: every NEAR host); a cap reached during a step stops only the steps after it, and the
+    report lists any host over its cap. Cool-down: 20 minutes between starts per env, one stamp per machine
+    (`.secrets/<env>/live-smoke/last-run.json` of the main checkout); `--force` overrides and the report says so, and
+    the report also says when no stamp was found.
   - Verdicts: passed; ours; provider (named host: quota, CORS, slow or down); harness; wallet low; not run: budget;
     owed by hand. Order of the evidence: a CSP refusal is ours; CORS, 429/403/limit, 5xx or timeout from a provider
     is the provider's; a 5xx from our Workers is ours; every provider answered and the page or window still disagrees
@@ -11435,7 +11446,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - **ours**: a wrong origin, the window or the vault failing, or no address shown.
 
   Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
-  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG` or `DEBUG_FILE`, as the runner does. The
+  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
   first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
 - **The test app** (setup by hand, below): not built yet.
@@ -15454,9 +15465,12 @@ What follows is the original checklist; where it disagrees with the state above,
     `apps/api` `test:sandbox` had no `packages/web/src/envs.generated.ts` (it now writes it first when missing, as
     `apps/smoke` does); two `packages/web` tests waited a fixed number of event-loop turns for a request, then
     released nothing and ran into 5 s on the slower runner (they now wait for the request itself, at most 3 s); one
-    vault check read a sign-out's mark a step before it was cleared (it now waits for it). And WebKit can serve the
+    vault check read a sign-out's mark a step before it was cleared (it now waits for it). WebKit could also serve the
     Safari hand check's Try again load the script failures it kept (`network-change.spec.ts`; seen on Linux CI and
-    now and then on macOS): the steps after it are skipped on Linux CI's WebKit only, until mainnet prep.
+    about 1 run in 11 on macOS under load); `fix/ci-round-3` skipped the steps after Try again on Linux CI's WebKit.
+    That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
+    more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
+    browsers on every runner.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

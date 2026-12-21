@@ -10,6 +10,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BUILT from '../../../core/test/fixtures/sodax-sonic-sdk-built.json' with { type: 'json' };
 import { sodaxSonicRouterWallet } from '../../../core/src/sodax-sonic.ts';
+import { fixedMainnetDemoPrices } from '../../../core/src/mainnet-demo-prices.ts';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { TEST_APP_DEMO_DETAILS, TEST_APP_DEMO_DETAILS_WITH_SONIC, TEST_APP_DEMO_NOTE, TEST_APP_DEMO_NOTE_WITH_SONIC, startApprovePage, testAppMarks } from '../../src/auth/approve-page.ts';
 import { FIRST_RUN_WAIT_MS, RECHECK_AFTER_MS } from '../../src/auth/preview/window-preview.ts';
@@ -51,6 +52,12 @@ const INTENT_ABI = parseAbi([
   'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
 ]);
 /** The SDK's own S → Base USDC swap (core's built fixture), remade for ME: 10 S (about $1.50 at S's ceiling). */
+/** The demo's book with S's price live (at its ceiling): an S swap is refused while S is on the fixed table. */
+const S_LIVE_PRICES = (() => {
+  const b = fixedMainnetDemoPrices();
+  return { atMs: T0, assets: { ...b.assets, S: { usdMicros: b.assets.S.usdMicros, source: 'live' } } };
+})();
+const SONIC_ON_S_LIVE = { ...SONIC_ON, demoPrices: S_LIVE_PRICES } as const;
 const sonicSwap = (): Record<string, string> => {
   const built = (BUILT as unknown as { swaps: { name: string; tx: { data: Hex } }[] }).swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
   const intent = decodeFunctionData({ abi: INTENT_ABI, data: built.tx.data }).args[0];
@@ -132,7 +139,7 @@ describe('Sonic in the window: only with the vault’s switch and the build’s 
   it('a swap through the intents contract under the switch, in a build whose block names 146: the demo’s banner, and the mainnet source asked for 146', async () => {
     const mainnet = scripted({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
     start(WITH_SONIC, { mainnet });
-    send(request(146, SONIC_ON, sonicSwap()));
+    send(request(146, SONIC_ON_S_LIVE, sonicSwap()));
     expect(pageText()).toContain('Real money, test system');
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
@@ -237,7 +244,7 @@ describe('the demo’s amber line when a run can’t be done (M1, answer A), App
 
   it('on Sonic too, under the switch', async () => {
     start(WITH_SONIC, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
-    send(request(146, SONIC_ON, sonicSwap()));
+    send(request(146, SONIC_ON_S_LIVE, sonicSwap()));
     await vi.advanceTimersByTimeAsync(0);
     expect(slotText()).toContain(AMBER);
     arm();

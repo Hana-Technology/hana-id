@@ -6,10 +6,14 @@ import { ENGINES, parseEngines } from '../engines.ts';
 
 describe('arguments', () => {
   it('an env, and the defaults', () => {
-    expect(parseArgs(['sandbox-dev'])).toEqual({ env: 'sandbox-dev', force: false, engines: ['chromium'], checks: [], headless: false });
+    expect(parseArgs(['sandbox-dev'])).toEqual({ env: 'sandbox-dev', force: false, engines: ['chromium'], checks: [], headless: false, resetProfiles: false });
   });
   it('the flags', () => {
-    expect(parseArgs(['--force', 'sandbox-dev', '--engine', 'chromium', '--check', 'personal-sign, x', '--headless'])).toEqual({ env: 'sandbox-dev', force: true, engines: ['chromium'], checks: ['personal-sign', 'x'], headless: true });
+    expect(parseArgs(['--force', 'sandbox-dev', '--engine', 'chromium', '--check', 'personal-sign, x', '--headless'])).toEqual({ env: 'sandbox-dev', force: true, engines: ['chromium'], checks: ['personal-sign', 'x'], headless: true, resetProfiles: false });
+  });
+  it('--reset-profiles, alone', () => {
+    expect(parseArgs(['sandbox-dev', '--reset-profiles'])).toMatchObject({ env: 'sandbox-dev', resetProfiles: true });
+    expect(() => parseArgs(['sandbox-dev', '--reset-profiles', '--force'])).toThrow(/no other option/u);
   });
   it('refuses no env, two envs, a bad name, an unknown flag or engine, a flag without value', () => {
     for (const argv of [[], ['a', 'b'], ['../x'], ['e', '--retry'], ['e', '--engine', 'firefox'], ['e', '--check']]) expect(() => parseArgs(argv), argv.join(' ')).toThrow();

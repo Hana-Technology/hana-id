@@ -13,7 +13,19 @@
 // `sessionStorage['hana:load-retry']` is already this path (or storage refuses), it sets that mark, waits 1 s (and,
 // while the browser says it is offline, up to 10 s more for `online`) and reloads the window once. Otherwise it fills
 // and shows `#load-failed` ("Couldn’t load." and a "Try again" button that reloads on each click; a healthy page's
-// `#load-failed` is empty). It reads no fragment, holds nothing, posts and fetches nothing.
+// `#load-failed` is empty). It reads no fragment, holds nothing and posts nothing.
+//
+// Fresh files on every retry (its one reload and each Try again; never on a page's first load): WebKit keeps a failed
+// script or modulepreload in its memory cache and can hand that failure, without asking the network, to the reloaded
+// page's load of the same URL, so the window said "Couldn’t load." again with the network back. Before it reloads, the
+// watcher asks once more for each of the page's own files (the `data-hana` tags' URLs: string ones on its own origin only) as an
+// image: a request of another kind for the same URL makes WebKit drop what it kept, and the reloaded page then asks the
+// network. An image, because `img-src 'self'` is the one same-origin request the policy already allows (a `fetch`
+// would need `connect-src`, which most of these pages don't have or don't give their own origin); a JavaScript file is
+// no image, so each ends in `error`, and that is all it waits for, at most LOAD_FRESH_WAIT_MS. Nothing it gets is used:
+// the reload loads the same HTML, whose tags still name the same URLs with the same `integrity` values (a changed copy
+// is still refused), under the same policy. Not a query on the URLs: the module's chunk imports would still name the
+// plain ones.
 //
 // Why "once" can't loop: a reload needs a failure and no mark for this path; the mark is set before every reload and
 // removed only by a page whose module ran (`startPage`, which every entry calls first). A started page can't trigger
@@ -37,6 +49,9 @@ export const LOAD_RETRY_KEY = 'hana:load-retry';
 
 /** How long after the failure the reload waits (a reload at the instant of the network change can fail as a navigation). */
 export const LOAD_RETRY_WAIT_MS = 1_000;
+
+/** At most how long the retry waits for its fresh requests of the page's own files before it reloads (each takes milliseconds). */
+export const LOAD_FRESH_WAIT_MS = 3_000;
 
 /** How long it waits for `online` while the browser says it is offline, before showing the line instead. */
 export const LOAD_OFFLINE_WAIT_MS = 10_000;
@@ -64,7 +79,11 @@ const jsText = (text: string): string => `'${[...text].map((c) => (c === "'" || 
 /** The watcher's source, exactly the bytes between `<script>` and `</script>`. */
 export const LOAD_WATCH_JS =
   `(function(){var w=window,d=document,K='${LOAD_RETRY_KEY}';if(w.__hanaLoad)return;var s={failed:false,started:false};w.__hanaLoad=s;` +
-  `function reload(){w.location.reload()}` +
+  `function reload(){fresh(function(){w.location.reload()})}` +
+  `function fresh(then){var I=w.Image,o=w.location.origin,l=[],n,done=false,t;try{l=d.querySelectorAll('script[${LOAD_WATCH_ATTR}],link[${LOAD_WATCH_ATTR}]')}catch(x){l=[]}` +
+  `function end(){if(!done){done=true;clearTimeout(t);then()}}function one(){n-=1;if(n===0)end()}` +
+  `if(typeof I!=='function'||typeof o!=='string'||!l.length){then();return}n=l.length+1;t=setTimeout(end,${LOAD_FRESH_WAIT_MS});` +
+  `for(var i=0;i<l.length;i++){var u=l[i].src||l[i].href;if(typeof u!=='string'||u.indexOf(o+'/')!==0){one();continue}var m=new I();m.onload=one;m.onerror=one;m.src=u}one()}` +
   `function line(){var e=d.getElementById('${LOAD_FAILED_ID}');if(!e){d.addEventListener('DOMContentLoaded',line);return}` +
   `if(!e.firstChild){var p=d.createElement('p');p.textContent=${jsText(LOAD_FAILED_TEXT.line)};var b=d.createElement('button');` +
   `b.type='button';b.className='jp-btn jp-btn-primary';b.textContent=${jsText(LOAD_FAILED_TEXT.button)};b.addEventListener('click',reload);` +
@@ -85,7 +104,7 @@ export const LOAD_WATCH_JS =
  * and the build (build-auth-pages.ts) refuses to write a page whose inline script hashes to anything else. apps/api
  * src/pages/host.ts AUTH_SCRIPT_HASH carries the same value for the header policy (its test pins the two equal).
  */
-export const LOAD_WATCH_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
+export const LOAD_WATCH_HASH = "'sha256-1UjRiGuQzNiuJjJAUxU42bdFV95VoNCzVUcOtN8XZRM='";
 
 /**
  * How long `startPage` waits for the stylesheet's `load` or `error` when the module runs before the stylesheet has its

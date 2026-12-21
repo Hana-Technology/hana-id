@@ -43,8 +43,15 @@ describe('the page server', () => {
   it('nothing outside its folder, nothing missing, no other method', async () => {
     expect((await raw(server.port, 'GET', '/../secret.txt')).status).toBe(404);
     expect((await raw(server.port, 'GET', '/%2e%2e/secret.txt')).status).toBe(404);
+    expect((await raw(server.port, 'GET', '/..%2f..%2fsecret.txt')).status).toBe(404);
+    expect((await raw(server.port, 'GET', '/assets/..%2f..%2fsecret.txt')).status).toBe(404);
+    expect((await raw(server.port, 'GET', '/assets/%2e%2e%2f%2e%2e%2fsecret.txt')).status).toBe(404);
+    expect((await raw(server.port, 'GET', '/index.html%00.js')).status).toBe(404);
     expect((await raw(server.port, 'GET', '/nope.js')).status).toBe(404);
     expect((await raw(server.port, 'POST', '/')).status).toBe(405);
+  });
+  it('listens on 127.0.0.1 only: not on every interface, not on ::1', () => {
+    expect(server.host).toBe('127.0.0.1');
   });
   it('defaults to port 5176, the test app\'s only origin', () => {
     expect(LIVE_SMOKE_PORT).toBe(5176);

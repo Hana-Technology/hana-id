@@ -11357,7 +11357,38 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
-- **The test app, the runner, the sign-in helper**: not built yet.
+- **The runner** (`apps/live-smoke/runner/`, built; its own Playwright project, not `apps/e2e`):
+  `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev`
+  (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
+  not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
+  - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
+    serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
+  - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
+  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` (0700, made by the
+    runner), so most runs find the test wallet signed in. A signed-out profile goes to the sign-in step
+    (`runner/signin-seam.ts`); without the sign-in helper that check is "owed by hand".
+  - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
+    and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
+    error, then dropped.
+  - Budget (`runner/budget.json`, provisional until the spike counts one window's calls): per run 12 calls per preview
+    provider host and 20 per NEAR RPC host. A check names the calls it plans; one that would pass a cap, or needs a
+    host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
+    run, never retried. Cool-down: 20 minutes between starts per env (`apps/live-smoke/reports/.last-run-<env>.json`);
+    `--force` overrides and the report says so.
+  - Verdicts: passed; ours; provider (named host: quota, CORS, slow or down); harness; wallet low; not run: budget;
+    owed by hand. Order of the evidence: a CSP refusal is ours; CORS, 429/403/limit, 5xx or timeout from a provider
+    is the provider's; a 5xx from our Workers is ours; every provider answered and the page or window still disagrees
+    is ours.
+  - Report: `apps/live-smoke/reports/<env>-<time>.md` and `.json` (gitignored), and one summary line, e.g.
+    `live smoke sandbox-dev: 1 passed, exit 0`.
+  - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
+    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
+    didn't build or port 5176 is taken).
+  - Checks are registered in `runner/checks/index.ts`; today only the example `personal-sign` (approve
+    `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
+    (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
+    with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
+- **The test app, the sign-in helper**: not built yet.
 
 ## Browser tests (`apps/e2e`, Playwright)
 

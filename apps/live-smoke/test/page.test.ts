@@ -89,6 +89,22 @@ describe('the test calls page', () => {
     expect(document.body.getAttribute('data-state')).toBe('signed-out');
   });
 
+  it('stays loading until the client is ready, then shows the restored session; a client never ready is an error', async () => {
+    let resolve!: () => void;
+    const f = Object.assign(fake(true), { ready: new Promise<void>((r) => (resolve = r)) });
+    start(f);
+    expect(document.body.getAttribute('data-state')).toBe('loading');
+    expect(document.querySelector<HTMLButtonElement>('[data-action="login"]')!.disabled).toBe(true);
+    resolve();
+    await flush();
+    expect(document.body.getAttribute('data-state')).toBe('signed-in');
+    expect(document.querySelector('[data-address]')!.textContent).toBe(EVM);
+
+    start(Object.assign(fake(false), { ready: Promise.reject(new Error('vault down')) }));
+    await flush();
+    expect(document.body.getAttribute('data-state')).toBe('error');
+  });
+
   it('signs in with email through the login button, then shows the address and enables the calls', async () => {
     const f = fake(false);
     let method: unknown;

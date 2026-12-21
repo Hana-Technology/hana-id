@@ -406,6 +406,9 @@ or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`.
 - `hana.mainnetDemo.prices.assets` (Journear's own demo only) gains `SOL` and `SUI` once Journear Passport's side of
   your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices are
   live (before, it covered the four EVM and Stellar ones).
+- A `4001`'s `userMessage` is "Not signed. Try again." unless `data.reason` is `'rejected'`, which keeps "You
+  rejected this in Journear Passport, or closed it. Nothing was approved." (`'window_closed'`, `'timed_out'` and no
+  reason had that line too). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
 
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
@@ -3461,7 +3464,9 @@ type `UserRejectedReason` are exported from `@hana-id/web`. Whatever ended the r
 arrives as the window closes is `'rejected'` if Journear Passport took it first, `'window_closed'` if it saw the
 window closed first. Reloading the window is no end: the request shows again. Journear Passport closing its own
 window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never makes it `'window_closed'`. The
-`code`, `message` and `userMessage` are the same for all three, so code that checks `code === 4001` works as before.
+`code` and `message` are the same for all three, so code that checks `code === 4001` works as before. From SDK 0.10.0
+`userMessage` is "You rejected this in Journear Passport, or closed it. Nothing was approved." for `'rejected'` only;
+`'window_closed'`, `'timed_out'` and no reason get "Not signed. Try again.".
 
 ```ts
 hana.stellar.signTransaction(xdr).catch((e: unknown) => {

@@ -81,7 +81,7 @@ describe('every signing entry point carries the vault’s data.reason to its err
         expect(e.message).toBe(MESSAGE);
         if (reason) expect(e.data).toEqual({ reason });
         else expect(e.data).toBeUndefined();
-        expect(e.userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
+        expect(e.userMessage).toBe(reason === 'rejected' ? 'You rejected this in Journear Passport, or closed it. Nothing was approved.' : 'Not signed. Try again.');
       }
       await flush();
     });

@@ -340,3 +340,11 @@ describe('the swap floor prices both sides by price asset, never by symbol', () 
     expect(liveSwapFloor(terms(WS_HUB, 1n), LIVE)).toBe('unlisted');
   });
 });
+
+describe('Sonic price assets follow the Sonic token listing', () => {
+  it('names a price asset for exactly the listed tokens, and S for the coin', async () => {
+    const { SODAX_SONIC_TOKENS } = await import('../src/sodax-sonic.ts');
+    expect(Object.keys(MAINNET_DEMO_SONIC_PRICE_ASSETS.tokens).sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).sort());
+    expect(MAINNET_DEMO_SONIC_PRICE_ASSETS.native).toBe(SODAX_SONIC_TOKENS.native.symbol);
+  });
+});

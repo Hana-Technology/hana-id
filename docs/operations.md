@@ -14642,7 +14642,9 @@ one-line `import { … } from '…';` imports, and may use what an earlier sampl
 
 **Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
-`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag:
+`~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag (never for a version listed in
+`HELD_SDK_VERSIONS`, `scripts/lib/sdk-version.ts`: the console refuses those, and these commands don't check; the hold
+matches the exact version only, as read from the checkout you pack from):
 
 ```sh
 corepack pnpm run pack:check                         # must pass

@@ -15267,7 +15267,9 @@ What follows is the original checklist; where it disagrees with the state above,
   required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
-  usual duration are in the table under "What runs when" below.
+  usual duration are in the table under "What runs when" below. A newer push to the same PR cancels the run it
+  supersedes; a run on a push to `develop`, `next` or `main` is never cancelled: a newer push waits and GitHub keeps
+  only the latest pending run, so runs on `next` finish (before, each push cancelled the one before it).
 - **Dependency advisories** (D454, `scripts/dep-audit.mjs`, `corepack pnpm deps:audit`): `pnpm audit --prod` and
   `cargo audit` over the six Cargo.lock files (`CARGO_LOCKS` in the script: `hana-signer`, `integration-tests`,
   `mock-mpc`, `webauthn-probe`, `hana-guestbook`, `hana-stamps`; the probe is the test-only crate the sandbox tests

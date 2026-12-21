@@ -160,7 +160,7 @@ describe('ci.yml', () => {
     expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}');
   });
 
-  it('cancels a superseded run of the same PR or branch', () => {
-    expect((parse(read('ci.yml')) as { concurrency?: unknown }).concurrency).toEqual({ group: 'ci-${{ github.event_name }}-${{ github.ref }}', 'cancel-in-progress': true });
+  it('cancels a superseded run of the same PR, never a run on a pushed branch', () => {
+    expect((parse(read('ci.yml')) as { concurrency?: unknown }).concurrency).toEqual({ group: 'ci-${{ github.event_name }}-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
   });
 });

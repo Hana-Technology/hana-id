@@ -10,6 +10,7 @@ const P = 'Journear Passport';
 
 const NOTHING_SIGNED = 'Nothing was signed.';
 const WALLET_NOT_OPENED = 'We couldn’t open your wallet. Try again.';
+const NOT_APPROVED = `You rejected this in ${P}, or closed it. Nothing was approved.`;
 const CHECK_STOP = `This didn’t pass ${P}’s safety check, so it was stopped. Nothing was signed. Try again.`;
 const TEST_APP = `This app is a test version, so ${P} lets it use only test networks. ${NOTHING_SIGNED}`;
 const TEST_APP_KIND = `This app is a test version, and ${P} doesn’t sign this kind of request for it. ${NOTHING_SIGNED}`;
@@ -19,7 +20,8 @@ const APP_SETUP = `This app isn’t set up correctly with ${P}, so nothing was s
 
 /** The sentence for a code, when `data.reason` doesn't pick a closer one. */
 const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
-  [ErrorCode.userRejected]: `You rejected this in ${P}, or closed it. Nothing was approved.`,
+  // A 4001 without a known `data.reason` (an Approve that didn't match, an older vault): only what is always true.
+  [ErrorCode.userRejected]: 'Not signed. Try again.',
   // Only what is always true: a 4100 can also answer an action that was signed or sent (a sponsored action's refusal).
   [ErrorCode.unauthorized]: `${P} didn’t allow this. You may need to sign in again.`,
   [ErrorCode.unsupportedMethod]: `${P} can’t do this kind of request. ${NOTHING_SIGNED}`,
@@ -67,6 +69,12 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
 
 /** Closer sentences for some `data.reason` values, by code. */
 const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  // The three reasons the SDK keeps on a 4001 (client/errors.ts).
+  [ErrorCode.userRejected]: {
+    rejected: NOT_APPROVED,
+    window_closed: NOT_APPROVED,
+    timed_out: NOT_APPROVED,
+  },
   // D865: the user chose to remove this sign-in from the wallet it was linked to; the window finishes the removal (its
   // code may still be to come), so the sentence is true either way.
   login_cancelled: {

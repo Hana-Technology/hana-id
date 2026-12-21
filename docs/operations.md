@@ -309,9 +309,13 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
   `sui` block; the vault page's policy has no mainnet host; the `/approve` page's `connect-src` is now `https://mainnet.base.org
   https://arb1.arbitrum.io https://horizon.stellar.org` and the four test-network hosts ("Check after the deploy",
   "EVM preview").
-- **Owed (not yet done):** the timed passkey sign-in; the Safari approval reload; the EVM preview browser check
-  (Chromium, Firefox and WebKit); the COOP canary; the `sdk-v0.9.0` tag; `floor:refresh`; the Sodax demo's
-  stay-unlocked raise; the Tech Lead's acknowledgement of the watchdog's governance alert for the upgrade.
+- **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1
+  (Chromium, Firefox and WebKit, "EVM transaction preview", "Check after the deploy"); the Safari approval-reload
+  check; the "Try again" stuck-popup check in real Safari; 3 timed passkey sign-ins with the demo's diagnostics; and
+  the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
+  this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
+  governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
+  passed.
 - **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
   stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
 - `envs/sandbox-dev.json` unchanged.
@@ -4481,7 +4485,7 @@ answer as the engine does.
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
 auth pages with `evmPreview` (`HanaEnv`) and deploys them. Only `/approve` changes: its CSP `connect-src` (the meta
-policy and the auth Worker's header) gains the four origins after the mainnet demo's two. No API, vault, SDK,
+policy and the auth Worker's header) gains the four origins after the mainnet demo's three (Base, Arbitrum and Stellar). No API, vault, SDK,
 contract, migration, secret or Worker var outside the auth page Worker. For users: an approval window for an EVM
 transaction on Sepolia or Base Sepolia that Journear can't read exactly (no exact card, or one that says "and maybe
 more") shows "Checking what this would do…" and then the "Test run" card, or a quiet line ("Journear couldn't try
@@ -9216,7 +9220,7 @@ the people who sign in to the partner console and the few testers who must try G
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
 | 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/partner-start-here.md` open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
-| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). The partner checks the files with `shasum -a 256 -c SHA256SUMS` |
+| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them as the GitHub pre-release's addresses (D1195, [Tarballs for a partner](#releasing-the-sdk-packages)) or directly, with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). Send the sums again by a second channel (email or chat). The partner checks the files with `shasum -a 256 -c SHA256SUMS` and compares the sums with that copy |
 | 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
 | 12 | Partner (and staff) | partner console → **Users**, **Usage**, **Audit**; admin console → the organisation's **Recent app changes**, Support → **Users** | look for the tester and the changes | the tester under **Users** with a User ID and a Support ID (sandbox-dev has the screen on, `console.usersScreen`, D702); their logins under **Usage**; each change above under **Audit**, with a request ID to quote; the same app changes on the admin's organisation page |
@@ -14428,8 +14432,9 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71) but **not published**: they are still `"private": true`, and the registry is an open decision
-(below). Until then a partner gets tarballs. Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
+repository (D71) but **not on npm**: they are still `"private": true`. Until then a partner gets tarballs, as a GitHub
+pre-release on this public repository (D1195, below) or sent directly; public npm under `@hana-id` comes later (D1195,
+"Publishing: what is left to enable it"). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
 
@@ -14475,6 +14480,34 @@ with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 2
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
+**The GitHub pre-release (D1195, the way a partner gets an SDK now).** After the tag exists and the tarballs are built
+as above (so `pack:check` has passed), the files go on a GitHub pre-release of the public repository
+`Hana-Technology/hana-id`, tag `sdk-v<x>`. The pre-release is a publication on GitHub, so **the Tech Lead approves each
+one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
+
+```sh
+cd /tmp/hana-sdk            # or ~/Documents/hana-id-releases/sdk-<x>/ from the console; exactly the four .tgz
+shasum -a 256 *.tgz > SHA256SUMS      # skip if the console already wrote it; the sums must be of these files
+gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prerelease \
+  --title "SDK <x> (testnet)" --notes-file notes.md
+```
+
+- `--verify-tag` makes `gh` refuse to create the tag itself: the tag is the one pushed in "A release" step 2, on the
+  commit that was deployed. The notes (`notes.md`, outside the repository) say what changed for partners, that this is
+  a testnet SDK, the install lines (below), and the four sums, pasted from `SHA256SUMS`.
+- **The partner installs from the release addresses**: `https://github.com/Hana-Technology/hana-id/releases/download/sdk-v<x>/hana-id-<package>-<x>.tgz`
+  for `core`, `web`, `react` and `sodax`: `npm install <the addresses>`. **A pnpm user also adds `overrides`** for
+  `@hana-id/core` and `@hana-id/web`, set to the same two addresses, because `react` and `sodax` depend on those two
+  by version range and pnpm would otherwise fetch them from public npm (`docs/partner-start-here.md`, "Your first
+  sign-in" step 1).
+- **The sums go to the partner by a second channel too** (email or chat, not the repository): anyone with write
+  access to the repository could swap a release's files, and a `SHA256SUMS` beside them would then match the swap.
+  Confirm the partner compared them.
+- **Optional hardening (the Tech Lead, a repository setting, not changed from here):** turn on the "Immutable
+  releases" setting (repository Settings → General) before publishing: a release made after it can't have its
+  files changed or its tag moved afterwards. Without it a mistake in a release is fixed by deleting it and cutting the next
+  version, never by replacing files under the same tag (the sums already sent would stop matching).
+
 **A release.**
 
 0. Run the COOP canary ([Before each release](#before-each-release-the-coop-canary)) against each env whose pages
@@ -14507,17 +14540,45 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
-3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
-   with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
-   the listing, then run again without dry run.
+3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Then the GitHub pre-release (D1195, "The
+   GitHub pre-release" above): the Tech Lead approves, `gh release create sdk-v<x> … --prerelease`, and the sums
+   go to the partner by a second channel. npm publishing is not enabled yet: when it is (below), Actions → "Publish
+   SDK packages" → run with the version, a dist-tag (`next` until a release should be the default install) and **dry
+   run** first; check the listing, then run again without dry run. (Today the workflow still runs only on `main`,
+   which doesn't exist; the release point it moves to is not decided.)
 
 **Publishing: what is left to enable it** (`.github/workflows/publish-sdk.yml`, manual dispatch only; its `gate` job
-skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages):
+skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
-- **Registry** (decision): public npm under an `@hana-id` org (anyone can install), or private (a paid npm org with
-  restricted access, or GitHub Packages). Then add to each package's `publishConfig` (which today holds only the
-  dist `exports`, `main` and `types`): `"access": "public"` (or `"restricted"`), and `"registry": "<url>"` if not
-  npmjs.org; set `NPM_ACCESS` and `registry-url` in the workflow to match.
+**State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. CI stays off. Nothing is on npm yet;
+until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above).
+
+1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
+   npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
+   path written down. Publish nothing. Why now: until the name is ours, a stranger can publish `@hana-id/core`, and a
+   pnpm install (which asks public npm for a name it can't find in the workspace) would fetch it: dependency
+   confusion. Check afterwards: `npm access list packages @hana-id` shows nothing public yet, and the organisation
+   page shows the 2FA requirement.
+2. **Later, in this order** (not before the release point below is decided):
+   - Remove `"private": true` from the four `package.json` files, add `"access": "public"` to each `publishConfig`,
+     and set `NPM_ACCESS` in the workflow to match (the licence and provenance bullets below still apply).
+   - Publish the **first version of each package by hand** (the Tech Lead, from a checkout of the tag, with 2FA):
+     npm lets a trusted publisher be linked only to a package that exists.
+   - Link each package's **trusted publisher** on npmjs.com (this repository, the workflow file `publish-sdk.yml`, the
+     `npm-publish` environment); the workflow publishes with `--provenance` and an OIDC identity, no token. Then
+     delete any npm token that was created and never keep one as a secret.
+   - Move the workflow's `main`-only gate (the `github.ref == 'refs/heads/main'` condition and the environment's
+     branch limit, below) to the **release point**: **still to be decided** (there is no `main`, D1024: it could be
+     the `sdk-v*` tags or a `main` created before the first outside release). The environment's limit and the
+     workflow's check must name the same thing.
+3. **`@hana-id/core` stays `BUSL-1.1`** (D747 unchanged): its npm page carries that licence.
+
+What follows is the original checklist; where it disagrees with the state above, the state above wins.
+
+- **Registry** (decided, D1195): public npm under `@hana-id`. (Private options, a paid npm org with restricted access
+  or GitHub Packages, were not chosen.) Then add to each package's `publishConfig` (which today holds only the
+  dist `exports`, `main` and `types`): `"access": "public"`; set `NPM_ACCESS` in the workflow to match.
 - **Licence** (D747): `"license": "Apache-2.0"` and an Apache `LICENSE` in `packages/web`, `react` and `sodax`;
   `"BUSL-1.1"` in `packages/core` until the user decides whether it moves to Apache-2.0 too (then its own Apache
   `LICENSE`, so pnpm stops copying the root one). npm packs `LICENSE` whatever `files` says. `pack:check` refuses a
@@ -14525,10 +14586,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   one. 0.4.1 and earlier were cut as `UNLICENSED` with no `LICENSE`: partners get the licences from the next release
   (0.4.2), the partner guide's "After 0.4.1".
 - **Provenance**: the workflow publishes with `--provenance` (`id-token: write`). npm accepts provenance only from a
-  public source repository; while `Hana-Technology/hana-id` is private, publish from a public mirror, or drop
-  `--provenance` for a private registry. npm trusted publishing (OIDC, no token) is the alternative to a token once
-  the repository is public.
-- **Token** (required, D452): a granular npm token that can only publish the `@hana-id` packages, as the secret
+  public source repository, and `Hana-Technology/hana-id` has been public since 2026-11-13. npm trusted publishing
+  (OIDC, no token) is the chosen route (D1195); it replaces the token below once the first versions exist.
+- **Token** (D452; only if a token is used before trusted publishing is linked, and then deleted, D1195): a granular npm token that can only publish the `@hana-id` packages, as the secret
   `NPM_TOKEN` of a GitHub environment named `npm-publish`, never a repository or organisation secret (the `gate` job
   fails the run on one). Create it in Settings → Environments, with Deployment branches set to Selected branches and
   only `main`: GitHub then gives the secret only to a run on `main`, whatever a branch's copy of the workflow says, and

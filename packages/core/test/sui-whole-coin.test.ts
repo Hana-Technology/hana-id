@@ -156,8 +156,8 @@ describe('the reader: a whole coin’s amount bound to exactly its coins', () =>
 describe('the demo: the amount valued, capped and shown', () => {
   const fixed = fixedMainnetDemoPrices();
   const big = bridgeOf(WHOLE, 20_000_000n);
-  it('valued with the bound amount under a live entry; refused without it or for other coins', () => {
-    enable(['sodax-sui-bridge']);
+  it('valued with the bound amount with both ends of its route live; refused without it or for other coins', () => {
+    enable(['sodax-sui-bridge', 'sodax-base-bridge']);
     const wholeCoin = { coins: coinsOf(WHOLE), amount: 1_000_000n };
     expect(assessMainnetDemo(subject(WHOLE), nowMs, fixed, receivers, wholeCoin)).toMatchObject({
       ok: true,
@@ -169,12 +169,12 @@ describe('the demo: the amount valued, capped and shown', () => {
     expect(assessMainnetDemo(subject(WHOLE), nowMs, fixed, receivers, { coins: coinsOf(MERGED), amount: 1_000_000n })).toMatchObject({ ok: false, reason: 'mainnet_demo_unknown_call' });
   });
   it('a balance above the cap is refused as over the cap', () => {
-    enable(['sodax-sui-bridge']);
+    enable(['sodax-sui-bridge', 'sodax-base-bridge']);
     expect(read(big, { coins: coinsOf(big), amount: 20_000_000n })).toMatchObject({ kind: 'bridge', amount: 20_000_000n });
     expect(assessMainnetDemo(subject(big), nowMs, fixed, receivers, { coins: coinsOf(big), amount: 20_000_000n })).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
   });
   it('the decoder takes the option, and the decoded amount is never reused without it', () => {
-    enable(['sodax-sui-bridge']);
+    enable(['sodax-sui-bridge', 'sodax-base-bridge']);
     const d = decodeApprovalRequest(subject(WHOLE), { sodaxSui: { ...sodax, wholeCoin: { coins: coinsOf(WHOLE), amount: 1_000_000n } } });
     expect(d).toMatchObject({ send: 'sodax', deposit: { kind: 'bridge', amount: 1_000_000n } });
   });

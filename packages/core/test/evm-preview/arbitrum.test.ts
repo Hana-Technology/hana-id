@@ -80,8 +80,8 @@ describe('the chain profile', () => {
 });
 
 describe('the Permit2 pin awaiting the Tech Lead', () => {
-  it('Arbitrum Sepolia’s pin is on the list; no chain the engine covers is; each listed chain has a pin', () => {
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([ARBITRUM_CHAIN]);
+  it('Arbitrum Sepolia’s and Sonic testnet’s pins are on the list; no chain the engine covers is; each listed chain has a pin', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([ARBITRUM_CHAIN, 14601]);
     expect(Object.isFrozen(PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(true);
     for (const id of PERMIT2_PINS_AWAITING_TECH_LEAD) {
       expect(isPreviewChain(id), String(id)).toBe(false);

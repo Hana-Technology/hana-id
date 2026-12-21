@@ -15,13 +15,15 @@ function pinnedWeth9(): Record<number, string> {
 }
 
 describe('the call table', () => {
-  it('is per preview chain the unknown call and the plain send, then one personal_sign, with stable ids', () => {
+  it('is per preview chain the unknown call, the plain send and the send to yourself, then one personal_sign, with stable ids', () => {
     expect(LIVE_SMOKE_CHAIN_IDS).toEqual([84532, 11155111]);
     expect(testCalls().map((c) => [c.id, c.kind, c.chainId])).toEqual([
       ['unknown-call-84532', 'unknown-call', 84532],
       ['plain-send-84532', 'plain-send', 84532],
+      ['self-send-84532', 'self-send', 84532],
       ['unknown-call-11155111', 'unknown-call', 11155111],
       ['plain-send-11155111', 'plain-send', 11155111],
+      ['self-send-11155111', 'self-send', 11155111],
       ['personal-sign', 'personal-sign', null],
     ]);
   });
@@ -71,6 +73,15 @@ describe('the requests', () => {
       const [, tx] = callRequests(testCalls().find((c) => c.id === `plain-send-${id}`)!, SELF);
       expect((tx as { params: [{ to: string }] }).params[0].to).toBe(PLAIN_SEND_TO);
     }
+  });
+
+  it.each(LIVE_SMOKE_CHAIN_IDS)('send to yourself on %i: 0 to the wallet itself, no data, 21 000 gas (the demo’s test send)', (id) => {
+    const [sw, tx] = callRequests(testCalls().find((c) => c.id === `self-send-${id}`)!, SELF);
+    expect(sw).toEqual({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${id.toString(16)}` }] });
+    expect(tx).toEqual({
+      method: 'eth_signTransaction',
+      params: [{ type: '0x2', chainId: `0x${id.toString(16)}`, nonce: '0x0', gas: '0x5208', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x5f5e100', to: SELF, value: '0x0', data: '0x' }],
+    });
   });
 
   it('personal_sign: the fixed message, hex, from self; no chain switch', () => {

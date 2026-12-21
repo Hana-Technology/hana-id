@@ -9,7 +9,7 @@ import { expect, test, type BrowserContext, type Route } from '@playwright/test'
 import { type World, answer, world } from '../../../../packages/core/test/evm-preview/fake-node.ts';
 import { routeLiveSmokePreview } from '../../../e2e/src/browser-routes.ts';
 import { E2E_ENV, LIVE_SMOKE_PREVIEW_UPSTREAM, PREVIEW_RPCS } from '../../../e2e/src/stack.ts';
-import { WETH9, WETH9_DEPOSIT_SELECTOR } from '../../src/calls.ts';
+import { PLAIN_SEND_TO, WETH9, WETH9_DEPOSIT_SELECTOR } from '../../src/calls.ts';
 import { Budget, capsFor, readBudgetFile } from '../budget.ts';
 import { defaultChecks } from '../checks/index.ts';
 import type { PageServer } from '../page-server.ts';
@@ -42,6 +42,8 @@ const depositWorld = (chainId: number, me: string): World => {
   const weth = (WETH9[chainId] as string).toLowerCase();
   return world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n, [weth]: 1n }, user: { kind: 'ok', gasUsed: 45_000n, logs: [{ address: weth, topics: [DEPOSIT_TOPIC, `0x${word(me)}`], data: `0x${word(1n)}` }] } });
 };
+/** The send to yourself: nothing moves but the fee. */
+const selfWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
 /** The plain send: 1 wei leaves for the burn address, as its exact card says. */
 const plainWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
 
@@ -78,7 +80,7 @@ const launch: Launch = async (engine, dir, options) => {
       const chainId = chainOf(origin) as number;
       if (!wallet) throw new Error('the scripted providers need the signed-in wallet');
       const me = wallet;
-      const w = body.includes(WETH9_DEPOSIT_SELECTOR.slice(2)) ? (scenario.deposit ?? depositWorld)(chainId, me) : plainWorld(chainId);
+      const w = body.includes(WETH9_DEPOSIT_SELECTOR.slice(2)) ? (scenario.deposit ?? depositWorld)(chainId, me) : body.toLowerCase().includes(PLAIN_SEND_TO.slice(2).toLowerCase()) ? plainWorld(chainId) : selfWorld(chainId);
       await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, body)) }).catch(() => undefined);
     },
   );
@@ -125,8 +127,8 @@ async function run(ids: string[], s: Scenario): Promise<{ verdicts: Record<strin
 const [BASE_RPC, BASE_FALLBACK] = [new URL(PREVIEW_RPCS[84532].rpc), new URL(PREVIEW_RPCS[84532].rpcFallback)];
 const SEPOLIA_FALLBACK = new URL(PREVIEW_RPCS[11155111].rpcFallback);
 
-test('a pass on both chains: the deposit’s card (the coin leaving, an unlisted token arriving), signed; the plain send (1 wei to the burn address) silent, both providers asked', async () => {
-  const ids = ['login-policy', 'unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111'];
+test('a pass on both chains: the deposit’s card (the coin leaving, an unlisted token arriving), signed; the plain send (1 wei to the burn address) silent; the send to yourself’s “nothing moved” card; both providers asked', async () => {
+  const ids = ['login-policy', 'unknown-call-84532', 'plain-send-84532', 'self-send-84532', 'unknown-call-11155111', 'plain-send-11155111', 'self-send-11155111'];
   const { verdicts, budget, log } = await run(ids, {});
   test.info().annotations.push({ type: 'window', description: log.filter((l) => / slot /u.test(l)).join('\n') });
   expect(verdicts, log.join('\n')).toEqual(Object.fromEntries(ids.map((id) => [id, { kind: 'passed' }])));

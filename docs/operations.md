@@ -11368,8 +11368,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
 - **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
   wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
   has one button per call: per preview chain (84532, 11155111) the unknown call (`deposit()` with 1 wei to the chain's
-  pinned WETH9) and the plain send (1 wei to the burn address `0x…dEaD`), and one `personal_sign`. Every call is signed only, never
-  broadcast. It takes no URL parameter and refuses to serve or build for an env that is not testnet `local*`/`sandbox*`,
+  pinned WETH9), the plain send (1 wei to the burn address `0x…dEaD`) and the send to yourself (0, as the demo's
+  test send), and one `personal_sign`. Every call is signed only, never broadcast. It takes no URL parameter and refuses to serve or build for an env that is not testnet `local*`/`sandbox*`,
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
@@ -11442,6 +11442,10 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
       - `plain-send-<chain>` (1 wei to the burn address `0x000000000000000000000000000000000000dEaD`): the window as without the preview, no line
         and no card, never red or amber ("Check after the deploy" above). Each of the chain's two providers must get a
         POST of `eth_simulateV1` (the silent check). Rejected; must come back `rejected`.
+      - `self-send-<chain>` (0 to yourself, the demo's test send): the window shows "Checking what this would do…",
+        then the "Test run" card with no row and "In the test run none of your coins or tokens moved, apart from the
+        network fee." (a send to your own address has no exact card, at any value). Never red or amber; each of the
+        chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back `rejected`.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.
@@ -11450,8 +11454,10 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
         `net::ERR_FAILED`). It stops that host for the rest of the run, as a 429 does: a refusal without that header
         hides its status.
       - Planned calls per provider: 6 for the unknown call (a block read, the `eth_simulateV1` rounds, Approve's
-        re-check), 4 for the plain send. A chain's two windows fit the cap of 12. No retry. On the local stack one
-        window made 3 and 2 POSTs per provider.
+        re-check), 4 for the plain send, 4 for the send to yourself: 14 for a chain's three windows, over the cap of
+        12. The send to yourself runs last on its chain, and the budget checks its 4 against what was really spent:
+        on the local stack the first two windows made 3 and 2 POSTs per provider, so it fits; if they ever use their
+        whole plan, it is "not run: budget". No retry.
       - An "ours" verdict where both providers answered also lists each provider's answers: count, statuses, bytes
         and slowest time, never a body.
   - Tests: `corepack pnpm --filter @hana-id/live-smoke test` (unit) and

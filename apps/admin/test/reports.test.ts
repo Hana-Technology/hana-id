@@ -194,7 +194,7 @@ describe('the C12 crons', () => {
     useFakeEmail();
     useMemoryOps();
     const opens = vi.spyOn(opsSource, 'open');
-    const e = envWith({ OPS_EVERY_MINUTES: '15', USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive }) as unknown as Env;
+    const e = envWith({ OPS_EVERY_MINUTES: '15', USAGE_DB: { connectionString: 'postgresql://stub@127.0.0.1:9/stub' } as unknown as Hyperdrive }) as unknown as Env;
     let lines = await run('*/5 * * * *', e, Date.UTC(2026, 10, 5, 3, 10));
     expect(opens).not.toHaveBeenCalled();
     expect(lines.find((l) => l.event === 'cron' && l.step === 'ops')).toMatchObject({ outcome: 'skipped', code: 'ops_not_due' });

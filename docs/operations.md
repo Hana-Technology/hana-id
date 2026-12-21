@@ -4825,7 +4825,7 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change.
 
 **Base and Sonic mainnet's pins (the staff mainnet demo's) await the Tech Lead's re-derive.** Committed so the probe can
-check the providers' code (Base mainnet; Sonic mainnet once its engine profile lands); neither chain is in
+check the providers' code (Base and Sonic mainnet); neither chain is in
 `PREVIEW_CHAINS` or the manifest's list, so no build, deploy or window takes them, and both are on
 `PERMIT2_PINS_AWAITING_TECH_LEAD`. A test checks that their committed code (`permit2-code.json`) is the test networks'
 Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
@@ -5007,8 +5007,7 @@ with `mainnetDemo: true` (the probe today; the demo's window in a later piece). 
 is the base block's + 1 s and the providers' latest blocks may be 25 apart (`MAX_BLOCK_GAPS`, about 5 s). Base Sepolia
 is as fast but keeps + 2 s and 8 blocks for now (live on sandbox-dev; a later change looks at both). Providers:
 `https://mainnet.base.org` (Coinbase) and `https://base-rpc.publicnode.com` (PublicNode), both keyless with CORS; the
-same node build, and dRPC refused keyless calls (no spare). Sonic mainnet (146) joins the table in its own piece; its
-Permit2 pin is committed now. The probe, run by a person with the env's real auth origin (read-only: nothing is signed
+same node build, and dRPC refused keyless calls (no spare). Sonic mainnet (146) is in the table too (below). The probe, run by a person with the env's real auth origin (read-only: nothing is signed
 or sent; it says `chain 8453 is a mainnet, for the staff mainnet demo only …`):
 
 ```
@@ -5020,8 +5019,35 @@ For information it prints `block cadence, for information: 1000 blocks in … s 
 simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
 awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
-burn address holds ETH on Base, so they run. Any other mainnet, Sonic's included for now, is refused before any call.
+burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
 Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
+
+#### Sonic mainnet (146), the staff mainnet demo's
+
+In the same table as Base mainnet, with the same refusals (not a candidate, not a preview chain; the engine runs on it
+only with `mainnetDemo: true`). Profile: Sonic's family, as Sonic testnet (measured 2026-12-21 on both providers: the
+`time` override ignored, the simulated block always the base block's + 12 s; a plain call with a 30,000 limit charged
+21,900, a tenth of the unused gas; the zero-address miner), `maxTxGas` 16,777,216, the engine's own (the chain's blocks
+allow 5,000,000,000), the shared 8-block gap. Sonic Labs gives a simulated call at most 40,000,000 there, silently
+(`PROVIDER_GAS_CAPS`; PublicNode 50,000,000): a round asks for at most 30,177,216. Providers:
+`https://rpc.soniclabs.com` (Sonic Labs, `Sonic/v2.2.9-rc.1`) and `https://sonic-rpc.publicnode.com` (PublicNode,
+`Sonic/v2.2.8`), keyless; dRPC is a spare, not a third opinion (its cap varied between 40,000,000 and 50,000,000 from
+one call to the next). The probe, run by a person with the env's real auth origin (read-only; it says `chain 146 is a
+mainnet, for the staff mainnet demo only …`):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --origin <the env's authOrigin> \
+  --rpc https://rpc.soniclabs.com --rpc https://sonic-rpc.publicnode.com --record /tmp/evm-preview-146
+```
+
+A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
+16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
+at least one real transfer charged for its unused gas; `Permit2: the pinned code (…), awaiting the Tech Lead's
+re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
+fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
+the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
+block gap against 8. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
+a run on the real providers counts.
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 
@@ -15159,6 +15185,23 @@ What follows is the original checklist; where it disagrees with the state above,
       running anything (`Nothing was run.`) and prints the commands to put the archive's binary at the per-user path
       and check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
       no pinned hash and is refused until one is added.
+    - **The sandbox tests' temp files stay in one folder** (since 2026-12-21). The near-sandbox crate writes a
+      `near-sandbox-port<port>.lock` file into the temp folder for every port it tries and never removes it, and a
+      sandbox node killed mid-run leaves its `.tmp…` home there (by 2026-12-21 about 9,000 lock files, and 51 homes since 2026-11-25, in
+      the shared macOS temp folder, `os.tmpdir()`; the crate is not patched). verify runs every sandbox `cargo test`
+      with `TMPDIR` set to one fixed per-user folder, `~/.cache/hana-id/near-sandbox-tmp` (`sandboxTmp` in
+      `scripts/verify.mjs`, beside the binary cache, whatever `TMPDIR` says: unset over SSH it would be the shared
+      `/tmp`), the same for every run of every checkout, so the port locks still keep concurrent runs apart; it holds at
+      most one lock file per port. Before the sandbox steps verify makes it (0700) and refuses to run unless it is a real
+      folder (not a link) owned by you, clearing its group and other bits if set (`ensureSandboxTmp`). A bare
+      `cargo test` there should use it too: `mkdir -m 700 -p ~/.cache/hana-id/near-sandbox-tmp` once, then
+      `TMPDIR=~/.cache/hana-id/near-sandbox-tmp cargo test …`. The lock files from before stay in the shared temp folder
+      until removed: `find "$(node -p "require('os').tmpdir()")" -maxdepth 1 -name 'near-sandbox-port*.lock' -mtime +1 -delete`
+      (no sandbox run holds one older than a day). The stale sandbox homes there are hidden `.tmp…` folders holding
+      `genesis.json` or `validator_key.json`: check each and remove it by hand (other apps' `.tmp…` folders sit beside
+      them). The tests elsewhere (TS) make their temp folders under one private parent per test file and remove it at
+      the end (`scripts/test/temp.ts`, `apps/deploy-console/test/temp.ts`); verify's own `hana-verify-…` log folders
+      are kept on purpose.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
 
@@ -15449,6 +15492,32 @@ What follows is the original checklist; where it disagrees with the state above,
     `promisify`, or `spawn`): `scripts/test/contract-test-only.test.ts` runs its real cargo checks (about a minute of
     cargo, 85 s at load 30) in a process of its own, `scripts/test/sources-read-child.ts`. vitest 4 (the other
     packages) has no such timeout.
+  - **No live network in the unit tests (2026-12-21).** Every `vitest` command's config loads
+    `scripts/vitest-network.mjs` (`scripts/test/vitest-network-coverage.test.ts` checks each one, however the command
+    names its config, from the source without comments). A Node pool's first `setupFiles` entry is `NETWORK_GUARD`
+    (`scripts/vitest-network-setup.mjs`): `fetch`, `net` and `tls` connections, `http(s).request` / `get`, `dns`
+    (lookup, lookupService, reverse, every resolve, the Resolver class, the promise API) and `dgram` sends refuse every host but
+    the loopback (`localhost`, 127.0.0.0/8, ::1 and the IPv4-mapped loopback; no other name, `*.localhost` included),
+    and an `afterEach` fails the test during which anything was refused, even when the code under test caught the
+    error. A workerd pool names `outboundService: refuseOutbound` for miniflare's own Worker and every entry of
+    `workers:` (miniflare passes neither on; a loopback fetch, such as the anvil lane's node, goes on intact: method,
+    headers, body, redirect mode and the answer; a config built on another, as the API's anvil lane is, keeps the base's
+    Workers and must still name `NETWORK_TEARDOWN` in its own `globalSetup`; or `answerOutbound`, which answers a listed URL with the config's own
+    stand-in: the admin suite's Workers get a 503 for Google's JWKS) and `NETWORK_TEARDOWN` in `globalSetup`: a fetch
+    to a live host gets a 502 that names the guard, and the run fails (exit 1) listing each URL; workerd can't say
+    which test file made the call. Only fetches: a Worker's sockets (`cloudflare:sockets` `connect()`, which `pg` uses
+    for a Hyperdrive binding) are not refused, so the coverage test also checks that every Postgres connection string
+    in a workerd suite's config and tests names the loopback (the stand-ins use `127.0.0.1:9`, where a dial fails). `*.invalid` (RFC 6761) is refused before any
+    DNS query but never counts: a test binds an RPC there to mean "down". `HANA_TEST_NETWORK_LOG=<file>` also writes
+    each refusal there, one JSON line: the host; what was refused (for a fetch the method, origin and path, never a
+    query; otherwise the API, such as `a DNS lookup`); the test file (Node pools; null in workerd); whether it counts;
+    the pid; a short stack. The only opt-out is `NETWORK_ALLOWED`, one test file per entry with its reason, in Node
+    pools only; it is empty: no test needs a network. Not covered: workerd's sockets (above), child processes a test
+    starts and `worker_threads` Workers (each a fresh, unguarded Node), `net.connect` with its own `lookup` that maps
+    a loopback name elsewhere, the Playwright browsers (their routes answer the stack's hosts) and the Rust sandbox lanes (a local `near-sandbox` with no boot
+    nodes or telemetry, the pinned binary, nothing downloaded). Why: on 2026-12-21 dRPC's free tier rate-limited the
+    office IP; the check that followed found no test reaching dRPC, and Google's JWKS reached live from the API's
+    identity suite (now answered by a stub) and from the admin suite's Workers (now the 503 stand-in).
   - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
     into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
     checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,

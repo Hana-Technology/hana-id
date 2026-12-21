@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { type ApprovalSubject, validateApprovalSubject } from '../src/approval.ts';
 import { MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, mainnetDemoPricesForSdk } from '../src/mainnet-demo.ts';
 import { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN } from '../src/demo-config.ts';
+import { VERSION } from '../src/index.ts';
+import { sdkAtLeast } from '../src/support-id.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { PLAIN_LEGACY, USER_ADDRESS as SOLANA_USER, messageOf } from './solana-fixtures.ts';
 import { PLAIN_BYTES, USER_ADDRESS as SUI_USER } from './sui-fixtures.ts';
@@ -369,6 +371,11 @@ describe('the wire', () => {
     // The fixed table too: an older SDK still takes what it is sent.
     expect(sdk090TakesMainnetDemoPrices(mainnetDemoPricesForSdk(fixedMainnetDemoPrices(), '0.9.0'))).toBe(true);
     expect(sdk090TakesMainnetDemoPrices(mainnetDemoPricesForSdk(LIVE, '0.10.0'))).toBe(false);
+  });
+
+  it('this SDK is at the gate, so the vault sends it the whole book its check takes', () => {
+    expect(sdkAtLeast(VERSION, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN)).toBe(true);
+    expect(mainnetDemoPricesForSdk(LIVE, VERSION)).toBe(LIVE);
   });
 
   it('a mainnet demo event with extra keys stays refused, so a vault can’t change that event’s shape under an old SDK', () => {

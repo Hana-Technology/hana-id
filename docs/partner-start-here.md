@@ -164,6 +164,9 @@ notes (section 2).
 `timed_out`; it can be missing). Solana and Sui addresses come later: they are off until Journear switches them on.
 See the guide's 0.9.0 release notes (section 2).
 
+**From SDK 0.10.0:** nothing to change. Solana and Sui mainnet are for Journear's own demo only: your app's mainnet
+requests are still refused. See the guide's 0.10.0 release notes (section 2).
+
 ## Limits worth knowing in the first week
 
 - **Test networks only**: the Stellar testnet, NEAR testnet and EVM testnets such as Sepolia, Base Sepolia and Sonic testnet

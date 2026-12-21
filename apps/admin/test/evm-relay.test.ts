@@ -7,7 +7,7 @@ import { type EvmRelayChainView, type EvmRelayDetail, type EvmRelayRecordView, S
 import { PLAYBOOKS } from '@hana-id/playbooks';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STATE_LABELS, actWords, evmRelayActRoute, evmRelayDetailRoute, explainChain, haltExplained, recordPlain, refusalWords, SONIC_COIN, SONIC_TEST_COIN, SONIC_TESTNET_EXPLORER, SONIC_TESTNET_TILE, testCoin, testCoinUp, toolsOffered } from '../src/evm-relay.ts';
+import { STATE_LABELS, actWords, evmRelayActRoute, evmRelayDetailRoute, explainChain, haltExplained, recordPlain, refusalWords, SONIC_COIN, SONIC_TEST_COIN, SONIC_TESTNET_EXPLORER, testCoin, testCoinUp, toolsOffered } from '../src/evm-relay.ts';
 import type { RouteCtx } from '../src/routes.ts';
 import { SECURITY_EVENT_PLAYBOOKS, withWords } from '../src/security.ts';
 import { STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, overrideBinding, stubNetwork, uid } from './helpers.ts';
@@ -47,8 +47,7 @@ const halt = (reason: string, slot: number | null = 7, code: string | null = nul
 describe('Sonic testnet (14601): the chain’s own coin and explorer', () => {
   it('the tile’s title, every amount in test S, SonicScan links; Base Sepolia keeps test ETH', () => {
     const sonic = explainChain(view({ chainId: 14601 }), NOW);
-    expect(sonic.title).toBe(SONIC_TESTNET_TILE);
-    expect(SONIC_TESTNET_TILE).toBe('Gas sponsorship (Sonic testnet)');
+    expect(sonic.title).toBe('Gas sponsorship (Sonic testnet)');
     expect([SONIC_TEST_COIN, SONIC_COIN, SONIC_TESTNET_EXPLORER]).toEqual(['test S', 'S', 'SonicScan (testnet)']);
     expect(sonic.lines.find((l) => l.label === 'Money in the wallet')?.detail).toBe('0.112 test S · low below 0.05 test S');
     expect(sonic.lines.find((l) => l.label === 'Spent today')?.detail).toBe('0.003 test S of the 0.02 test S daily budget (15%), counting the most each waiting one can cost');

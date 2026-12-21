@@ -22,8 +22,6 @@ import { staffCtx } from './rpc.ts';
 interface ChainInfo {
   /** For a sentence: "Base Sepolia". */
   name: string;
-  /** The tile's and the page's title, when it isn't "Gas sponsorship (<name>)". */
-  title?: string;
   /** The chain's test coin as an amount's unit: "test ETH". */
   coin: string;
   /** The coin alone, for "a little ETH": "ETH". */
@@ -38,8 +36,6 @@ interface ChainInfo {
 export const SONIC_TEST_COIN = 'test S';
 /** The coin alone, where Base Sepolia says "ETH". */
 export const SONIC_COIN = 'S';
-/** The System status tile and the page's title. */
-export const SONIC_TESTNET_TILE = 'Gas sponsorship (Sonic testnet)';
 /** The block explorer's name. */
 export const SONIC_TESTNET_EXPLORER = 'SonicScan (testnet)';
 
@@ -47,8 +43,8 @@ export const SONIC_TESTNET_EXPLORER = 'SonicScan (testnet)';
 export const EVM_RELAY_CHAINS: Readonly<Record<number, ChainInfo>> = Object.freeze({
   84532: { name: 'Base Sepolia', coin: 'test ETH', coinShort: 'ETH', faucet: 'a Base Sepolia faucet (docs.base.org, “Network faucets”)', explorer: { name: 'Basescan', tx: 'https://sepolia.basescan.org/tx/', address: 'https://sepolia.basescan.org/address/' } },
   14601: {
+    // Its tile and page: "Gas sponsorship (Sonic testnet)".
     name: 'Sonic testnet',
-    title: SONIC_TESTNET_TILE,
     coin: SONIC_TEST_COIN,
     coinShort: SONIC_COIN,
     faucet: 'the Sonic testnet faucet (testnet.soniclabs.com/account)',
@@ -59,7 +55,7 @@ export const EVM_RELAY_CHAINS: Readonly<Record<number, ChainInfo>> = Object.free
 export const chainInfo = (id: number): ChainInfo =>
   Object.hasOwn(EVM_RELAY_CHAINS, id) ? EVM_RELAY_CHAINS[id]! : { name: `test network ${id}`, coin: 'test ETH', coinShort: 'ETH', faucet: 'a faucet for that test network', explorer: null };
 /** The tile's and the page's title: "Gas sponsorship (Base Sepolia)" (D879: staff say "gas sponsorship"; users keep "free network fees"). */
-export const evmRelayTitle = (id: number): string => chainInfo(id).title ?? `Gas sponsorship (${chainInfo(id).name.replace(/^the /u, '')})`;
+export const evmRelayTitle = (id: number): string => `Gas sponsorship (${chainInfo(id).name.replace(/^the /u, '')})`;
 export const evmRelayPath = (id: number): string => `/gas-sponsorship/${id}`;
 
 const WEI = /^\d{1,78}$/u;

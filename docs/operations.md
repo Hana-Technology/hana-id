@@ -3632,17 +3632,19 @@ do the relayer object (`EvmRelayer`, D851) and the API's routes (`/v1/evm/sponso
 the `EVM_RELAY_KEYS` secret, they answer `503 sponsorship_unconfigured` and read nothing. No env sets the block.
 Nothing here is deployed, and nothing is to be set up yet: **switching it on is parked** (the Tech Lead, 2026-12-04,
 D963) until the Tech Lead raises it again; what is built stays, switched off. Testnet only;
-Base Sepolia first. Core's pinned delegate table has **no Base Sepolia entry yet** (only the local chain 31337: the
-delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that carries the
-block ("no pinned delegate for chain 84532") until the delegate is deployed and pinned: don't add it to a manifest yet.
+Base Sepolia first; Sonic testnet (14601) is supported too, also off ("Sonic testnet (14601): supported, switched
+off" below). Core's pinned delegate table has **no Base Sepolia or Sonic testnet entry yet** (only the local chain
+31337: the delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that
+carries the block ("no pinned delegate for chain 84532", "… 14601") until the delegate is deployed and pinned: don't
+add it to a manifest yet.
 
-What it will do: a user's EVM wallet, which holds no ETH, sends calls to allowlisted contracts through Journear's own
+What it will do: a user's EVM wallet, which holds no coins, sends calls to allowlisted contracts through Journear's own
 relayer, which pays the network fee within daily budgets. The user signs one batch (and, the first time, an EIP-7702
 authorization naming the pinned delegate); the relayer submits it.
 
 **Manifest** (`evm.sponsor`, every field and bound in `envs/README.md`; schema `packages/env/src/evm-sponsor.ts`):
 `relayerAddress` (the relayer EOA), `chains` by chain ID (endpoints, the pinned `delegate`, `opStack`, fee caps, gas,
-batch and deadline limits, the budgets in ETH, the send limits, `requireKnownAccount`) and `apps` (the staff-only
+batch and deadline limits, the budgets in the chain's own coin (ETH; S on Sonic testnet; the field names say `Eth`), the send limits, `requireKnownAccount`) and `apps` (the staff-only
 allowlist: per app and chain, contract addresses, function selectors, `maxDataBytes` and, for functions whose
 arguments are fixed, `exactCalldata`; calls carry no value). The Tech Lead's numbers
 (D836): 0.02 test ETH per day across the env, 0.01 per app, 30 sends per user per day, 2000 per app, 5000 across the
@@ -3986,6 +3988,75 @@ the delegate keeps working for its own key, and the user's key can remove the de
    transactions of the old one are still in flight makes it stop with `key_mismatch`.)
 5. Signed batches name the old relayer, so the new one can't send them: users sign again.
 
+### Sonic testnet (14601): supported, switched off
+
+**Off.** Sonic testnet is one of the chains sponsorship supports, and it stays switched off: core pins no delegate
+for 14601 (`SPONSOR_DELEGATES`), no manifest has `evm.sponsor`, and both generators and the API's parser refuse a
+14601 block ("no pinned delegate for chain 14601"), as they do for Base Sepolia today. Nothing below is to be done
+until the Tech Lead decides to switch it on (switching on is parked, D963).
+
+What is the same as on Base Sepolia: EIP-7702 works there, the deterministic deployment proxy is there, so the
+delegate's and CheckIn's addresses are the same (`0xfC5e59d87a21045E5A480cFD75fcf1b010e8e4AA`,
+`0xa84BBd91a395ae028eE2890DcA0e20570C1Aa39e`), and the same relayer EOA serves it (`relayerAddress` is one per env;
+it needs a balance on each chain it sponsors). What differs:
+
+- **Not OP Stack:** `opStack` must be `false` (the schema and the parser refuse `true`); no L1 data fee is read or
+  reserved, and an `l1Fee` on a receipt is never charged.
+- **The coin is S:** the manifest's field names stay (`dailyBudgetEth`, `appDailyBudgetEth`, `lowBalanceEth`), but on
+  14601 they count S. The admin portal says "test S", its tile is **Gas sponsorship (Sonic testnet)**, and its links go
+  to SonicScan (testnet); `deploy-check` prints amounts in S.
+- **Sonic bills 10% of the unused gas.** A receipt's `gasUsed` is the real use plus a tenth of what the gas limit left
+  over (24,070 used under a 1,000,000 limit reports 121,663). The relayer's accounting needs no change for it: the
+  reservation is the gas limit × the fee cap, and the settlement bills the receipt's own `gasUsed` × its price, which
+  never exceeds the gas limit, so it never exceeds the reservation (a receipt claiming more is settled at the
+  reservation and reported odd). Tested with Sonic-shaped receipts (`apps/api/test/evm-sponsor.test.ts`,
+  `evm-sponsor-units.test.ts`); the first real send confirms it.
+- **Explorer verification** goes through the Etherscan-family verifier (Etherscan's v2 API, `--chain 14601`, the same
+  `ETHERSCAN_API_KEY`); Sonic testnet has no Blockscout.
+
+**The caps** (agreed by the Tech Lead: Base Sepolia's limits, in test S): `dailyBudgetEth` 1, `appDailyBudgetEth`
+0.5, `lowBalanceEth` 2, `maxFeePerGasGwei` 5, `maxPriorityFeePerGasGwei` 0.01, `maxGasPerTx` 300,000, `minGas`
+100,000, `maxCallsPerBatch` 4, `deadlineMaxS` 300, `perUserPerDay` 30, `perAppPerDay` 2,000, `sendsPerDay` 5,000,
+`sendsPerMinute` 60. They are set in no manifest until step 7. Funding: at least `lowBalanceEth` + `dailyBudgetEth`
+(3 test S); 5 is comfortable.
+
+**Switching it on (sandbox-dev shown).** The order of the steps above, with Sonic's values. **TL** marks the Tech
+Lead's own step.
+
+1. **TL. Deployer keystore** (once; skip if it exists from Base Sepolia):
+   `cast wallet new ~/.foundry/keystores hana-evm-deployer`.
+2. **TL. Fund the deployer** with a little test S from `https://testnet.soniclabs.com/account`; check with
+   `cast balance <address> --rpc-url https://rpc.testnet.soniclabs.com --ether`.
+3. **Plan** (reads only; an agent may run it):
+   `corepack pnpm --filter @hana-id/scripts run deploy-evm-delegate sandbox-dev --chain 14601 --rpc https://rpc.testnet.soniclabs.com`.
+   Expect chain 14601, the proxy present, both contracts not deployed, `Dry run: nothing sent.`
+4. **TL. Deploy the delegate and CheckIn:** the same command with `--yes --account hana-evm-deployer` (cast asks for
+   the keystore password twice). The script checks each address's code hash against the artifact.
+5. **TL. Verify on SonicScan testnet** (the commands the run prints; an Etherscan API key in the shell, never in a
+   file). If forge doesn't know chain 14601, add `--verifier-url 'https://api.etherscan.io/v2/api?chainid=14601'`.
+6. **TL. The relayer key** (skip if the env has one): `corepack pnpm --filter @hana-id/scripts run evm-relay-keys sandbox-dev`.
+   **TL. Fund the relayer** with test S from the faucet (about 5).
+7. **The follow-up PR** (an agent builds it, security-reviewed; **TL** merges): the 14601 entry in `SPONSOR_DELEGATES`
+   and `DEMO_CHECK_IN` (address and runtime code hash as step 4 printed them); **the manifest field**: `evm.sponsor` in
+   `envs/sandbox-dev.json`, with `relayerAddress`, `chains."14601"` (`rpc` `https://rpc.testnet.soniclabs.com`,
+   `rpcFallback` `https://sonic-testnet-v2.drpc.org`, `delegate`, `opStack: false`, the caps above; step 4 prints
+   the block with them) and `apps.<app id>."14601"` (the allowlist: CheckIn's address, its selector, `exactCalldata`);
+   the docs; the decision record with both transaction hashes.
+8. **TL. Migrations:** `pnpm deploy:migrate sandbox-dev` (expect nothing to apply if 0022 and its followers are in).
+9. **TL. Secrets:**
+   `corepack pnpm --filter @hana-id/scripts run env-secrets sandbox-dev --worker api --secret EVM_RELAY_KEYS --yes`,
+   then `corepack pnpm --dir apps/api exec wrangler secret put EVM_SPONSOR_RPC_14601` and paste a keyed https URL for
+   Sonic testnet (dRPC and Tenderly serve 14601; which keyed plan to use is checked at that time, inside the free tiers).
+10. **TL. Deploy:** `pnpm deploy:all sandbox-dev` (one summary, one confirmation).
+11. **TL. Check:** `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only evm` (the relayer's
+    balance in S; its floor is one transaction's worst cost, with no L1 margin), then the admin portal's tile **Gas
+    sponsorship (Sonic testnet)**, then one sponsored check-in from the demo.
+12. **To switch it off again:** remove `chains."14601"` and the apps' `"14601"` entries from the manifest, `gen` and
+    deploy (keep the `evm.sponsor` block itself once a deploy has created the relayer: see the off switch above).
+    Faster, without a build: **TL** `corepack pnpm --dir apps/api exec wrangler secret delete EVM_SPONSOR_RPC_14601`; a
+    deployed env without that secret answers `503 sponsorship_unconfigured` on every sponsorship route (it turns the
+    env's other sponsored chains off too).
+
 ### What each failure means
 
 | Message | Meaning | Do |
@@ -4183,7 +4254,8 @@ words ("The relayer said no. Nothing was changed." and what it means), with the 
 For the Tech Lead or support staff: everything below is in plain words on the pages themselves.
 
 - **Where.** System status, group "Relayer funds", after the NEAR relay tile: one tile per sponsored network, **Gas
-  sponsorship (Base Sepolia)**. Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
+  sponsorship (Base Sepolia)** (on Sonic testnet **Gas sponsorship (Sonic testnet)**, its amounts in test S and its
+  links to SonicScan (testnet)). Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
   numbered steps, the code for engineers small under them); **Low on money** (the relayer wallet under `lowBalanceEth`;
   red below one transaction's worst cost); **Not set up** (no `evm.sponsor`: grey, no issue; the key not loaded: the off
   switch, amber; the read endpoint secret `EVM_SPONSOR_RPC_<chainId>` missing outside `local*` envs: sponsorship is off,

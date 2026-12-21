@@ -8,8 +8,8 @@
   "include": [
     "src",
     "test",
+    "runner",
     "scripts",
-    "vite.config.ts",
-    "runner"
+    "vite.config.ts"
   ]
 }

@@ -42,7 +42,7 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
   (0700, never a symlink, the current user's); `smoke:live <env> --reset-profiles` removes them after you type
   `reset`. Engines are a list in `runner/engines.ts` (`chromium` only for now).
 - Signs in only when the page shows `signed-out`, through `signIn(page, ctx): Promise<SignInResult>`
-  (`runner/signin-seam.ts`); the helper itself goes in `runner/signin/index.ts` (export `signIn`). A `signed-out`
+  (`runner/signin-seam.ts`); the helper is `runner/signin/` (`index.ts` exports `signIn`: the email login into the env's test inbox, `docs/operations.md` "Live smoke test"). A `signed-out`
   must hold for 1.5 s first; sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG` is set. Contexts never record video, HAR,
   traces or screencasts.
 - Counts every request by host (`runner/ledger.ts`: no path, query, header or body), caps provider hosts per run

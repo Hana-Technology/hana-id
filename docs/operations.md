@@ -14662,14 +14662,16 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
 **State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
-**public npm under `@hana-id`**, from this one manual workflow, with provenance. Nothing is on npm yet;
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. The `@hana-id` scope is held by the
+Tech Lead (claimed 2026-12-21, D1204); nothing is published on npm yet;
 until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above), which
 D1202 moved to SDK 0.10.0: no pre-release exists until then. This workflow is manual, so it doesn't depend on hosted CI
 (D1200 turns hosted CI back on after the Tech Lead's settings steps; see "CI and git").
 
-1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
-   npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
-   path written down. Publish nothing. Why now: until the name is ours, a stranger can publish `@hana-id/core`, and a
+1. **Claim the scope (the Tech Lead, by hand, once; protection only). Done 2026-12-21 (D1204):** the Tech Lead
+   claimed the free `hana-id` organisation on npmjs.com; the registry shows the scope with no packages. The steps
+   were: create the organisation with the Tech Lead's own npm account, 2FA on (an authenticator or a security key),
+   and a second recovery path written down. Publish nothing. Why it was done now: until the name is ours, a stranger can publish `@hana-id/core`, and a
    pnpm install (which asks public npm for a name it can't find in the workspace) would fetch it: dependency
    confusion. Check afterwards: `npm access list packages @hana-id` shows nothing public yet, and the organisation
    page shows the 2FA requirement.

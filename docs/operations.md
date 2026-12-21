@@ -11344,6 +11344,21 @@ auto-approve, the ship gate, the BLS precheck CPU time, replays, gas) is in `app
   From the repo root: `admin <env> app:settings <app> --auto-approve apps/smoke/policies/demo-auto-approve.json --remote`.
 - A replayed derive is refused by the API (`409 counter_used`) before anything is relayed: no transaction, no gas.
 
+## Live smoke test
+
+The live smoke test checks the EVM preview and the approval window against sandbox-dev in real Chromium, with real
+provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being built; nothing here runs on its own yet.
+
+- **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
+  wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
+  has one button per call: per preview chain (84532, 11155111) the unknown call (`deposit()` with 1 wei to the chain's
+  pinned WETH9) and the plain send (0 to yourself), and one `personal_sign`. Every call is signed only, never
+  broadcast. It takes no URL parameter and refuses to serve or build for an env that is not testnet `local*`/`sandbox*`,
+  without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
+  `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
+  (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
+- **The test app, the runner, the sign-in helper**: not built yet.
+
 ## Browser tests (`apps/e2e`, Playwright)
 
 The real vault, login, approval and export bundles and the partner client in Chromium, WebKit and Firefox, against a

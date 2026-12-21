@@ -742,7 +742,8 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     // In /approve's connect-src only, and only with the sub-blocks.
     expect(connectSources(hanaEnv(on)!, 'approve')).toEqual(expect.arrayContaining(previewOrigins(hanaEnv(on)!)));
     for (const page of ['login', 'email', 'export', 'home', 'share'] as const) expect(connectSources(hanaEnv(on)!, page).join(' '), page).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
-    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
+    // Sonic's PublicNode endpoint is a demo balance origin, there in every dev testnet build; Solana's is not.
+    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/solana-rpc\.publicnode|tatum|suiscan|mainnet\.sui/u);
   });
 
   it('an endpoint the vault’s or the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {

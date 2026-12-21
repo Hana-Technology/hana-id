@@ -138,9 +138,10 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
       return [originOf(env.apiUrl)];
     case 'approve':
       // The popup decodes and renders what the vault sent. In a dev testnet build it also reads a mainnet demo wallet's
-      // balance from Hana's two pinned public endpoints (D429). With the EVM transaction preview switched on (D976
-      // phase 2, manifest `evm.preview`) it also asks the preview's providers, and only those; switched off, nothing
-      // more. A production build without the preview fetches nothing.
+      // balance from Hana's pinned public endpoints (D429): one each for Base, Arbitrum and Stellar, and Sonic's pair
+      // (Sonic Labs and PublicNode, which must agree; read only once Sonic is a demo network, which it is not yet).
+      // With the EVM transaction preview switched on (D976 phase 2, manifest `evm.preview`) it also asks the preview's
+      // providers, and only those; switched off, nothing more. A production build without the preview fetches nothing.
       // The header policy (apps/api host.ts) lists the same, in the same order.
       return [...new Set([...(demoBalanceBuild(env) ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...previewOrigins(env)])];
     case 'share':

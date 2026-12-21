@@ -58,7 +58,8 @@ export interface AuthHostEnv {
   FILES_ORIGIN?: string;
   /**
    * The mainnet demo (D428, D429): '1' in a dev env on testnet only (scripts/pages-wrangler.ts), where `/approve` may
-   * read a demo wallet's balance from Hana's two pinned public endpoints (core MAINNET_DEMO_BALANCE_ORIGINS), as the
+   * read a demo wallet's balance from Hana's pinned public endpoints (core MAINNET_DEMO_BALANCE_ORIGINS: Base, Arbitrum,
+   * Stellar, and Sonic's pair, Sonic Labs and PublicNode), as the
    * build's meta policy says. Unset: `/approve` fetches nothing.
    */
   MAINNET_DEMO_BALANCE?: string;
@@ -111,7 +112,7 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
     case '/login':
       return origins.passkeys ? ["frame-ancestors 'none'", `connect-src ${origins.api}`] : ["frame-ancestors 'none'"];
     // The approval popup decodes and renders what the vault sent; in a dev testnet env it may also read a mainnet demo
-    // wallet's balance from Hana's two pinned endpoints, and with the EVM transaction preview on (D976 phase 2) ask its
+    // wallet's balance from Hana's pinned endpoints (Sonic's pair among them), and with the EVM transaction preview on (D976 phase 2) ask its
     // providers (packages/web src/auth/pages.ts lists the same, in the same order).
     case '/approve': {
       const connect = [...new Set([...(origins.demoBalance ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...(origins.preview ?? [])])];

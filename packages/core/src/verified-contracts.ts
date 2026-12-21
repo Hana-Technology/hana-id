@@ -291,9 +291,16 @@ export interface Explorer {
 }
 
 /**
+ * The link text for Sonic testnet's explorer, in one place so its wording can change here alone ("View on …").
+ */
+export const SONIC_TESTNET_EXPLORER_NAME = 'SonicScan (testnet)';
+
+/**
  * EVM explorers by chain ID: viem@2.57.7's `blockExplorers.default` for each chain plus `/address/`, except Hedera,
- * whose contract pages are `/contract/` (@sodax/types@2.1.0 `baseChainInfo` hedera `contractUrl`). Chains without a
- * known explorer (Sonic testnet 14601, local chains) are left out: their addresses show without a link.
+ * whose contract pages are `/contract/` (@sodax/types@2.1.0 `baseChainInfo` hedera `contractUrl`), and Sonic testnet
+ * (14601), whose explorer is Sonic's own (`testnet.sonicscan.org`, read 2026-12-21; viem gives it to the retired Sonic
+ * Blaze testnet, 57054, which is not a chain Journear signs for). Chains without a known explorer (local chains) are
+ * left out: their addresses show without a link.
  */
 export const EVM_EXPLORERS: Readonly<Record<number, Explorer>> = deepFreeze({
   1: { name: 'Etherscan', contractUrl: 'https://etherscan.io/address/' },
@@ -317,7 +324,7 @@ export const EVM_EXPLORERS: Readonly<Record<number, Explorer>> = deepFreeze({
   84532: { name: 'Base Sepolia Basescan', contractUrl: 'https://sepolia.basescan.org/address/' },
   421614: { name: 'Arbitrum Sepolia Arbiscan', contractUrl: 'https://sepolia.arbiscan.io/address/' },
   11155420: { name: 'OP Sepolia Blockscout', contractUrl: 'https://optimism-sepolia.blockscout.com/address/' },
-  57054: { name: 'Sonic Blaze testnet explorer', contractUrl: 'https://testnet.sonicscan.org/address/' },
+  14601: { name: SONIC_TESTNET_EXPLORER_NAME, contractUrl: 'https://testnet.sonicscan.org/address/' },
   97: { name: 'BscScan testnet', contractUrl: 'https://testnet.bscscan.com/address/' },
   80002: { name: 'Amoy PolygonScan', contractUrl: 'https://amoy.polygonscan.com/address/' },
   43113: { name: 'SnowTrace Fuji', contractUrl: 'https://testnet.snowtrace.io/address/' },

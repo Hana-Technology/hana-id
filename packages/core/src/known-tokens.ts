@@ -18,7 +18,7 @@
 // 3) by network and the coin's type as Sui prints it (`0x` and 64 hex characters, `::module::NAME`), compared exactly.
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 
-/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network, a Solana cluster. */
+/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network, a Solana cluster or a Sui network. */
 export type TokenNetwork =
   | { readonly kind: 'evm'; readonly chainId: number }
   | { readonly kind: 'stellar'; readonly networkPassphrase: string }
@@ -115,7 +115,7 @@ const PUB_EURC = stellarAsset('EURC', CIRCLE_EURC);
 const TEST_USDC = stellarAsset('USDC', CIRCLE_USDC);
 const TEST_EURC = stellarAsset('EURC', CIRCLE_EURC);
 
-/** The reviewed list. Seeded conservatively: only what the issuers' own pages list. */
+/** The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_UNCHECKED. */
 export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
   evm: Object.freeze({
     // Mainnets.

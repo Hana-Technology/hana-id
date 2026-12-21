@@ -93,13 +93,16 @@ describe('every workflow', () => {
         }
       });
 
-      it('keeps every artifact at most 3 days', () => {
+      it('keeps every artifact at most 3 days (the SDK tarballs of a publish run: 7)', () => {
         for (const { id, s } of steps(w)) {
           if (!s.uses?.startsWith('actions/upload-artifact@')) continue;
           const days = s.with?.['retention-days'];
           expect(typeof days, `${f} ${id}: retention-days`).toBe('number');
           expect(days as number, `${f} ${id}`).toBeGreaterThan(0);
-          expect(days as number, `${f} ${id}`).toBeLessThanOrEqual(3);
+          // About 1.7 MB, only on a hand-started publish: kept a week so "Re-run failed jobs" can finish a
+          // half-finished publish with the same tarballs.
+          const max = f === 'publish-sdk.yml' && s.with?.name === 'sdk-tarballs' ? 7 : 3;
+          expect(days as number, `${f} ${id}`).toBeLessThanOrEqual(max);
         }
       });
     });

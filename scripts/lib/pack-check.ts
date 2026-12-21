@@ -1,5 +1,6 @@
 // The checks `pnpm run pack:check` (scripts/pack-check.ts) runs on each SDK tarball before installing it: what may be
 // in it, its packed package.json, and its source maps. docs/operations.md "Releasing the SDK packages".
+import { builtinModules } from 'node:module';
 
 /**
  * The published packages, in dependency order (each one's @hana-id deps come before it): directory, build outDir and
@@ -130,6 +131,99 @@ export function typeCommentProblems(pkgName: string, file: string, text: string)
 /** Problems in a text file's contents: a local absolute path (the checkout, the home directory) baked in. */
 export function localPathProblems(pkgName: string, file: string, text: string, localPaths: readonly string[]): string[] {
   return localPaths.filter((lp) => lp.length > 1 && text.includes(lp)).map((lp) => `${pkgName}: ${file} contains the local path ${lp}`);
+}
+
+/**
+ * Secret-shaped text that must never be in a tarball: private keys (PEM, a NEAR ed25519 secret key, a Stellar secret
+ * seed), registry, GitHub, Google, Slack and AWS credentials, and a signed JWT (a Google ID token).
+ */
+const SECRET_PATTERNS: readonly [RegExp, string][] = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/u, 'a PEM private key'],
+  [/\bed25519:[1-9A-HJ-NP-Za-km-z]{80,}/u, 'a NEAR secret key'],
+  [/\bS[A-Z2-7]{55}\b/u, 'a Stellar secret seed'],
+  [/\bnpm_[A-Za-z0-9]{36}\b/u, 'an npm token'],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/u, 'a GitHub token'],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/u, 'a Google API key'],
+  [/\bxox[abprs]-[0-9A-Za-z-]{10,}/u, 'a Slack token'],
+  [/\bAKIA[0-9A-Z]{16}\b/u, 'an AWS access key'],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}/u, 'a signed JWT'],
+];
+
+/** Problems in a text file's contents: anything shaped like a secret (named by kind; the match itself is never shown). */
+export function secretProblems(pkgName: string, file: string, text: string): string[] {
+  return SECRET_PATTERNS.filter(([re]) => re.test(text)).map(([, what]) => `${pkgName}: ${file} contains what looks like ${what}`);
+}
+
+/** Import and export statements (a multi-line one ends on a `} from '…'` line), side-effect imports, `import()`, `require()`. */
+const SPECIFIERS = [/^\s*(?:import|export|\})[^'"]*?\bfrom\s*['"]([^'"]+)['"]/gu, /^\s*import\s*['"]([^'"]+)['"]/gu, /\bimport\(\s*['"]([^'"]+)['"]\s*\)/gu, /\brequire\(\s*['"]([^'"]+)['"]\s*\)/gu];
+const PACKAGE_SPECIFIER = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(\/[\w.@/-]*)?$/u;
+
+/** The package a bare specifier names (`@scope/name` or `name`), or null for a relative, absolute or `node:` one. */
+export function bareImportPackage(specifier: string): string | null {
+  if (!PACKAGE_SPECIFIER.test(specifier) || specifier.startsWith('node:')) return null;
+  const parts = specifier.split('/');
+  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return name && !builtinModules.includes(name) ? name : null;
+}
+
+/**
+ * Problems in a packed `.js` or `.d.ts`: a bare import of a package the packed manifest doesn't list in `dependencies`
+ * or `peerDependencies` (it would resolve only where something else installed it). Comment lines are skipped.
+ */
+export function bareImportProblems(pkgName: string, file: string, text: string, manifest: Record<string, Json>): string[] {
+  if (!/\.(js|d\.ts)$/u.test(file)) return [];
+  const listed = new Set([pkgName, ...['dependencies', 'peerDependencies'].flatMap((f) => (isRecord(manifest[f]) ? Object.keys(manifest[f]) : []))]);
+  const missing = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (/^\s*(\*|\/\*|\/\/)/u.test(line)) continue;
+    for (const re of SPECIFIERS) {
+      for (const m of line.matchAll(re)) {
+        const name = bareImportPackage(m[1] ?? '');
+        if (name && !listed.has(name)) missing.add(name);
+      }
+    }
+  }
+  return [...missing].map((name) => `${pkgName}: ${file} imports ${name}, which is not in its dependencies or peerDependencies`);
+}
+
+/** The repository every package names; npm provenance checks the package's `repository` against it. */
+export const REPOSITORY_URL = 'git+https://github.com/Hana-Technology/hana-id.git';
+
+/** Dependency protocols that only mean something inside this workspace; a published manifest must have none. */
+const LOCAL_PROTOCOL = /^(workspace|catalog|link|file|portal):/u;
+
+/**
+ * Problems that stop a package from being published to public npm as intended, in its source or packed package.json:
+ * `"private": true`, a `publishConfig.access` other than `public`, a `repository` other than this one at the package's
+ * directory (npm provenance refuses a mismatch), no licence, or (`packed`) a workspace-only dependency protocol left in
+ * or dependency keys out of order.
+ */
+export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Json>, { packed = false } = {}): string[] {
+  const problems: string[] = [];
+  const p = (m: string) => problems.push(`${pkg.name}: ${m}`);
+  if (manifest.name !== pkg.name) p(`name is ${JSON.stringify(manifest.name)}`);
+  if (manifest.private !== undefined && manifest.private !== false) p('is private (npm refuses to publish it)');
+  const publishConfig = manifest.publishConfig;
+  if (!isRecord(publishConfig) || publishConfig.access !== 'public') p('publishConfig.access is not "public"');
+  const repo = manifest.repository;
+  if (!isRecord(repo) || repo.type !== 'git' || repo.url !== REPOSITORY_URL) p(`repository is not { type: "git", url: "${REPOSITORY_URL}" }`);
+  else if (repo.directory !== pkg.dir) p(`repository.directory is ${JSON.stringify(repo.directory)}, not ${pkg.dir}`);
+  if (typeof manifest.license !== 'string' || manifest.license === '' || manifest.license === 'UNLICENSED') p('has no licence');
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) p('has no files list');
+  if (packed) {
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'] as const) {
+      const deps = manifest[field];
+      for (const [dep, range] of isRecord(deps) ? Object.entries(deps) : []) {
+        if (typeof range === 'string' && LOCAL_PROTOCOL.test(range)) p(`${field}.${dep} is ${JSON.stringify(range)}, which only resolves inside this workspace`);
+      }
+    }
+    // .pnpmfile.mjs sorts them at pack time, so the same tree always packs to the same bytes.
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'] as const) {
+      const keys = isRecord(manifest[field]) ? Object.keys(manifest[field]) : [];
+      if (keys.join('\n') !== [...keys].sort().join('\n')) p(`${field} keys are not sorted (the tarball would not be reproducible)`);
+    }
+  }
+  return problems;
 }
 
 // ---- the partner guide's code samples ----

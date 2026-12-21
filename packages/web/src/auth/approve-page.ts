@@ -74,7 +74,7 @@ import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
-import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
+import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, sodaxSonicRouterWallet, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
 import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
@@ -264,6 +264,11 @@ export const TEST_APP_BADGE = Object.freeze({
  * facts, shorter (what the demo signs, its limit, that it always asks, other real networks refused, test keys).
  */
 export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
+/**
+ * Who may spend an approval to the user's own Sodax wallet on Sonic (the approval before a bridge from Sonic), in the
+ * "What changes" card's "Who can spend it" row, under the vault's Sonic switch.
+ */
+export const SONIC_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
 /** TEST_APP_DEMO_DETAILS with Sonic in its list of networks, under the vault's Sonic switch. */
 export const TEST_APP_DEMO_DETAILS_WITH_SONIC = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum, Sonic and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
@@ -834,6 +839,18 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const demoSonicOn = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): boolean =>
     demoOn(msg) && msg.mainnetDemoSonic === true && env.evmMainnetPreview !== undefined && Object.hasOwn(env.evmMainnetPreview, String(MAINNET_DEMO_SONIC_CHAIN_ID));
   const demoConfigOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): MainnetDemoConfig => mainnetDemoConfig(demoSonicOn(msg));
+  /**
+   * Under the Sonic switch, a request on Sonic names the user's own Sodax wallet there (derived here from the request's
+   * address, the one the approval binds) as "your Sodax wallet on Sonic" wherever it is the spender.
+   */
+  const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval): { namedSpender: { id: string; name: string } } | null => {
+    if (!demoSonicOn(msg) || decoded.kind !== 'evm_tx' || decoded.chainId !== MAINNET_DEMO_SONIC_CHAIN_ID) return null;
+    try {
+      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: SONIC_ROUTER_WALLET_NAME } };
+    } catch {
+      return null;
+    }
+  };
   /** A Solana Sodax deposit's details as the vault sent them (only beside the wide ownAddresses), as bytes. */
   const sodaxDataOf = (msg: WindowMessage<'hana:approve-request'>): Uint8Array | undefined => (msg.chain === 'solana' && msg.sodaxData !== undefined ? from0xHex(msg.sodaxData) : undefined);
   /**
@@ -1373,7 +1390,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}) })
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(routerWalletOf(msg, decoded) ?? {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

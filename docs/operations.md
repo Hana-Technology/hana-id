@@ -6481,9 +6481,21 @@ chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused ev
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
 comes later together.
 
+**The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
+Base or Arbitrum to the user's own EVM address on Sonic (a deposit on Base or Arbitrum, as every bridge today) and a
+USDC bridge from Sonic to Base, Arbitrum or Stellar: one `route` on Sodax's wallet router, valued as the USDC amount plus
+the fee at its most, under the same $9.99 cap. Before it, the user approves the exact USDC amount to their own Sodax
+wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
+Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
+or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. USDT is never bridged in the
+demo. Both need Sonic's USDC off `KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today
+every bridge to or from Sonic is refused, even with the switch.
+
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
-   the contracts a Sonic swap signs against.
+   the contracts a Sonic swap signs against; for a bridge from Sonic, also `sodax-sonic-router-wallet` and the
+   sodaUSDC vault's records.
 2. Check that the demo account has no code on 146: `eth_getCode` for its EVM address at `latest`, from both pinned
    providers (`rpc.soniclabs.com`, `sonic-rpc.publicnode.com`), must answer `0x`. Delegate code (EIP-7702) there would
    let anyone spend a leftover approval to Intents; anything but `0x` from either: stop, and don't sign on Sonic.

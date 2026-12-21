@@ -200,6 +200,12 @@ export const MAINNET_PREVIEW_RPCS = Object.freeze({
 /** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_ENV, as scripts/pages-wrangler.ts writes it: sorted, each once. */
 export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>([...Object.values(PREVIEW_RPCS), ...Object.values(MAINNET_PREVIEW_RPCS)].flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
 
+/**
+ * Where PREVIEW_ENV's auth pages are also served as if at AUTH_ORIGIN (src/server/main.ts `servedAt`): the live smoke
+ * runner's test routes AUTH_ORIGIN here in its own browser context, so its approval windows have the preview on.
+ */
+export const LIVE_SMOKE_PREVIEW_UPSTREAM = `http://127.0.0.1:${PORTS.liveSmokePreviewAuth}`;
+
 export const PREVIEW_ENV: HanaEnv = Object.freeze({
   ...withoutPasskey(E2E_ENV),
   name: PREVIEW_ENV_NAME,

@@ -26,7 +26,10 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.10.0.
+Last verified against code with every change. Current release: SDK 0.9.0.
+SDK 0.10.0 is coming, not out yet. It adds Solana and Sui mainnet requests (Journear's own demo only; your app's are
+still refused), `sodaxData` for Sodax deposits from Solana, and SOL and SUI demo prices, and it removes six old Sodax
+names ([0.10.0 notes](#release-notes)).
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,13 +293,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz            # always
-npm install ./hana-id-react-0.10.0.tgz                                     # React apps
-npm install ./hana-id-sodax-0.10.0.tgz @sodax/types@2.4.0                  # Sodax adapters
+npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz            # always
+npm install ./hana-id-react-0.9.0.tgz                                     # React apps
+npm install ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0                  # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.10.0.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.9.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -369,7 +372,7 @@ a mainnet request is still refused.
 2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
 3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.
 
-**0.9.0** (after 0.8.0, **not yet published**: until Journear sends you its tarballs, stay on 0.8.0; same
+**0.9.0** (after 0.8.0, tagged `sdk-v0.9.0`; Journear sends you its tarballs; same
 environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
 `hana.addresses` or every chain `exportKey()` takes in a type of its own, or builds a type keyed by every chain: add
 `solana` and `sui`. Sodax apps also

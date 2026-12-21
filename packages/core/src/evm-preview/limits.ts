@@ -120,8 +120,8 @@ export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = 
   // more), so 1 s; Nitro's family.
   421614: previewChain(1, 421614, 'arbitrum'),
   // Sonic testnet: blocks come 0 to 13 s apart (87% under 12 s, 2026-12-21), but a simulated block is always 12 s
-  // after its base block (SONIC_SIMULATED_BLOCK_SECONDS); Sonic's family. No Permit2 is deployed there (measured
-  // 2026-12-21, three providers agreeing): the probe's Permit2 check fails on it, so it stays a candidate.
+  // after its base block (SONIC_SIMULATED_BLOCK_SECONDS); Sonic's family. The standard Permit2 is deployed there
+  // (2026-12-21) and pinned, re-derived by the Tech Lead; it stays a candidate until a person's probe run passes.
   14601: previewChain(12, 14601, 'sonic'),
 });
 

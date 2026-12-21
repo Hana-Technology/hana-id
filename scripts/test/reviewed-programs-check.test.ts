@@ -99,7 +99,7 @@ const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
 // The hub wallet's code in the stub: PUSH1 0x80 PUSH1 0x40 MSTORE, a PUSH2 whose data is DELEGATECALL and SELFDESTRUCT
 // bytes (data, not opcodes), CALL, STOP. No upgrade opcode.
 const WALLET_CODE = '0x608060405261f4fff100';
-// The record's Sonic has three providers (the third, dRPC, a spare): the two-provider rule is tested on Sonic's first
+// The record's Sonic has three providers (the third, Tenderly, a spare): the two-provider rule is tested on Sonic's first
 // two, the three-provider rule on all three ("three providers on a network" below).
 const SONIC_PROVIDERS = REVIEWED_PROGRAM_RECORD.networks.sonic.providers;
 // Solana's programs run stand-in code of their recorded sizes (solana-programs-fixture.ts): the copy names its hash.
@@ -1785,7 +1785,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
 describe('the record', () => {
   const R = REVIEWED_PROGRAM_RECORD;
 
-  it('names two https providers per network (Sonic three: dRPC the spare), on different hosts and run by different operators, with no key in the URL', () => {
+  it('names two https providers per network (Sonic three: Tenderly the spare), on different hosts and run by different operators, with no key in the URL', () => {
     for (const n of Object.values(R.networks)) {
       const count = n === R.networks.sonic ? 3 : 2;
       expect(n.providers, n.name).toHaveLength(count);
@@ -2304,7 +2304,7 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
 // A network with three providers: at least two must answer, and every one that answers must agree with the others and
 // with the record. One that doesn't answer is left out (a NOTE); two providers keep the old rule (both).
 describe('three providers on a network: at least two answering, all agreeing', () => {
-  // The record's own third Sonic provider (dRPC).
+  // The record's own third Sonic provider (Tenderly).
   const THIRD = host(SONIC_PROVIDERS[2]!.url);
   const SONIC_PROGRAMS = RECORD.programs.filter((p) => p.network === 'sonic');
   const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: SONIC_PROVIDERS } } };
@@ -2415,7 +2415,7 @@ describe('three providers on a network: at least two answering, all agreeing', (
       h[THIRD]!.down = true;
     }));
     expect(code).toBe(2);
-    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic\.drpc\.org \(Sonic\)\./u);
+    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic\.gateway\.tenderly\.co \(Sonic\)\./u);
     // One down at the head, another down at one program read: that program has one answer: unavailable.
     const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation;
     const split = await run3(world3((h) => {

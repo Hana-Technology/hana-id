@@ -6487,9 +6487,10 @@ Before each demo session on Sonic:
 2. Check that the demo account has no code on 146: `eth_getCode` for its EVM address at `latest`, from both pinned
    providers (`rpc.soniclabs.com`, `sonic-rpc.publicnode.com`), must answer `0x`. Delegate code (EIP-7702) there would
    let anyone spend a leftover approval to Intents; anything but `0x` from either: stop, and don't sign on Sonic.
-3. Never import the demo account's key into another wallet: another wallet could put delegate code on it. In the window, a preview check that can't run shows the amber "Journear
-couldn’t try this out first." line in the demo (Base and Sonic), never holding Approve; a send with no data on 146 gets
-no preview.
+3. Never import the demo account's key into another wallet: another wallet could put delegate code on it.
+
+In the window, a preview check that can't run shows the amber "Journear couldn’t try this out first." line in the demo
+(Base and Sonic), never holding Approve; a send with no data on 146 gets no preview.
 
 - **Setting the key** (the user does this, never Claude; the key is the same for every Hana project using it, so don't
   paste it anywhere else). From the repo root of the main checkout, after `gen` for the env (the generated

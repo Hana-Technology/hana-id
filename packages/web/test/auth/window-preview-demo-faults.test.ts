@@ -28,6 +28,10 @@ const HONEST: PreviewRun = {
   deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - COIN }],
 };
 const DOWN: PreviewRun = { kind: 'unavailable', why: 'network' };
+/** A result the view can't be built from (a fault of ours in the view): it may have found something worse. */
+const UNVIEWABLE = { ...HONEST, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - 10n * COIN }], permissions: null } as unknown as PreviewRun;
+/** A re-check that couldn't be done, blocked by the transaction now (the re-check's "worse" kind of unavailable). */
+const BLOCKED = { kind: 'unavailable', why: 'unsupported', cause: 'transaction' } as PreviewRun;
 /** Ten times the card's amount leaving: a result with something to read (a re-check finding it worse). */
 const MORE: PreviewRun = { ...HONEST, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - 10n * COIN }] };
 
@@ -38,7 +42,7 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
   let calls = 0;
   const source = { name: 'scripted', run: () => Promise.resolve(o.runs[Math.min(calls++, o.runs.length - 1)]!) } as unknown as PreviewSource;
   let now = T0;
-  const fault = { on: false };
+  const fault = { on: false, stop: false };
   const d = dom(document);
   const wp = windowPreview({
     d,
@@ -50,6 +54,8 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
     source: () => source,
     now: () => now,
     onAdded: () => {
+      // `stop`: the window moves on in the same moment (a new request, an answer), then the fault.
+      if (fault.stop) wp.stop();
       if (fault.on) throw new Error('a fault of ours');
     },
   });
@@ -120,6 +126,69 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
     expect(await s.wp.beforeApprove()).toBe('go');
     expect(s.wp.busy).toBe(false);
     expect(s.slotState()).toBe('not-tried');
+  });
+
+  for (const demo of [true, false]) {
+    describe(`a landed result whose view can’t be built (demo: ${demo}): never “no result”, the press asks once`, () => {
+      it('on a re-check: asked, with the amber line', async () => {
+        const s = setup({ demo, runs: [HONEST, UNVIEWABLE] });
+        s.wp.start();
+        await settle();
+        s.later(RECHECK_AFTER_MS + 1);
+        expect(await s.wp.beforeApprove()).toBe('ask');
+        expect(s.slotState()).toBe('not-tried');
+      });
+
+      it('on the first run, a press waiting: asked, with the amber line', async () => {
+        let land: (r: PreviewRun) => void = () => undefined;
+        const s = setup({ demo, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+        s.wp.start();
+        const press = s.wp.beforeApprove();
+        land(UNVIEWABLE);
+        expect(await press).toBe('ask');
+        expect(s.slotState()).toBe('not-tried');
+        // Asked once only: the next press is not held by it.
+        expect(s.wp.beforeApprove()).toBeNull();
+      });
+
+      it('on the first run, no press waiting: the next press asks once, the one after goes', async () => {
+        const s = setup({ demo, runs: [UNVIEWABLE] });
+        s.wp.start();
+        await settle();
+        expect(s.slotState()).toBe('not-tried');
+        expect(await s.wp.beforeApprove()).toBe('ask');
+        expect(s.wp.beforeApprove()).toBeNull();
+      });
+    });
+  }
+
+  it('a press waiting on a first run whose view can’t be built and whose showing throws: asked (the fallback view fails too)', async () => {
+    let land: (r: PreviewRun) => void = () => undefined;
+    const s = setup({ demo: true, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+    s.wp.start();
+    const press = s.wp.beforeApprove();
+    s.fault.on = true;
+    land(UNVIEWABLE);
+    expect(await press).toBe('ask');
+  });
+
+  it('a window that moved on as the fault came: never let through by the demo’s rule (first-run wait and re-check alike)', async () => {
+    let land: (r: PreviewRun) => void = () => undefined;
+    const a = setup({ demo: true, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+    a.wp.start();
+    const press = a.wp.beforeApprove();
+    a.fault.on = true;
+    a.fault.stop = true;
+    land(DOWN);
+    expect(await press).toBe('ask');
+    resetDom();
+    const b = setup({ demo: true, runs: [HONEST, BLOCKED] });
+    b.wp.start();
+    await settle();
+    b.later(RECHECK_AFTER_MS + 1);
+    b.fault.on = true;
+    b.fault.stop = true;
+    expect(await b.wp.beforeApprove()).toBe('ask');
   });
 
   it('the test networks keep failing closed: the same faults hold the press once', async () => {

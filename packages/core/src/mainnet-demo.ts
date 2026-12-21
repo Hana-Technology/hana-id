@@ -835,16 +835,16 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 // ---- Solana and Sui ----
 
 /**
- * Whether a Solana or Sui deposit's route pays out on Sonic (a swap or a bridge to it). The demo refuses every one, even
- * with the Sonic switch on and whatever the reviewed entries say: Solana and Sui stay out of Sonic's first switch-on.
- * Base, Arbitrum and Stellar deposits to Sonic are not affected.
- */
-/**
  * The networks a swap from Sonic may not pay out on in the demo: the first Sonic switch-on keeps every Solana and Sui
  * leg on Sonic out (from Sonic here, to Sonic by paysOnSonic), so they come later together. Base, Arbitrum and Stellar
  * stay.
  */
 const SONIC_SWAPS_HELD_BACK_TO: readonly string[] = Object.freeze(['Solana', 'Sui']);
+/**
+ * Whether a Solana or Sui deposit's route pays out on Sonic (a swap or a bridge to it). The demo refuses every one, even
+ * with the Sonic switch on and whatever the reviewed entries say: Solana and Sui stay out of Sonic's first switch-on.
+ * Base, Arbitrum and Stellar deposits to Sonic are not affected.
+ */
 const paysOnSonic = (r: { readonly kind: 'swap'; readonly swap: { readonly toChain: string } } | { readonly kind: 'bridge'; readonly bridge: { readonly toChain: string } }): boolean => sodaxRouteTo(r) === SODAX_HUB_DESTINATION.name;
 
 /** Ignore the cached deposit. Read the transaction again with the demo's own listing, clock and receivers. */

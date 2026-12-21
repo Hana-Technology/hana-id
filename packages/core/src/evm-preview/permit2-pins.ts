@@ -21,7 +21,7 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
   421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
   // The staff mainnet demo's chains (limits.ts PREVIEW_MAINNET_DEMO_CHAINS), read with `eth_getCode` on 2026-12-21: 9,152
-  // bytes on each, the two providers of each chain agreeing. Not yet matched against a verified Permit2 by a person.
+  // bytes on each, the two providers of each chain agreeing, and matched with Sourcify's verified Permit2 for each chain.
   // Awaiting the Tech Lead's re-derive (docs/operations.md "Permit2 code hash pins"): no build or deploy takes either
   // until then.
   8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed', // Base mainnet (Coinbase, PublicNode)

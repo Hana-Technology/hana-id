@@ -8098,7 +8098,11 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   missing`) and any candidate whose code hash isn't pinned. There is no mode without Permit2: a chain is switched on
   only once the standard Permit2 is deployed there and pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
-  (a test over every mainnet Journear knows).
+  (a test over every mainnet Journear knows). The staff mainnet demo's table (`PREVIEW_MAINNET_DEMO_CHAINS`, Base mainnet
+  only today) is apart from both lists: the engine runs on it only with `mainnetDemo: true`, which only the probe passes
+  today (the demo's window, a later piece, is the other caller meant for it). `PREVIEW_CHAINS`, `isPreviewChain` and so the window's
+  `previewWanted` stay test networks only, the manifest's `evm.preview` and the build's check refuse 8453 and 146, and
+  both chains' Permit2 pins await the Tech Lead (below, "Base mainnet").
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
   the exact card one to one with what the transaction's own bytes promise (its value, the call's recipient and amount),
   never the card's display text, and gives no promise (so no double-check, the estimate rules or nothing) when any row
@@ -8375,6 +8379,27 @@ fail closed (`unavailable`) until a reviewed change follows. Only two keyless pr
 `eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. Permit2 is not deployed on 14601, so the
 probe fails there and the chain stays out until the standard Permit2 is deployed and its pin re-derived by the Tech
 Lead (operations.md "Sonic testnet").
+
+**Base mainnet (8453), the staff mainnet demo's table (on in no env; an independent security review before merge).**
+To the engine it is Base Sepolia (measured 2026-12-21 on `mainnet.base.org`, Coinbase, and `base-rpc.publicnode.com`,
+PublicNode): Ethereum's family, 2 s blocks, the `time` override honoured, a plain call charged 21,000 gas,
+`maxTxGas` 2^24. Both gave a simulated call all the gas asked up to 30,000,000 and refused 45,000,000 with an error
+(the block's 40,000,000) rather than capping it, so a round (at most 30.2 million) runs with the gas it asks, and the
+source's room check keeps it under the block's limit. What a run there does not prove, beyond Base Sepolia's: **the
+L1 data fee** is not counted, as on Base Sepolia (the real fee is a little higher than the one shown); **the two
+providers run the same node build** (`reth/v2.8.1`, `base/v1.7.0`): two companies, as the rule asks, but a bug in that
+build could make both agree on a wrong answer; dRPC refused keyless calls there, so there is no keyless spare. **Real
+money**: a false clean result there could cost a staff member real funds; the window never holds Approve and never
+changes the demo's decision, and nothing turns it on yet. Refused today in every env: the manifest's list, the build
+(`gen-envs` `previewProblems`: the engine doesn't run there, and the pin awaits), deploy:env and the window (a source
+without `mainnetDemo` refuses it when made; tests in `mainnet-demo.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts`
+and `approval-preview.test.ts`). The Permit2 pins for 8453 and for Sonic mainnet (146, whose engine profile is a later
+piece) are an agent's read from each chain's two providers, the same code as the test networks' but for the chain id
+and domain separator (a test checks it), and both are on `PERMIT2_PINS_AWAITING_TECH_LEAD` until the Tech Lead
+re-derives them (operations.md "Permit2 code hash pins"). The probe takes 8453 (read-only there as everywhere: the
+burn address, public block data, `eth_simulateV1` on a copy) and requires its fee runs; every other mainnet, Sonic's
+included, it refuses before any call.
+
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

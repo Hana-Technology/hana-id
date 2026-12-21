@@ -11,6 +11,17 @@ import { HOME_DEVICES_APP_INTRO, HOME_DEVICES_WALLET_INTRO, HOME_EMAIL_SHOW, HOM
 import type { HomeScope } from '../../src/auth/home-api.ts';
 import { ENV, FakeWindow, pageText, resetDom } from './helpers.ts';
 
+/**
+ * Waits for `cond` turn by turn, at most 3 s of real time (2026-12-21: a bound in turns ran out first on GitHub's
+ * slower runner; the release that followed then answered nothing, and the idle wait ran into the test's 5 s).
+ */
+async function turnsUntil(cond: () => boolean, what: string): Promise<void> {
+  for (const end = Date.now() + 3_000; !cond(); ) {
+    if (Date.now() > end) throw new Error(`never ${what}`);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 const T0 = 1_800_000_000_000;
 const XSS = '<img src=x onerror="__pwned=1"><script>__pwned=1</script>';
 const ID = (n: number): string => `${String(n).padStart(2, '0')}${'A'.repeat(20)}`;
@@ -435,7 +446,7 @@ describe('the stops', () => {
     h.answer = () => new Promise<Response>((r) => (release = r));
     h.click(`home-stop-share-front-${ID(1)}`);
     h.click(`home-stop-share-front-${ID(1)}-confirm-go`);
-    for (let i = 0; i < 100 && !h.calls.some((c) => c.method === 'POST'); i++) await new Promise((r) => setImmediate(r));
+    await turnsUntil(() => h.calls.some((c) => c.method === 'POST'), 'the stop sent');
     h.devices.reset();
     release(json(200, { revoked: true }));
     await h.idle();
@@ -1026,7 +1037,7 @@ describe('D901: the email part of “What these apps get from you” on a wallet
         h.nowMs = T0 + DEVICES_FRESH_MS + 1;
         h.click('home-app-email-show');
       }
-      for (let i = 0; i < 100 && !h.calls.some((c) => c.method === 'POST'); i++) await new Promise((r) => setImmediate(r));
+      await turnsUntil(() => h.calls.some((c) => c.method === 'POST'), 'the stop sent');
       expect(h.calls.filter((c) => c.method === 'GET')).toHaveLength(1);
       release(json(200, which === 'email' ? { state: 'declined', revoked: 1 } : { revoked: true }));
       await h.idle();
@@ -1046,7 +1057,7 @@ describe('D901: the email part of “What these apps get from you” on a wallet
     let release: (r: Response) => void = () => {};
     h.answer = () => new Promise<Response>((r) => (release = r));
     h.click('home-stop-email-app-s1-app_sodax1-confirm-go');
-    for (let i = 0; i < 100 && !h.calls.some((c) => c.method === 'POST'); i++) await new Promise((r) => setImmediate(r));
+    await turnsUntil(() => h.calls.some((c) => c.method === 'POST'), 'the stop sent');
     h.devices.leaveApp();
     h.mountApp('s2');
     // (Its buttons wait for the stop on its way, so the person is, say, on the part's heading.)

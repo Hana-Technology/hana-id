@@ -4844,6 +4844,11 @@ signs on 146 because of it; later pieces (the `createIntent` reader, the Sonic p
 - **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
   implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
   Sonic router wallet" when it differs. A core test holds `SODAX_SONIC_ROUTER_READING` equal to it.
+  Since the router was read (piece D2; `docs/sodax-sdk-integration.md` section 13): two more records, the code every
+  router wallet delegates to (`sodax-sonic-router-wallet`: the router's slot 0, its code hash, no upgrade opcode)
+  and the router's pending owner (`sodax-sonic-wallet-router-settings`); each names the same reading when it
+  differs (`SONIC_ROUTER_RECORDS`). The reading itself is `packages/core/test/fixtures/sodax-sonic-router-read.json`
+  (`packages/core/test/sodax-sonic-router-read.test.ts`).
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,

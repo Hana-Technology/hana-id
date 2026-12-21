@@ -46,6 +46,7 @@ import {
   safeCall,
   mappingSlot,
   readingsOn,
+  SONIC_ROUTER_RECORDS,
   checksumAddress,
   safeTransactionList,
   stellarSetting,
@@ -122,6 +123,9 @@ const HAM_SETTINGS = stored.find((p) => p.id === 'sodax-hub-asset-manager-settin
 const VALIDATORS_SONIC = stored.find((p) => p.id === 'sodax-message-validators-sonic')!;
 const VALIDATORS_BASE = stored.find((p) => p.id === 'sodax-message-validators-base')!;
 const HUB_WALLET = pointed.find((p) => p.id === 'sodax-hub-wallet')!;
+const ROUTER_WALLET = pointed.find((p) => p.id === 'sodax-sonic-router-wallet')!;
+const ROUTER_SETTINGS = stored.find((p) => p.id === 'sodax-sonic-wallet-router-settings')!;
+const ROUTER = proxies.find((p) => p.id === 'sodax-sonic-wallet-router')!;
 const VAULT = proxies.find((p) => p.id === 'sodax-usdc-vault')!;
 const HUB_ASSETS = proxies.filter((p) => p.id.startsWith('sodax-hub-asset-') && p.id !== 'sodax-hub-asset-manager');
 const stellar = RECORD.programs.find((p): p is StellarContractRecord => p.kind === 'stellar-contract')!;
@@ -554,6 +558,65 @@ describe('a difference from the record fails, on every provider that shows it', 
     expect(none.lines.join('\n')).not.toContain('c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
   });
 
+  it('the Sonic router wallet’s code: the router names other code (`updateWalletImplementation`, which every wallet already made follows), the same address with other code, a pending owner named', async () => {
+    const CARRIES = 'it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING)';
+    const NEW = '0x7777777777777777777777777777777777777777';
+    expect(ROUTER_WALLET).toMatchObject({ kind: 'evm-pointed-code', network: 'sonic', holder: ROUTER.proxy, slot: '0x0', upgradeOpcodes: [] });
+    expect(ROUTER_SETTINGS).toMatchObject({ kind: 'evm-storage', network: 'sonic', contract: ROUTER.proxy });
+    const repoint = await failsWith(
+      (h) => {
+        for (const x of SONIC) {
+          h[x]!.evm!.storage.get(ROUTER_WALLET.holder)!.set(slotKey('0x0'), word(NEW));
+          h[x]!.evm!.code.set(NEW, '0x6080604052600080fd');
+        }
+      },
+      new RegExp(`sodax-sonic-router-wallet: implementation is ${NEW} on ${SONIC_A}, the record says ${ROUTER_WALLET.implementation}`, 'u'),
+      new RegExp(`sodax-sonic-router-wallet: implementation is ${NEW} on ${SONIC_B}`, 'u'),
+      /sodax-sonic-router-wallet: implementationCodeHash is 0x[0-9a-f]{64} on /u,
+    );
+    // Only the router's wallet reading: the hub wallet (another factory's slot 0) is untouched.
+    expect(repoint.affects).toEqual([`sodax-sonic-router-wallet differs or wasn’t read: ${CARRIES}`]);
+    const recoded = await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(ROUTER_WALLET.implementation, '0x6080604052600080fd');
+    }, new RegExp(`sodax-sonic-router-wallet: implementationCodeHash is 0x[0-9a-f]{64} on ${SONIC_A}, the record says ${ROUTER_WALLET.implementationCodeHash}`, 'u'));
+    expect(recoded.affects).toEqual([`sodax-sonic-router-wallet differs or wasn’t read: ${CARRIES}`]);
+    // Code that can delegate: fails under a record of that very code's hash.
+    const DELEGATING = '0x6080604052f4';
+    const d = await checkReviewedPrograms({
+      fetch: world((h) => {
+        for (const x of SONIC) h[x]!.evm!.code.set(ROUTER_WALLET.implementation, DELEGATING);
+      }).fetch,
+      now: NOW,
+      record: { ...RECORD, programs: RECORD.programs.map((p) => (p.id === ROUTER_WALLET.id ? { ...ROUTER_WALLET, implementationCodeHash: codeHash(DELEGATING, 'x') } : p)) },
+    });
+    expect(d.failures).toEqual(SONIC.map((x) => `reviewed-programs sodax-sonic-router-wallet: upgradeOpcodes is DELEGATECALL on ${x}, the record says none`));
+    // A pending owner (`transferOwnership`, the step before the owner changes).
+    const pending = ROUTER_SETTINGS.words.find((w) => w.label === 'pendingOwner')!;
+    const named = await failsWith((h) => setWord(h, SONIC, ROUTER_SETTINGS.contract, pending.slot, word(NEW)), new RegExp(`sodax-sonic-wallet-router-settings: pendingOwner is ${word(NEW)} on ${SONIC_A}, the record says ${ZERO_WORD}`, 'u'));
+    expect(named.affects).toEqual([`sodax-sonic-wallet-router-settings differs or wasn’t read: ${CARRIES}`]);
+  });
+
+  it('the Sonic router’s records equal the reading they were taken from (packages/core/test/fixtures/sodax-sonic-router-read.json)', () => {
+    const read = JSON.parse(readFileSync(join(import.meta.dirname, '../../packages/core/test/fixtures/sodax-sonic-router-read.json'), 'utf8')) as {
+      router: { proxy: string; proxyCodeHash: string; implementation: string; implementationCodeHash: string; owner: string; pendingOwnerSlot: string; pendingOwner: string; walletImplementationSlot: string };
+      wallet: { implementation: string; implementationCodeHash: string; upgradeOpcodes: string[] };
+      ownerSafe: { address: string; threshold: number; owners: string[]; modules: string[]; guard: string; singleton: string; nonce: number };
+    };
+    const R = REVIEWED_PROGRAM_RECORD.programs;
+    expect(R.find((p) => p.id === 'sodax-sonic-wallet-router')).toMatchObject({ kind: 'evm-proxy', proxy: read.router.proxy, proxyCodeHash: read.router.proxyCodeHash, implementation: read.router.implementation, implementationCodeHash: read.router.implementationCodeHash, owner: read.router.owner });
+    expect(R.find((p) => p.id === 'sodax-sonic-router-wallet')).toMatchObject({ holder: read.router.proxy, slot: read.router.walletImplementationSlot, implementation: read.wallet.implementation, implementationCodeHash: read.wallet.implementationCodeHash, upgradeOpcodes: read.wallet.upgradeOpcodes });
+    expect(R.find((p) => p.id === 'sodax-sonic-wallet-router-settings')).toMatchObject({ contract: read.router.proxy, words: [{ label: 'pendingOwner', slot: read.router.pendingOwnerSlot, value: word(read.router.pendingOwner) }] });
+    // The pending owner's slot, derived again: the first word of OpenZeppelin v5's Ownable2Step namespace (ERC-7201).
+    const inner = BigInt(`0x${bytesToHex(keccak_256(new TextEncoder().encode('openzeppelin.storage.Ownable2Step')))}`) - 1n;
+    const outer = BigInt(`0x${bytesToHex(keccak_256(hexToBytes(inner.toString(16).padStart(64, '0'))))}`) & ~0xffn;
+    expect(read.router.pendingOwnerSlot).toBe(`0x${outer.toString(16).padStart(64, '0')}`);
+    // The owner is the Safe the watch already records on Sonic, as it was read with the router.
+    const { nonce, ...safe } = read.ownerSafe;
+    expect(R.find((p) => p.id === 'sodax-owner-safe-sonic')).toMatchObject(safe);
+    expect(read.router.owner).toBe(read.ownerSafe.address);
+    expect(nonce).toBeGreaterThanOrEqual(0);
+  });
+
   it('the opcode reader: PUSH data is skipped, every instruction counted, each name once, an empty answer refused', () => {
     expect(upgradeOpcodes(WALLET_CODE)).toEqual([]);
     expect(upgradeOpcodes('0x7f' + 'f4'.repeat(32) + '00')).toEqual([]);
@@ -799,6 +862,9 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
     expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)']);
     // The Sonic router (piece A1 of the Sonic swaps plan): no reviewed call names it yet, only the router wallet's derivation.
     expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
+    // The router's own records: the code its wallets run (re-pointed by the owner for every wallet at once) and its pending owner.
+    for (const id of ['sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings']) expect(readingsOn(id), id).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
+    expect(SONIC_ROUTER_RECORDS.every((id) => REVIEWED_PROGRAM_RECORD.programs.some((p) => p.id === id))).toBe(true);
     // Each asset manager carries the entries that go to it and the ones it delivers for.
     expect(readingsOn('sodax-asset-manager-base')).toEqual(ALL);
     expect(readingsOn('sodax-asset-manager-stellar')).toEqual(ALL);
@@ -1485,7 +1551,8 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(sonicOnly).toEqual(RECORD.programs.filter((x) => x.kind === 'evm-proxy' && x.network === 'base').map((x) => `reviewed-programs ${x.id}: its owner ${(x as EvmProxyRecord).owner} is no Safe or proxy recorded on "base"`));
     // A hub asset owned by an unrecorded contract; the factory's pointed code and a storage record on something not recorded.
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-asset-base-usdc' && p.kind === 'evm-proxy' ? { ...p, owner: other } : p)))).toEqual([`reviewed-programs sodax-hub-asset-base-usdc: its owner ${other} is no Safe or proxy recorded on "sonic"`]);
-    expect(recordNetworkProblems(withPrograms((p) => (p.kind === 'evm-pointed-code' ? { ...p, holder: other } : p)))).toEqual([`reviewed-programs sodax-hub-wallet: ${other} is no recorded proxy on "sonic"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.kind === 'evm-pointed-code' ? { ...p, holder: other } : p)))).toEqual([`reviewed-programs sodax-sonic-router-wallet: ${other} is no recorded proxy on "sonic"`, `reviewed-programs sodax-hub-wallet: ${other} is no recorded proxy on "sonic"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-sonic-wallet-router-settings' && p.kind === 'evm-storage' ? { ...p, contract: other } : p)))).toEqual([`reviewed-programs sodax-sonic-wallet-router-settings: ${other} is no recorded proxy on "sonic"`]);
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-validators-base' && p.kind === 'evm-storage' ? { ...p, network: 'sonic' } : p)))).toEqual([`reviewed-programs Base: the message layer ${(RECORD.programs.find((x) => x.id === 'sodax-message-layer-base') as EvmProxyRecord).proxy} isn't recorded on it (its proxy and its validator set)`]);
   });
 

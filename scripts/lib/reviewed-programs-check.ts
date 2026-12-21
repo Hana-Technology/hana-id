@@ -490,12 +490,20 @@ function tooFewAnswers(out: CheckState, line: string): void {
 /**
  * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
  * name it, the partner fee row (piece D) when it is the intents contract the fee was read from, and the Sonic router
- * wallet's derivation when it is the router that derivation was read from.
+ * wallet's derivation when it is the router that derivation was read from or one of the router's own records (the
+ * code its wallets run, its pending owner).
  */
 export function readingsOn(id: string): string[] {
   const calls = REVIEWED_PROGRAMS.filter((e) => e.code.includes(id)).map((e) => e.id);
-  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(id === SODAX_SONIC_ROUTER_READING.code ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : [])];
+  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(SONIC_ROUTER_RECORDS.includes(id) ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : [])];
 }
+
+/**
+ * The records the Sonic router wallet rests on: the router, the code every wallet it makes delegates to (the router's
+ * slot 0, which its owner re-points in one transaction for the wallets already made too), and the router's pending
+ * owner. A change in any of them names the reading.
+ */
+export const SONIC_ROUTER_RECORDS: readonly string[] = [SODAX_SONIC_ROUTER_READING.code, 'sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings'];
 
 const show = (v: unknown): string =>
   v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))).join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);

@@ -232,7 +232,10 @@ as a private window would have them, Remove from that line, and one line in Home
 then only the second: Home needs both to agree) and Try again. Every page on the sign-in origin (Home and the sign-in
 windows) fails on a CSP violation, an uncaught error or a console error other than the two browser lines the spec names
 exactly (`ALLOWED_BROWSER_LINES`: the D347 signal refused when its opener isn't a vault frame, and Firefox's aborted
-font download of the origin's own IBM Plex files). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens at 390 px, light (D875's `home-sign-ins-member-older` and
+font download of the origin's own IBM Plex files), and one uncaught "error" that is the browser's own notice, matched as
+the whole message (`RESIZE_OBSERVER_DEFERRED`, "ResizeObserver loop completed with undelivered notifications.": a size
+change the browser delivers one frame later; seen once in CI on Linux WebKit, in a frame where Home's observers wrote
+nothing). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens at 390 px, light (D875's `home-sign-ins-member-older` and
 `sign-in-older-line` among them).
 D902 (D898 option B): a waiting email in a wallet on the shared Google client shows Home's own **Cancel this link**
 (44 px on a phone; no "sign out of it first"); the confirmation and Go back; another tab and back keeps the step, the

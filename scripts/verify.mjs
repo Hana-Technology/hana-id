@@ -481,6 +481,15 @@ export const SANDBOX_TEST_THREADS = 8;
 export const SANDBOX_CRATE = 'contracts/integration-tests';
 
 /**
+ * The temp folder the sandbox suite's tests run with (TMPDIR). The near-sandbox crate (via near-workspaces) writes a
+ * `near-sandbox-port<port>.lock` file into the temp folder for every port it tries and never removes it, and a
+ * sandbox node killed mid-run leaves its `.tmp…` home behind: thousands of entries in the shared temp folder. One
+ * fixed folder for every run of every checkout keeps them out of it, and still shares the port locks between
+ * concurrent runs (they only work when every run uses the same folder). At most one file per port, so it stays bounded.
+ */
+export const sandboxTmp = (root = tmpdir()) => join(root, 'hana-near-sandbox');
+
+/**
  * The near-sandbox binary the sandbox lanes run (OPER-8). Without NEAR_SANDBOX_BIN_PATH, near-workspaces' build
  * script downloads it with no checksum (over rustls-webpki 0.103.17 since near-workspaces 0.24; RUSTSEC-2026-0382 was
  * 0.103.13's), and the tests then run it. So verify never lets it download: it runs only a binary whose SHA-256 is
@@ -1001,7 +1010,7 @@ export function plan({
   // One retry for a failing test (D985): vitest's own, through scripts/vitest-retry.mjs.
   const vitest = (c) => ({ ...c, env: { ...c.env, [RETRY_ENV]: '1' }, retry: 'vitest' });
   // The sandbox suite's tests: verify reruns the failed ones once (cargoRetry); every target runs to its end first.
-  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, {}, 'cargo');
+  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, { TMPDIR: sandboxTmp() }, 'cargo');
   const recursive = (script, s, concurrency, env = {}) =>
     cmd('pnpm', ['-r', ...(s.all ? [] : s.names.flatMap((n) => ['--filter', n])), `--workspace-concurrency=${concurrency}`, '--reporter=append-only', script], '.', env);
   const count = (s) => (s.all ? 'all packages' : `${s.names.length} package${s.names.length === 1 ? '' : 's'}`);
@@ -2072,6 +2081,7 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
     }
     console.log(`verify: near-sandbox: ${bin.path} (${bin.how})`);
     process.env.NEAR_SANDBOX_BIN_PATH = bin.path;
+    mkdirSync(sandboxTmp(), { recursive: true, mode: 0o700 });
   }
   const runId = `${new Date().toISOString()} pid ${process.pid}`;
   const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools: () => toolFingerprint(), settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });

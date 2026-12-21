@@ -108,6 +108,7 @@ interface VerifyModule {
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
+  sandboxTmp(root?: string): string;
   sandboxCachePath(version?: string, home?: string): string;
   sandboxCopies(checkout: string, version?: string): string[];
   sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; cache?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
@@ -535,6 +536,17 @@ describe('the plan', () => {
     expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1', HANA_TEST_RETRY: '1' });
     expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test allocator --test email --test fingerprints --test guestbook --test layouts --test passkeys --test webauthn ${T}`, 'cargo test --locked --doc']);
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
+  });
+
+  it('sandbox e2e: every cargo test that starts a sandbox runs with TMPDIR in one fixed folder, so the crate\'s port lock files stay out of the shared temp folder', () => {
+    const p = plan('full', null);
+    expect(V.sandboxTmp()).toBe(join(tmpdir(), 'hana-near-sandbox'));
+    expect(V.sandboxTmp('/t')).toBe('/t/hana-near-sandbox');
+    const starts = p.steps.filter((s) => /^sandbox(?:-|$)/u.test(s.id)).flatMap((s) => s.run).filter((c) => c.cmd === 'cargo' && c.args.includes('--no-fail-fast'));
+    expect(starts.length).toBe(4);
+    for (const c of starts) expect(c.env).toEqual({ TMPDIR: V.sandboxTmp() });
+    // The failed tests' one rerun keeps the command's env.
+    expect(V.cargoRerun(starts[0]!, { target: ['--test', 'e2e'], names: ['a'] }).env).toEqual({ TMPDIR: V.sandboxTmp() });
   });
 
   it('sandbox e2e without a working cargo: tests/*.rs and tests/*/main.rs, as Cargo discovers them', () => {

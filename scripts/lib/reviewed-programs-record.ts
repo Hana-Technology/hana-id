@@ -815,6 +815,18 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementation: '0x6695855f185e917b593d29b49fffeca02df6b512',
       implementationCodeHash: '0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd',
     }),
+    // The router a Sonic user's own Sodax wallet derives from (sodaxSonicRouterWallet, SODAX_SONIC_ROUTER_READING):
+    // read 2026-12-21 at Sonic blocks 84,401,151 (Sonic Labs) and 84,401,159 (PublicNode), agreeing. A changed
+    // implementation could change that derivation, so a Sonic-start swap rests on it.
+    proxy({
+      id: 'sodax-sonic-wallet-router',
+      name: 'Sodax Sonic Router',
+      network: 'sonic',
+      proxy: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0x6325cdcbfa700ce5bf662e273a65a54ad1d435fa',
+      implementationCodeHash: '0x6f46bfb818e45977e78368d44c3226b475fe66d97a1d8b4c8bc70beb7a53f7d2',
+    }),
     proxy({
       id: 'sodax-hub-asset-manager',
       name: 'Sodax Hub Asset Manager',

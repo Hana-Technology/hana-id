@@ -18,7 +18,7 @@ import { MAINNET_DEMO, assessMainnetDemo } from '../src/mainnet-demo.ts';
 import { REVIEWED_PROGRAMS, SODAX_SONIC_BRIDGE_READING } from '../src/reviewed-programs.ts';
 import { decodeFunctionData as coreDecode, parseFunctionSignature } from '../src/decode/abi.ts';
 import { SODAX, bridgeReading, checkBridgeVaultCalls, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
-import { SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
+import { SODAX_BRIDGE_VAULTS, SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_SONIC, SODAX_SONIC_ROUTER_READING, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import { SODAX_SONIC_USDC, type SodaxSonicBridgeOptions, readSodaxSonicBridge } from '../src/sodax-sonic-bridge.ts';
 
@@ -40,6 +40,12 @@ const WALLETS = { evm: EVM_USER, stellar: STELLAR_USER, solana: SOLANA_USER, sui
 /** The demo's listing with Sonic's tokens as its `hub` member: what a caller of this reader will pass. */
 const LISTING = { ...MAINNET_DEMO, hub: SODAX_SONIC_TOKENS };
 const OPTIONS: SodaxSonicBridgeOptions = { listing: LISTING, receivers: { wallets: WALLETS } };
+/**
+ * The same listing without Sonic's USDT in its `hub` member: it reads the USDC vault only (the USDT bridge piece), as every
+ * listing did before. LISTING lists Sonic's USDT, so it also reads the USDT vault; a USDT route against the USDC
+ * vault's calls is then refused as a crossing (test/sodax-usdt-bridge.test.ts reads the USDT bridge itself).
+ */
+const USDC_ONLY = { ...MAINNET_DEMO, hub: { ...SODAX_SONIC_TOKENS, tokens: Object.fromEntries(Object.entries(SODAX_SONIC_TOKENS.tokens).filter(([a]) => a.toLowerCase() !== '0x6047828dc181963ba44974801ff68e538da5eaf9')) } };
 const ROUTER_WALLET = sodaxSonicRouterWallet(EVM_USER) as Hex;
 const USDC = SODAX_SONIC_USDC.address as Hex;
 const USDT = '0x6047828dc181963ba44974801FF68e538dA5eaF9' as Hex;
@@ -271,17 +277,15 @@ describe('call 1: the user’s own router wallet pulls the amount from the user,
   });
 
   it('refuses a pull of another token (USDT, wS), or of nothing', () => {
-    for (const token of [USDT, WS, member('base'), OTHER_EVM]) {
-      expect(
-        read(
-          withLegs(TO_BASE, (l) => {
-            l[0]!.addr = token;
-            return l;
-          }),
-        ),
-        token,
-      ).toEqual(unread('unknown_call', 'a bridge of an asset other than USDC'));
-    }
+    const pullOf = (token: Hex) =>
+      withLegs(TO_BASE, (l) => {
+        l[0]!.addr = token;
+        return l;
+      });
+    for (const token of [WS, member('base'), OTHER_EVM]) expect(read(pullOf(token)), token).toEqual(unread('unknown_call', 'a bridge of an asset other than USDC or USDT'));
+    for (const token of [USDT, WS, member('base'), OTHER_EVM]) expect(read(pullOf(token), { listing: USDC_ONLY }), token).toEqual(unread('unknown_call', 'a bridge of an asset other than USDC'));
+    // USDT pulled, then the USDC bridge's calls: its approval is on another contract than the token pulled.
+    expect(read(pullOf(USDT))).toEqual(unread('unknown_call', 'a bridge call on another contract'));
     expect(read(withLegs(TO_BASE, (l) => l.map((x, i) => (i === 0 ? { ...x, args: [x.args[0]!, x.args[1]!, 0n] } : i < 3 ? { ...x, args: [x.args[0]!, 0n] } : i === 3 ? { ...x, args: [x.args[0]!, 0n] } : { ...x, args: [x.args[0]!, x.args[1]!, 0n, x.args[3]!] }))))).toEqual(unread('unknown_call', 'a bridge of nothing'));
   });
 
@@ -328,14 +332,16 @@ describe('calls 2 to 5: the bridge’s vault calls (the deposit reader’s own c
       expect(read(approveOn), token).toEqual(unread('unknown_call', 'a bridge call on another contract'));
       expect(read(withArg(TO_BASE, 2, 0, token)), token).toEqual(unread('unknown_call', 'a bridge deposit that differs from the deposit'));
     }
-    // All three on USDT together: still not Sonic's USDC.
+    // All three on USDT together: still not Sonic's USDC; and with the USDT vault read, the approval names the USDC
+    // vault, not USDT's (nothing crosses vaults).
     const allUsdt = withLegs(TO_BASE, (l) => {
       l[0]!.addr = USDT;
       l[1]!.addr = USDT;
       l[2]!.args[0] = USDT;
       return l;
     });
-    expect(read(allUsdt)).toEqual(unread('unknown_call', 'a bridge of an asset other than USDC'));
+    expect(read(allUsdt, { listing: USDC_ONLY })).toEqual(unread('unknown_call', 'a bridge of an asset other than USDC'));
+    expect(read(allUsdt)).toEqual(unread('unknown_call', 'a bridge approval that differs from the deposit'));
   });
 
   it('refuses an approval to another spender: the router wallet, the intents contract, the hub asset manager, a stranger', () => {
@@ -420,7 +426,7 @@ describe('the shared vault-call check, called directly', () => {
   // It is exported for this reader, so it counts the calls itself rather than trusting the caller.
   const [list] = coreDecode(parseFunctionSignature('route((address,uint256,bytes)[])'), Buffer.from(TO_BASE.tx.data.slice(2), 'hex'));
   const items = list!.kind === 'array' ? list!.items : [];
-  const src = { hubAsset: USDC, decimals: 6, network: 'sonic' };
+  const src = { hubAsset: USDC, decimals: 6, network: 'sonic', vault: SODAX_BRIDGE_VAULTS[0]! };
   const check = (calls: typeof items) => bridgeReading(() => checkBridgeVaultCalls(calls, src, 5_000_000n, { wallets: WALLETS }, LISTING));
   it('reads exactly four calls, and refuses three, five or none', () => {
     expect(items.length).toBe(5);

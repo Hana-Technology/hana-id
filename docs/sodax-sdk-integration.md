@@ -367,6 +367,15 @@ delivered)` on Sonic's USDC token (not the hub asset manager's `transfer`). Jour
 for a caller whose listing's `hub` member lists Sonic's USDC: every amount exact, the recipient the user's own EVM
 address. No listing has the member yet, so a partner window and the demo still refuse it.
 
+**USDT bridges (the USDT bridge piece).** Sodax's USDT bridges go through its sodaUSDT vault `0xbDf1…e876` (the sodaUSDC vault's
+code at another address, the same owner): `bridge.createBridgeIntent` builds the USDC bridge's calls with the vault and
+the tokens changed. The vault holds at most a set amount of each member in total (`maxDeposit`; Base's USDT had about
+6,864 USDT of room on 2026-12-21), not a set amount per deposit. In raw mode the SDK also builds a bridge between a
+USDT token and a USDC token (it deposits into one vault and withdraws from the other); on chain that withdrawal spends
+shares the wallet doesn't hold, and Journear refuses it. Journear's shared reader reads a USDT bridge (Base or
+Arbitrum to Sonic, Sonic to Base or Arbitrum, Base to Arbitrum and back) only for a caller whose listing's `hub`
+member lists Sonic's USDT. No listing has it yet, so a partner window and the demo still refuse every USDT bridge.
+
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
 shown for them:

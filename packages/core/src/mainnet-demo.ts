@@ -39,7 +39,7 @@ import { liveSolanaRoute } from './solana/sodax-entry.ts';
 import { sodaxRouteTo } from './sodax-route.ts';
 import { SOLANA_SODAX_NEEDS_DATA } from './solana/sodax-transaction.ts';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from './known-tokens.ts';
-import { SODAX_HUB_DESTINATION, SODAX_NETWORKS } from './sodax-networks.ts';
+import { SODAX_HUB_DESTINATION, SODAX_NETWORKS, SODAX_USDT_VAULT_HUB_MEMBER } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 import { SODAX_SONIC_USDC, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
@@ -625,6 +625,17 @@ const unpriced = (what: string): never => {
 };
 
 const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+/**
+ * `demo` with Sonic's USDT left out of its own `hub` member's own `tokens`, for the reader of a bridge from Sonic: the
+ * demo moves no USDT, so that reader never reads the USDT bridge for it (its gate is the `hub` member listing Sonic's
+ * USDT). Only the `hub` member differs; a demo without one, or without Sonic's USDT there, is `demo` itself.
+ */
+function withoutUsdtBridge(demo: MainnetDemoConfig): MainnetDemoConfig {
+  const hub = Object.hasOwn(demo, 'hub') ? demo.hub : undefined;
+  if (hub === undefined || !Object.hasOwn(hub, 'tokens') || !Object.keys(hub.tokens).some((a) => eq(a, SODAX_USDT_VAULT_HUB_MEMBER.hubAsset))) return demo;
+  const tokens = Object.fromEntries(Object.entries(hub.tokens).filter(([a]) => !eq(a, SODAX_USDT_VAULT_HUB_MEMBER.hubAsset)));
+  return { ...demo, hub: { ...hub, tokens } };
+}
 
 // ---- the Sodax deposit, read by the shared reader (sodax-deposit.ts) ----
 
@@ -744,11 +755,14 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   // included. Valued as a deposit of the USDC amount the user's router wallet pulls, plus the fee at its most (above).
   // Any other call to it (a swap through the router, any other list of calls) is `mainnet_demo_unknown_call`.
   if (chain.sodaxRouter !== undefined && eq(to, chain.sodaxRouter)) {
-    const r = readSodaxSonicBridge(tx, ctx.signer, { listing: ctx.demo, ...(ctx.recipients !== undefined ? { receivers: ctx.recipients } : {}) });
+    // USDC only: the reader is given the demo's listing without Sonic's USDT in its `hub` member, so it never reads the
+    // USDT bridge and a route of USDT is "a bridge of an asset other than USDC"; the symbol is checked again below.
+    const r = readSodaxSonicBridge(tx, ctx.signer, { listing: withoutUsdtBridge(ctx.demo), ...(ctx.recipients !== undefined ? { receivers: ctx.recipients } : {}) });
     if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a bridge');
     if (r.kind === 'unread') return refuse(r);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic (as for a swap from Sonic, above).
     if (heldBackFromSonic(r.bridge.toChain)) return cantValue('no live review for a bridge from Sonic to Solana or Sui');
+    if (r.bridge.symbol !== 'USDC') unknownCall('a bridge of an asset other than USDC');
     if (ctx.found) unknownCall('more than one bridge or swap in a request');
     ctx.found = { bridge: r.bridge };
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
@@ -1190,7 +1204,7 @@ const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_D
  * at ETH's), never at its own `priceUsdMicros` or by its symbol. `unlisted` (nothing to value it with) is refused.
  */
 export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
-  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, terms.outputToken))?.[1];
+  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}).find(([a]) => eq(a, terms.outputToken))?.[1];
   if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
   if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });

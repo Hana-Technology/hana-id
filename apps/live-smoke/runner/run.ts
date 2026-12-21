@@ -24,10 +24,14 @@ export const contextOptionsFor = (headless: boolean): ContextOptions => Object.f
 
 export type Launch = (engine: EngineName, profileDir: string, options: ContextOptions) => Promise<BrowserContext>;
 
-/** Playwright's debug switches: they log or pause with what the browser does, so sign-in refuses to run under them. */
+/**
+ * Debug switches: Playwright's logging (any DEBUG pattern can match its `pw:` namespaces, `*` included, and `pw:api`
+ * prints typed values) or its inspector would show the sign-in. Sign-in refuses to run under any of them.
+ */
 export function debugFlagsSet(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.PWDEBUG) return 'PWDEBUG is set';
-  if (env.DEBUG && /pw:/u.test(env.DEBUG)) return 'DEBUG names pw:';
+  if (env.DEBUG) return 'DEBUG is set';
+  if (env.DEBUG_FILE) return 'DEBUG_FILE is set';
   return null;
 }
 

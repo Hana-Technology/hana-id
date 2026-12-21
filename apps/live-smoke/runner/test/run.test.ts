@@ -118,9 +118,11 @@ describe('runSmoke', () => {
   });
 
   it('refuses to sign in under Playwright\'s debug switches', async () => {
-    expect(debugFlagsSet({ DEBUG: 'pw:api' })).toMatch(/pw:/u);
-    expect(debugFlagsSet({ PWDEBUG: '1' })).toMatch(/PWDEBUG/u);
-    expect(debugFlagsSet({ DEBUG: 'vite:*' })).toBeNull();
+    for (const v of ['*', 'pw*', 'pw:api', 'vite:*']) expect(debugFlagsSet({ DEBUG: v }), v).toBe('DEBUG is set');
+    expect(debugFlagsSet({ PWDEBUG: '1' })).toBe('PWDEBUG is set');
+    expect(debugFlagsSet({ DEBUG_FILE: '/tmp/x' })).toBe('DEBUG_FILE is set');
+    expect(debugFlagsSet({})).toBeNull();
+    expect(debugFlagsSet({ DEBUG: '' })).toBeNull();
     let signIns = 0;
     const out = await runSmoke(opts({ env: { DEBUG: 'pw:browser' }, launch: async () => fakeBrowser('signed-out').context, signIn: async () => (signIns++, { ok: true, address: '0xabc' }) }));
     expect(out.results[0]?.verdict).toMatchObject({ kind: 'harness', reason: expect.stringContaining('sign-in refused') });

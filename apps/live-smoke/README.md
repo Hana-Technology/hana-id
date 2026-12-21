@@ -42,7 +42,7 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
   `runner/engines.ts` (`chromium` only for now).
 - Signs in only when the page shows `signed-out`, through `signIn(page, ctx): Promise<SignInResult>`
   (`runner/signin-seam.ts`); the helper itself goes in `runner/signin/index.ts` (export `signIn`). A `signed-out`
-  must hold for 1.5 s first; sign-in is refused under `PWDEBUG` or `DEBUG=pw:…`. Contexts never record video, HAR,
+  must hold for 1.5 s first; sign-in is refused while `DEBUG`, `PWDEBUG` or `DEBUG_FILE` is set. Contexts never record video, HAR,
   traces or screencasts.
 - Counts every request by host (`runner/ledger.ts`: no path, query, header or body), caps provider hosts per run
   (`runner/budget.json`), refuses to start within 20 minutes of its last start (`--force` overrides), never retries

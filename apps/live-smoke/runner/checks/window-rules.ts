@@ -40,10 +40,12 @@ export function signedOnce(o: CallOutcome): { met: boolean; expectation: string 
 /** Closed in time: exactly one result, `rejected` with code 4001, within CLOSE_4001_MAX_MS of the close. */
 export function closedIn(o: CallOutcome, ms: number | null): { met: boolean; expectation: string } {
   const rejected = o.results.length === 1 && o.results[0] === 'rejected' && o.code === '4001';
-  const inTime = ms !== null && ms <= CLOSE_4001_MAX_MS;
   const got = o.results.length ? `${o.results.join(', ')}${o.code ? ` (code ${o.code})` : ''}` : 'no result';
-  const when = ms === null ? `not within ${CLOSE_4001_MAX_MS} ms` : `after ${ms} ms`;
-  return { met: rejected && inTime, expectation: `"rejected" with code 4001 within ${CLOSE_4001_MAX_MS} ms of the close; got ${got} ${when}` };
+  const expected = `"rejected" with code 4001 within ${CLOSE_4001_MAX_MS} ms of the close`;
+  // No time is a miss, never a pass: the result didn't come within the bound.
+  if (ms === null || !Number.isFinite(ms) || ms < 0) return { met: false, expectation: `${expected}; got ${got} not within ${CLOSE_4001_MAX_MS} ms` };
+  const when = `after ${ms} ms`;
+  return { met: rejected && ms <= CLOSE_4001_MAX_MS, expectation: `"rejected" with code 4001 within ${CLOSE_4001_MAX_MS} ms of the close; got ${got} ${when}` };
 }
 
 /**

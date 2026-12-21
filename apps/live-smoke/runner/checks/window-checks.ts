@@ -47,8 +47,6 @@ const pending = async (page: Page): Promise<boolean> => (await page.locator(`but
 
 /** Opens the window with the request on show (Approve and the message visible); null if it never got there. */
 async function requestOnShow(page: Page): Promise<Page | null> {
-  // A window left open by an earlier check (it says "Approved") would be reused for this request, not a new one.
-  for (const other of page.context().pages()) if (other !== page) await other.close().catch(() => {});
   const popup = await openCallWindow(page, CALL);
   if (!popup) return null;
   if (await showsRequest(popup, 20_000)) return popup;
@@ -75,11 +73,22 @@ async function approveAndRead(page: Page, popup: Page, read: () => Promise<CallO
   return read();
 }
 
-/** Leaves no window behind: one still open is closed, and its 4001 awaited, so the next check's click is not ignored. */
+/**
+ * Leaves no window behind: one still open is closed, and a call still running is given its 4001, so the next check's
+ * click is not ignored (the page ignores a click while its call runs).
+ */
 async function closeLeftOver(page: Page, popup: Page | null): Promise<void> {
-  if (!popup || popup.isClosed()) return;
-  await popup.close().catch(() => {});
+  if (popup && !popup.isClosed()) await popup.close().catch(() => {});
   if (await pending(page)) await callResult(page, CALL, CLOSE_4001_MAX_MS).catch(() => null);
+}
+
+/**
+ * Before a check watches the page: every window an earlier check left open is closed, each 4001 awaited. A window
+ * left open (it says "Approved") would be reused for the next request, not a new one opened.
+ */
+async function clearWindows(page: Page): Promise<void> {
+  for (const other of page.context().pages()) if (other !== page) await closeLeftOver(page, other);
+  if (await pending(page)) await closeLeftOver(page, null);
 }
 
 type Mark = ReturnType<CheckContext['ledger']['mark']>;
@@ -94,6 +103,7 @@ export const windowReloadCheck: SmokeCheck = {
   async run(ctx) {
     const { page } = ctx;
     const seen = ctx.ledger.mark();
+    await clearWindows(page);
     const read = await watchResults(page, CALL);
     const popup = await requestOnShow(page);
     try {
@@ -107,8 +117,10 @@ export const windowReloadCheck: SmokeCheck = {
 async function reloadAndApprove(ctx: CheckContext, seen: Mark, read: () => Promise<CallOutcome>, popup: Page | null): Promise<Verdict> {
   const { page } = ctx;
   if (!popup) return verdictOf(ctx, seen, false, 'an approval window showing the personal_sign request');
-  await popup.reload();
-  if (!(await showsRequest(popup, RELOAD_SHOW_MS))) return verdictOf(ctx, seen, false, `the same request shown again within ${RELOAD_SHOW_MS} ms of the reload`);
+  // Timed from before the reload: the request must be back on show within the bound of the person pressing reload.
+  const at = Date.now();
+  if (!(await popup.reload({ waitUntil: 'commit', timeout: RELOAD_SHOW_MS }).then(() => true, () => false))) return verdictOf(ctx, seen, false, `the window reloading within ${RELOAD_SHOW_MS} ms`);
+  if (!(await showsRequest(popup, Math.max(1, RELOAD_SHOW_MS - (Date.now() - at))))) return verdictOf(ctx, seen, false, `the same request shown again within ${RELOAD_SHOW_MS} ms of the reload`);
   await popup.waitForTimeout(PENDING_HOLD_MS);
   if (!(await pending(page))) {
     const o = await read();
@@ -124,15 +136,20 @@ export const windowCloseCheck: SmokeCheck = {
   async run(ctx) {
     const { page } = ctx;
     const seen = ctx.ledger.mark();
+    await clearWindows(page);
     const read = await watchResults(page, CALL);
     const popup = await requestOnShow(page);
-    if (!popup) return verdictOf(ctx, seen, false, 'an approval window showing the personal_sign request');
-    await popup.close();
-    const at = Date.now();
-    const ms = await callResult(page, CALL, CLOSE_4001_MAX_MS).then(() => Date.now() - at, () => null);
-    await page.waitForTimeout(SETTLE_MS);
-    const closed = closedIn(await read(), ms);
-    return verdictOf(ctx, seen, closed.met, closed.expectation);
+    try {
+      if (!popup) return verdictOf(ctx, seen, false, 'an approval window showing the personal_sign request');
+      await popup.close();
+      const at = Date.now();
+      const ms = await callResult(page, CALL, CLOSE_4001_MAX_MS).then(() => Date.now() - at, () => null);
+      await page.waitForTimeout(SETTLE_MS);
+      const closed = closedIn(await read(), ms);
+      return verdictOf(ctx, seen, closed.met, closed.expectation);
+    } finally {
+      await closeLeftOver(page, popup);
+    }
   },
 };
 
@@ -142,6 +159,7 @@ export const windowTryAgainCheck: SmokeCheck = {
   async run(ctx) {
     const { page } = ctx;
     const seen = ctx.ledger.mark();
+    await clearWindows(page);
     const read = await watchResults(page, CALL);
     const popup = await requestOnShow(page);
     try {
@@ -175,7 +193,10 @@ async function failThenTryAgain(ctx: CheckContext, seen: Mark, read: () => Promi
   });
   const failures = () => withoutOwnAborts(seen.failures(), authHost, aborted);
 
-  await popup.reload().catch(() => null);
+  if (!(await popup.reload({ waitUntil: 'commit', timeout: LINE_SHOW_MS }).then(() => true, () => false))) {
+    blocking = false;
+    return verdictOf(ctx, seen, false, `the window reloading within ${LINE_SHOW_MS} ms`, failures());
+  }
   const line = popup.locator(`#${LOAD_FAILED_ID}`);
   const again = line.getByRole('button', { name: LOAD_FAILED_TEXT.button, exact: true });
   try {
@@ -199,7 +220,7 @@ async function failThenTryAgain(ctx: CheckContext, seen: Mark, read: () => Promi
   // The network is back; the person presses Try again.
   blocking = false;
   await popup.unroute(pattern);
-  await again.click();
+  if (!(await again.click({ timeout: 5_000 }).then(() => true, () => false))) return verdictOf(ctx, seen, false, `"${LOAD_FAILED_TEXT.button}" pressable`, failures());
   if (!(await showsRequest(popup, 20_000))) {
     const limit = tryAgainHarnessLimit(ctx.engine, await line.isVisible().catch(() => false));
     return limit ?? verdictOf(ctx, seen, false, 'the same request shown again after Try again', failures());

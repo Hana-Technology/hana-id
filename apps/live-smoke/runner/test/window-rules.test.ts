@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultChecks } from '../checks/index.ts';
 import { windowChecks } from '../checks/window-checks.ts';
-import { CLOSE_4001_MAX_MS, RELOAD_SHOW_MS, closedIn, isOneSignature, signedOnce, tryAgainHarnessLimit, withoutOwnAborts } from '../checks/window-rules.ts';
+import { CLOSE_4001_MAX_MS, FAILED_LOADS, PENDING_HOLD_MS, RELOAD_SHOW_MS, SETTLE_MS, closedIn, isOneSignature, signedOnce, tryAgainHarnessLimit, withoutOwnAborts } from '../checks/window-rules.ts';
 import { classify, mayRetry } from '../verdicts.ts';
 import { ORIGINS } from './fixtures.ts';
 
@@ -24,6 +24,17 @@ describe('timing bounds', () => {
     expect(CLOSE_4001_MAX_MS).toBeLessThanOrEqual(6_000);
   });
   it('a reloaded window shows its request within 2 s', () => expect(RELOAD_SHOW_MS).toBe(2_000));
+  it('the request is held pending 3 s, a second result watched for 1.5 s, and a failing window loads twice', () => {
+    expect(PENDING_HOLD_MS).toBe(3_000);
+    expect(SETTLE_MS).toBe(1_500);
+    expect(FAILED_LOADS).toBe(2);
+  });
+  it('a missing or impossible time fails even with the right result', () => {
+    const rejected = { results: ['rejected'], code: '4001', output: 'User rejected' };
+    expect(closedIn(rejected, null)).toMatchObject({ met: false, expectation: expect.stringContaining(`not within ${CLOSE_4001_MAX_MS} ms`) });
+    expect(closedIn(rejected, Number.NaN).met).toBe(false);
+    expect(closedIn(rejected, -1).met).toBe(false);
+  });
   it('a 4001 at the bound passes, one past it or none at all fails', () => {
     const rejected = { results: ['rejected'], code: '4001', output: 'User rejected' };
     expect(closedIn(rejected, 2_900).met).toBe(true);
@@ -58,6 +69,17 @@ describe('verdicts', () => {
     expect(withoutOwnAborts([own, own, { host: 'near-one.test', timedOut: true }], 'auth.ours.test', 2)).toEqual([{ host: 'near-one.test', timedOut: true }]);
     expect(withoutOwnAborts([own, own, { host: 'auth.ours.test', timedOut: true }], 'auth.ours.test', 2)).toEqual([{ host: 'auth.ours.test', timedOut: true }]);
     expect(withoutOwnAborts([own, own, own], 'auth.ours.test', 2)).toEqual([own]);
+  });
+  it('each guard holds with the check\'s own failures not first: another host, a timeout and CORS are kept', () => {
+    const own = { host: 'auth.ours.test', timedOut: false };
+    const other = { host: 'vault.ours.test', timedOut: false };
+    const slow = { host: 'auth.ours.test', timedOut: true };
+    const cors = { host: 'auth.ours.test', timedOut: false, cors: true };
+    expect(withoutOwnAborts([other, own, own], 'auth.ours.test', 2)).toEqual([other]);
+    expect(withoutOwnAborts([slow, own, own], 'auth.ours.test', 2)).toEqual([slow]);
+    expect(withoutOwnAborts([cors, own, own], 'auth.ours.test', 2)).toEqual([cors]);
+    expect(withoutOwnAborts([other, slow, cors, own], 'auth.ours.test', 2)).toEqual([other, slow, cors]);
+    expect(withoutOwnAborts([own, other], 'auth.ours.test', 0)).toEqual([own, other]);
   });
   it('a miss with every host answering is ours, and never retried', () => {
     const v = classify({ ...ev, responses: [{ host: 'vault.ours.test', status: 200 }], expectationMet: false, expectation: 'x' });

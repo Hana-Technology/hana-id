@@ -11402,8 +11402,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Checks are registered in `runner/checks/index.ts`, and run in this order. All use the page's `personal_sign`
     button, which makes no provider call:
     - `personal-sign` (the example): Approve, expect `signed`.
-    - `window-reload`: with the request on show, reload the window. The same request must show again within 2 s, still
-      pending 3 s later. Approve: exactly one result reaches the page, `signed`, with one signature.
+    - `window-reload`: with the request on show, reload the window. The same request must show again within 2 s of the
+      reload starting, still pending 3 s later. Approve: exactly one result reaches the page, `signed`, with one signature.
     - `window-close`: with the request on show, close the window. The page must get `rejected` with code 4001 within
       6 s (the local suite's bound is 3 s).
     - `window-try-again`: with the request on show, the window's own script files on the auth origin are blocked
@@ -11411,7 +11411,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
       with the request still pending. The block is lifted, Try again pressed: the same request shows, still pending,
       and Approve signs it once. In Playwright WebKit (later) a line that stays after Try again is a harness verdict.
 
-    These are timing checks and are never retried. Each closes any window left open by an earlier one. A failure is
+    These are timing checks and are never retried. Each first closes any window left open by an earlier one and waits
+    for its 4001, and leaves none open itself. A window that doesn't reload or a Try again that can't be pressed is "ours". A failure is
     "ours" unless the ledger names a provider (the vault's NEAR reads) or one of our hosts; the files the check
     blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`. Tests: `corepack pnpm --filter @hana-id/live-smoke test`
     (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,

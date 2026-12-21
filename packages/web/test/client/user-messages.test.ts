@@ -1,7 +1,7 @@
 // D861: `userMessage`, the plain sentence for the user beside the developer's `message`: one for every code the SDK can
 // reject with, closer ones for known reasons, worked out from the code and `data.reason` only (never from `message` or
 // any other text that came over the port), and plain by D853's word list.
-import { ErrorCode, STRING_ERROR_CODES } from '@hana-id/core';
+import { ErrorCode, STRING_ERROR_CODES, USER_REJECTED_REASONS } from '@hana-id/core';
 import { jargonIn } from '@hana-id/brand/plain-words';
 import { describe, expect, it } from 'vitest';
 import { HanaError, ProviderRpcError, RpcCode, toProviderRpcError } from '../../src/client/errors.ts';
@@ -140,13 +140,18 @@ describe('userMessage (D861)', () => {
       expect(HanaError.from(wire).userMessage).toBe(UNEXPLAINED);
       expect(toProviderRpcError(HanaError.from(wire)).userMessage).toBe(UNEXPLAINED);
     });
-    it('each known reason: `rejected` keeps its line; `window_closed` and `timed_out` have none of their own', () => {
-      expect(userMessageFor(4001, { reason: 'rejected' })).toBe(REJECTED);
-      expect(HanaError.from(userRejected(undefined, 'rejected').toProtocol(true, true)).userMessage).toBe(REJECTED);
-      expect(new ProviderRpcError(4001, 'x', { reason: 'rejected' }).userMessage).toBe(REJECTED);
-      for (const reason of ['window_closed', 'timed_out'] as const) {
-        expect(userMessageFor(4001, { reason }), reason).toBe(UNEXPLAINED);
-        expect(HanaError.from(userRejected(undefined, reason).toProtocol(true, true)).userMessage, reason).toBe(UNEXPLAINED);
+    it('the export window’s 4001s (no reason): the unexplained line; their `message` stays the developer’s', () => {
+      for (const message of ['The export window was closed', 'The export was not started']) {
+        const e = HanaError.from(userRejected(message).toProtocol(true, true));
+        expect(e.message).toBe(message);
+        expect(e.userMessage, message).toBe(UNEXPLAINED);
+      }
+    });
+    it('each known reason keeps the line it had', () => {
+      for (const reason of USER_REJECTED_REASONS) {
+        expect(userMessageFor(4001, { reason }), reason).toBe(REJECTED);
+        expect(HanaError.from(userRejected(undefined, reason).toProtocol(true, true)).userMessage, reason).toBe(REJECTED);
+        expect(new ProviderRpcError(4001, 'x', { reason }).userMessage, reason).toBe(REJECTED);
       }
       // A sign-in window closed during eth_requestAccounts keeps the sign-in's own line.
       const closed = toProviderRpcError(new HanaError('login_cancelled', 'x', { reason: 'popup_closed' }));
@@ -160,9 +165,9 @@ describe('userMessage (D861)', () => {
     expect(e.userMessage).toBe('Journear Passport didn’t allow this. You may need to sign in again.');
     expect(Object.keys(e)).not.toContain('userMessage');
     expect(e).toEqual(new HanaError(4100, 'Click here: evil.example', { reason: 'evil text' }));
-    // A 4001 keeps only a reason it knows; only `rejected` has a closer sentence.
+    // A 4001 keeps only a reason it knows; each known reason has the same sentence.
     const r = HanaError.from({ code: 4001, message: 'Click here: evil.example', data: { reason: 'window_closed' } });
-    expect(r.userMessage).toBe('Not signed. Try again.');
+    expect(r.userMessage).toBe('You rejected this in Journear Passport, or closed it. Nothing was approved.');
     expect(r).toEqual(new HanaError(4001, 'Click here: evil.example', { reason: 'window_closed' }));
     expect(new HanaError('vault_unavailable', 'x', { reason: 'csp_frame_src' }).userMessage).toBe('Journear Passport couldn’t load on this page. Reload the page and try again.');
   });

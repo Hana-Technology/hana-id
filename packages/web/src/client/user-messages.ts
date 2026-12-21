@@ -10,6 +10,7 @@ const P = 'Journear Passport';
 
 const NOTHING_SIGNED = 'Nothing was signed.';
 const WALLET_NOT_OPENED = 'We couldn’t open your wallet. Try again.';
+const NOT_APPROVED = `You rejected this in ${P}, or closed it. Nothing was approved.`;
 const CHECK_STOP = `This didn’t pass ${P}’s safety check, so it was stopped. Nothing was signed. Try again.`;
 const TEST_APP = `This app is a test version, so ${P} lets it use only test networks. ${NOTHING_SIGNED}`;
 const TEST_APP_KIND = `This app is a test version, and ${P} doesn’t sign this kind of request for it. ${NOTHING_SIGNED}`;
@@ -68,8 +69,11 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
 
 /** Closer sentences for some `data.reason` values, by code. */
 const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  // The three reasons the SDK keeps on a 4001 (client/errors.ts).
   [ErrorCode.userRejected]: {
-    rejected: `You rejected this in ${P}, or closed it. Nothing was approved.`,
+    rejected: NOT_APPROVED,
+    window_closed: NOT_APPROVED,
+    timed_out: NOT_APPROVED,
   },
   // D865: the user chose to remove this sign-in from the wallet it was linked to; the window finishes the removal (its
   // code may still be to come), so the sentence is true either way.

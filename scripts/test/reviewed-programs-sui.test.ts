@@ -127,6 +127,18 @@ describe('a new package version fails, before and after Sodax switches the Confi
     expect(r.notices[0]).toMatch(/The check fails on this program/u);
   });
 
+  it("on the real record (Sodax's, trusted) the same new version is a note: verdict ok, nothing fails", async () => {
+    const r = await run(objectTweak(CAP.cap, (o) => ({ ...o, version: o.version + 5n, json: { ...o.json, package: NEW_PACKAGE, version: '12' } })), REVIEWED_PROGRAM_RECORD);
+    expect(r.verdict).toBe('ok');
+    expect(r.failures).toEqual([]);
+    expect(r.trustedNotes).toContain(`reviewed-programs ${CAP.id}: version is 12 on ${HOST(MYSTEN)}, the record says 11`);
+    expect(r.trustedAffects).toEqual([expect.stringMatching(new RegExp(`^${CAP.id} \\(trusted: sodax\\) differs: it carries `, 'u'))]);
+    // One provider only: the two disagree, which fails on a trusted record too.
+    const one = await run(objectTweak(CAP.cap, (o) => ({ ...o, json: { ...o.json, version: '12' } }), [SUISCAN]), REVIEWED_PROGRAM_RECORD);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures.some((f) => f.startsWith(`reviewed-programs ${CAP.id}: the two providers disagree`))).toBe(true);
+  });
+
   it('the Config switched to the new package (`update_package`), or its version gate moved (`migrate`)', async () => {
     const r = await run(objectTweak(CONFIG.object, (o) => ({ ...o, json: { ...o.json, latest_package_id: NEW_PACKAGE.slice(2), version: '8' } })));
     expect(r.failures).toHaveLength(2);

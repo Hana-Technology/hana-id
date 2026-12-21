@@ -504,6 +504,12 @@ export interface TrustField {
   readonly trusted?: TrustedPartner;
 }
 
+/**
+ * Whether a record is a trusted partner's: an allow-list, exactly `'sodax'`. Any other value (false, null, another
+ * name, however it got there) is untrusted, so its differences fail.
+ */
+export const isTrusted = (p: { readonly trusted?: unknown }): boolean => p.trusted === 'sodax';
+
 export type ProgramRecord = (EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | EvmKeyRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord) & TrustField;
 
 export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord | SolanaNetworkRecord;

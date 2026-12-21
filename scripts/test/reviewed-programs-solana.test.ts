@@ -153,6 +153,19 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(owner.failures.some((f) => f.startsWith(`reviewed-programs ${LIMIT.id}: ${HOST(PN)}: ${LIMIT.programData}: not a program-data account`))).toBe(true);
   });
 
+  it("on Sodax's trusted records the same upgrade is a note (exit 0); a disagreement still fails", async () => {
+    const trusted = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+    const r = await run(and(fresh, slotPlus(AM.programData)), undefined, trusted);
+    expect(r.verdict).toBe('ok');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(0);
+    expect(r.trustedNotes).toContain(`reviewed-programs ${AM.id}: lastDeploySlot is ${AM.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${AM.lastDeploySlot}`);
+    expect(r.passed).toContain('solana');
+    const one = await run(and(fresh, slotPlus(AM.programData, [SF])), undefined, trusted);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures).toContain(`reviewed-programs ${AM.id}: the two providers disagree (lastDeploySlot: ${AM.lastDeploySlot} on ${HOST(PN)}, ${AM.lastDeploySlot + 1} on ${HOST(SF)})`);
+    expect(one.passed).not.toContain('solana');
+  });
+
   it('the two providers disagree (one shows an upgrade): fails, exit 1, even though one matches the record', async () => {
     const r = await run(and(fresh, slotPlus(AM.programData, [SF])));
     expect(r.verdict).toBe('failed');

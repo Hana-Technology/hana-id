@@ -10904,11 +10904,12 @@ full check for more than 2 days is switched off, "The 2-day limit" below). Until
 (Sonic's included). A trusted partner's note never stops the session or the deploy: exit 0 goes ahead. Keep the
 output with the deploy's notes.
 
-**A trusted partner's note (D1215).** When a Sodax record differs (an upgrade, other code, a new owner or signer, a
-settings change), the check reads and compares it as before, but prints it under one heading instead of `FAIL`:
+**A trusted partner's note (D1215).** When a value of a Sodax record differs from the record (an upgrade, other code,
+a new owner or signer, a settings change), read the same on every provider that answered, the check prints it under
+one heading instead of `FAIL`:
 
 ```
-Note (trusted partner): N values of a trusted partner's programs (Sodax's) differ from the record or can't be read as recorded. Not a failure: …
+Note (trusted partner): N values of a trusted partner's programs (Sodax's) differ from the record. Not a failure: …
   NOTE reviewed-programs <program>: <value> is X on <provider>, the record says Y
   noted: <program> (trusted: sodax) differs: it carries <the readings>
 OK: nothing that blocks differs, on both providers; what differs is Sodax's, a trusted partner's; N trusted-partner notes above (not failures)
@@ -10921,9 +10922,16 @@ to do: nothing at once. Don't switch the reviewed calls off, and don't review So
 record up to date with the values the note names, in a PR of its own, with the new block and date in `read`. A new
 `sodax-intents` implementation or code hash moves `SODAX_FEE_READING` in the same PR (a core test holds the two equal).
 
-Three things still fail on a Sodax record, as for any other: a provider that doesn't answer (exit 2), a network's own
-problem (a provider behind, stuck, on another chain), and a problem in the record file itself (found before any
-provider is asked). Trust comes only from a record's `trusted` field, never its id.
+Only that comparison is a note. Everything else still fails on a Sodax record, as for any other:
+- a value that can't be read, an empty answer or a reader error (exit 1);
+- the providers disagreeing on a value (exit 1; one provider showing an upgrade prints its `NOTE` and the
+  disagreement's `FAIL`);
+- a provider that doesn't answer (exit 2; when the other provider shows a Sodax change, the last line says "Nothing
+  read differs but the trusted partner's notes above");
+- a network's own problem: a provider behind, stuck, on another chain or naming another block (exit 1);
+- a problem in the record file itself, found before any provider is asked (exit 1).
+
+Trust comes only from a record's `trusted` field, and only the exact value `'sodax'` (an allow-list), never its id.
 `scripts/test/reviewed-programs-trusted.test.ts` holds every `sodax-` record trusted and no other.
 
 **Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
@@ -10931,9 +10939,9 @@ but exit 0. A trusted partner's note is exit 0.
 
 | Exit | Last line | When | What to do |
 |---|---|---|---|
-| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`), or only a trusted partner's (Sodax's) records differ (`OK: nothing that blocks differs, …`, "A trusted partner's note" above) | nothing (for a note, as above) |
-| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs in a record that isn't a trusted partner's, the providers disagree on one, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
-| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error, a JSON-RPC refusal, or on Sui a gRPC status 8 (RESOURCE_EXHAUSTED, a rate limit) or 14 (UNAVAILABLE), each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
+| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`), or the only differences are a trusted partner's (Sodax's) values, read the same on every provider that answered (`OK: nothing that blocks differs, …`, "A trusted partner's note" above) | nothing (for a note, as above) |
+| 1 | `FAILED: … (switch the reviewed calls off)` | a value differs in a record that isn't a trusted partner's; on any record, Sodax's included, the providers disagree, a value can't be read or comes back empty; a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
+| 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error, a JSON-RPC refusal, or on Sui a gRPC status 8 (RESOURCE_EXHAUSTED, a rate limit) or 14 (UNAVAILABLE), each after its one retry) and the programs it left with fewer than two answers; nothing read differs, but for a trusted partner's notes | run it again later (item 3 below); deploys stay blocked until it passes |
 
 On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
 there), or a call answered with gRPC status 8 (RESOURCE_EXHAUSTED) or 14 (UNAVAILABLE) as its own status twice (asked

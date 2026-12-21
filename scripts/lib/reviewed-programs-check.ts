@@ -46,10 +46,11 @@
 // `GetServiceInfo` and `GetObject`, and Solana's `getGenesisHash`, `getSlot`, `getBlockTime` and `getMultipleAccounts`:
 // nothing signs, nothing is sent.
 //
-// A record of a trusted partner (its `trusted` field; every Sodax record, decided 2026-12-21: Sodax's code gets no
-// security review) is read and compared the same way, but what differs in it, or reads other than recorded, is a
-// "Note (trusted partner)" for a person to read, never a failure: the exit code, a deploy and the 2-day limit are as
-// without it. A provider not answering, a network's own problem and a record problem fail even there.
+// A record of a trusted partner (its `trusted` field, exactly `'sodax'`; every Sodax record, decided 2026-12-21:
+// Sodax's code gets no security review) is read and compared the same way, but a value that differs from the record
+// is a "Note (trusted partner)" for a person to read, never a failure: the exit code, a deploy and the 2-day limit are
+// as without it. Only that comparison is a note: a read that failed or came back empty, the providers disagreeing, a
+// provider not answering, a network's own problem and a record problem fail even there.
 //
 // Any other difference from the record, the providers disagreeing, a provider behind or stuck on an old block or
 // ledger, or answering empty fails the check (exit 1). A provider that doesn't answer (a timeout, unreachable, an HTTP error, a
@@ -70,6 +71,7 @@ import { CliError, parseCli } from './cli.ts';
 import { PROGRAM_CHECK_BODY_LIMIT, PROGRAM_CHECK_TIMEOUT_MS, PROGRAM_RETRY_PAUSE_MS, ProgramReadError, type ProgramIo, ProviderDownError, providerLabel, realPause, rpc } from './program-rpc.ts';
 import {
   type EvmNetworkRecord,
+  isTrusted,
   type EvmPointedCodeRecord,
   type EvmProxyRecord,
   type EvmStorageRecord,
@@ -451,10 +453,11 @@ export interface ReviewedProgramsResult {
   /** For each program with a failure, the reviewed readings that rest on it (readingsOn): what to switch off. */
   affects: string[];
   /**
-   * What differs, or couldn't be read as recorded, in a record of a trusted partner (its `trusted` field: Sodax's, decided
-   * 2026-12-21): the line a failure would have, for a person to read under "Note (trusted partner)". Never a failure:
-   * it leaves the verdict, the exit code, a deploy and the 2-day limit as they would be without it. A provider that
-   * didn't answer, a network's own problem (behind, stuck, another chain) and a record problem stay failures.
+   * What differs from the record in a record of a trusted partner (its `trusted` field, exactly `'sodax'`; decided
+   * 2026-12-21): a comparison line (CheckState.compared) a failure would have, for a person to read under "Note
+   * (trusted partner)". Never a failure: it leaves the verdict, the exit code, a deploy and the 2-day limit as they
+   * would be without it. A read that failed or came back empty, the providers disagreeing, a provider that didn't
+   * answer, a network's own problem (behind, stuck, another chain) and a record problem stay failures.
    */
   trustedNotes: string[];
   /** For each trusted program with a note and no failure, the reviewed readings that rest on it (readingsOn). */
@@ -492,12 +495,18 @@ interface CheckState extends Omit<ReviewedProgramsResult, 'verdict' | 'down' | '
   counters: { c: WatchedCounter; reads: readonly CounterRead[] }[];
   /** The failure lines that are a provider not answering, or a program left with fewer than two answers. */
   unanswered: Set<string>;
-  /** The failure lines that are the record's own problems (found before any provider is asked): never a note. */
-  recordProblems: Set<string>;
+  /**
+   * The failure lines that are a comparison with the record: a value one provider answered, there and readable, that
+   * isn't the recorded one (judge's `<field> is X on <provider>, the record says Y`, a Sui dynamic field added, removed
+   * or changed, a Sui object used since the record). Only these become a trusted partner's notes: a read that failed,
+   * an empty answer, the providers disagreeing, a provider behind, stuck or on another chain, and a record problem
+   * fail on a trusted record as on any other.
+   */
+  compared: Set<string>;
   down: Set<string>;
 }
 
-const newState = (): CheckState => ({ lines: [], failures: [], at: {}, affects: [], trustedNotes: [], trustedAffects: [], notices: [], counters: [], unanswered: new Set(), recordProblems: new Set(), down: new Set() });
+const newState = (): CheckState => ({ lines: [], failures: [], at: {}, affects: [], trustedNotes: [], trustedAffects: [], notices: [], counters: [], unanswered: new Set(), compared: new Set(), down: new Set() });
 
 /**
  * Whether `e` is a provider not answering, by its type only: `rpc`'s timeout, unreachable, HTTP error or refusal (after
@@ -516,7 +525,9 @@ function readFailed(out: CheckState, line: string, e: unknown, provider: string,
 
 /**
  * A failure line for a program that fewer than two providers answered. Marking it unanswered is safe only because every
- * missing read has its own failure line (readFailed, or its network's head line): that line decides the verdict.
+ * missing read has its own failure line (readFailed, or its network's head line): that line decides the verdict. On a
+ * trusted partner's record too: a read that failed is never a note (only a comparison is, CheckState.compared), so a
+ * read error there still makes the run fail (exit 1), never "couldn't run".
  */
 function tooFewAnswers(out: CheckState, line: string): void {
   out.failures.push(line);
@@ -582,11 +593,17 @@ function settle(out: CheckState, held: readonly HeldFailure[], net: { name: stri
   }
 }
 
+/** A failure line that is a comparison with the record (CheckState.compared): on a trusted partner's record, a note. */
+function compared(out: CheckState, line: string): void {
+  out.failures.push(line);
+  out.compared.add(line);
+}
+
 function judge(out: CheckState, id: string, record: object, reads: readonly { label: string; read: object | null }[]): void {
   const ok = reads.filter((r): r is { label: string; read: object } => r.read !== null);
   for (const r of ok) {
     for (const k of differences(record, r.read)) {
-      out.failures.push(`${TAG} ${id}: ${k} is ${show((r.read as Record<string, unknown>)[k])} on ${r.label}, the record says ${show((record as Record<string, unknown>)[k])}`);
+      compared(out, `${TAG} ${id}: ${k} is ${show((r.read as Record<string, unknown>)[k])} on ${r.label}, the record says ${show((record as Record<string, unknown>)[k])}`);
     }
   }
   if (ok.length < MIN_ANSWERS) tooFewAnswers(out, `${TAG} ${id}: only ${ok.length} of the ${reads.length} providers answered: the check needs ${needs(reads.length)}`);
@@ -1076,7 +1093,7 @@ async function checkSuiDynamicFields(out: CheckState, net: SuiNetworkRecord, p: 
     try {
       const listed = await readSuiDynamicFields(l.t, p.object, PROGRAM_CHECK_TIMEOUT_MS);
       out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: ${listed.length} dynamic field${listed.length === 1 ? '' : 's'}${listed.length > 0 ? ` (${listed.map((f) => f.fieldId).join(', ')})` : ''}`);
-      out.failures.push(...suiDynamicFieldChanges(p, listed, l.label));
+      for (const line of suiDynamicFieldChanges(p, listed, l.label)) compared(out, line);
       listings.push({ label: l.label, fields: listed.map(fieldView) });
     } catch (e) {
       readFailed(out, `${TAG} ${p.id}: ${l.label}: its dynamic fields couldn't be listed: ${(e as Error).message}`, e, l.label, net.name);
@@ -1136,7 +1153,7 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         const v = await readSuiProgram(l.t, p);
         if (v.version < floor) throw new ProgramReadError(`object version ${v.version} on ${l.label} is below the record's ${floor}: a stale or replayed answer`);
         if (moveFails && v.version > floor) {
-          out.failures.push(`${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable, so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
+          compared(out, `${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable, so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
         }
         out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: version ${v.version}, digest ${v.read.digest}, last transaction ${v.read.previousTransaction}, ${JSON.stringify(v.view)}`);
         reads.push({ label: l.label, read: v.view });
@@ -2206,9 +2223,8 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     const kind = p.kind === 'stellar-contract' ? 'stellar' : p.kind.startsWith('sui-') ? 'sui' : p.kind.startsWith('solana-') ? 'solana' : 'evm';
     if (networkOf(p.network)?.kind !== kind) problems.push(`${TAG} ${p.id}: the record has no ${({ evm: 'EVM', sui: 'Sui', stellar: 'Stellar', solana: 'Solana' } as const)[kind]} network ${JSON.stringify(p.network)}`);
   }
-  // The record's own problems fail even for a trusted partner's record: they are Journear's mistakes, not the chain's.
+  // The record's own problems fail even for a trusted partner's record: they are no comparison with the chain.
   out.failures.push(...problems);
-  for (const f of problems) out.recordProblems.add(f);
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
     const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind.startsWith('evm-') && p.network === key);
@@ -2240,10 +2256,10 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
  */
 function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgramsResult {
   const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
-  // A trusted partner's record (its explicit `trusted` field, never its id): what differs in it, or reads other than
-  // recorded, is a note, not a failure. A provider not answering and a record problem stay failures.
-  const trustedIds = record.programs.filter((p) => p.trusted !== undefined).map((p) => p.id);
-  const isNote = (f: string): boolean => !out.unanswered.has(f) && !out.recordProblems.has(f) && trustedIds.some((id) => f.startsWith(`${TAG} ${id}:`));
+  // A trusted partner's record (its explicit `trusted` field, never its id; isTrusted's allow-list, `'sodax'` only):
+  // a comparison that differs from the record is a note, not a failure. Everything else fails as on any record.
+  const trustedIds = record.programs.filter(isTrusted).map((p) => p.id);
+  const isNote = (f: string): boolean => out.compared.has(f) && trustedIds.some((id) => f.startsWith(`${TAG} ${id}:`));
   out.trustedNotes = out.failures.filter(isNote);
   out.failures = out.failures.filter((f) => !isNote(f));
   // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
@@ -2283,7 +2299,7 @@ function finish(out: CheckState, record: ReviewedProgramRecord): ReviewedProgram
         })
         .map(([key]) => key);
   const verdict: ProgramsVerdict = out.failures.length === 0 ? 'ok' : out.failures.every((f) => out.unanswered.has(f)) ? 'unavailable' : 'failed';
-  const { counters: _counters, unanswered: _unanswered, recordProblems: _recordProblems, down, ...result } = out;
+  const { counters: _counters, unanswered: _unanswered, compared: _compared, down, ...result } = out;
   return { ...result, verdict, down: [...down], passed };
 }
 
@@ -2356,7 +2372,7 @@ export function trustedNoteLines(r: Pick<ReviewedProgramsResult, 'trustedNotes' 
   if (r.trustedNotes.length === 0) return [];
   const n = r.trustedNotes.length;
   return [
-    `${indent}Note (trusted partner): ${n} value${n === 1 ? '' : 's'} of a trusted partner's programs (Sodax's) differ${n === 1 ? 's' : ''} from the record or can't be read as recorded. Not a failure: Sodax is trusted, so its code gets no security review; bring the record up to date when convenient (docs/operations.md "Sodax upgrade watch", "A trusted partner's note")`,
+    `${indent}Note (trusted partner): ${n} value${n === 1 ? '' : 's'} of a trusted partner's programs (Sodax's) differ${n === 1 ? 's' : ''} from the record. Not a failure: Sodax is trusted, so its code gets no security review; bring the record up to date when convenient (docs/operations.md "Sodax upgrade watch", "A trusted partner's note")`,
     ...r.trustedNotes.map((f) => `${indent}  NOTE ${f}`),
     ...r.trustedAffects.map((a) => `${indent}  noted: ${a}`),
   ];
@@ -2454,8 +2470,8 @@ export function answeredOn(r: ReviewedProgramsResult, record: ReviewedProgramRec
 }
 
 /** The last line when the check couldn't run (verdict `unavailable`): which providers, and what to do. */
-export const unavailableSummary = (down: readonly string[]): string =>
-  `UNAVAILABLE: the check couldn’t run: no answer from ${down.length > 0 ? down.join(', ') : 'a provider'}. Nothing read differs. Run it again later; deploys stay blocked until it passes (docs/operations.md "Sodax upgrade watch")`;
+export const unavailableSummary = (down: readonly string[], trustedNotes = 0): string =>
+  `UNAVAILABLE: the check couldn’t run: no answer from ${down.length > 0 ? down.join(', ') : 'a provider'}. ${trustedNotes === 0 ? 'Nothing read differs' : 'Nothing read differs but the trusted partner’s notes above'}. Run it again later; deploys stay blocked until it passes (docs/operations.md "Sodax upgrade watch")`;
 
 /**
  * check-reviewed-programs.ts's body: 0 when every check passes, 1 when anything differs or was read wrong (switch the
@@ -2478,7 +2494,7 @@ export async function checkReviewedProgramsMain(argv: readonly string[], deps: {
   for (const l of outageLimit(r, deps.record ?? REVIEWED_PROGRAM_RECORD, deps.lastPass ?? fileLastPassStore(), (deps.now ?? (() => new Date()))())) log(l);
   if (r.verdict === 'ok' && r.trustedNotes.length > 0) log(`OK: nothing that blocks differs, ${answeredOn(r, deps.record ?? REVIEWED_PROGRAM_RECORD)}; what differs is Sodax's, a trusted partner's${read}`);
   else if (r.verdict === 'ok') log(`OK: Sodax's recorded programs run the recorded code under the recorded owners, ${answeredOn(r, deps.record ?? REVIEWED_PROGRAM_RECORD)}${read}`);
-  else if (r.verdict === 'unavailable') log(`${unavailableSummary(r.down)}${read}`);
+  else if (r.verdict === 'unavailable') log(`${unavailableSummary(r.down, r.trustedNotes.length)}${read}`);
   else log(`FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)${read}`);
   return PROGRAMS_EXIT[r.verdict];
 }

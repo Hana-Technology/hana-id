@@ -832,7 +832,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
     for (const n of r.notices) for (const l of noticeLines(n, '  reviewed-programs  ')) log(l);
     if (r.notices.length > 0) warnings.push(`reviewed-programs: ${r.notices.length} notice${r.notices.length === 1 ? '' : 's'} above for a person to read (not failures; docs/operations.md "Sodax upgrade watch", "A notice")`);
     // Providers not answering still fail the group (the check couldn't run); the line says so, not "switch off".
-    if (r.verdict === 'unavailable') log(`  reviewed-programs  ${unavailableSummary(r.down)}`);
+    if (r.verdict === 'unavailable') log(`  reviewed-programs  ${unavailableSummary(r.down, r.trustedNotes.length)}`);
     // The failures first: nothing after them (the record below) can hide them.
     failures.push(...r.failures);
     // The 2-day limit: the same record of each network's last full pass as check-reviewed-programs (never throws).

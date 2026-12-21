@@ -452,6 +452,29 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
   Workers. Without the block: no preview, no var, the CSP as before. A `__proto__`, `constructor` or `prototype` key
   anywhere in the block is refused.
 
+`evm.mainnet.preview` (optional, D1212; testnet `local*`/`sandbox*` envs only; **off in every env**: no checked-in
+manifest has it, and today's Permit2 pins refuse it). The same preview in the staff mainnet demo's window, on the demo's
+mainnets: the twin of `solana.mainnet.preview`, in `evm.preview`'s shape (`docs/architecture.md` "EVM transaction
+preview: the approval window", "The staff mainnet demo's mainnets"; switching it on: `docs/operations.md` "The preview
+in the staff mainnet demo's window").
+
+```json
+"evm": { "mainnet": { "preview": { "chains": {
+  "8453": { "rpc": "https://mainnet.base.org", "rpcFallback": "https://base-rpc.publicnode.com" }
+} } } }
+```
+
+- Testnet only, and there a `local*` or `sandbox*` env only (the schema, the page build, `gen` and deploy:env refuse it
+  anywhere else). One chain today, Base mainnet (8453), the engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Sonic mainnet joins
+  it when the engine runs there); never a test network, and no other mainnet. The endpoint rules are `evm.preview`'s
+  (public, keyless, two companies), and outside `local*` envs neither endpoint may be an origin `evm.preview` uses.
+- Each chain needs its Permit2 pin in `PERMIT2_CODE_HASHES` and **not** on `PERMIT2_PINS_AWAITING_TECH_LEAD`: the page
+  build, `gen` and deploy:env refuse the block otherwise, and the page build also refuses to run at all while any
+  manifest names a mainnet-demo chain whose pin awaits. Base and Sonic mainnet's pins await the Tech Lead today.
+- `gen` and the page build put `{ chainId: { rpc, rpcFallback } }` into the auth pages' envs (`HanaEnv.evmMainnetPreview`),
+  and `pages-wrangler.ts` adds its origins to the auth Worker's `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP. Without the
+  block: no mainnet preview, no fetch, no origin.
+
 `solana` (optional, Solana phase 1, D1095, D1098; testnet `local*`/`sandbox*` envs only; **off in every env**: no
 checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Solana: the address in
 `hana.addresses`, the key export and a plain SOL send on devnet (`docs/architecture.md` "Solana requests").

@@ -3,7 +3,7 @@
 // CI's commands; and the pre-push hook's branch filter and refusals, as functions and as the shell hook git runs, in
 // temp git repositories.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -108,6 +108,8 @@ interface VerifyModule {
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
+  sandboxTmp(home?: string): string;
+  ensureSandboxTmp(dir?: string, o?: { uid?: number }): string;
   sandboxCachePath(version?: string, home?: string): string;
   sandboxCopies(checkout: string, version?: string): string[];
   sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; cache?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
@@ -535,6 +537,47 @@ describe('the plan', () => {
     expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1', HANA_TEST_RETRY: '1' });
     expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test allocator --test email --test fingerprints --test guestbook --test layouts --test passkeys --test webauthn ${T}`, 'cargo test --locked --doc']);
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
+  });
+
+  it('sandbox e2e: every cargo test that starts a sandbox runs with TMPDIR in one fixed folder, so the crate\'s port lock files stay out of the shared temp folder', () => {
+    const p = plan('full', null);
+    // Per user, beside the binary cache, whatever TMPDIR says (unset over SSH it would be the shared /tmp).
+    expect(V.sandboxTmp()).toBe(join(homedir(), '.cache', 'hana-id', 'near-sandbox-tmp'));
+    expect(V.sandboxTmp('/h')).toBe('/h/.cache/hana-id/near-sandbox-tmp');
+    const starts = p.steps.filter((s) => /^sandbox(?:-|$)/u.test(s.id)).flatMap((s) => s.run).filter((c) => c.cmd === 'cargo' && c.args.includes('--no-fail-fast'));
+    expect(starts.length).toBe(4);
+    for (const c of starts) expect(c.env).toEqual({ TMPDIR: V.sandboxTmp() });
+    // The failed tests' one rerun keeps the command's env.
+    expect(V.cargoRerun(starts[0]!, { target: ['--test', 'e2e'], names: ['a'] }).env).toEqual({ TMPDIR: V.sandboxTmp() });
+  });
+
+  describe('ensureSandboxTmp: a real folder of this user, 0700', () => {
+    const mode = (d: string) => statSync(d).mode & 0o777;
+    it('creates it at 0700, parents included', () => {
+      const d = join(testTempDir('sbt-'), 'a', 'b');
+      expect(V.ensureSandboxTmp(d)).toBe(d);
+      expect(mode(d)).toBe(0o700);
+    });
+    it('tightens an existing 0755 folder and keeps what is in it', () => {
+      const d = testTempDir('sbt-');
+      chmodSync(d, 0o755);
+      writeFileSync(join(d, 'near-sandbox-port1.lock'), '');
+      V.ensureSandboxTmp(d);
+      expect(mode(d)).toBe(0o700);
+      expect(existsSync(join(d, 'near-sandbox-port1.lock'))).toBe(true);
+    });
+    it('refuses a link, even to a folder, and a file', () => {
+      const root = testTempDir('sbt-');
+      mkdirSync(join(root, 'real'));
+      symlinkSync(join(root, 'real'), join(root, 'link'));
+      expect(() => V.ensureSandboxTmp(join(root, 'link'))).toThrow(/not a folder/u);
+      writeFileSync(join(root, 'file'), '');
+      expect(() => V.ensureSandboxTmp(join(root, 'file'))).toThrow();
+    });
+    it('refuses a folder another user owns', () => {
+      const d = testTempDir('sbt-');
+      expect(() => V.ensureSandboxTmp(d, { uid: statSync(d).uid + 1 })).toThrow(/owned by uid/u);
+    });
   });
 
   it('sandbox e2e without a working cargo: tests/*.rs and tests/*/main.rs, as Cargo discovers them', () => {

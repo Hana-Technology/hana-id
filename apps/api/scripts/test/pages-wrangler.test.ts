@@ -5,10 +5,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, loadEnv, manifestSchema } from '@hana-id/env';
+import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
 import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
-import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
+import { PAGES_CONFIG_FILES, evmMainnetPreviewGenProblem, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
 
 /** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
 const pins = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD };
@@ -380,5 +381,54 @@ describe('page Workers on custom domains in another account (D404)', () => {
     expect(pagesWranglerConfig(manifest, 'vault', COMPATIBILITY_DATE)).toMatchObject({ account_id: manifest.cloudflare.accountId });
     const { accountId: _a, ...cloudflare } = manifest.cloudflare;
     expect(pagesWranglerConfig({ ...manifest, cloudflare }, 'vault', COMPATIBILITY_DATE)).not.toHaveProperty('account_id');
+  });
+});
+
+describe('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`) on /approve', () => {
+  const base = { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } };
+  const real = loadEnv('sandbox-dev');
+  /** sandbox-dev's own manifest with the block added to its `evm` (a copy in memory; the schema accepts it). */
+  const on = manifestSchema.parse({ ...real, evm: { ...real.evm, mainnet: { preview: base } } });
+  const PIN = `0x${'ab'.repeat(32)}`;
+  const MAINNET_RPC_ORIGINS = ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'];
+  const originsOf = (m: Manifest, p = pins): string[] => String((pagesWranglerConfig(m, 'auth', COMPATIBILITY_DATE, p).vars as Record<string, string>).EVM_PREVIEW_ORIGINS ?? '').split(' ').filter(Boolean);
+
+  it('every checked-in manifest: no block, and /approve’s EVM_PREVIEW_ORIGINS names no EVM mainnet provider', () => {
+    const names = readdirSync(resolve(apiDir, '..', '..', 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) {
+      const m = loadEnv(n);
+      expect(m.evm?.mainnet, n).toBeUndefined();
+      expect(evmMainnetPreviewGenProblem(m, undefined, undefined), n).toBeNull();
+      const o = previewOriginsVar(m).EVM_PREVIEW_ORIGINS?.split(' ') ?? [];
+      for (const x of MAINNET_RPC_ORIGINS) expect(o, `${n} ${x}`).not.toContain(x);
+    }
+    for (const x of MAINNET_RPC_ORIGINS) expect(originsOf(real), x).not.toContain(x);
+  });
+
+  it('with today’s pins the block is refused: Base mainnet’s pin awaits the Tech Lead, so no config is written', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(8453);
+    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, pins)).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
+    const dir = tmp();
+    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, pins)).toThrow(/chain 8453 awaits/u);
+    for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
+  });
+
+  it('no pin table or no awaiting list given, or no pin for the chain: refused', () => {
+    expect(evmMainnetPreviewGenProblem(on, undefined, [])).toMatch(/has evm\.mainnet\.preview, but no Permit2 pin table was given/u);
+    expect(evmMainnetPreviewGenProblem(on, { 8453: PIN }, undefined)).toMatch(/no list of Permit2 pins awaiting the Tech Lead's re-derive was given/u);
+    expect(evmMainnetPreviewGenProblem(on, {}, [])).toMatch(/evm\.mainnet\.preview\.chains\.8453: no Permit2 code hash is pinned for chain 8453/u);
+    expect(evmMainnetPreviewGenProblem({ ...on, name: 'staging' } as Manifest, { 8453: PIN }, [])).toBe(`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one`);
+  });
+
+  it('the pin re-derived (off the awaiting list): /approve names exactly the block’s two origins more', () => {
+    const p = { permit2Pins: { ...PERMIT2_CODE_HASHES, 8453: PIN }, permit2Awaiting: [] };
+    const without = originsOf(real, p);
+    expect(originsOf(on, p)).toEqual([...new Set([...without, 'https://base-rpc.publicnode.com', 'https://mainnet.base.org'])].sort());
+    // The vault's config gets none of it.
+    expect(JSON.stringify(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE, p))).not.toContain('base-rpc.publicnode.com');
+    // previewOriginsVar on its own refuses the block outside a testnet dev env.
+    expect(() => previewOriginsVar({ ...on, name: 'staging' } as Manifest)).toThrow(/evm\.mainnet\.preview is the staff mainnet demo's, for local\*\/sandbox\* testnet envs only/u);
   });
 });

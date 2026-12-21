@@ -941,6 +941,9 @@ export const manifestSchema = z
      * `evm-preview.ts`: `evmPreviewSchema`, `evmPreviewProblems`), two public providers per chain; absent, the window
      * has no preview and its CSP no provider. Testnet `local*`/`sandbox*` envs only (D1076; on in sandbox-dev's manifest),
      * each chain with a pinned Permit2 code hash (checked at build and deploy, `evmPreviewPinProblems`).
+     * `mainnet.preview`: the same preview on the staff mainnet demo's mainnets (`evmMainnetPreviewProblems`), in the same
+     * shape; testnet `local*`/`sandbox*` envs only, each chain with a pinned Permit2 code hash not awaiting the Tech Lead
+     * (`evmMainnetPreviewPinProblems`); absent (every manifest today), no mainnet preview and no mainnet provider.
      */
     evm: evmSchema.optional(),
     /**

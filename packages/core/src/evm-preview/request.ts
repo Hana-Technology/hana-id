@@ -21,6 +21,9 @@
 // On a Sonic chain one differs: no `time` is sent. Sonic ignores it and always makes the simulated block the base
 // block's time plus SONIC_SIMULATED_BLOCK_SECONDS; the engine still requires exactly that time (measure.ts), so a
 // provider that one day honours an override, or answers another time, fails closed. The rest is as on Ethereum.
+// That fixed + 12 s is a tell: Sonic mainnet's real blocks come far faster, so a contract that records
+// `block.timestamp` each time it is touched sees a gap of 12 s or more only in a test run, and can behave one way there
+// and another in the real send. No override can hide it (Sonic ignores `time`); limits.ts `ChainFamily`.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { ARBITRUM_SEQUENCER, type ChainFamily, READER_FUNDING_HEADROOM, SONIC_SIMULATED_BLOCK_SECONDS, readerGasOn } from './limits.ts';
 import { type ReadQuery, readerCode, readerInput } from './reader.ts';

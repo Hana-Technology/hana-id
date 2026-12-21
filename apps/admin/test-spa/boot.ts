@@ -40,7 +40,9 @@ export async function closeWindow() {
  * top-level functions or constants of the script to hand back (`exposed`), for tests of one helper.
  */
 export function boot(path: string, answer: (c: Call) => Answer, opts: { me?: (c: Call) => Answer; expose?: string[] } = {}) {
-  const w = new Window({ url: `https://admin.test${path}` });
+  // A link with target=_blank (Renew) opens no page: happy-dom would load it over the network (no live network in
+  // tests, scripts/vitest-network.mjs).
+  const w = new Window({ url: `https://admin.test${path}`, settings: { navigation: { disableChildPageNavigation: true } } });
   open = w;
   w.document.body.innerHTML = BODY.replace(/<script[^>]*><\/script>/gu, '');
   const dialogs: string[] = [];

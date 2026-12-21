@@ -8144,8 +8144,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. Sonic testnet's pin was
   re-derived by the Tech Lead on 2026-12-21, yet it too reaches no window: moving a chain into `PREVIEW_CHAINS` is a later reviewed change, after
   a person's passing probe run. No mainnet is a candidate
-  (a test over every mainnet Journear knows). The staff mainnet demo's table (`PREVIEW_MAINNET_DEMO_CHAINS`, Base mainnet
-  only today) is apart from both lists: the engine runs on it only with `mainnetDemo: true`, which only the probe passes
+  (a test over every mainnet Journear knows). The staff mainnet demo's table (`PREVIEW_MAINNET_DEMO_CHAINS`, Base and
+  Sonic mainnet) is apart from both lists: the engine runs on it only with `mainnetDemo: true`, which only the probe passes
   today (the demo's window, a later piece, is the other caller meant for it); it and `probeCandidate` count only as the
   options' own fields, so a polluted `Object.prototype` asks for neither (tested). `PREVIEW_CHAINS`, `isPreviewChain` and so the window's
   `previewWanted` stay test networks only, the manifest's `evm.preview` and the build's check refuse 8453 and 146, and
@@ -8450,12 +8450,59 @@ money**: a false clean result there could cost a staff member real funds; the wi
 changes the demo's decision, and nothing turns it on yet. Refused today in every env: the manifest's list, the build
 (`gen-envs` `previewProblems`: the engine doesn't run there, and the pin awaits), deploy:env and the window (a source
 without `mainnetDemo` refuses it when made; tests in `mainnet-demo.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts`
-and `approval-preview.test.ts`). The Permit2 pins for 8453 and for Sonic mainnet (146, whose engine profile is a later
-piece) are an agent's read from each chain's two providers, the same code as the test networks' but for the chain id
+and `approval-preview.test.ts`). The Permit2 pins for 8453 and for Sonic mainnet (146, its own paragraph below) are an agent's read from each chain's two providers, the same code as the test networks' but for the chain id
 and domain separator (a test checks it), and both are on `PERMIT2_PINS_AWAITING_TECH_LEAD` until the Tech Lead
 re-derives them (operations.md "Permit2 code hash pins"). The probe takes 8453 (read-only there as everywhere: the
-burn address, public block data, `eth_simulateV1` on a copy) and requires its fee runs; every other mainnet, Sonic's
-included, it refuses before any call.
+burn address, public block data, `eth_simulateV1` on a copy) and requires its fee runs, and so 146 (below); every
+other mainnet it refuses before any call.
+
+**Sonic mainnet (146), the staff mainnet demo's table (on in no env; an independent security review before merge).**
+To the engine it is Sonic testnet (measured 2026-12-21 on `rpc.soniclabs.com`, Sonic Labs, `Sonic/v2.2.9-rc.1`, and
+`sonic-rpc.publicnode.com`, PublicNode, `Sonic/v2.2.8`): Sonic's family, the `time` override ignored (+1, +12 and +77
+asked, the simulated block always the base block's + 12 s), a plain call with a 30,000 limit charged 21,900 (a tenth of
+the unused gas), the zero-address miner, `maxTxGas` 2^24 (the engine's own: the chain's blocks allow 5,000,000,000).
+So the engine sends no `time` and requires exactly + 12 s (a provider that starts honouring an override, or gives any
+other time, fails closed), and the fee shown is the gas charged, a tenth of the unused gas in, at the price: what
+leaves the account, as on testnet. A call that ran but reports less gas than a plain call's charge under its limit
+(21,000 plus a tenth of the rest) is malformed from that provider, so two providers that both dropped the unused-gas
+charge can't agree on a fee that is too low. Sonic Labs gives a simulated call at most 40,000,000 there, PublicNode 50,000,000,
+both silently (`PROVIDER_GAS_CAPS`: the round, at most 30.2 million, is held under the lower when the source is made).
+The providers' latest blocks may be 8 apart, the shared gap (whether that is about 5 s depends on mainnet's cadence,
+which the Tech Lead's probe run records before switch-on). **The + 12 s is a known tell on mainnet.** Sonic mainnet's
+real blocks come far faster than 12 s, and Sonic ignores `time`, so a test run's block is always at least 12 s after
+the last one. A contract that records `block.timestamp` whenever it is touched can therefore tell a test run from the
+real send (a gap of 12 s or more is seen only in the run) and behave well in the run and differently when sent: a
+false clean result that the engine can't detect or prevent. So on 146 the preview must run only for requests whose
+targets the demo has pinned (the switch-on's requirement), and 146 must never move to a general preview table while
+this holds. What a run there does not prove besides: everything in Sonic testnet's paragraph (the rules rest on one
+day's measurement and on two node versions, no anvil lane acting as Sonic);
+**PublicNode is in both mainnet pairs**, Base's and this one; dRPC answered on Sonic but varied between two caps from
+one call to the next (it seems to forward to more than one upstream, perhaps the other two companies' nodes), so it
+is a spare, not a third opinion. **Real money**, as on Base: the window never holds Approve and never changes the
+demo's decision, and nothing turns it on yet. Refused today in every env: `isPreviewChain(146)` is false, so the
+manifest's list, the build (`gen-envs` `previewProblems`: the engine doesn't run there, and its Permit2 pin awaits the
+Tech Lead), deploy:env and the window (a source without `mainnetDemo` refuses it when made) all refuse it; tests in
+`sonic-mainnet.test.ts`, `gen-envs.test.ts`, `evm-preview.test.ts` and `approval-preview.test.ts`. The probe takes 146
+read-only and requires its fee runs; on anvil (not Sonic) its gas-cap check fails, as on Sonic testnet.
+
+**The staff mainnet demo's window (`evm.mainnet.preview`, D1212; built, on in no env; an independent security review
+before merge).** The preview on a mainnet sends the user's address and the unsigned transaction to two public providers
+before approval, now for real money. So it runs only for a request the window itself finds to be the demo's: a build
+with the block (testnet `local*`/`sandbox*` only: the schema, the page build, `gen api` and deploy:env each refuse it
+elsewhere), a chain in the block and in the engine's `PREVIEW_MAINNET_DEMO_CHAINS` (never a test network: the source and
+the view each refuse one asked through the mainnet table), a message the vault sent under the demo (`testApp` and
+`mainnetDemo`), and the window's own `assessMainnetDemo` of the bytes ok. A live app's request, a test app's without the
+demo, one over the limit or one the demo can't read, Arbitrum mainnet, and any request in a build without the block
+fetch nothing (tested, with mutations of each part). Each chain's Permit2 pin must be pinned and off
+`PERMIT2_PINS_AWAITING_TECH_LEAD` in all three places that build or deploy it, and the page build refuses to run at all
+while any manifest names a mainnet-demo chain whose pin awaits: with today's list (8453 and 146 awaiting) no manifest
+can switch it on. **CSP:** `/approve`'s `connect-src` gains the block's origins only in a build with it and only in a
+testnet dev build; every checked-in build's policy is unchanged (tested). It fails closed as on the test networks (the
+quiet line, or nothing on a double-check) and never changes the demo's decision. It never blocks Approve, but as on
+the test networks a press may wait up to 2 to 3 s for a run still out or a re-check, and is asked once more when the
+result got worse. Accepted for the
+demo: on Base both providers run the same node build and PublicNode is in both pairs (two companies, less independent
+than two clients), and the fee shown leaves out Base's L1 data fee.
 
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 

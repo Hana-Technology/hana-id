@@ -1,4 +1,5 @@
-// The staff mainnet demo's table (limits.ts PREVIEW_MAINNET_DEMO_CHAINS): Base mainnet (8453), which the engine runs on
+// The staff mainnet demo's table (limits.ts PREVIEW_MAINNET_DEMO_CHAINS): Base mainnet (8453; Sonic mainnet, 146, has
+// its own file, sonic-mainnet.test.ts), which the engine runs on
 // only when the demo's window or the probe asks for it by name (`previewSource`'s `mainnetDemo`). To the engine it is
 // Base Sepolia again (Ethereum's family, the `time` override honoured, 2^24 gas a transaction; a simulated block 1 s on, since blocks come about 0.2 s apart; a 25-block gap), so a
 // scripted Base node (fake-node.ts `world`, as chain 8453, with Base mainnet's 40,000,000 block gas limit) runs the
@@ -51,8 +52,8 @@ type Sim = { method: string; params: [{ blockStateCalls: { blockOverrides: Recor
 const sims = (e: FakeEndpoint): Sim[] => e.bodies.map((b) => JSON.parse(b) as Sim).filter((b) => b.method === 'eth_simulateV1');
 
 describe('the mainnet demo’s table', () => {
-  it('Base mainnet only: Ethereum’s family, a simulated block 1 s on, 2^24 gas a transaction, a 25-block gap; a known mainnet, never a test network', () => {
-    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
+  it('Base and Sonic mainnet; Base: Ethereum’s family, a simulated block 1 s on, 2^24 gas a transaction, a 25-block gap; each a known mainnet, never a test network', () => {
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['146', '8453']);
     expect(PREVIEW_MAINNET_DEMO_CHAINS[BASE]).toEqual({ blockSeconds: 1, maxTxGas: 16_777_216n, family: 'ethereum' });
     expect(MAX_TX_GAS[BASE]).toBe(1n << 24n);
     expect(Object.isFrozen(PREVIEW_MAINNET_DEMO_CHAINS)).toBe(true);
@@ -76,8 +77,9 @@ describe('the mainnet demo’s table', () => {
       expect(Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id), id).toBe(false);
     }
     expect(isPreviewMainnetDemoChain(BASE)).toBe(true);
-    // Sonic mainnet joins later, in its own change; no test network is here.
-    for (const id of [146, 84532, 11155111, 14601, 1, 10]) expect(isPreviewMainnetDemoChain(id), String(id)).toBe(false);
+    expect(isPreviewMainnetDemoChain(146)).toBe(true);
+    // No test network is here, nor any other mainnet.
+    for (const id of [84532, 11155111, 14601, 1, 10, 42161]) expect(isPreviewMainnetDemoChain(id), String(id)).toBe(false);
     // `__proto__` and friends are not chains.
     for (const k of ['__proto__', 'constructor', 'toString']) expect(isPreviewMainnetDemoChain(k as unknown as number)).toBe(false);
   });
@@ -117,14 +119,13 @@ describe('only the mainnet demo’s caller gets a mainnet source', () => {
       expect(() => previewSource({ chainId: id, endpoints: eps, mainnetDemo: false }), String(id)).toThrow('chain not covered');
       expect(() => previewSource({ chainId: id, endpoints: eps, probeCandidate: true }), String(id)).toThrow('chain not covered');
     }
-    // Sonic mainnet isn't in the table yet: refused even when asked for by name.
-    expect(() => previewSource({ chainId: 146, endpoints: eps, mainnetDemo: true })).toThrow('chain not covered');
-    // Any other mainnet, likewise.
-    for (const id of Object.keys(KNOWN_EVM_MAINNETS).map(Number).filter((id) => id !== BASE)) expect(() => previewSource({ chainId: id, endpoints: eps, mainnetDemo: true, probeCandidate: true }), String(id)).toThrow('chain not covered');
+    // Any other mainnet, even asked for by name.
+    for (const id of Object.keys(KNOWN_EVM_MAINNETS).map(Number).filter((id) => id !== BASE && id !== 146)) expect(() => previewSource({ chainId: id, endpoints: eps, mainnetDemo: true, probeCandidate: true }), String(id)).toThrow('chain not covered');
     // A candidate isn't reached through `mainnetDemo`.
     expect(() => previewSource({ chainId: 11155420, endpoints: eps, mainnetDemo: true })).toThrow('chain not covered');
     expect(eps.flatMap((e) => e.bodies)).toEqual([]);
     expect(() => previewSource({ chainId: BASE, endpoints: eps, mainnetDemo: true })).not.toThrow();
+    expect(() => previewSource({ chainId: 146, endpoints: eps, mainnetDemo: true })).not.toThrow();
   });
 
   it('`mainnetDemo` and `probeCandidate` count only as the options’ own fields: a polluted Object.prototype makes no source', () => {

@@ -65,7 +65,7 @@ import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, DEMO_BALANCE_TIMEOUT_MS, type DemoBalanceProviders, readDemoBalance } from './demo-balance.ts';
-import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
+import { type PreviewFetch, type WindowPreview, mainnetDemoPreviewWanted, mainnetPreviewChains, previewChains, windowMainnetPreviewSource, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
 import { type SolanaWindowSources, solanaWindowDemoBuild, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
 import { type SuiWindowSources, suiWindowPreview, suiWindowSources } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
@@ -466,6 +466,11 @@ export interface ApprovePageDeps {
   fetch?: BalanceFetch;
   /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
   previewSource?: (chainId: number) => PreviewSource | null;
+  /**
+   * The staff mainnet demo's preview source for a chain (tests inject a scripted one; default: the build's
+   * `evmMainnetPreview` providers). Asked only for a request the window's gate accepts (mainnetDemoPreviewWanted).
+   */
+  mainnetPreviewSource?: (chainId: number) => PreviewSource | null;
   /** The Solana test run's source (tests inject a scripted one; default: the build's `solanaPreview` providers). */
   solanaTestRun?: SolanaTestRunSource | null;
   /** The Sui test run's source (tests inject a scripted one; default: the build's `suiPreview` providers). */
@@ -599,6 +604,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let preview: WindowPreview | null = null;
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
   const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
+  /** The staff mainnet demo's preview source (`env.evmMainnetPreview`), asked only for a request the gate accepts. */
+  const mainnetSourceFor = deps.mainnetPreviewSource ?? ((chainId: number) => windowMainnetPreviewSource(env, chainId, balanceFetch as PreviewFetch));
   /**
    * The Solana test run's sources (Solana phase 2; by network since M2f): one per window and network, so each
    * provider's calls stay spaced across the requests it shows; only with the Solana switch (without which no Solana
@@ -1262,6 +1269,18 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // M2f: the request's own network picks the source (the decoded context: what the digest binds).
     const solanaSource: SolanaTestRunSource | null = decoded?.kind === 'solana_tx' ? (solanaSources?.forNetwork(decoded.network, { testApp: msg.testApp === true }) ?? null) : null;
     const suiSource: SuiTestRunSource | null = decoded?.kind === 'sui_tx' ? (suiSources?.forNetwork(decoded.network) ?? null) : null;
+    // The staff mainnet demo's EVM preview: only in a build with `evmMainnetPreview`, for a request on one of its
+    // chains that the vault opened under the demo and that the window's own assessment of the bytes accepts (the
+    // three-part gate, mainnetDemoPreviewWanted). Otherwise nothing of it runs and nothing is fetched for it.
+    const mainnetPreview =
+      decoded?.kind === 'evm_tx' &&
+      mainnetDemoPreviewWanted(env, {
+        chainId: decoded.chainId,
+        testApp: msg.testApp === true,
+        mainnetDemo: demoOn(msg),
+        demoNetwork: demoNetworkOf(decoded) !== null,
+        assessedOk: () => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown').ok,
+      });
     const forThis: WindowPreview | null =
       // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
       // (without providers it holds Approve with "couldn't check": the vault refuses those first).
@@ -1279,6 +1298,18 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         ? suiTokenCheck({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
         : suiSource && decoded?.kind === 'sui_tx' && decoded.send === 'sui'
         ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
+        : mainnetPreview && decoded?.kind === 'evm_tx'
+        ? windowPreview({
+            d,
+            decoded,
+            from: msg.address,
+            appName: msg.appName,
+            chains: mainnetPreviewChains(env),
+            source: mainnetSourceFor,
+            mainnetDemo: true,
+            now,
+            onAdded: onAddedFor(() => forThis),
+          })
         : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({
             d,

@@ -1680,7 +1680,7 @@ export function movementWho(m: SummaryMovement, label: string, me: string, numbe
  * readers says it too. Read only from the signed bytes (summary.movements): it repeats the sentences' facts in one
  * place, never replaces a warning or a row.
  */
-function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string, namedSpender?: ApprovalRenderContext['namedSpender']): HTMLElement {
+function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
   // A path payment's "They get" names no one only when the card has exactly one "You send" recipient and exactly one
   // "They get" one, the same: then it plainly reaches the "To" right above. Otherwise each recipient is named. D859: a
   // long value is whole once, in the first row naming it; a later row names it by its short form, "(written out above)"
@@ -1705,8 +1705,6 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
     whole.add(idKey(who));
     // Piece 6: a program by Journear's own name for it (its verified list), then its address whole.
     if (m?.counterpartyName !== undefined) return rows(d, [row(d, named, d.h('span', { class: 'program-named' }, d.h('strong', {}, m.counterpartyName), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
-    // The staff mainnet demo's one named spender (the page's `namedSpender`): its name, then its address whole.
-    if (dir === 'allow' && namedSpender !== undefined && idKey(who) === idKey(namedSpender.id)) return rows(d, [row(d, named, d.h('span', { class: 'program-named spender-named' }, d.h('strong', {}, namedSpender.name), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
     return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
   };
   // Piece D: the fee after what the user gets, as the plan's card has it.
@@ -1804,8 +1802,9 @@ export interface ApprovalRenderContext extends NearRenderContext {
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[]; readonly notes: Readonly<Record<string, string>> };
   /**
-   * A spender the page names in the "What changes" card's "Who can spend it" row (the staff mainnet demo on Sonic: the
-   * user's own Sodax wallet there, derived from the user's address by the page itself, never taken from the request).
+   * A spender the page names in its "Who gets the permission" row (the staff mainnet demo on Sonic: the user's own Sodax
+   * wallet there, derived from the user's address by the page itself, never taken from the request). A request on
+   * Sonic gets no "What changes" card, so the card never names it.
    * Display only: the summary, its warnings and the preview read the request as before.
    */
   readonly namedSpender?: { readonly id: string; readonly name: string };
@@ -2132,7 +2131,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   if (ctx.markRed && redBox) (redBox.querySelector('strong.risk-title') ?? redBox.querySelector('p.risk-lead'))?.setAttribute('id', RED_REASON_ID);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
   const amberBox = riskBox(d, 'warning', amber, appName, book);
-  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '', ctx.namedSpender) : null;
+  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '') : null;
   // D976 phase 2: the test run's slot, after the exact card (never mixed into it), before everything else.
   const preview = previewPlace(ctx, summary);
   // The headline's rows are placed now, after the boxes and the card: only later sentences see them above.

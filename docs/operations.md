@@ -6498,7 +6498,11 @@ Before each demo session on Sonic:
    sodaUSDC vault's records.
 2. Check that the demo account has no code on 146: `eth_getCode` for its EVM address at `latest`, from both pinned
    providers (`rpc.soniclabs.com`, `sonic-rpc.publicnode.com`), must answer `0x`. Delegate code (EIP-7702) there would
-   let anyone spend a leftover approval to Intents; anything but `0x` from either: stop, and don't sign on Sonic.
+   let anyone spend a leftover approval to Intents; anything but `0x` from either: stop, and don't sign on Sonic. Beside
+   it, check that the allowance from the demo account to its Sodax router wallet on Sonic's USDC is 0:
+   `allowance(the demo account, its router wallet)` on Sonic's USDC (`0x29219dd400f2Bf60E5a23d13Be72B486D4038894`) at
+   `latest`, from both providers. A leftover allowance (an approval of $9.99 before a route of $1) is within Sodax's
+   owner Safe's reach through that wallet; anything but 0 from either: approve 0 to the router wallet first.
 3. Never import the demo account's key into another wallet: another wallet could put delegate code on it.
 
 In the window, a preview check that can't run shows the amber "Journear couldn’t try this out first." line in the demo

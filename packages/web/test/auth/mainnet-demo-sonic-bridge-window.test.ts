@@ -35,6 +35,10 @@ vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
 const ME = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
 const OTHER = '0x4444444444444444444444444444444444444444';
 const USDC = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
+/** Circle's USDC on Base mainnet. */
+const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+/** Sodax's intents contract on Sonic. */
+const INTENTS = '0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef';
 const BASE_ONLY: HanaEnv = Object.freeze({ ...ENV, evmMainnetPreview: Object.freeze({ '8453': Object.freeze({ rpc: 'https://base-main-a.example', rpcFallback: 'https://base-main-b.example.net' }) }) });
 const WITH_SONIC: HanaEnv = Object.freeze({ ...ENV, evmMainnetPreview: Object.freeze({ ...BASE_ONLY.evmMainnetPreview, '146': Object.freeze({ rpc: 'https://sonic-main-a.example', rpcFallback: 'https://sonic-main-b.example.net' }) }) });
 const DEMO = { testApp: true, mainnetDemo: true } as const;
@@ -150,19 +154,39 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
     expect(OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
     expect(named()).toContain(OWN_ROUTER_WALLET_NAME);
     expect(named()).toContain(wallet);
+    // A request on Sonic gets no "What changes" card: the name is the permission row's alone.
+    expect(document.querySelector('.moves')).toBeNull();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
   });
 
-  it('another spender is never given that name: a stranger’s router wallet, the intents contract', () => {
-    for (const spender of [sodaxSonicRouterWallet(OTHER), OTHER]) {
+  it('another spender is never given that name: a stranger’s router wallet, the intents contract, a stranger', () => {
+    for (const spender of [sodaxSonicRouterWallet(OTHER), INTENTS, OTHER]) {
       resetDom();
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(146, SONIC_ON, approval(spender)));
+      expect(pageText(), spender).toContain('Real money, test system');
       expect(named(), spender).toBeNull();
       expect(pageText()).not.toContain(OWN_ROUTER_WALLET_NAME);
       page.stop();
     }
+  });
+
+  it('on Base, an approval to the same address (the user’s router wallet on Sonic) is never given that name', () => {
+    const wallet = sodaxSonicRouterWallet(ME);
+    // Base's USDC (shown in the "What changes" card) and an unlisted token (shown with a "Who gets the permission" row,
+    // the row that names the spender on Sonic).
+    for (const token of [BASE_USDC, OTHER]) {
+      resetDom();
+      start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
+      send(request(8453, SONIC_ON, { ...approval(wallet), to: token }));
+      expect(pageText(), token).toContain('Real money, test system');
+      expect(pageText(), token).toContain(wallet);
+      expect(named(), token).toBeNull();
+      expect(pageText(), token).not.toContain(OWN_ROUTER_WALLET_NAME);
+      page.stop();
+    }
+    expect(pageText()).toContain('Who gets the permission');
   });
 
   it('a bridge from Sonic to Sui or Solana (held back): no bridge line, no preview', async () => {

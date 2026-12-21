@@ -195,8 +195,17 @@ export const MAX_BLOCK_GAPS: Readonly<Record<number, bigint>> = Object.freeze({
   8453: 25n,
 });
 
-/** The furthest apart the two providers' latest blocks may be on `chainId`: MAX_BLOCK_GAPS's, or MAX_BLOCK_GAP. */
-export const maxBlockGap = (chainId: number): bigint => (Object.hasOwn(MAX_BLOCK_GAPS, chainId) ? (MAX_BLOCK_GAPS[chainId] as bigint) : MAX_BLOCK_GAP);
+/**
+ * The furthest apart the two providers' latest blocks may be on `chainId`: MAX_BLOCK_GAPS's, or MAX_BLOCK_GAP. Only a
+ * positive bigint entry counts; anything else (a cast `undefined`, a number) falls back to MAX_BLOCK_GAP, so a bad
+ * entry can never switch the stale check off.
+ */
+export const maxBlockGap = (chainId: number): bigint => blockGapFrom(MAX_BLOCK_GAPS, chainId);
+/** maxBlockGap's rule over any table (exported for its tests). */
+export function blockGapFrom(table: Readonly<Record<number, unknown>>, chainId: number): bigint {
+  const v: unknown = Object.hasOwn(table, chainId) ? table[chainId] : undefined;
+  return typeof v === 'bigint' && v > 0n ? v : MAX_BLOCK_GAP;
+}
 /**
  * Gas one read may use (a token's `balanceOf`, an `allowance`, `isApprovedForAll`, Permit2's `allowance`, an item's
  * `ownerOf`, `balanceOf(user, id)` or `getApproved`). A read that needs more fails (an item left out: the run partial).

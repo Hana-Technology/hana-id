@@ -19,6 +19,7 @@ import {
   MAX_BLOCK_GAP,
   MAX_BLOCK_GAPS,
   maxBlockGap,
+  blockGapFrom,
   maxReaderGas,
   roundFitsProviders,
 } from '../../src/evm-preview/limits.ts';
@@ -64,6 +65,9 @@ describe('the mainnet demo’s table', () => {
     expect(Object.isFrozen(MAX_BLOCK_GAPS)).toBe(true);
     expect(maxBlockGap(BASE)).toBe(25n);
     for (const id of [84532, 11155111, 11155420, 421614, 14601, 146]) expect(maxBlockGap(id), String(id)).toBe(MAX_BLOCK_GAP);
+    // A bad entry can never switch the stale check off: only a positive bigint counts.
+    for (const bad of [undefined, null, 0n, -1n, 25, '25', Number.NaN]) expect(blockGapFrom({ 7: bad }, 7), String(bad)).toBe(MAX_BLOCK_GAP);
+    expect(blockGapFrom({ 7: 3n }, 7)).toBe(3n);
     expect(MAX_BLOCK_GAP).toBe(8n);
     for (const id of Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)) {
       expect(Object.hasOwn(KNOWN_EVM_MAINNETS, id), id).toBe(true);

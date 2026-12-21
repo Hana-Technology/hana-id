@@ -229,6 +229,25 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
         s.later(RECHECK_AFTER_MS / 2);
         expect(s.wp.beforeApprove()).toBeNull();
       });
+
+      it('a worse result kept but never shown, and the amber line can’t be shown either: nothing unseen is kept, the next press re-checks and asks with it on show', async () => {
+        const s = setup({ demo, runs: [HONEST, MORE] });
+        s.wp.start();
+        await settle();
+        s.later(RECHECK_AFTER_MS + 1);
+        const press = s.wp.beforeApprove();
+        expect(press).not.toBeNull();
+        // Broken from here: showing the fresh worse result throws after it was kept, and so does the amber line.
+        const mend = s.breakSlot();
+        expect(await press).toBe('ask');
+        expect(s.wp.busy).toBe(false);
+        mend();
+        s.later(RECHECK_AFTER_MS / 2);
+        const again = s.wp.beforeApprove();
+        expect(again).not.toBeNull();
+        expect(await again).toBe('ask');
+        expect(s.slotState()).toBe('changed');
+      });
     });
   }
 

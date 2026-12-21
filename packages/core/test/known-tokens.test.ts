@@ -4,8 +4,8 @@
 // shows for listed tokens, rounded against the user as decided (D814).
 import { Asset, StrKey } from '@stellar/stellar-base';
 import { describe, expect, it } from 'vitest';
-import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
-import { codeShape, imitatedSymbolOn } from '../src/known-tokens.ts';
+import { MAINNET_DEMO, MAINNET_DEMO_SPOKE_USDT, MAINNET_DEMO_WITH_SONIC } from '../src/mainnet-demo.ts';
+import { KNOWN_TOKENS_AWAITING_TECH_LEAD, codeShape, imitatedSymbolOn } from '../src/known-tokens.ts';
 
 const OTHER_EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 import { CIRCLE_STELLAR_ISSUERS, KNOWN_TOKENS, type KnownTokenList, STELLAR_MAINNET_PASSPHRASE, STELLAR_TESTNET_PASSPHRASE, checksumAddress, isNearAccountId, knownToken, parseHex0x } from '../src/index.ts';
@@ -188,5 +188,44 @@ describe('what the window says for a listed token (D860)', () => {
     expect(s.warnings.map((w) => w.code)).toEqual(['unlimited_spend']);
     expect(s.lines.map(text)).toEqual([`This is the real USDC token (${USDC}).`]);
     for (const l of s.lines) expect(text(l)).not.toMatch(/checked/u);
+  });
+});
+
+describe('the USDT the demo bridges: three rows, all awaiting the Tech Lead', () => {
+  const USDT_ROWS = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' } as const;
+
+  it('Sonic’s, Base’s and Arbitrum’s USDT each await, named "USDT" with 6 decimals, an https source and what is owed', () => {
+    for (const [id, address] of Object.entries(USDT_ROWS)) {
+      const row = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[Number(id)]?.[address];
+      expect(row, address).toMatchObject({ symbol: 'USDT', decimals: 6, kind: 'token', read: '2026-12-21' });
+      expect(row!.owed).toMatch(/names the issuer and records its own page/u);
+      expect(row!.sources.length).toBeGreaterThan(0);
+      for (const s of row!.sources) expect(s).toMatch(/^https:\/\//u);
+      // Never on the reviewed list while it awaits, so the window never names it.
+      expect(knownEvmToken(Number(id), address), address).toBeNull();
+    }
+    expect(Object.isFrozen(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[8453]) && Object.isFrozen(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[42161])).toBe(true);
+  });
+
+  it('each spoke USDT of the demo has exactly one row (listed or awaiting) with its symbol and decimals', () => {
+    for (const [id, tokens] of Object.entries(MAINNET_DEMO_SPOKE_USDT)) {
+      for (const [address, t] of Object.entries(tokens)) {
+        const rows = [KNOWN_TOKENS.evm[Number(id)]?.[address], KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[Number(id)]?.[address]].filter((r) => r !== undefined);
+        expect(rows.length, address).toBe(1);
+        expect(rows[0], address).toMatchObject({ symbol: t.symbol, decimals: t.decimals });
+      }
+    }
+  });
+
+  it('with today’s lists nothing about USDT reaches the demo: no spoke USDT in either config, none on Sonic', () => {
+    for (const demo of [MAINNET_DEMO, MAINNET_DEMO_WITH_SONIC]) {
+      for (const [id, address] of Object.entries(USDT_ROWS)) {
+        const chain = demo.evm[Number(id)];
+        expect(chain === undefined || !Object.keys(chain.tokens).some((a) => a.toLowerCase() === address.toLowerCase()), `${id} ${address}`).toBe(true);
+      }
+    }
+    expect(MAINNET_DEMO_WITH_SONIC.evm[8453]).toBe(MAINNET_DEMO.evm[8453]);
+    expect(MAINNET_DEMO_WITH_SONIC.evm[42161]).toBe(MAINNET_DEMO.evm[42161]);
+    expect(Object.keys(MAINNET_DEMO_WITH_SONIC.hub?.tokens ?? {})).toEqual([]);
   });
 });

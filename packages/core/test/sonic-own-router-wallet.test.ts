@@ -113,6 +113,32 @@ describe('without the pin', () => {
   }
 });
 
+describe('once the three USDT rows are off the list awaiting the Tech Lead', () => {
+  afterEach(() => {
+    vi.doUnmock('../src/known-tokens.ts');
+    vi.resetModules();
+  });
+
+  it('Sonic’s USDT joins USDC, still exactly as the demo’s approval rule allows', async () => {
+    vi.resetModules();
+    vi.doMock('../src/known-tokens.ts', async (importOriginal) => {
+      const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
+      const usdt = new Set(['0x6047828dc181963ba44974801ff68e538da5eaf9', '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2', '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9']);
+      const evm = Object.fromEntries(Object.entries(original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm).map(([id, rows]) => [id, Object.fromEntries(Object.entries(rows).filter(([a]) => !usdt.has(a.toLowerCase())))]));
+      return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: { evm } };
+    });
+    const demo = await import('../src/mainnet-demo.ts');
+    const full = demo.mainnetDemoWithSonic(demo.mainnetDemoSonicListing({}));
+    const tokens = demo.sonicRouterWalletTokens(full).map((t) => t.toLowerCase());
+    expect(tokens.sort()).toEqual([USDC.toLowerCase(), USDT.toLowerCase()].sort());
+    for (const token of Object.keys(SODAX_SONIC_TOKENS.tokens)) {
+      const r = demo.assessMainnetDemo(subject(146, token, call('approve', OWN, 1_000_000n)), NOW, demo.fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, full);
+      expect(tokens.includes(token.toLowerCase()), token).toBe(r.ok);
+    }
+    expect(demo.sonicOwnRouterWalletSpender(USER, full)?.tokens.map((t) => t.toLowerCase()).sort()).toEqual(tokens.sort());
+  });
+});
+
 describe('the summary with the signer’s own spender', () => {
   const own = sonicOwnRouterWalletSpender(USER, FULL) as OwnSpender;
 

@@ -20,3 +20,4 @@ export * from './summary.ts';
 export * from '../reviewed-programs.ts';
 export * from '../sodax-hub-assets.ts';
 export * from '../sodax-networks.ts';
+export * from '../sodax-sonic.ts';

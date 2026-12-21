@@ -1,0 +1,6 @@
+# Verified on 2026-12-22: `chore/signoff-sonic-tokens`
+
+- `docs/operations.md`: "Permit2 code hash pins" table and paragraph: Base mainnet (8453) and Sonic mainnet (146) marked "re-derived by the Tech Lead on 2026-12-22", checked against `permit2-pins.ts` (both off `PERMIT2_PINS_AWAITING_TECH_LEAD`; 421614 still on it); Sonic switch, USDC bridge and USDT bridge paragraphs checked against `known-tokens.ts` (all six rows listed, the awaiting list empty) and `mainnet-demo.ts` `rowCleared`/`allUsdtCleared`; no manifest has `evm.mainnet.preview` (not merged, not deployed)
+- `docs/security.md`: token-list rule (the Sodax-package exception, D1220, scope Base's and Arbitrum's USDT), the mainnet-demo preview table note and the Sonic and USDT threat rows checked against `known-tokens.ts`, `permit2-pins.ts` and `mainnet-demo.ts` (not merged, not deployed)
+- `docs/architecture.md`: the token list paragraph, the Sonic token rows, the USDT bridge's demo tokens, the mainnet preview tests and the router-wallet spender note checked against the code and tests (not merged, not deployed)
+- `docs/decisions/D1220-sodax-s-package-counts-as-the-source-for-tokens-used-only-in.md`: new, the Tech Lead's decision of 2026-12-22

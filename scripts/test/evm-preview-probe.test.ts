@@ -419,7 +419,7 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeLargestGasLimit(0n, 0, 16_777_216n)).toBe('gas limits, for information: no transaction read');
   });
 
-  it('the Permit2 pins (2026-12-15; the candidates’ pins: Arbitrum Sepolia 2026-12-16, Sonic testnet 2026-12-21; the mainnet demo’s 2026-12-21): one per chain the preview covers, the candidates’ and the mainnet demo’s, each the keccak-256 of the code read from the network', () => {
+  it('the Permit2 pins (2026-12-15; the candidates’ pins: Arbitrum Sepolia 2026-12-16, Sonic testnet 2026-12-21; the mainnet demo’s 2026-12-21, re-derived 2026-12-22): one per chain the preview covers, the candidates’ and the mainnet demo’s, each the keccak-256 of the code read from the network', () => {
     expect(PERMIT2_CODE_HASHES).toEqual({
       11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751',
       84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe',
@@ -427,16 +427,16 @@ describe('evm-preview-probe: arguments', () => {
       // Sonic testnet's re-derived by the Tech Lead on 2026-12-21.
       421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
       14601: '0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7',
-      // The staff mainnet demo's Base and Sonic mainnet, awaiting the Tech Lead's re-derive (docs/operations.md).
+      // The staff mainnet demo's Base and Sonic mainnet, re-derived by the Tech Lead on 2026-12-22 (docs/operations.md).
       8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed',
       146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c',
     });
     expect(Object.isFrozen(PERMIT2_CODE_HASHES)).toBe(true);
     // Every chain the preview covers has one; any other pin is a candidate's or the mainnet demo's, and the mainnet
-    // demo's all await the Tech Lead.
+    // demo's are all re-derived (off the awaiting list).
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
     for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id) || Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), id).toBe(true);
-    for (const id of Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)) expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).toContain(Number(id));
+    for (const id of Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)) expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).not.toContain(Number(id));
     for (const [chain, pin] of Object.entries(PERMIT2_CODE_HASHES)) {
       expect(pin).toMatch(/^0x[0-9a-f]{64}$/u);
       const code = PERMIT2_CODE[Number(chain)]!;
@@ -712,7 +712,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     }
   });
 
-  it('the staff mainnet demo’s Base mainnet, on two local nodes as chain 8453 (nothing reaches a network): said to be a mainnet for the demo only; its awaiting pin is said to await; the fee checks are required; funded, it passes', async () => {
+  it('the staff mainnet demo’s Base mainnet, on two local nodes as chain 8453 (nothing reaches a network): said to be a mainnet for the demo only; its pin (re-derived) is the known code; the fee checks are required; funded, it passes', async () => {
     const c = await startAnvil({ chainId: BASE_MAINNET, args: GAS_LIMIT });
     await plainTransfers(c);
     const d = await startAnvil({ chainId: BASE_MAINNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
@@ -720,9 +720,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       throw e;
     });
     try {
-      // Base mainnet's listed USDC and EURC (core known-tokens.ts) and its real Permit2 code (the fixture), on both.
+      // Base mainnet's listed USDC, EURC and USDT (core known-tokens.ts) and its real Permit2 code (the fixture), on both.
       for (const node of [c, d]) {
-        for (const t of ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42']) await node.rpc('anvil_setCode', [t, TOKEN_CODE]);
+        for (const t of ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42', '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2']) await node.rpc('anvil_setCode', [t, TOKEN_CODE]);
         await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_MAINNET]]);
       }
       const pin = PERMIT2_CODE_HASHES[BASE_MAINNET]!;
@@ -731,7 +731,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => owed.push(l) })).toBe(1);
       const text = owed.join('\n');
       expect(text).toContain(`chain ${BASE_MAINNET} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent`);
-      expect(text).toContain(`Permit2: the pinned code (${pin}), awaiting the Tech Lead's re-derive`);
+      expect(text).toContain(`Permit2: the known code (${pin})`);
+      expect(text).not.toContain('awaiting the Tech Lead');
       // The engine's own rounds ran on it (asked for as the mainnet demo's).
       expect(text).toContain('no fee, both together: ok');
       expect(text).toContain('base fee: required on a mainnet demo chain');
@@ -753,7 +754,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     }
   });
 
-  it('the staff mainnet demo’s Sonic mainnet, on two local anvil nodes as chain 146 (which are not Sonic: no unused-gas charge; nothing reaches a network): said to be a mainnet for the demo only; its awaiting pin said to await; Sonic’s gas-cap check fails there, so the probe fails', async () => {
+  it('the staff mainnet demo’s Sonic mainnet, on two local anvil nodes as chain 146 (which are not Sonic: no unused-gas charge; nothing reaches a network): said to be a mainnet for the demo only; its pin (re-derived) is the known code; Sonic’s gas-cap check fails there, so the probe fails', async () => {
     const c = await startAnvil({ chainId: SONIC_MAINNET, args: GAS_LIMIT });
     await plainTransfers(c);
     const d = await startAnvil({ chainId: SONIC_MAINNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
@@ -771,7 +772,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const text = lines.join('\n');
       expect(text).toContain(`chain ${SONIC_MAINNET} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent`);
       expect(text).not.toContain('is a candidate');
-      expect(text).toContain(`Permit2: the pinned code (${pin}), awaiting the Tech Lead's re-derive`);
+      expect(text).toContain(`Permit2: the known code (${pin})`);
+      expect(text).not.toContain('awaiting the Tech Lead');
       // Sonic's rule: the call at the chain's limit must be charged its use plus a tenth of the gas left; anvil isn't.
       expect(text).toMatch(/gas cap: a call asking for 16777216 started with \d+ and was charged \d+, not \d+ \(its use plus a tenth of the gas left, Sonic's rule\)/u);
       // The simulated block's + 12 s, Sonic's fixed step, and Sonic mainnet's own 3-block gap.

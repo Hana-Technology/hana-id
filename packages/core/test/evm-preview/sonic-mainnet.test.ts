@@ -100,9 +100,9 @@ describe('Sonic mainnet in the mainnet demo’s table', () => {
     expect(() => previewSource({ chainId: SONIC, endpoints: eps, mainnetDemo: true })).not.toThrow();
   });
 
-  it('its Permit2 pin is set and still awaits the Tech Lead: nothing switches on', () => {
+  it('its Permit2 pin is set and re-derived by the Tech Lead (off the awaiting list); no manifest names 146, so nothing switches on', () => {
     expect(PERMIT2_CODE_HASHES[SONIC]).toBe('0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c');
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(SONIC);
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(SONIC);
   });
 
   it('a round fits under Sonic Labs’ 40,000,000 a simulated call (PublicNode’s 50,000,000): 30,177,216 at most; a limit that would not is refused on 146', () => {
@@ -121,12 +121,14 @@ describe('Sonic mainnet in the mainnet demo’s table', () => {
 });
 
 describe('a run on a scripted Sonic mainnet node, as 146', () => {
-  it('is complete: the coin read, the base block’s 50 gwei, no `time` sent, the block’s gas limit and the zero-address miner as sent', async () => {
+  it('is complete: the coin and the listed tokens read, the base block’s 50 gwei, no `time` sent, the block’s gas limit and the zero-address miner as sent', async () => {
     const eps = pair({ change: { native: -5n } });
     const r = await run(eps);
     if (r.kind !== 'ok') throw new Error(json(r));
     expect(r.baseBlock).toBe(1000n);
-    expect(r.deltas.map((d) => d.asset.kind)).toEqual(['native']);
+    // The coin, then Sonic's four listed tokens (wS, USDC, USDT, WETH; listed since the Tech Lead's check), unchanged.
+    expect(r.deltas.map((d) => d.asset.kind)).toEqual(['native', 'erc20', 'erc20', 'erc20', 'erc20']);
+    expect(r.deltas.filter((d) => d.asset.kind === 'erc20').every((d) => d.after === d.before)).toBe(true);
     for (const e of eps) {
       expect(sims(e).length).toBeGreaterThan(0);
       for (const s of sims(e)) {

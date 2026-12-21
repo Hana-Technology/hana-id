@@ -270,14 +270,18 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
  * envs.generated.ts for these manifests, sorted by name. Throws if an included env's CKD key has a problem, a value
  * is still a placeholder, its `evm.sponsor` delegates aren't `sponsorDelegates`' (sponsorProblems) or its
  * `evm.preview` can't go in (previewProblems: the engine's rules, a dev env, a Permit2 pin in `permit2Pins` for every
- * chain it names); with `forPackage`, also if packageEnvsProblem refuses the set.
+ * chain it names, none in `permit2Awaiting`, default core's PERMIT2_PINS_AWAITING_TECH_LEAD); with `forPackage`, also
+ * if packageEnvsProblem refuses the set.
  */
-export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
+export function envsModule(
+  manifests: readonly Manifest[],
+  opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {},
+): string {
   const envs = includedEnvs(manifests);
   const problems = [
-    ...awaitingPinProblems(undefined, undefined, manifests),
+    ...awaitingPinProblems(undefined, opts.permit2Awaiting, manifests),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...mainnetPreviewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins, opts.permit2Awaiting), ...mainnetPreviewProblems(m, opts.permit2Pins, opts.permit2Awaiting), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

@@ -18,7 +18,8 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../core/src/known-tokens.ts')>();
+  // The lists as before the Tech Lead's check of 2026-12-22 (the six rows awaiting again), so this file moves its rows itself.
+  const original = (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>());
   // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row will move it.
   const address = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
   const sonic = { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] };

@@ -27,8 +27,7 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   14601: '0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7',
   // The staff mainnet demo's chains (limits.ts PREVIEW_MAINNET_DEMO_CHAINS), read with `eth_getCode` on 2026-12-21: 9,152
   // bytes on each, the two providers of each chain agreeing, and matched with Sourcify's verified Permit2 for each chain.
-  // Awaiting the Tech Lead's re-derive (docs/operations.md "Permit2 code hash pins"): no build or deploy takes either
-  // until then.
+  // Re-derived by the Tech Lead on 2026-12-22 (docs/operations.md "Permit2 code hash pins").
   8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed', // Base mainnet (Coinbase, PublicNode)
   146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c', // Sonic mainnet (Sonic Labs, PublicNode)
 });
@@ -42,6 +41,4 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
  */
 export const PERMIT2_PINS_AWAITING_TECH_LEAD: readonly number[] = Object.freeze([
   421614, // Arbitrum Sepolia
-  8453, // Base mainnet (the staff mainnet demo)
-  146, // Sonic mainnet (the staff mainnet demo)
 ]);

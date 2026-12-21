@@ -353,7 +353,7 @@ function allUsdtCleared(awaiting: EvmRows = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm,
 /**
  * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row is cleared (rowCleared: off
  * `awaiting`, KNOWN_TOKENS_AWAITING_TECH_LEAD's rows for 146, and on `listed`, KNOWN_TOKENS' rows for 146, at that
- * exact address as a token with its symbol and decimals). Today all four await, so only S. Each is priced by its price
+ * exact address as a token with its symbol and decimals). Since the Tech Lead's check (2026-12-22) all four are listed. Each is priced by its price
  * asset (wS at S's, WETH at ETH's), never by symbol.
  */
 export function mainnetDemoSonicListing(

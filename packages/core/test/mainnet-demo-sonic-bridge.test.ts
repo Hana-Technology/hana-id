@@ -6,11 +6,11 @@
 //   micro; the approval rule's second spender (the signer's own router wallet, Sonic's USDC only, exact amounts counted
 //   in full); one move per request; the Solana and Sui legs held back; USDT never bridged;
 // - the readers bind the recipient only with `{ wallets }` (the vault's); 'shown' (the window's) only reads it.
-// - Stellar's bridge to Sonic: passes with the Sonic config and Sonic's USDC cleared; refused with today's config, without
+// - Stellar's bridge to Sonic: passes with the Sonic config and Sonic's USDC cleared; refused with the held config, without
 //   the switch (off, or an SDK below 0.10.0), with dust beyond Stellar's 7 decimals, or to another user's EVM wallet.
 import { type Hex, decodeFunctionData, encodeFunctionData, maxUint256, parseAbi, serializeTransaction } from 'viem';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import {
   DEMO_CANT_VALUE_WORDS,
@@ -28,8 +28,6 @@ import {
   sonicPreviewTarget,
   usdOf,
 } from '../src/mainnet-demo.ts';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
-import { asListed } from './reviewed-rows.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
@@ -45,6 +43,11 @@ interface BuiltBridge {
   recipient: string;
   tx: { to: Hex; value: string; data: Hex };
 }
+// The lists as they were before the Tech Lead's check of 2026-12-22: the four Sonic rows and Base's and Arbitrum's USDT
+// awaiting again (reviewed-rows.ts heldKnownTokens), so this file keeps testing what held rows refuse. FULL takes the
+// Sonic rows as listed today.
+vi.mock('../src/known-tokens.ts', async (importOriginal) => (await import('./reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../src/known-tokens.ts')>()));
+const SONIC_ROWS = (await vi.importActual<typeof import('../src/known-tokens.ts')>('../src/known-tokens.ts')).KNOWN_TOKENS.evm[146];
 const FROM_SONIC = JSON.parse(readFileSync(new URL('./fixtures/sodax-sonic-bridge-sdk-built.json', import.meta.url), 'utf8')) as { user: string; bridges: BuiltBridge[] };
 const USER = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
 const OTHER = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
@@ -61,7 +64,7 @@ const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex;
 /** Base's USDT (Tether's token on Base). */
 const BASE_USDT_ADDRESS = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2' as Hex;
 /** The Sonic config once the Tech Lead has reviewed Sonic's four tokens (none awaiting). */
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, SONIC_ROWS));
 const CAP = MAINNET_DEMO.txCapUsdMicros;
 const S = FULL.evm[146]!.native;
 const ETH = MAINNET_DEMO.evm[8453]!.native;
@@ -245,7 +248,7 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(refusal(onSonic({ to: ROUTER, value: 0n, data: '0xdeadbeef' }))).toEqual(NOT_A_BRIDGE);
   });
 
-  it('to Stellar: refused with today’s Sonic config, without the switch, and to another user’s Stellar wallet', () => {
+  it('to Stellar: refused with the held Sonic config, without the switch, and to another user’s Stellar wallet', () => {
     const tx = txOf(fromSonic('Stellar'));
     expect(refusal(onSonic(tx, { demo: MAINNET_DEMO_WITH_SONIC }))).toEqual(unpriced(`the token ${USDC}`));
     expect(refusal(onSonic(tx, { demo: mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.9.0')) }))).toEqual(['mainnet_not_allowed', MAINNET_DEMO_RULE]);
@@ -267,7 +270,7 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))?.[0]).toBe('mainnet_demo_unknown_call');
   });
 
-  it('with today’s list (all three USDT awaiting), a USDT route is refused even with both ends listed (the shared reader would read it)', () => {
+  it('with the held list (all three USDT awaiting), a USDT route is refused even with both ends listed (the shared reader would read it)', () => {
     const route = USDT_BRIDGES.sonic.find((b) => b.to === 'base' && b.amount === '1000000')!;
     const baseUsdt = { symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: 1_000_000n, sodaxHubAsset: SODAX_USDT_VAULT_MEMBERS.find((m) => m.network === 'base')!.hubAsset };
     const base = FULL.evm[8453]!;
@@ -278,7 +281,7 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(refusal(onSonic(tx, { demo }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
   });
 
-  it('with today’s lists, every USDT bridge in every direction and the USDT approval are refused, in both Sonic configs', () => {
+  it('with the held lists, every USDT bridge in every direction and the USDT approval are refused, in both Sonic configs', () => {
     const all = [...USDT_BRIDGES.evm, ...USDT_BRIDGES.sonic, ...USDT_BRIDGES.crossings] as { name: string; chain: string; tx: { to: string; value: string; data: string } }[];
     const ids: Record<string, number> = { sonic: 146, base: 8453, arbitrum: 42161 };
     for (const demo of [MAINNET_DEMO_WITH_SONIC, FULL]) {
@@ -403,7 +406,7 @@ describe('a bridge to Sonic from Stellar', () => {
     if (r.ok) expect(r.movements.find((m) => m.what === 'deposit')).toMatchObject({ symbol: 'USDC', amount: BigInt(c.amount) });
   });
 
-  it.each(EXACT.map((c) => [c.name, c] as const))('%s: refused with today’s Sonic config (Sonic’s USDC awaiting the Tech Lead)', (_n, c) => {
+  it.each(EXACT.map((c) => [c.name, c] as const))('%s: refused with the held Sonic config (Sonic’s USDC awaiting the Tech Lead)', (_n, c) => {
     expect(Object.hasOwn(MAINNET_DEMO_WITH_SONIC.hub!.tokens, USDC)).toBe(false);
     expect(refusal(onStellar(c, { demo: MAINNET_DEMO_WITH_SONIC }))).toEqual(NO_MEMBER);
   });

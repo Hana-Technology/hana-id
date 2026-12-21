@@ -13,6 +13,7 @@ import { SODAX_SONIC, SODAX_SONIC_ROUTER_READING, SODAX_SONIC_TOKENS, sodaxSonic
 import { from0xHex } from '../src/bytes.ts';
 import { checksumEvmAddress } from '../src/addresses.ts';
 import { readText } from './helpers.ts';
+import { withRowsAwaiting } from './reviewed-rows.ts';
 import { USER as STELLAR_USER } from './stellar-fixtures.ts';
 import READS from './fixtures/sodax-sonic-chain-reads.json' with { type: 'json' };
 
@@ -110,8 +111,8 @@ describe('the Sonic tokens (SODAX_SONIC_TOKENS) and their rows on the token list
     expect(READS.tokens.USDT.eip1967Admin).toBe('0x90409d5b57e77ca394167b781cfc79a2a0874be3');
     expect(READS.tokens.WETH.eip1967Implementation).not.toBe(ZERO);
     expect(READS.tokens.wS.eip1967Implementation).toBe(ZERO);
-    // The row a person still has to check says so.
-    expect(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]?.['0x29219dd400f2Bf60E5a23d13Be72B486D4038894']?.owed).toContain('upgradeable Circle proxy');
+    // USDC's row cites Circle's own page, whose admin can replace the token's code.
+    expect(KNOWN_TOKENS.evm[146]?.['0x29219dd400f2Bf60E5a23d13Be72B486D4038894']?.sources).toContain('https://developers.circle.com/stablecoins/usdc-contract-addresses');
   });
 
   it.each(Object.entries(SODAX_SONIC_TOKENS.tokens))('%s matches the chain’s recorded symbol and decimals, at its EIP-55 address', (address, t) => {
@@ -123,27 +124,31 @@ describe('the Sonic tokens (SODAX_SONIC_TOKENS) and their rows on the token list
     for (const t of [SODAX_SONIC_TOKENS.native, ...Object.values(SODAX_SONIC_TOKENS.tokens)]) expect(Object.hasOwn(t, 'sodaxHubAsset')).toBe(false);
   });
 
-  it('every Sonic row still awaits the Tech Lead, says what is owed, and cites https sources', () => {
-    expect(Object.keys(rows).length).toBe(Object.keys(SODAX_SONIC_TOKENS.tokens).length);
-    for (const [address, e] of Object.entries(rows)) {
-      expect(e.owed.length, address).toBeGreaterThan(20);
+  it('every Sonic row is listed since the Tech Lead’s check (2026-12-22), none awaits, each citing the issuer’s https page', () => {
+    const listed = KNOWN_TOKENS.evm[146] ?? {};
+    expect(Object.keys(rows)).toEqual([]);
+    expect(Object.keys(listed).length).toBe(Object.keys(SODAX_SONIC_TOKENS.tokens).length);
+    for (const [address, e] of Object.entries(listed)) {
       expect(e.kind).toBe('token');
-      expect(e.read).toBe('2026-12-21');
+      expect(e.read).toBe('2026-12-22');
+      expect(Object.hasOwn(e, 'owed'), address).toBe(false);
       for (const s of e.sources) expect(s, address).toMatch(/^https:\/\//u);
       expect(Object.isFrozen(e)).toBe(true);
     }
-    // USDC's owed check is a person's against Circle's page; USDT's and WETH's name the issuer or drop the row.
-    const owed = (symbol: string) => Object.values(rows).find((e) => e.symbol === symbol)?.owed ?? '';
-    if (owed('USDC')) expect(owed('USDC')).toMatch(/Circle’s USDC contract addresses page/u);
-    for (const s of ['USDT', 'WETH']) if (owed(s)) expect(owed(s)).toMatch(/issuer.*without one, this row is deleted/u);
+    // wS, USDT and WETH: Sonic Labs' page; USDC: Circle's. Never Sodax's package (the exception is for Base and Arbitrum USDT).
+    const sources = (symbol: string) => Object.values(listed).find((e) => e.symbol === symbol)?.sources ?? [];
+    for (const symbol of ['wS', 'USDT', 'WETH']) expect(sources(symbol), symbol).toEqual(['https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses']);
+    expect(sources('USDC')[0]).toBe('https://developers.circle.com/stablecoins/usdc-contract-addresses');
+    for (const e of Object.values(listed)) for (const x of e.sources) expect(x).not.toMatch(/@sodax\/types/u);
   });
 
-  it('awaiting rows answer nothing: no window, preview or reader sees a Sonic token yet', () => {
-    expect(Object.hasOwn(KNOWN_TOKENS.evm, 146)).toBe(false);
-    expect(listedTokens(146)).toEqual([]);
-    for (const address of Object.keys(rows)) {
-      expect(knownToken({ kind: 'evm', chainId: 146 }, address)).toBeNull();
-      expect(knownToken({ kind: 'evm', chainId: 146 }, address.toLowerCase())).toBeNull();
+  it('listed rows answer in any letter case; the same rows held awaiting the Tech Lead answer nothing', () => {
+    expect(listedTokens(146).map((a) => a.toLowerCase()).sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).map((a) => a.toLowerCase()).sort());
+    const held = { ...KNOWN_TOKENS, evm: withRowsAwaiting(KNOWN_TOKENS.evm).listed };
+    for (const [address, t] of Object.entries(SODAX_SONIC_TOKENS.tokens)) {
+      expect(knownToken({ kind: 'evm', chainId: 146 }, address)?.symbol, address).toBe(t.symbol);
+      expect(knownToken({ kind: 'evm', chainId: 146 }, address.toLowerCase())?.symbol, address).toBe(t.symbol);
+      expect(knownToken({ kind: 'evm', chainId: 146 }, address, held), address).toBeNull();
     }
   });
 });

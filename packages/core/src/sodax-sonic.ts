@@ -8,8 +8,8 @@
 // - SODAX_SONIC_ROUTER_READING: the router code that derivation was read from, held equal to the upgrade watch's
 //   `sodax-sonic-wallet-router` record by test. A router upgrade fails the watch and names this reading.
 // - SODAX_SONIC_TOKENS: S and the four Sonic tokens, by EIP-55 address, as a listing's `hub` member takes them. Every
-//   token is also a row on Journear's token list (known-tokens.ts), each still awaiting the Tech Lead's review there
-//   (KNOWN_TOKENS_AWAITING_TECH_LEAD); test/sodax-sonic.test.ts holds the two equal and both to the chain's answers.
+//   token is also a row on Journear's token list (known-tokens.ts, KNOWN_TOKENS, checked by the Tech Lead on
+//   2026-12-22); test/sodax-sonic.test.ts holds the two equal and both to the chain's answers.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { checksumEvmAddress } from './addresses.ts';
 import { concatBytes, from0xHex } from './bytes.ts';
@@ -68,14 +68,14 @@ const WS = Object.freeze({ symbol: 'wS', decimals: 18 });
 const USDC = Object.freeze({ symbol: 'USDC', decimals: 6 });
 /** USDT, bridged (Sonic Labs' page says "Bridged"; who issues it is not established). To be priced as USDT. */
 const USDT = Object.freeze({ symbol: 'USDT', decimals: 6 });
-/** WETH, bridged ("Wrapped Ether on Sonic"; who issues it is not established). To be priced as ETH. */
+/** WETH, bridged ("Wrapped Ether on Sonic", minted by Sonic Labs' Gateway bridge). To be priced as ETH. */
 const WETH = Object.freeze({ symbol: 'WETH', decimals: 18 });
 
 /**
  * S (the coin, `0x0` in an intent) and the four Sonic tokens a swap may spend or pay out on Sonic, by EIP-55 address.
  * No hub asset: Sonic's own tokens are not hub assets (the hub asset manager's `assetInfo` answers chain 0 for each),
- * so none of them can ever match another network's output. Each token awaits the Tech Lead's review
- * (KNOWN_TOKENS_AWAITING_TECH_LEAD); nothing passes this to a reader before then.
+ * so none of them can ever match another network's output. Each token is listed on KNOWN_TOKENS (the Tech Lead's
+ * check, 2026-12-22); the demo takes one only while its row is listed (mainnet-demo.ts rowCleared).
  */
 export const SODAX_SONIC_TOKENS: SodaxHubListing<SodaxSonicAsset> = Object.freeze({
   native: Object.freeze({ symbol: 'S', decimals: 18 }),

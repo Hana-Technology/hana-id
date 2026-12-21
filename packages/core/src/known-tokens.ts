@@ -5,7 +5,9 @@
 //
 // Adding an entry: only an address the token's issuer publishes in its own documentation, with that page and the date
 // it was read beside the entry. An address a third party lists (an explorer label, an aggregator, a blog) is left out.
-// One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED).
+// One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED). And one standing exception,
+// the Tech Lead's: a token used only in Sodax routes that no issuer's page lists may cite Sodax's published package
+// (@sodax/types) as its source, once the Tech Lead has checked it (SODAX_TYPES_SPOKE_USDT: Base's and Arbitrum's USDT).
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
 // test/known-tokens.test.ts checks every entry's shape and source, that the Stellar asset contracts are the ones the
 // listed assets derive to, and that every token of the mainnet demo (MAINNET_DEMO, still the source of the demo's
@@ -82,6 +84,23 @@ const READ_SUI = '2026-12-16';
 const READ_SUI_MAINNET = '2026-12-17';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
+/** The day the Tech Lead checked the Sonic rows and Base's and Arbitrum's USDT (the Sonic sign-off). */
+const READ_SONIC_SIGNOFF = '2026-12-22';
+/**
+ * Sonic Labs' contract addresses page, section "Sonic Mainnet", tab "Tokens": Wrapped S (wS), Wrapped Ether (WETH), USDC
+ * and USDT "(Bridged)". Sonic Labs issues wS and runs the Gateway bridge that mints WETH.
+ */
+const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses';
+/**
+ * Sodax's packaged Base and Arbitrum USDT (`BASE_MAINNET`, `ARBITRUM_MAINNET`: USDT with these addresses and 6 decimals),
+ * which the Sodax hub names back for its USDT vault's two spoke members (test/fixtures/sodax-usdt-vault-reads.json). The
+ * source for both rows by the Tech Lead's rule for tokens used only in Sodax routes that no issuer's page lists.
+ */
+const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
+const signedOff = (symbol: string, name: string, decimals: number, sources: readonly string[]): KnownTokenEntry =>
+  Object.freeze({ symbol, name, decimals, kind: 'token', sources, read: READ_SONIC_SIGNOFF });
+const spokeUsdt = (): KnownTokenEntry => signedOff('USDT', 'Tether USD', 6, [SODAX_TYPES_SPOKE_USDT]);
+
 /**
  * Solana mainnet USDC (M3c): the one exception to "only an address the issuer publishes". The id is the one
  * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; it is not yet checked
@@ -115,17 +134,41 @@ const PUB_EURC = stellarAsset('EURC', CIRCLE_EURC);
 const TEST_USDC = stellarAsset('USDC', CIRCLE_USDC);
 const TEST_EURC = stellarAsset('EURC', CIRCLE_EURC);
 
-/** The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_UNCHECKED. */
+/**
+ * The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_UNCHECKED and the
+ * Sodax-route exception (SODAX_TYPES_SPOKE_USDT).
+ */
 export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
   evm: Object.freeze({
     // Mainnets.
     1: Object.freeze({ '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48': usdc(), '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c': eurc() }), // Ethereum
     10: Object.freeze({ '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85': usdc() }), // OP Mainnet
     137: Object.freeze({ '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359': usdc() }), // Polygon PoS
-    8453: Object.freeze({ '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': usdc(), '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': eurc() }), // Base
-    42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc() }), // Arbitrum One
+    // Base. Its USDT (checked by the Tech Lead 2026-12-22): Base's standard-bridge copy of Tether's Ethereum USDT
+    // (`l1Token` is Tether's USDT, `l2Bridge` is 0x4200…0010); neither Tether nor Base publishes it, so Sodax's package.
+    8453: Object.freeze({
+      '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': usdc(),
+      '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': eurc(),
+      '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt(),
+    }),
+    // Arbitrum One. Its USDT (checked by the Tech Lead 2026-12-22) is USDT0, owned by the Safe USDT0's docs list; its
+    // contract calls itself "USD₮0" and the window says "USDT", as Sodax's SDK shows it (the Tech Lead's answer,
+    // 2026-12-21). Tether's own page doesn't list it, so Sodax's package.
+    42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc(), '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9': spokeUsdt() }),
     // Circle's page read again 2026-12-17 for its Avalanche C-Chain row (Sodax piece F4).
     43114: Object.freeze({ '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E': Object.freeze({ ...usdc(), read: READ_AVALANCHE }) }), // Avalanche C-Chain
+    // Sonic mainnet, checked by the Tech Lead 2026-12-22. Each was also read from the chain by two providers
+    // (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals).
+    146: Object.freeze({
+      // wS: Sonic Labs' page (Sonic Labs issues it).
+      '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': signedOff('wS', 'Wrapped Sonic', 18, [SONIC_LABS_CONTRACTS]),
+      // USDC: Circle's page, row "Sonic". An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
+      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_SIGNOFF }),
+      // USDT: Sonic Labs' page, "USDT (Bridged)".
+      '0x6047828dc181963ba44974801FF68e538dA5eaF9': signedOff('USDT', 'Tether USD', 6, [SONIC_LABS_CONTRACTS]),
+      // WETH ("Wrapped Ether on Sonic"): Sonic Labs' page; its minter is Sonic Labs' Gateway bridge.
+      '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': signedOff('WETH', 'Wrapped Ether', 18, [SONIC_LABS_CONTRACTS]),
+    }),
     // Test networks.
     11155111: Object.freeze({ '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238': usdc(), '0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4': eurc() }), // Ethereum Sepolia
     84532: Object.freeze({ '0x036CbD53842c5426634e7929541eC2318f3dCF7e': usdc(), '0x808456652fdb597867f38412077A9182bf77359F': eurc() }), // Base Sepolia
@@ -201,75 +244,12 @@ export interface KnownTokenAwaiting extends KnownTokenEntry {
   readonly owed: string;
 }
 
-/** The day the Sonic rows were read (piece A1 of the Sonic swaps plan). */
-const READ_SONIC = '2026-12-21';
 /**
- * Sonic Labs' contract addresses page, section "Sonic Mainnet" (read 2026-12-21): Wrapped S, Wrapped Ether, USDC, and
- * USDT "(Bridged)". Sonic Labs issues wS; the page names no issuer for USDT or WETH.
- */
-const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses';
-/** Sodax's packaged Sonic tokens (`SONIC_MAINNET`: wS, WETH, USDC, USDT with these addresses and decimals). */
-const SODAX_TYPES_SONIC = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Sonic mainnet tokens)';
-const awaiting = (e: Omit<KnownTokenAwaiting, 'kind' | 'read'>): KnownTokenAwaiting => Object.freeze({ ...e, kind: 'token', read: READ_SONIC });
-/**
- * Sodax's packaged Base and Arbitrum USDT (`BASE_MAINNET`, `ARBITRUM_MAINNET`: USDT with these addresses and 6 decimals),
- * which the Sodax hub names back for its USDT vault's two spoke members (test/fixtures/sodax-usdt-vault-reads.json).
- */
-const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
-/** What the Tech Lead still owes for a USDT row with no issuer's page recorded: the same words for each. */
-const USDT_OWED = 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted';
-
-/**
- * The rows awaiting the Tech Lead, by network as KNOWN_TOKENS is. Sonic mainnet (146): its four tokens, each also read
- * from the chain by two providers (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals). Base (8453)
- * and Arbitrum (42161): their USDT, the two other ends of the USDT bridge.
+ * The rows awaiting the Tech Lead, by network as KNOWN_TOKENS is. None today: the Sonic rows and Base's and Arbitrum's
+ * USDT were checked on 2026-12-22 and moved to KNOWN_TOKENS. A new row is added here first, with what is owed.
  */
 export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenAwaiting>>>> } = Object.freeze({
-  evm: Object.freeze({
-    146: Object.freeze({
-      // wS: Sonic Labs' own page. Owed: the Tech Lead's re-read of it, and a look at the code (S in and out at 1:1 only).
-      '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': awaiting({
-        symbol: 'wS',
-        name: 'Wrapped Sonic',
-        decimals: 18,
-        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
-        owed: 'the Tech Lead re-reads Sonic Labs’ page for this address and looks at the code: deposit and withdraw at 1:1 only, no owner, no proxy',
-      }),
-      // USDC: Circle's page, row "Sonic" (an agent read the same address there on 2026-12-21; that is not the check).
-      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': awaiting({
-        symbol: 'USDC',
-        name: 'USD Coin',
-        decimals: 6,
-        sources: [CIRCLE_USDC, CIRCLE_DECIMALS, SONIC_LABS_CONTRACTS],
-        owed: 'a person checks this address against Circle’s USDC contract addresses page, row “Sonic”. It is an upgradeable Circle proxy (FiatTokenProxy, the older implementation and admin slots): its admin can replace the token’s code',
-      }),
-      // USDT (bridged): no issuer's page found. Dropped if none is found (the Tech Lead's answer, 2026-12-21).
-      '0x6047828dc181963ba44974801FF68e538dA5eaF9': awaiting({
-        symbol: 'USDT',
-        name: 'Tether USD',
-        decimals: 6,
-        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
-        owed: USDT_OWED,
-      }),
-      // WETH (bridged, "Wrapped Ether on Sonic"): no issuer's page found. Dropped if none is found, as USDT.
-      '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': awaiting({
-        symbol: 'WETH',
-        name: 'Wrapped Ether',
-        decimals: 18,
-        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
-        owed: 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted',
-      }),
-    }),
-    // Base's USDT: the Base end of the USDT bridge. No issuer's page recorded yet; dropped if none is found, as Sonic's.
-    8453: Object.freeze({
-      '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': awaiting({ symbol: 'USDT', name: 'Tether USD', decimals: 6, sources: [SODAX_TYPES_SPOKE_USDT], owed: USDT_OWED }),
-    }),
-    // Arbitrum's USDT: the Arbitrum end of the USDT bridge. Its contract calls itself "USD₮0"; the window says "USDT",
-    // as Sodax's SDK shows it (the Tech Lead's answer, 2026-12-21). No issuer's page recorded yet; dropped if none is found.
-    42161: Object.freeze({
-      '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9': awaiting({ symbol: 'USDT', name: 'Tether USD', decimals: 6, sources: [SODAX_TYPES_SPOKE_USDT], owed: USDT_OWED }),
-    }),
-  }),
+  evm: Object.freeze({}),
 });
 
 /**

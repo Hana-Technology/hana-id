@@ -9319,9 +9319,10 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   and agreeing. Sonic may record a third: then any two answering, and every one that answers agreeing, is a pass, so a
   Sonic pass no longer needs Sonic Labs' own node (`rpc.soniclabs.com`). Residual: two third-party providers agreeing
   is enough, so two operators serving the same wrong answer, or one operator behind both, would pass; the record only
-  checks that the hosts and the named operators differ. Sonic's third is dRPC (`sonic.drpc.org`): when Sonic Labs' own
-  RPC doesn't answer the pass rests on dRPC and PublicNode, and dRPC is a gateway that may route to PublicNode, so
-  PublicNode alone could make that pass; Polygon and Ethereum already have the same pairing. Kept as decided (D1188);
+  checks that the hosts and the named operators differ. Sonic's third is Tenderly (`sonic.gateway.tenderly.co`; dRPC
+  until 2026-12-21, which is a gateway that may route to PublicNode): when Sonic Labs' own RPC doesn't answer the pass
+  rests on Tenderly and PublicNode, the same pairing as Polygon's and Ethereum's (Tenderly's public gateways there
+  too, also since 2026-12-21). Tenderly's docs don't say whether it runs its own nodes or sources them from other providers; not verified. Kept as decided (D1188);
   later the watch also runs from a second network where Sonic's own RPC answers, which covers Polygon and Ethereum too
   (its runner is a decision of its own: CI is off, the personal accounts stay on free tiers).
   A network with no full pass for more than 2 days gets a

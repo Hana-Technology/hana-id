@@ -146,7 +146,7 @@ describe('ci.yml', () => {
   it('runs Playwright as one job per browser, side by side, none cancelling the others (2026-12-21)', () => {
     const pw = w.jobs?.playwright;
     expect(pw?.needs).toBe('changes');
-    expect(pw?.if).toBe("needs.changes.outputs.web == 'true'");
+    expect(pw?.if).toBe("needs.changes.outputs.e2e == 'true'");
     expect(pw?.strategy?.['fail-fast']).toBe(false);
     expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}' });
     // Each browser alone, with time for the install, the build and a retry on a 4-vCPU runner, under the hour cap.

@@ -18,13 +18,16 @@ describe('the mainnet demo runbook names Sonic’s watched contracts', () => {
     }
   });
 
-  it('its steps before each Sonic session check the demo account has no code on 146 and forbid importing its key elsewhere', () => {
+  it('its steps before each Sonic session check the demo account has no code on 146 and no allowance to its router wallet, and forbid importing its key elsewhere', () => {
     const ops = readFileSync(new URL('../../docs/operations.md', import.meta.url), 'utf8');
     const start = ops.indexOf('Before each demo session on Sonic:');
     expect(start).toBeGreaterThan(-1);
     const steps = ops.slice(start, ops.indexOf('\n\n', start));
     expect(steps).toContain('`eth_getCode`');
     expect(steps).toContain('must answer `0x`');
+    // And no leftover allowance to the user's router wallet (the bridge from Sonic's approval), from both providers.
+    expect(steps).toContain("the allowance from the demo account to its Sodax router wallet on Sonic's USDC is 0");
+    expect(steps).toContain('0x29219dd400f2Bf60E5a23d13Be72B486D4038894');
     expect(steps).toContain('Never import the demo account’s key into another wallet'.replace('’', "'"));
   });
 });

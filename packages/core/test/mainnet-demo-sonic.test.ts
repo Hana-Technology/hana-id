@@ -343,7 +343,9 @@ describe('the approval rule on Sonic', () => {
     expect(assess(approve(USDC, INTENTS, maxUint256))).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
   });
   it('another spender: refused in the approved words', () => {
-    for (const spender of [OTHER, USER, sodaxSonicRouterWallet(USER), SODAX_SONIC.walletRouter]) expect(refusal(assess(approve(USDC, spender, 1n))), spender).toEqual(unknownCall('an approval to another spender'));
+    for (const spender of [OTHER, USER, sodaxSonicRouterWallet(OTHER), SODAX_SONIC.walletRouter]) expect(refusal(assess(approve(USDC, spender, 1n))), spender).toEqual(unknownCall('an approval to another spender'));
+    // The user's own router wallet is the bridge's spender, for Sonic's USDC alone (mainnet-demo-sonic-bridge.test.ts).
+    expect(refusal(assess(approve(USDT, sodaxSonicRouterWallet(USER), 1n)))).toEqual(unknownCall('a bridge of an asset other than USDC'));
   });
   it('approve(intents, 0), the reset Sodax’s SDK may send first: allowed, moving nothing but the fee', () => {
     const r = assess(approve(USDT, INTENTS, 0n));

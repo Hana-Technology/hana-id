@@ -39,9 +39,10 @@ import { liveSolanaRoute } from './solana/sodax-entry.ts';
 import { sodaxRouteTo } from './sodax-route.ts';
 import { SOLANA_SODAX_NEEDS_DATA } from './solana/sodax-transaction.ts';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from './known-tokens.ts';
-import { SODAX_HUB_DESTINATION } from './sodax-networks.ts';
+import { SODAX_HUB_DESTINATION, SODAX_NETWORKS } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
-import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset } from './sodax-sonic.ts';
+import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
+import { SODAX_SONIC_USDC, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
 import type { SolanaCheckNetwork } from './solana/codec.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
@@ -102,7 +103,7 @@ export {
 export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
 export { REVIEWED_SODAX_LISTING } from './sodax-hub-assets.ts';
-export { SODAX_SONIC_TOKENS } from './sodax-sonic.ts';
+export { SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 
 /**
  * The hub wallet of `address` on a Sodax network (sodax-deposit.ts sodaxHubWalletOf, by the network's id), or by the
@@ -142,6 +143,11 @@ export interface DemoEvmChain {
    * on it (sodax-sonic-intent.ts), and an approval on this chain is read only with it as the spender.
    */
   readonly sodaxIntents?: string;
+  /**
+   * Sodax's wallet router, on Sonic only (sodax-sonic.ts SODAX_SONIC.walletRouter): a USDC bridge from Sonic is a
+   * `route` on it (sodax-sonic-bridge.ts), and an approval of Sonic's USDC may name the signer's own router wallet.
+   */
+  readonly sodaxRouter?: string;
   /** The public RPC the approval popup reads the balance from (never the partner's), or a pair that must agree (Sonic). */
   readonly balanceRpc: string | readonly [string, string];
 }
@@ -299,7 +305,7 @@ export function mainnetDemoSonicListing(awaiting: Readonly<Record<string, unknow
 }
 
 /**
- * MAINNET_DEMO with Sonic: the 146 chain (S and `hub`'s tokens, the intents contract, the balance pair) and the
+ * MAINNET_DEMO with Sonic: the 146 chain (S and `hub`'s tokens, the intents contract, the wallet router, the balance pair) and the
  * listing's `hub` member, the same assets, so the readers read a swap from Sonic and a payout on Sonic, from every
  * source. Nothing else differs.
  */
@@ -310,6 +316,7 @@ export function mainnetDemoWithSonic(hub: SodaxHubListing<DemoAsset> = mainnetDe
     native: hub.native,
     tokens: hub.tokens,
     sodaxIntents: SODAX_SONIC.intents,
+    sodaxRouter: SODAX_SONIC.walletRouter,
     balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as readonly [string, string],
   });
   return Object.freeze({ ...MAINNET_DEMO, evm: Object.freeze({ ...MAINNET_DEMO.evm, [MAINNET_DEMO_SONIC_CHAIN_ID]: sonic }) as Readonly<Record<number, DemoEvmChain>>, hub });
@@ -320,7 +327,7 @@ export const MAINNET_DEMO_WITH_SONIC: MainnetDemoConfig = mainnetDemoWithSonic()
 
 /**
  * Whether a Sonic request's target is one the demo has pinned, for the window's preview there: Sodax's intents
- * contract or a token the config lists on 146. Only these: Sonic's test run is always 12 s after its base block while
+ * contract, Sodax's wallet router (a bridge from Sonic) or a token the config lists on 146. Only these: Sonic's test run is always 12 s after its base block while
  * its real blocks come far faster, so any other contract could tell a run from the real send. A send with no data is
  * not among them: sent to a contract (or to an address with delegate code) it runs that code's receive or fallback,
  * and the window can't tell from the request whether the address has code. Such a send gets no preview on 146; the
@@ -331,6 +338,7 @@ export function sonicPreviewTarget(tx: { readonly chainId: bigint; readonly to: 
   const chain = demo.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as DemoEvmChain;
   const to = tx.to.toLowerCase();
   if (chain.sodaxIntents !== undefined && to === chain.sodaxIntents.toLowerCase()) return true;
+  if (chain.sodaxRouter !== undefined && to === chain.sodaxRouter.toLowerCase()) return true;
   return Object.keys(chain.tokens).some((a) => a.toLowerCase() === to);
 }
 
@@ -350,8 +358,8 @@ export function mainnetDemoSonicOn(evmMainnetPreview: Readonly<Record<string, un
 /** One side of the USDC bridge (sodax-deposit.ts). */
 export type DemoBridgeAsset = SodaxBridgeAsset;
 
-/** A checked Sodax bridge, for the approval popup to say what it does (always 1:1; sodax-deposit.ts). */
-export type DemoBridge = SodaxBridge;
+/** A checked Sodax bridge, for the approval popup to say what it does (always 1:1; sodax-deposit.ts), from Sonic too. */
+export type DemoBridge = SodaxBridge | SodaxSonicBridge;
 
 /**
  * Who a bridge or a swap may deliver to (sodax-deposit.ts SodaxReceivers). `wallets`: the user's own addresses, which
@@ -726,8 +734,23 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
     if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a swap');
     if (r.kind === 'unread') return refuse(r);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic, both ways (paysOnSonic for the other).
-    if (SONIC_SWAPS_HELD_BACK_TO.includes(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
+    if (heldBackFromSonic(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
     foundSwap(ctx, r.asset, r.amount, r.swap);
+    out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
+    return out;
+  }
+  // Sonic: Sodax's wallet router takes exactly one call, a USDC bridge's `route` (sodax-sonic-bridge.ts), read whole by
+  // the shared reader with the caller's receivers (the vault's are the session's own wallets), a plain send to it
+  // included. Valued as a deposit of the USDC amount the user's router wallet pulls, plus the fee at its most (above).
+  // Any other call to it (a swap through the router, any other list of calls) is `mainnet_demo_unknown_call`.
+  if (chain.sodaxRouter !== undefined && eq(to, chain.sodaxRouter)) {
+    const r = readSodaxSonicBridge(tx, ctx.signer, { listing: ctx.demo, ...(ctx.recipients !== undefined ? { receivers: ctx.recipients } : {}) });
+    if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a bridge');
+    if (r.kind === 'unread') return refuse(r);
+    // The first Sonic switch-on holds back every Solana and Sui leg on Sonic (as for a swap from Sonic, above).
+    if (heldBackFromSonic(r.bridge.toChain)) return cantValue('no live review for a bridge from Sonic to Solana or Sui');
+    if (ctx.found) unknownCall('more than one bridge or swap in a request');
+    ctx.found = { bridge: r.bridge };
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
     return out;
   }
@@ -748,12 +771,15 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   if (!erc20) return unknownCall('a contract call Journear can’t read');
   const asset = tokenOf(chain, to);
   const args = decodeOr(erc20, data, 'a token call that doesn’t decode');
-  // Sonic: an approval only to Sodax's intents contract (what a swap from Sonic spends through), with no S beside it;
-  // its amount counts in full, so an unlimited one is over the cap, and `approve(intents, 0)` (a reset) moves nothing.
+  // Sonic: an approval only to Sodax's intents contract (what a swap from Sonic spends through) or, of Sonic's USDC
+  // only, to the signer's own router wallet (what a bridge from Sonic pulls from), with no S beside it; its amount
+  // counts in full, so an unlimited one is over the cap, and an approval of 0 (a reset) moves nothing.
   // Base and Arbitrum keep their rule: any spender, the amount in full.
   if (chain.sodaxIntents !== undefined && erc20 === ERC20_APPROVE) {
     const spender = args[0];
-    if (!spender || spender.kind !== 'address' || !eq(spender.value, chain.sodaxIntents)) unknownCall('an approval to another spender');
+    const routerWallet = chain.sodaxRouter !== undefined && spender?.kind === 'address' && eq(spender.value, sodaxSonicRouterWallet(ctx.signer));
+    if (routerWallet && !eq(to, SODAX_SONIC_USDC.address)) unknownCall('a bridge of an asset other than USDC');
+    if (!routerWallet && (!spender || spender.kind !== 'address' || !eq(spender.value, chain.sodaxIntents))) unknownCall('an approval to another spender');
     if (tx.value > 0n) throw new Refusal('mainnet_demo_unknown_call', 'Journear can’t tell how much this moves, so the mainnet demo won’t sign it');
   }
   const last = args[args.length - 1];
@@ -835,11 +861,20 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
 // ---- Solana and Sui ----
 
 /**
- * The networks a swap from Sonic may not pay out on in the demo: the first Sonic switch-on keeps every Solana and Sui
- * leg on Sonic out (from Sonic here, to Sonic by paysOnSonic), so they come later together. Base, Arbitrum and Stellar
- * stay.
+ * The kinds of network a swap or bridge from Sonic may not pay out on in the demo: the first Sonic switch-on keeps every
+ * Solana and Sui leg on Sonic out (from Sonic here, to Sonic by paysOnSonic), so they come later together. Base,
+ * Arbitrum and Stellar stay.
  */
-const SONIC_SWAPS_HELD_BACK_TO: readonly string[] = Object.freeze(['Solana', 'Sui']);
+const SONIC_HELD_BACK_KINDS: readonly string[] = Object.freeze(['solana', 'sui']);
+/**
+ * Whether a swap or bridge from Sonic to `toChain` is held back: by the network's kind (Solana's, Sui's) in Sodax's
+ * table, never by its name alone, so a renamed network stays held back; a name the table lacks (other than Sonic's) is
+ * held back too.
+ */
+const heldBackFromSonic = (toChain: string): boolean => {
+  const n = SODAX_NETWORKS.find((x) => x.name === toChain);
+  return n === undefined ? toChain !== SODAX_HUB_DESTINATION.name : SONIC_HELD_BACK_KINDS.includes(n.kind);
+};
 /**
  * Whether a Solana or Sui deposit's route pays out on Sonic (a swap or a bridge to it). The demo refuses every one, even
  * with the Sonic switch on and whatever the reviewed entries say: Solana and Sui stay out of Sonic's first switch-on.

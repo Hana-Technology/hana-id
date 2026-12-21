@@ -35,8 +35,8 @@ const typed = (domain: Record<string, unknown>) =>
 
 describe('test apps and mainnet chains (D39)', () => {
   it('allows exactly the listed EVM testnets and local chains', () => {
-    for (const id of [11155111, 17000, 560048, 84532, 421614, 11155420, 57054, 14601, 97, 80002, 43113, 31337, 1337]) expect(isTestEvmChain(id)).toBe(true);
-    expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(13);
+    for (const id of [11155111, 17000, 560048, 84532, 421614, 11155420, 14601, 97, 80002, 43113, 31337, 1337]) expect(isTestEvmChain(id)).toBe(true);
+    expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(12);
     // Mainnets, and chains nobody listed, are refused alike.
     for (const id of [1, 8453, 42161, 10, 146, 56, 137, 43114, 999_999, 0, -1, 1.5, Number.NaN]) expect(isTestEvmChain(id)).toBe(false);
     // Inherited object keys are not chains.
@@ -103,11 +103,11 @@ describe('chain names and native coins, from Hana’s own tables', () => {
     expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: 146 })]))).toEqual({ chain: 'evm', chainId: 146 });
   });
 
-  // Sonic Blaze (57054) no longer runs; it stays on the test list until removing it is decided. Removing it deletes
-  // this test and 57054 from the counts and lists above.
-  it('still names the retired Sonic Blaze testnet (57054) as a test network with the coin S', () => {
-    expect(evmChainInfo(57054)).toEqual({ label: 'Sonic Blaze (test network)', name: 'Sonic Blaze', testnet: true, nativeSymbol: 'S' });
-    expect(isTestEvmChain(57054)).toBe(true);
+  it('leaves the retired Sonic Blaze testnet (57054) unnamed and off the test list: a test app refuses it like any unknown chain', () => {
+    expect(evmChainInfo(57054)).toBeNull();
+    expect(isTestEvmChain(57054)).toBe(false);
+    expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(57054) }))).toEqual({ chain: 'evm', chainId: 57054 });
+    expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: 57054 })]))).toEqual({ chain: 'evm', chainId: 57054 });
   });
 
   it('names the six other EVM chains Sodax lists, each with its own coin, as real money (checked against each chain’s docs and chainlist.org)', () => {
@@ -133,7 +133,7 @@ describe('chain names and native coins, from Hana’s own tables', () => {
       expect(evmChainInfo(id), String(id)).toBeNull();
       expect(isTestEvmChain(id)).toBe(false);
     }
-    expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(13);
+    expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(12);
   });
 
   it('leaves Monad (143) unnamed: @sodax/types 2.4.0 lists it, Journear doesn’t support it, so it is handled as any unknown chain; its relay’s hash message is refused by the blind hash rule', () => {

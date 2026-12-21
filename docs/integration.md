@@ -3271,9 +3271,9 @@ chain are refused by the SDK the same way. Raw signing is refused for test apps 
 them to move mainnet funds from a test app either.
 
 EVM chains a test app may use: Sepolia (11155111), Holesky (17000), Hoodi (560048), Base Sepolia (84532), Arbitrum
-Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze testnet (57054, which no longer runs), BNB
-Smart Chain testnet (97), Polygon Amoy (80002), Avalanche Fuji (43113), and local chains 31337 and 1337
-(`TEST_EVM_CHAINS` in `@hana-id/core`). Ask Journear to add another testnet.
+Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), BNB Smart Chain testnet (97), Polygon Amoy (80002),
+Avalanche Fuji (43113), and local chains 31337 and 1337 (`TEST_EVM_CHAINS` in `@hana-id/core`). Ask Journear to add
+another testnet. The old Sonic Blaze testnet (57054) no longer runs and is not on the list.
 
 **Sonic testnet (14601).** The window names it "Sonic (test network)" and its coin S, and the consent screen links
 its contracts to `testnet.sonicscan.org`; Sonic mainnet (146) is refused for a test app like every mainnet. Keyless RPCs that answer

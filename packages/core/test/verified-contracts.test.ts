@@ -254,8 +254,7 @@ describe('explorers', () => {
   });
 
   it('every test EVM chain with a public explorer has one', () => {
-    // Local chains have none; Sonic Blaze (57054) no longer runs (it leaves this set when it leaves the test list).
-    const local = new Set([31337, 1337, 57054]);
+    const local = new Set([31337, 1337]);
     for (const id of Object.keys(TEST_EVM_CHAINS).map(Number)) if (!local.has(id)) expect(Object.hasOwn(EVM_EXPLORERS, id), String(id)).toBe(true);
   });
 });

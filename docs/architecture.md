@@ -1150,7 +1150,7 @@ data without a `chainId` name no network and pass. Raw requests are refused outr
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
 Sonic testnet (14601) is on `TEST_EVM_CHAINS` ("Sonic (test network)", coin S); Sonic (146) is only in
 `KNOWN_EVM_MAINNETS` ("Sonic (real money)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
-is still on the test list, with no explorer.
+is on neither list (D1197): a test app refuses it like any unknown chain.
 
 Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
 `sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
@@ -1398,7 +1398,7 @@ contract as "✓ {verified name}" when `(chain, address)` is on Hana's verified 
 named by {app}" (flagged "— not the verified …" when the name imitates a verified one), always with the short address
 and a "View on {explorer}" link when the chain's explorer is known. The list and the explorer URLs are pinned data in
 `packages/core/src/verified-contracts.ts` (`EVM_EXPLORERS`: viem's explorer for each chain; Sonic testnet 14601 links
-to `testnet.sonicscan.org` under the name `SONIC_TESTNET_EXPLORER_NAME`; local chains and Sonic Blaze 57054 have no
+to `testnet.sonicscan.org` under the name `SONIC_TESTNET_EXPLORER_NAME`; local chains have no
 link), built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads

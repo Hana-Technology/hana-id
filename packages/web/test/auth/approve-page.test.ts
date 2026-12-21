@@ -2599,7 +2599,7 @@ describe('/approve consent screen: contract names (D44)', () => {
     ]);
   });
 
-  it('Sonic testnet (14601) names its network and coin S on the consent screen; the retired Sonic Blaze testnet (57054) has no link', () => {
+  it('Sonic testnet (14601) names its network and coin S on the consent screen; the retired Sonic Blaze testnet (57054) is unknown and has no link', () => {
     send(consentRequest(evmPolicy(14601, [{ address: OTHER, name: 'Example vault' }])));
     const h2 = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('14601'));
     expect(h2?.firstChild?.textContent).toBe('Sonic (test network)');

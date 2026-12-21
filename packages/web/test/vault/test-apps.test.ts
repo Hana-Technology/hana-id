@@ -56,6 +56,7 @@ describe('a pk_test_ app and mainnet chains', () => {
     ['an EVM transaction on Base mainnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0x2105' }) }], { chain: 'evm', chainId: 8453 }],
     ['an EVM transaction on Sonic mainnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0x92' }) }], { chain: 'evm', chainId: 146 }],
     ['typed data whose domain is on Sonic mainnet', () => ['eth_signTypedData_v4', [null, typedData(EVM_VAULT, 'Order', { amount: '5' }, ORDER, 146)]], { chain: 'evm', chainId: 146 }],
+    ['an EVM transaction on the retired Sonic Blaze testnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0xdede' }) }], { chain: 'evm', chainId: 57054 }],
     ['an EVM transaction on a chain nobody listed', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0xf423f' }) }], { chain: 'evm', chainId: 999_999 }],
     ['typed data whose domain is on chain 1', () => ['eth_signTypedData_v4', [null, typedData(EVM_VAULT, 'Order', { amount: '5' }, ORDER, 1)]], { chain: 'evm', chainId: 1 }],
     ['a Stellar mainnet transaction', (s: { stellar: string }) => ['stellar_signTransaction', { xdr: stellarTx(s.stellar, [payment()]), networkPassphrase: STELLAR_MAINNET_PASSPHRASE }], { chain: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE }],

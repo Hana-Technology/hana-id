@@ -299,8 +299,8 @@ export const SONIC_TESTNET_EXPLORER_NAME = 'SonicScan (testnet)';
  * EVM explorers by chain ID: viem@2.57.7's `blockExplorers.default` for each chain plus `/address/`, except Hedera,
  * whose contract pages are `/contract/` (@sodax/types@2.1.0 `baseChainInfo` hedera `contractUrl`), and Sonic testnet
  * (14601), whose explorer is Sonic's own (`testnet.sonicscan.org`, read 2026-12-21; viem gives it to the retired Sonic
- * Blaze testnet, 57054). Chains without a working explorer (Sonic Blaze, which no longer runs; local chains) are left
- * out: their addresses show without a link.
+ * Blaze testnet, 57054, which is not a chain Journear signs for). Chains without a known explorer (local chains) are
+ * left out: their addresses show without a link.
  */
 export const EVM_EXPLORERS: Readonly<Record<number, Explorer>> = deepFreeze({
   1: { name: 'Etherscan', contractUrl: 'https://etherscan.io/address/' },

@@ -5261,6 +5261,10 @@ To switch it off: remove the key (or set it to `false`) and deploy again.
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09
 ("What sandbox-dev runs"). Whether they are on now is not recorded here.
 
+The partner terms clause for unconfirmed addresses (the instant sign-in spec's decision 14) is approved as written
+(D1198, 2026-12-21). Next is Sodax's own app: its `earlyAddresses` is switched on once its org and app exist on
+sandbox-dev and Sodax accepts the clause. It is not on yet.
+
 Instant sign-in shows a returning wallet's shortened addresses in the sign-in window, and (only for an app that
 accepted the rules) its unconfirmed addresses on the partner's page, before the sign-in finishes
 (`architecture.md` "Instant sign-in: what the window and the page are shown early"). Three switches, all off by

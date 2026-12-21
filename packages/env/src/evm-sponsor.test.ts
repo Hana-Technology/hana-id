@@ -133,7 +133,7 @@ describe('evm.sponsor: chains', () => {
   });
 
   it('refuses a chain that is not a known EVM test chain: mainnets and unknown chains', () => {
-    for (const id of ['1', '8453', '10', '146', '999999']) {
+    for (const id of ['1', '8453', '10', '146', '57054', '999999']) {
       const s = sponsorFixture();
       const sponsor = { ...s, chains: { [id]: { ...s.chains['84532']!, opStack: false } }, apps: {} };
       expect(messages(withSponsor(sponsor)), id).toContain(`evm.sponsor.chains.${id}: evm.sponsor.chains: ${id} is not a known EVM test chain (TEST_EVM_CHAINS)`);

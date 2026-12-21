@@ -10945,7 +10945,11 @@ or on another fork, or the record's providers of that network) says which case i
 a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
 read`, and names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, "the partner fee row (SODAX_FEE_READING)" (piece D) and "the Sonic-start
-swap reading (SODAX_SONIC_INTENT_READING)" for `sodax-intents`); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
+swap reading (SODAX_SONIC_INTENT_READING)" for `sodax-intents`, and "the Sonic-start bridge reading
+(SODAX_SONIC_BRIDGE_READING)" for each record that reading lists, piece D3 of the Sonic plan: the Sonic router's three
+records, the hub asset manager and its settings, Sonic's message layer, validators and owner Safe, the vault, every
+vault member's USDC hub asset and every member network's own records; that reader has no caller yet, so for now the
+line only says which records it will rest on); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
 other chain), the hub programs, the hub wallet's code, the hub assets it can spend or pay out, the vault for a bridge,
 and both owner Safes; so every record carries at least one reading.
@@ -15111,6 +15115,13 @@ What follows is the original checklist; where it disagrees with the state above,
     must resolve to loopback in each browser); the sandbox tests' 8 threads on 4 vCPUs (startup or RPC timeouts);
     whether the $0 stop budget blocks free runs; the v4 actions' Node 20 runtime, which GitHub is retiring (a
     deprecation warning in the run, or a forced Node 24).
+    What the first runs found (2026-12-21, fixed in `fix/ci-on-github`): the Playwright job failed at once because
+    `packages/web/src/envs.generated.ts` (generated, gitignored) wasn't there: on a machine the unit tests' typecheck
+    had made it first. `apps/e2e`'s `e2e` script now generates it before `playwright test`, as the packages' `test`
+    and `typecheck` scripts do. And console-core's two "no rule is slow" tests ran past their 30 s: Linux's per-thread
+    CPU time moves only at the scheduler's tick, so the tests now time with the first clock that moves in steps of
+    at most 0.05 ms in each of several measurements where they run, the whole-process CPU time first on Linux
+    (`packages/console-core/test/cpu-cost.ts`).
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

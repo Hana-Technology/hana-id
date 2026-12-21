@@ -318,7 +318,8 @@ describe('sdk-version', () => {
     expect(() => withPackageVersion('{\n  "name": "x"\n}\n', '0.2.0')).toThrow(/no top-level "version"/u);
   });
 
-  // The six-asset price check ships only at or above its gate: the release step refuses a lower version from this source.
+  // A check ships only at or above its gate: the release step refuses a lower version from a source that carries it
+  // (the six-asset price gate, 0.10.0, was the last such entry; the list is empty since that release).
   it('refuses a version below an unreleased SDK minimum (the SOL and SUI price gate, 0.10.0)', () => {
     // Each entry names a real minimum (the list empties in the release PR that reaches them).
     for (const [name, min] of Object.entries(UNRELEASED_SDK_MINIMUMS)) expect(() => checkVersion(min), name).not.toThrow();

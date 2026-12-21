@@ -1,0 +1,8 @@
+### D1217. Live smoke test: Chromium only for now, AgentMail inbox, origins from the env manifest
+- Date 2026-12-21 · Status: **decided** (the Tech Lead, 2026-12-21) · Branch: `docs/live-smoke-decisions`
+- **Decision.** Later answers to the live smoke test plan (`_design/live-smoke/plan.md`), on top of D1208 (which recorded options 1A, 3A, 4A and 6A: real email login with a test inbox, a "Live smoke" app on localhost only, the 1-wei WETH deposit as the unknown call, the call budget with `--lean`). (1) Build now the pieces that need no inbox; the sign-in piece waits for the inbox. (2) Chromium only for now; Firefox, WebKit and real Safari (the Safari driver piece) come back at mainnet preparation. (3) The test inbox is an AgentMail free-plan inbox with one single-inbox, read-only key. Only `GET /v0/inboxes/{inbox}/messages` works with it (200; inbox info is 403, listing is 401), and the runner uses only that call. The key lives in `.secrets/`. (4) The vault and demo web addresses are read from the env manifest (`envs/<env>.json`), never hard-coded; the custom domains (`id-dev.hanawallet.io`) only exist after the account move.
+- **Why.** Chrome is what the team and testers use (D1205), so one engine covers the real risk now; the other engines still run in the e2e suite. A one-inbox read-only key keeps the one new secret as small as it can be, on a free plan. Reading addresses from the manifest keeps one source of truth and keeps working after the account move.
+- **Rejected.** Running Firefox, WebKit and Safari now (cost with no team use yet; they return at mainnet prep); a key that can read or list other inboxes (not offered, and not wanted); hard-coded hosts (break at the account move).
+- Address impact: **none**.
+
+Amends: D1208, D1205

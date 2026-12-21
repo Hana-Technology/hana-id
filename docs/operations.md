@@ -11411,8 +11411,22 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
     wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
     didn't build or port 5176 is taken).
-  - Checks are registered in `runner/checks/index.ts`; today only the example `personal-sign` (approve
-    `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
+  - Checks are registered in `runner/checks/index.ts`, and run in this order. All use the page's `personal_sign`
+    button, which makes no provider call:
+    - `personal-sign` (the example): Approve, expect `signed`.
+    - `window-reload`: with the request on show, reload the window. The same request must show again within 2 s of the
+      reload starting, still pending 3 s later. Approve: exactly one result reaches the page, `signed`, with one signature.
+    - `window-close`: with the request on show, close the window. The page must get `rejected` with code 4001 within
+      6 s (the local suite's bound is 3 s).
+    - `window-try-again`: with the request on show, the window's own script files on the auth origin are blocked
+      (`route.abort`) and the window reloaded. It must reload itself once, then show "Couldn’t load." and "Try again",
+      with the request still pending. The block is lifted, Try again pressed: the same request shows, still pending,
+      and Approve signs it once. In Playwright WebKit (later) a line that stays after Try again is a harness verdict.
+
+    These are timing checks and are never retried. Each first closes any window left open by an earlier one and waits
+    for its 4001, and leaves none open itself. A window that doesn't reload or a Try again that can't be pressed is "ours". A failure is
+    "ours" unless the ledger names a provider (the vault's NEAR reads) or one of our hosts; the files the check
+    blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`. Tests: `corepack pnpm --filter @hana-id/live-smoke test`
     (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
     with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
 - **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`

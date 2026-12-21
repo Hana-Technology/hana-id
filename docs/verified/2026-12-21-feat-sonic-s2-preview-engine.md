@@ -1,0 +1,5 @@
+# Verified on 2026-12-21: `feat/sonic-s2-preview-engine`
+
+- `docs/architecture.md`: the preview engine's rows (source, request, reader) and its tests paragraph checked against `packages/core/src/evm-preview/` for Sonic testnet as a probe-only candidate of the new `'sonic'` family (no `time` sent, base + 12 s required, the unused-gas charge, the 31,000,000 room) and `sonic.test.ts` (not merged, not deployed)
+- `docs/security.md`: the preview's red-pill, test-networks-only and gas paragraphs and a new Sonic testnet residual-risk paragraph checked against the same code and the 2026-12-21 measurements (not merged, not deployed)
+- `docs/operations.md`: the probe's description (Sonic gas-cap and replay lines, the two information lines, `Permit2 missing`) checked against `scripts/lib/evm-preview-probe.ts`; the new "Sonic testnet (14601)" steps, with the Permit2 deploy's read-only checks run on 2026-12-21 against Sepolia and Sonic testnet providers (salt, init code hash, CREATE2 address, deployer code, estimate, the expected code hash and differing bytes from a simulated deploy); the `cast send` itself not run (not merged, not deployed)

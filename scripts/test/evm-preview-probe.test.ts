@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, atPlainTransferGas, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -16,6 +16,8 @@ const BASE_SEPOLIA = 84532;
 const SEPOLIA = 11155111;
 /** Phase 6's candidate: the probe may try it; the preview doesn't run there. */
 const OP_SEPOLIA = 11155420;
+/** A candidate of the Sonic family: no `time` sent, a tenth of the unused gas charged; no Permit2 deployed there yet. */
+const SONIC_TESTNET = 14601;
 /** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
 /** WETH9's runtime code as public endpoints returned it on 2026-12-16 (public chain data; D1101's harmless notes). */
 const WETH_CODE = (JSON.parse(readFileSync(new URL('./fixtures/harmless-notes-code.json', import.meta.url), 'utf8')) as { code: Record<number, string> }).code;
@@ -266,12 +268,87 @@ describe('evm-preview-probe: arguments', () => {
     const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
     expect(PREVIEW_CANDIDATE_CHAINS).toHaveProperty(String(OP_SEPOLIA));
     expect(Object.hasOwn(PERMIT2_CODE_HASHES, OP_SEPOLIA)).toBe(false);
-    expect(describePermit2(OP_SEPOLIA, ['0x', '0x'])).toEqual({ ok: false, line: `Permit2: no code at its address on chain ${OP_SEPOLIA}: a chain without Permit2 is left out of the preview` });
+    expect(describePermit2(OP_SEPOLIA, ['0x', '0x'])).toEqual({ ok: false, line: `Permit2 missing: no code at its address on chain ${OP_SEPOLIA}: a chain without Permit2 is left out of the preview` });
     expect(describePermit2(OP_SEPOLIA, ['0x', '0x'], {})).toEqual(describePermit2(OP_SEPOLIA, ['0x', '0x']));
     const unpinned = describePermit2(OP_SEPOLIA, [code, code]);
     expect(unpinned.ok).toBe(false);
     expect(unpinned.line).toContain(`code hash ${hash} (both endpoints) is not pinned for chain ${OP_SEPOLIA} yet`);
     expect(describePermit2(OP_SEPOLIA, [code, code], { [OP_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
+  });
+
+  it('Sonic testnet (a candidate): named in the usage; no Permit2 there is "Permit2 missing", a fail on its own line; its code fails until pinned; pinned, it passes', () => {
+    expect(EVM_PREVIEW_PROBE_USAGE).toContain('14601 Sonic testnet');
+    expect(PREVIEW_CANDIDATE_CHAINS[SONIC_TESTNET]).toEqual({ blockSeconds: 12, maxTxGas: 16_777_216n, family: 'sonic' });
+    expect(Object.hasOwn(PERMIT2_CODE_HASHES, SONIC_TESTNET)).toBe(false);
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'])).toEqual({ ok: false, line: `Permit2 missing: no code at its address on chain ${SONIC_TESTNET}: a chain without Permit2 is left out of the preview` });
+    // No "without Permit2" mode: an empty pin table or an awaiting list changes nothing.
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'], {}, [SONIC_TESTNET]).ok).toBe(false);
+    // Once deployed (question 3: the Tech Lead deploys the standard Permit2), its code fails until its hash is pinned.
+    const code = PERMIT2_CODE[BASE_SEPOLIA] as string;
+    const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+    expect(describePermit2(SONIC_TESTNET, [code, code]).line).toContain(`is not pinned for chain ${SONIC_TESTNET} yet`);
+    expect(describePermit2(SONIC_TESTNET, [code, '0x']).ok).toBe(false);
+    expect(describePermit2(SONIC_TESTNET, [code, code], { [SONIC_TESTNET]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
+  });
+
+  it('Sonic’s gas-cap case: no `time` sent; a pass only when the call was charged its use plus a tenth of the gas left (the numbers measured on Sonic testnet)', () => {
+    const base = { number: 100n, timestamp: 1_000n, gasLimit: 5_000_000_000n, miner: `0x${'00'.repeat(20)}` };
+    const max = MAX_TX_GAS[SONIC_TESTNET] as bigint;
+    const read = maxReaderGas('sonic');
+    const [payload] = gasCapParams(base, 12, gasCapCalls(max, read), 'sonic') as [{ blockStateCalls: { blockOverrides: Record<string, string> }[] }];
+    expect(payload.blockStateCalls[0]?.blockOverrides).toEqual({ number: '0x65', gasLimit: `0x${(5_000_000_000n).toString(16)}`, feeRecipient: base.miner, baseFeePerGas: '0x0' });
+    // Every other family still sends it.
+    const [eth] = gasCapParams(base, 12, gasCapCalls(max), 'ethereum') as [{ blockStateCalls: { blockOverrides: Record<string, string> }[] }];
+    expect(eth.blockStateCalls[0]?.blockOverrides.time).toBe('0x3f4');
+    const word = (n: bigint) => `0x${n.toString(16).padStart(64, '0')}`;
+    const call = (seen: bigint, used: bigint) => ({ status: '0x1', returnData: word(seen), gasUsed: `0x${used.toString(16)}` });
+    const failed = { status: '0x0', returnData: '0x', gasUsed: '0x1' };
+    // Measured 2026-12-21 (both providers): asking for 16,777,216, the code saw 16,756,214 and was charged 1,696,636.
+    const real = (limit: bigint) => 21_000n + GAS_LEFT_EXECUTION + (limit - 21_000n - GAS_LEFT_EXECUTION) / 10n;
+    expect(real(max)).toBe(1_696_636n);
+    const sonic = { result: [{ calls: [failed, call(max - 21_002n, 1_696_636n), call(max - GAS_CAP_STEP - 21_002n, real(max - GAS_CAP_STEP))] }] };
+    expect(describeGasCap(max, sonic, 'sonic')).toEqual({ ok: true, overhead: 21_002n, line: `gas cap: ok, a call asking for ${max} (the chain's limit) got all of it, and started as a real send does: overhead 21002 (21000 intrinsic gas, 2 for GAS); charged 1696636, its use plus a tenth of the gas left` });
+    // A provider without the charge (an Ethereum-style answer) fails on Sonic, and Sonic's answer fails elsewhere.
+    const plain = { result: [{ calls: [failed, call(max - 21_002n, 21_000n + GAS_LEFT_EXECUTION), call(max - GAS_CAP_STEP - 21_002n, 21_000n + GAS_LEFT_EXECUTION)] }] };
+    expect(describeGasCap(max, plain, 'sonic')).toEqual({ ok: false, line: `gas cap: a call asking for ${max} started with ${max - 21_000n} and was charged 21017, not 1696636 (its use plus a tenth of the gas left, Sonic's rule): a contract could tell this run from a real send` });
+    expect(describeGasCap(max, plain).ok).toBe(true);
+    expect(describeGasCap(max, sonic).ok).toBe(false);
+    // One gas off either way, or a rounding up: a fail.
+    for (const used of [1_696_635n, 1_696_637n]) expect(describeGasCap(max, { result: [{ calls: [failed, call(max - 21_002n, used), call(max - GAS_CAP_STEP - 21_002n, 0n)] }] }, 'sonic').ok, String(used)).toBe(false);
+    // A silent cap is still caught first.
+    expect(describeGasCap(max, { result: [{ calls: [failed, call(max - 500_000n, 1n), call(max - GAS_CAP_STEP - 21_002n, 1n)] }] }, 'sonic').line).toContain('lowers a call\'s gas without saying so');
+  });
+
+  it('Sonic’s replay: a plain transfer’s gas is 21,000 plus a tenth of the rest of its limit; the replay must charge the receipt’s gas, the unused-gas charge included', () => {
+    const r: ReplayTx = {
+      block: { number: '0x65', timestamp: '0x3ea', gasLimit: '0x12a05f200', miner: `0x${'00'.repeat(20)}`, baseFeePerGas: '0x3b9aca00' },
+      parent: '0x64',
+      tx: { hash: `0x${'aa'.repeat(32)}`, from: '0x1111111111111111111111111111111111111111', to: '0x2222222222222222222222222222222222222222', value: '0x1', gas: `0x${(30_000n).toString(16)}`, nonce: '0x9', maxFeePerGas: '0x10', maxPriorityFeePerGas: '0x1' },
+      gasUsed: 21_900n,
+    };
+    const exact = { ...r, tx: { ...r.tx, gas: '0x5208' }, gasUsed: 21_000n };
+    expect(atPlainTransferGas(r, 'sonic')).toBe(true);
+    expect(atPlainTransferGas(r)).toBe(false);
+    expect(atPlainTransferGas(exact, 'sonic')).toBe(true);
+    expect(atPlainTransferGas(exact)).toBe(true);
+    expect(atPlainTransferGas({ ...r, gasUsed: 21_899n }, 'sonic')).toBe(false);
+    expect(atPlainTransferGas({ ...r, gasUsed: 21_000n }, 'sonic')).toBe(false);
+    const used = (g: bigint) => ({ result: [{ calls: [{ status: '0x1', gasUsed: `0x${g.toString(16)}` }] }] });
+    expect(describeReplay([{ r, answer: used(21_900n) }, { r: exact, answer: used(21_000n) }], 21_002n, 'sonic')).toEqual({ ok: true, line: 'intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21900, 21000); 1 with gas left over (the unused-gas charge as on the chain)' });
+    // A provider that doesn't charge the unused gas: the chain charged 21,900, the simulation 21,000.
+    expect(describeReplay([{ r, answer: used(21_000n) }], 21_002n, 'sonic')).toEqual({ ok: false, line: `intrinsic gas: ${r.tx.hash} (block 101): the chain charged 21900, this provider's simulation 21000: it doesn't run the chain's current gas rules` });
+    // "Not proven" counts a Sonic plain transfer as plain, whatever its limit.
+    expect(describeReplay([{ r, answer: used(21_900n) }, { r: exact, answer: used(21_000n) }], 15_002n, 'sonic').line).toContain('not proven');
+    expect(describeReplay([{ r, answer: used(21_900n) }], 15_002n).ok).toBe(true);
+  });
+
+  it('the information lines: the simulated block’s time against its base block’s, the largest gas limit read', () => {
+    expect(describeSimulatedTime(1_000n, { result: [{ timestamp: '0x3f4' }] }, 12)).toBe("simulated block time, for information: the base block's + 12 s (the engine requires + 12 s)");
+    expect(describeSimulatedTime(1_000n, { result: [{ timestamp: '0x3e9' }] }, 12)).toBe("simulated block time, for information: the base block's + 1 s (the engine requires + 12 s: its runs will fail here)");
+    expect(describeSimulatedTime(1_000n, { error: { code: 1 } }, 12)).toBe('simulated block time, for information: not in the answer');
+    expect(describeLargestGasLimit(500_000_000n, 40, 16_777_216n)).toBe("gas limits, for information: the largest in the 40 latest block(s) read was 500000000 (the engine's limit here: 16777216; a transaction asking for more gets the amber line)");
+    expect(describeLargestGasLimit(100_000n, 3, 16_777_216n)).toBe("gas limits, for information: the largest in the 3 latest block(s) read was 100000 (the engine's limit here: 16777216)");
+    expect(describeLargestGasLimit(0n, 0, 16_777_216n)).toBe('gas limits, for information: no transaction read');
   });
 
   it('the Permit2 pins (2026-12-15; Arbitrum Sepolia’s candidate pin 2026-12-16): one per chain the preview covers, and the candidate’s, each the keccak-256 of the code read from the network', () => {
@@ -550,6 +627,28 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const pinned: string[] = [];
       expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);
       expect(pinned.at(-1), pinned.join('\n')).toBe('result: both endpoints support the preview on this chain');
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
+    }
+  });
+
+  it('the candidate Sonic testnet on anvil (which is not Sonic: it has no unused-gas charge): said to be a candidate, "Permit2 missing", the gas-cap check fails, the probe fails', async () => {
+    const c = await startAnvil({ chainId: SONIC_TESTNET, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: SONIC_TESTNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      const lines: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: SONIC_TESTNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
+      const text = lines.join('\n');
+      expect(text).toContain(`chain ${SONIC_TESTNET} is a candidate: the preview doesn't run there yet`);
+      expect(lines).toContain(`Permit2 missing: no code at its address on chain ${SONIC_TESTNET}: a chain without Permit2 is left out of the preview`);
+      expect(text).toMatch(/gas cap: a call asking for 16777216 started with \d+ and was charged \d+, not \d+ \(its use plus a tenth of the gas left, Sonic's rule\)/u);
+      expect(text).toContain('simulated block time, for information:');
+      expect(text).toMatch(/gas limits, for information: the largest in the \d+ latest block\(s\) read was \d+/u);
+      expect(lines.at(-1)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }

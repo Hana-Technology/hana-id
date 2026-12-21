@@ -4547,7 +4547,17 @@ code placed by a state override (one that uses up the gas it is given, one that 
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
-  endpoints 16,777,216).
+  endpoints 16,777,216); `simulated block time, for information: the base block's + <n> s (the engine requires + <m>
+  s)` from the gas-cap answer (`: its runs will fail here` when they differ), per endpoint; and once, `gas limits, for
+  information: the largest in the <n> latest block(s) read was <g> (the engine's limit here: <maxTxGas>)` from the
+  transactions of the blocks the transfer search read (`; a transaction asking for more gets the amber line` when over).
+- on a Sonic chain (Sonic testnet, a candidate): the gas checks send no `time` (Sonic ignores it, as the engine's rounds
+  do), and Sonic charges a call its use plus a tenth of the gas it left unused (rounded down): the gas-cap pass reads
+  `…: overhead 21002 (21000 intrinsic gas, 2 for GAS); charged <n>, its use plus a tenth of the gas left`, and a call
+  charged otherwise fails (`… was charged <n>, not <m> (its use plus a tenth of the gas left, Sonic's rule) …`). The
+  replay counts a transfer as a plain 21,000 one when its receipt shows 21,000 plus a tenth of the rest of its gas
+  limit, still requires each replay to charge its receipt's gas (so a provider without the charge fails), and its pass
+  ends `; <n> with gas left over (the unused-gas charge as on the chain)`.
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
 Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
@@ -4569,8 +4579,8 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
-candidates, OP Sepolia (11155420) and Arbitrum Sepolia (421614), which the preview doesn't run on yet: the probe says so first, and fails with no
-Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
+candidates, OP Sepolia (11155420), Arbitrum Sepolia (421614) and Sonic testnet (14601), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`Permit2 missing: no code at its address on chain <id>: a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
@@ -4647,7 +4657,8 @@ the pin is a check, never the re-derive).
 **Parked (D1161, the Tech Lead 2026-12-17).** Switching on OP Sepolia and Arbitrum Sepolia waits until the Sodax work is done or a
 partner asks (Sodax runs on mainnets, where the preview doesn't run). Nothing below is owed now: not the OP Sepolia probe run
 and pin re-derive, not Arbitrum Sepolia's gates A1 to A4 or its Permit2 re-derive. The steps stay as the way to do it when it is
-unparked; both chains stay probe-only candidates. Polygon Amoy, BNB testnet and Sonic testnet are added only when a partner asks.
+unparked; both chains stay probe-only candidates. Polygon Amoy and BNB testnet are added only when a partner asks. Sonic testnet
+is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; switching it on is a later, reviewed piece.
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -4690,6 +4701,84 @@ by the Tech Lead's decision:
 | A4, the Permit2 pin | an agent's read | the Tech Lead's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change |
 
 Then steps 5 and 6.
+
+#### Sonic testnet (14601)
+
+A candidate of its own family (`'sonic'` in its profile, `limits.ts` `ChainFamily`): the Ethereum reader and checks,
+but no `time` sent and the simulated block required at exactly the base block's time + 12 s (Sonic's simulation
+ignores the override and always uses that; measured 2026-12-21 on both providers, with and without an override), a
+tenth of the unused gas charged in a run as on the chain, the blocks' `miner` the zero address. `maxTxGas` is the
+engine's own 16,777,216 (Sonic has no such rule; a larger transaction gets the amber line), and the round's room is
+checked against Sonic Labs' endpoint's 31,000,000-a-call cap (`PROVIDER_GAS_CAPS`). **Permit2 is not deployed there**
+(no code at its address from three providers, 2026-12-21), so today the probe's Permit2 line reads `Permit2 missing: …`
+and the run fails: the chain stays out. There is no "without Permit2" mode: the Tech Lead deploys the standard Permit2
+(below), then the pin is read and re-derived as in "Permit2 code hash pins", then steps 2 to 6. The two keyless
+providers with CORS that answered `eth_simulateV1` (2026-12-21): `https://rpc.testnet.soniclabs.com` (Sonic Labs) and
+`https://sonic-testnet-v2.drpc.org` (dRPC). The probe, run by a person with the env's real auth origin:
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 14601 --origin <the env's authOrigin> \
+  --rpc https://rpc.testnet.soniclabs.com --rpc https://sonic-testnet-v2.drpc.org --record /tmp/evm-preview-14601
+```
+
+A pass there also shows `simulated block time, for information: the base block's + 12 s (the engine requires + 12 s)`
+for both, the Sonic gas-cap line (`charged <n>, its use plus a tenth of the gas left`), and the replay's `with gas left
+over` count. The base-fee, tipped and data runs need test S at the burn address (it held about 75 S on 2026-12-21,
+enough for all three). Nothing in any env switches the preview on for 14601: the
+manifest's list, the build and the window refuse it.
+
+**Deploying the standard Permit2 on Sonic testnet (the Tech Lead; one testnet transaction).** Permit2's address is a
+CREATE2 address: the deterministic deployment proxy `0x4e59b44847b379578588920ca78fbf26c0b4956c` (present on 14601,
+the same 69 bytes as on Sepolia) deploys the same init code with the same salt to the same address on every chain. The
+transaction sends the proxy `salt ++ initCode`, exactly the input of Permit2's own deploy on Sepolia
+(`0x363df5deeead44d8fd38425f3986e3e81946a6c59d8b68fe33926cc700713173`, block 2,356,287), read below from chain data
+by two providers. Anyone may send it; the sender gets no rights over Permit2 (it has no owner or admin). Needs
+Foundry's `cast` and the `hana-evm-deployer` keystore ("EVM sponsorship relay" above, step 1: a testnet-only deployer keystore) holding a little test S (the
+faucet above; about 0.002 S at 1 gwei). Read-only checks first (an agent ran each on 2026-12-21 and got the values
+shown):
+
+```
+SONIC=https://rpc.testnet.soniclabs.com
+P=0x000000000022D473030F116dDEE9F6B43aC78BA3
+D=0x4e59b44847b379578588920ca78fbf26c0b4956c
+TX=0x363df5deeead44d8fd38425f3986e3e81946a6c59d8b68fe33926cc700713173
+IN=$(cast tx "$TX" input --rpc-url https://sepolia.drpc.org)
+[ "$IN" = "$(cast tx "$TX" input --rpc-url https://sepolia.gateway.tenderly.co)" ] && echo 'input: the same from both'
+cast tx "$TX" to --rpc-url https://sepolia.drpc.org     # 0x4e59b44847b379578588920cA78FbF26c0B4956C
+cast keccak "$IN"                                        # 0x2e7b6978f8196f5c26525136117f71034af728bec7cf8dc58b04a80ad5dad67e
+SALT=0x${IN:2:64}; INIT=0x${IN:66}
+echo "$SALT"                                             # 0x0000000000000000000000000000000000000000d3af2663da51c10215000000
+cast keccak "$INIT"                                      # 0xe2be1e05eedf35dacd66c65c862f8150ff9ab4b6b24b9bbe62be71b6b16cf0f8
+cast compute-address "$D" --salt "$SALT" --init-code "$INIT"   # Computed Address: 0x000000000022D473030F116dDEE9F6B43aC78BA3
+cast chain-id --rpc-url "$SONIC"                         # 14601
+cast keccak "$(cast code "$D" --rpc-url "$SONIC")"       # 0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989 (the proxy, as on Sepolia)
+cast code "$P" --rpc-url "$SONIC"                        # 0x (not deployed yet; anything else: stop, it is there already)
+GAS=$(cast estimate "$D" "$IN" --from "$(cast wallet address --account hana-evm-deployer)" --rpc-url "$SONIC"); echo "$GAS"   # about 2,054,774
+```
+
+`cast compute-address` is `keccak256(0xff ++ deployer ++ salt ++ keccak256(initCode))[12:]`. Any line that differs:
+don't send. Then the one transaction (asks for the keystore's password; Sonic charges a tenth of the unused gas, so
+the limit is the estimate, not padded):
+
+```
+cast send "$D" "$IN" --account hana-evm-deployer --chain 14601 --gas-limit "$GAS" --rpc-url "$SONIC"
+```
+
+After it (both providers): `cast code "$P" --rpc-url <each>` is 9,152 bytes, and `cast keccak "$(cast code "$P"
+--rpc-url <each>)"` is `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` on both
+(`https://rpc.testnet.soniclabs.com`, `https://sonic-testnet-v2.drpc.org`). That hash is what both providers'
+simulation of this exact deploy left at the address on 2026-12-21 (read back in the same simulated block), and it is
+also Base Sepolia's pinned code (`0xdcde6555…b9ebe`, 9,152 bytes) with only its two immutables changed: bytes 6,945 to
+6,976 (a `PUSH32`, the chain id: `84532` there, `14601` here; only the last three bytes differ) and bytes 6,983 to
+7,014 (a `PUSH32`, the EIP-712 domain separator `keccak256(abi.encode(keccak256("EIP712Domain(string name,uint256
+chainId,address verifyingContract)"), keccak256("Permit2"), chainId, Permit2's address))`: `0x010f27a9…26592c` there,
+`0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3` here). Permit2 builds both into its code at
+deploy time from `block.chainid` and `address(this)`; nothing else in the code depends on the chain. To see the
+differing bytes yourself, with `B` Base Sepolia's code and `S` Sonic testnet's (`cast code "$P" --rpc-url
+https://sepolia.base.org` and `--rpc-url "$SONIC"`): `cmp -l <(echo "${B:2}" | xxd -r -p) <(echo "${S:2}" | xxd -r -p)`
+lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the two words). Then the pin goes into
+`PERMIT2_CODE_HASHES` in a reviewed change, re-derived by the Tech Lead ("Permit2 code hash pins"), and the probe is run
+(steps 2 and 4).
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 

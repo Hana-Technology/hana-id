@@ -20,7 +20,8 @@
 // account's bytes after its 45-byte head, which holds the last-deploy slot and the upgrade authority. All three
 // programs' authority is vault 0 of a Squads v4 multisig (2 of 3, no time lock), the vault derived again offline from
 // the multisig. The record holds each program's head and code hash, the accounts the deposit runs through, decoded, and
-// the multisig; the asset manager's and the connection's heads and the config's hash are gate 1's pins too.
+// the multisig, and the Squads v4 program the multisig runs on (frozen: its code and its lack of an authority are
+// compared); the asset manager's and the connection's heads and the config's hash are gate 1's pins too.
 //
 // Updating the record is a re-review, never a way to make the check pass: change a value here only after the two
 // people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
@@ -49,7 +50,7 @@
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the Tech Lead has read the new code's fee lines.
 
-import type { SolanaAccountLayout } from './solana-program-read.ts';
+import { SQUADS_V4_PROGRAM, type SolanaAccountLayout } from './solana-program-read.ts';
 import { suiStringKey } from './sui-program-read.ts';
 
 /**
@@ -564,7 +565,7 @@ const SOLANA_SYSTEM_PROGRAM = '11111111111111111111111111111111';
 /** The one plain key that can rewrite the programs' published interfaces (and nothing else). */
 const SOLANA_INTERFACE_AUTHORITY = 'HEtNFmfHts8Wh3tCjLnx57YsdhH1V8S2wDUL7wZVLmQv';
 
-const solanaProgram = (r: Omit<SolanaProgramRecord, 'kind' | 'network' | 'upgradeAuthority'>): SolanaProgramRecord => ({ kind: 'solana-program', network: 'solana', upgradeAuthority: SOLANA_VAULT, ...r });
+const solanaProgram = (r: Omit<SolanaProgramRecord, 'kind' | 'network' | 'upgradeAuthority'> & { upgradeAuthority?: string | null }): SolanaProgramRecord => ({ kind: 'solana-program', network: 'solana', upgradeAuthority: SOLANA_VAULT, ...r });
 const solanaAccount = (r: Omit<SolanaAccountRecord, 'kind' | 'network' | 'fields'>): Omit<SolanaAccountRecord, 'fields'> => ({ kind: 'solana-account', network: 'solana', ...r });
 const idl = (r: { id: string; name: string; address: string; owner: string; size: number; length: number; sha256: string }): SolanaAccountRecord => ({
   kind: 'solana-account',
@@ -1675,6 +1676,11 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       vaults: [{ index: 0, address: SOLANA_VAULT }],
       transactionIndex: 42,
     },
+    // The Squads v4 program itself, whose code decides what the multisig above lets its members do: new code there
+    // could move everything the vault holds with no vote. Read 2026-12-21 at about slot 484,039,117 from PublicNode and
+    // the Solana Foundation, agreeing: frozen (no upgrade authority) since it was last deployed, in slot 302,582,236,
+    // so nothing should ever change; any change fails.
+    solanaProgram({ id: 'sodax-solana-squads-program', name: 'Squads v4 multisig program', program: SQUADS_V4_PROGRAM, programData: 'Fy3YMJCvwbAXUgUM5b91ucUVA3jYzwWLHL3MwBqKsh8n', lastDeploySlot: 302_582_236, upgradeAuthority: null, size: 1_470_461, codeSha256: 'dec8d3e0fae58c7c8f2416e5f67c25e673f047afd6dd2bba4a47e0b29a01d34c' }),
     // The programs' published interfaces: nothing reads them (the record's layouts are held to the bytes, not to
     // these), and one plain key, not the multisig, can rewrite them. A change is a notice only.
     idl({ id: 'sodax-solana-asset-manager-interface', name: 'Sodax Solana asset manager published interface', address: '2bLSKgpPTS4r5YSzCYFUfdzDn7pG4nVxRiMKPWFJjpHC', owner: SOLANA_AM, size: 4004, length: 2139, sha256: '97e7381ae61a0471668185c0f5658eb5f5f3bf9518f8b529fa0f9a16b1463323' }),

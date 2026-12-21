@@ -31,9 +31,11 @@
 //   Solana (JSON-RPC at `finalized`, piece M6c; lib/solana-program-read.ts): the genesis hash, the latest finalized
 //     slot's block age and the two providers' slot gap, every account at a slot no older than the provider's head;
 //     each program's program-data account (last-deploy slot, upgrade authority, size, the code's sha256), each
-//     recorded account's owner, size and decoded fields, the Squads multisig's threshold, members and time lock. Every
-//     address the seeds give, and the multisig's vault, is derived again offline, and the asset manager's and the
-//     connection's heads and the config's hash are held to the gate's pins (a record problem when they differ);
+//     recorded account's owner, size and decoded fields, the Squads multisig's threshold, members and time lock, and
+//     the Squads v4 program's own program data, as for Sodax's programs. Every address the seeds give, and the
+//     multisig's vault, is derived again offline, the asset manager's and the connection's heads and the config's hash
+//     are held to the gate's pins, and each of the connection's validator keys to a hub validator for Solana's relay
+//     id (a record problem when they differ);
 //
 // and compares each with the record, and the two providers with each other. Two values are watched, not compared
 // (D1140): the owning Safe's transaction counter (`nonce`, slot 5, read at the same block) and the Stellar instance's
@@ -89,7 +91,7 @@ import {
   SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
-import { type SolanaAccountRead, SOLANA_SYSTEM_PROGRAM, SOLANA_TOKEN_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programAccountData, programDataHead, programDataOf, readSolanaAccounts, readSolanaHead, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from './solana-program-read.ts';
+import { type SolanaAccountRead, SOLANA_SYSTEM_PROGRAM, SOLANA_TOKEN_PROGRAM, SQUADS_V4_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programAccountData, programDataHead, programDataOf, readSolanaAccounts, readSolanaHead, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from './solana-program-read.ts';
 import { type SuiDynamicFieldRead, type SuiObjectRead, SuiNoAnswerError, readSuiDynamicFields, readSuiHead, readSuiObject, suiDynamicFieldId, suiMultisigAddress } from './sui-program-read.ts';
 
 export const EIP1967_IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
@@ -1486,7 +1488,9 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
       derived = `(${(e as Error).message})`;
     }
     if (derived !== p.programData) problems.push(`${TAG} ${p.id}: ${p.program}'s program data derives to ${derived}, not ${p.programData}`);
-    if (p.upgradeAuthority === null || !vaults.has(p.upgradeAuthority)) problems.push(`${TAG} ${p.id}: its upgrade authority ${p.upgradeAuthority ?? 'none'} is no recorded multisig vault on ${JSON.stringify(key)}`);
+    // Sodax's own programs answer to the multisig's vault; the Squads program the multisig runs on is Squads', its
+    // authority (none: frozen) compared as recorded.
+    if (p.program !== SQUADS_V4_PROGRAM && (p.upgradeAuthority === null || !vaults.has(p.upgradeAuthority))) problems.push(`${TAG} ${p.id}: its upgrade authority ${p.upgradeAuthority ?? 'none'} is no recorded multisig vault on ${JSON.stringify(key)}`);
     if (!countOk(p.lastDeploySlot, 1) || !countOk(p.size, 46) || !/^[0-9a-f]{64}$/u.test(p.codeSha256)) problems.push(`${TAG} ${p.id}: its slot, size or code hash is out of shape`);
   }
   const config = account(row.config, 'sodax-asset-manager-config', "asset manager's config");
@@ -1534,6 +1538,7 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
     if (conn.owner !== row.connection.program) problems.push(`${TAG} ${conn.id}: its owner isn't the connection ${row.connection.program}`);
     if (conn.fields.chainId !== String(row.relayChainId)) problems.push(`${TAG} ${conn.id}: chainId isn't recorded as Solana's relay id ${row.relayChainId}`);
     if (!vaults.has(conn.fields.admin ?? '')) problems.push(`${TAG} ${conn.id}: its admin ${conn.fields.admin ?? 'missing'} is no recorded multisig vault`);
+    problems.push(...solanaValidatorProblems(record, conn, row.relayChainId));
   }
   const sol = account(row.nativeVault, 'sodax-vault-native', 'SOL vault');
   if (sol && sol.owner !== row.assetManager.program) problems.push(`${TAG} ${sol.id}: its owner isn't the asset manager ${row.assetManager.program}`);
@@ -1541,6 +1546,36 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
     const v = account(address, 'token-account', `token vault of ${mint}`);
     if (v && (v.owner !== SOLANA_TOKEN_PROGRAM || v.fields.mint !== mint || v.fields.owner !== row.config || v.fields.delegate !== 'none' || v.fields.closeAuthority !== 'none')) problems.push(`${TAG} ${v.id}: it isn't recorded as a classic token account of ${mint}, owned by the config ${row.config}, with no delegate and no close authority`);
   }
+  return problems;
+}
+
+/**
+ * The Solana connection's validators held to the hub's: each recorded key (65 bytes, uncompressed secp256k1) is, as an
+ * EVM address (the last 20 bytes of keccak256 of its 64 bytes after the 0x04), one of the validators the record holds
+ * on Sonic for Solana's relay id (`perChain[relay] validators[i]`); none twice, and the threshold between 1 and their
+ * number. A key no hub validator holds would sign deliveries to Solana that no check links to Sodax's validators.
+ */
+function solanaValidatorProblems(record: ReviewedProgramRecord, conn: SolanaAccountRecord, relay: number): string[] {
+  const prefix = `perChain[${relay}] validators[`;
+  const hub = new Set(
+    record.programs.flatMap((p) => (p.kind === 'evm-storage' && p.network === HUB.key ? p.words.filter((w) => w.label.startsWith(prefix)).map((w) => wordAddress(w.value)) : [])),
+  );
+  const keys = (conn.fields.validators ?? '').split(' ').filter((k) => k !== '' && k !== 'none');
+  if (keys.length === 0) return [`${TAG} ${conn.id}: no validator is recorded`];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const k of keys) {
+    if (!/^0x04[0-9a-f]{128}$/u.test(k)) {
+      problems.push(`${TAG} ${conn.id}: the validator key ${k} isn't an uncompressed secp256k1 key (65 bytes, 0x04 first)`);
+      continue;
+    }
+    const address = `0x${bytesToHex(keccak_256(hexToBytes(k.slice(4))).subarray(12))}`;
+    if (seen.has(address)) problems.push(`${TAG} ${conn.id}: the validator ${address} is recorded twice`);
+    seen.add(address);
+    if (!hub.has(address)) problems.push(`${TAG} ${conn.id}: the validator key ${k.slice(0, 12)}… is the address ${address}, which isn't one of the hub's validators for relay id ${relay} recorded on Sonic (${[...hub].join(', ') || 'none'})`);
+  }
+  const threshold = Number(conn.fields.threshold);
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > keys.length) problems.push(`${TAG} ${conn.id}: threshold ${conn.fields.threshold ?? 'missing'} isn't between 1 and its ${keys.length} validators`);
   return problems;
 }
 
@@ -1553,6 +1588,8 @@ export function solanaRecordProblems(record: ReviewedProgramRecord): string[] {
   const problems: string[] = [];
   for (const p of record.programs) {
     if (p.kind === 'solana-squads') {
+      // The multisig's rules are the Squads program's code: that program is recorded on the same network and compared.
+      if (!record.programs.some((q) => q.kind === 'solana-program' && q.network === p.network && q.program === SQUADS_V4_PROGRAM)) problems.push(`${TAG} ${p.id}: the Squads v4 program ${SQUADS_V4_PROGRAM} it runs on isn't recorded on ${JSON.stringify(p.network)} (a compared solana-program: its code and upgrade authority)`);
       for (const v of p.vaults) {
         let derived = '';
         try {

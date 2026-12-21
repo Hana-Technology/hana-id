@@ -6,11 +6,12 @@
 // gate 1's pins, every derived address, the Squads vault, and the hub's words for relay id 1. And the keep tool.
 import { describe, expect, it } from 'vitest';
 import { sha256 } from '@noble/hashes/sha256';
+import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex } from '@noble/hashes/utils';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxSolanaNetwork } from '@hana-id/core/decode';
 import { PROGRAMS_EXIT, checkSolanaPrograms, recordNetworkProblems, solanaRecordProblems, solanaRowProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type EvmStorageRecord, type ReviewedProgramRecord, type SolanaAccountRecord, type SolanaProgramRecord, type SolanaSquadsRecord } from '../lib/reviewed-programs-record.ts';
-import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
+import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM_PROGRAM, SQUADS_V4_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
 import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
 import { ProviderDownError, rpc } from '../lib/program-rpc.ts';
 import { SOLANA_FIXTURE, type SolanaRaw, type SolanaStubState, solanaReplay, solanaTestRecord, standInCode } from './solana-programs-fixture.ts';
@@ -37,6 +38,7 @@ const LIMIT_USDC = acct('sodax-solana-rate-limit-usdc');
 const FEE = acct('sodax-solana-usdc-account-fee');
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MS = sol.find((p): p is SolanaSquadsRecord => p.kind === 'solana-squads')!;
+const SQUADS = prog('sodax-solana-squads-program');
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSolanaNetwork => n.kind === 'solana')!;
 const OTHER_KEY = 'So11111111111111111111111111111111111111112';
 
@@ -89,7 +91,11 @@ describe('the recorded answers', () => {
       for (const p of real) {
         const a = SOLANA_FIXTURE.providers[o]!.accounts[p.programData]!;
         expect(a.codeSha256, p.id).toBe(p.codeSha256);
-        expect(Buffer.from(a.head!, 'base64').toString('hex'), p.id).toBe(programDataHead(p.lastDeploySlot, p.upgradeAuthority));
+        // A frozen program's head keeps its old authority's bytes after the None tag (the loader writes the tag only):
+        // the kind, the slot and the tag are held.
+        const head = Buffer.from(a.head!, 'base64').toString('hex');
+        if (p.upgradeAuthority === null) expect(head.slice(0, 26), p.id).toBe(programDataHead(p.lastDeploySlot, null).slice(0, 26));
+        else expect(head, p.id).toBe(programDataHead(p.lastDeploySlot, p.upgradeAuthority));
       }
       expect(bytesToHex(sha256(Buffer.from(SOLANA_FIXTURE.providers[o]!.accounts[ROW.config]!.data!, 'base64')))).toBe(SODAX_SOLANA_UPGRADE_PINS.config.sha256);
     }
@@ -311,6 +317,66 @@ describe('solana-squads: the multisig', () => {
   });
 });
 
+describe('solana-program: the Squads v4 program the multisig runs on (frozen)', () => {
+  const unfrozen = (origins?: readonly string[]) => data(SQUADS.programData, (b) => ((b[12] = 1), b.set(solanaKey(OTHER_KEY), 13)), origins);
+
+  it('is recorded from the real chain: Squads v4, frozen, owner of the multisig; the recorded answers pass', async () => {
+    expect(SQUADS).toMatchObject({ program: SQUADS_V4_PROGRAM, upgradeAuthority: null, lastDeploySlot: 302_582_236, size: 1_470_461 });
+    for (const o of [PN, SF]) {
+      expect(SOLANA_FIXTURE.providers[o]!.accounts[MS.multisig]!.owner).toBe(SQUADS_V4_PROGRAM);
+      // The None tag, then the old authority's bytes the loader left: read as no authority.
+      expect(Buffer.from(SOLANA_FIXTURE.providers[o]!.accounts[SQUADS.programData]!.head!, 'base64')[12]).toBe(0);
+    }
+    const r = await run(fresh);
+    expect(r.failures).toEqual([]);
+    for (const o of [PN, SF]) expect(r.lines.some((l) => l.includes(`${SQUADS.name} on Solana via ${HOST(o)} `) && l.includes('"upgradeAuthority":null'))).toBe(true);
+  });
+
+  it('given an upgrade authority again, or redeployed (the slot moves), or other code: fails naming it (exit 1)', async () => {
+    const authority = await run(and(fresh, unfrozen()));
+    expect(PROGRAMS_EXIT[authority.verdict]).toBe(1);
+    expect(authority.failures).toContain(`reviewed-programs ${SQUADS.id}: upgradeAuthority is ${OTHER_KEY} on ${HOST(PN)}, the record says null`);
+    expect(authority.affects.some((a) => a.startsWith(`${SQUADS.id} differs or wasn’t read: it carries `))).toBe(true);
+    const redeployed = await run(and(fresh, data(SQUADS.programData, (b) => new DataView(b.buffer).setBigUint64(4, BigInt(SQUADS.lastDeploySlot + 1), true))));
+    expect(PROGRAMS_EXIT[redeployed.verdict]).toBe(1);
+    expect(redeployed.failures).toContain(`reviewed-programs ${SQUADS.id}: lastDeploySlot is ${SQUADS.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${SQUADS.lastDeploySlot}`);
+    const code = await run(and(fresh, data(SQUADS.programData, (b) => (b[5000] = b[5000]! ^ 1))));
+    expect(PROGRAMS_EXIT[code.verdict]).toBe(1);
+    expect(code.failures.some((f) => f.startsWith(`reviewed-programs ${SQUADS.id}: codeSha256 is `))).toBe(true);
+  });
+
+  it('the program or its program data missing, the program pointing elsewhere, or program data not the loader’s: fails (exit 1)', async () => {
+    const noProgram = await run(and(fresh, (s) => s[PN]!.accounts.set(SQUADS.program, null)));
+    expect(PROGRAMS_EXIT[noProgram.verdict]).toBe(1);
+    expect(noProgram.failures).toContain(`reviewed-programs ${SQUADS.id}: ${HOST(PN)}: ${SQUADS.program}: no such account`);
+    const noData = await run(and(fresh, (s) => s[SF]!.accounts.set(SQUADS.programData, null)));
+    expect(PROGRAMS_EXIT[noData.verdict]).toBe(1);
+    expect(noData.failures).toContain(`reviewed-programs ${SQUADS.id}: ${HOST(SF)}: ${SQUADS.programData}: no such account`);
+    const repoint = await run(and(fresh, data(SQUADS.program, (b) => b.set(solanaKey(OTHER_KEY), 4))));
+    expect(repoint.failures).toContain(`reviewed-programs ${SQUADS.id}: ${HOST(PN)}: ${SQUADS.program} names its code at ${OTHER_KEY}, the record says ${SQUADS.programData}`);
+    const owner = await run(and(fresh, (s) => s[SF]!.accounts.set(SQUADS.programData, { ...s[SF]!.accounts.get(SQUADS.programData)!, owner: OTHER_KEY })));
+    expect(owner.failures.some((f) => f.startsWith(`reviewed-programs ${SQUADS.id}: ${HOST(SF)}: ${SQUADS.programData}: not a program-data account`))).toBe(true);
+  });
+
+  it('one provider lying (it shows an authority, or other code) while the other matches the record: fails, exit 1', async () => {
+    const r = await run(and(fresh, unfrozen([SF])));
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    expect(r.failures).toContain(`reviewed-programs ${SQUADS.id}: the two providers disagree (upgradeAuthority: null on ${HOST(PN)}, ${OTHER_KEY} on ${HOST(SF)})`);
+    const code = await run(and(fresh, data(SQUADS.programData, (b) => (b[b.length - 1] = b[b.length - 1]! ^ 1), [PN])));
+    expect(PROGRAMS_EXIT[code.verdict]).toBe(1);
+    expect(code.failures.some((f) => f.startsWith(`reviewed-programs ${SQUADS.id}: the two providers disagree (codeSha256: `))).toBe(true);
+  });
+
+  it('a provider unavailable: couldn’t run (exit 2), never "unchanged"; with a change on the other, exit 1', async () => {
+    const down = await run(and(fresh, (s) => (s[PN]!.down = true)));
+    expect(PROGRAMS_EXIT[down.verdict]).toBe(2);
+    expect(down.failures).toContain(`reviewed-programs ${SQUADS.id}: only 1 of the 2 providers answered: the check needs both`);
+    expect(down.affects).toContain(`${SQUADS.id} wasn’t checked: a provider didn’t answer: it carries ${REVIEWED_PROGRAMS.filter((e) => e.code.includes(SQUADS.id)).map((e) => e.id).join(', ')}`);
+    const both = await run(and(fresh, (s) => (s[PN]!.down = true), unfrozen([SF])));
+    expect(PROGRAMS_EXIT[both.verdict]).toBe(1);
+  });
+});
+
 describe('the network: genesis, freshness, the two providers', () => {
   it('a provider on another chain (another genesis hash) fails, every record affected', async () => {
     const r = await run(and(fresh, (s) => (s[SF]!.genesisHash = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG')));
@@ -463,7 +529,7 @@ describe('the record’s own Solana rules (offline)', () => {
   it('the real record has none, and holds every Solana record the plan’s table names', () => {
     expect(recordNetworkProblems(REVIEWED_PROGRAM_RECORD)).toEqual([]);
     const count = (kind: string) => sol.filter((p) => p.kind === kind).length;
-    expect([count('solana-program'), count('solana-account'), count('solana-squads')]).toEqual([3, 11, 1]);
+    expect([count('solana-program'), count('solana-account'), count('solana-squads')]).toEqual([4, 11, 1]);
     expect(sol.filter((p) => p.kind === 'solana-account').map((p) => (p as SolanaAccountRecord).layout).sort()).toEqual([
       'anchor-idl',
       'anchor-idl',
@@ -600,6 +666,40 @@ describe('the record’s own Solana rules (offline)', () => {
     const noSet: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.filter((w) => !w.label.startsWith('perChain[1] ')) } : p)) };
     expect(recordNetworkProblems(noSet)).toContain(`reviewed-programs ${validators.id}: no validator set for Sodax's Solana (perChain[1])`);
   });
+
+  it('the Squads v4 program must be recorded beside a multisig; only it may answer to no recorded vault', () => {
+    const without: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.filter((p) => p.id !== SQUADS.id) };
+    expect(solanaRecordProblems(without)).toContain(`reviewed-programs ${MS.id}: the Squads v4 program ${SQUADS_V4_PROGRAM} it runs on isn't recorded on "solana" (a compared solana-program: its code and upgrade authority)`);
+    const elsewhere = withProgram(SQUADS.id, { program: OTHER_KEY });
+    expect(solanaRecordProblems(elsewhere).some((p) => p.startsWith(`reviewed-programs ${MS.id}: the Squads v4 program `))).toBe(true);
+    expect(recordNetworkProblems(withProgram(SQUADS.id, { programData: OTHER_KEY }))).toContain(`reviewed-programs ${SQUADS.id}: ${SQUADS_V4_PROGRAM}'s program data derives to ${SQUADS.programData}, not ${OTHER_KEY}`);
+    // Squads' own authority is compared as recorded, not held to Sodax's vault; Sodax's programs still are.
+    expect(recordNetworkProblems(withProgram(SQUADS.id, { upgradeAuthority: OTHER_KEY }))).toEqual([]);
+    expect(recordNetworkProblems(withProgram(LIMIT.id, { upgradeAuthority: null }))).toContain(`reviewed-programs ${LIMIT.id}: its upgrade authority none is no recorded multisig vault on "solana"`);
+  });
+
+  it('each of the connection’s validator keys is, as an address, a hub validator for relay id 1 recorded on Sonic', () => {
+    const keys = CONN_CONFIG.fields.validators!.split(' ');
+    const addressOf = (k: string) => `0x${bytesToHex(keccak_256(Buffer.from(k.slice(4), 'hex')).subarray(12))}`;
+    expect(keys.map(addressOf)).toEqual(['0xdcade7fa0ab482a7e6de2eb2d8f7b1ed9174b7c1', '0x711572af5a92bdafc97c65ea3f6b2619703038a2']);
+    const validators = REVIEWED_PROGRAM_RECORD.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-message-validators-sonic')!;
+    for (const a of keys.map(addressOf)) expect(validators.words.some((w) => w.label.startsWith('perChain[1] validators[') && w.value.endsWith(a.slice(2)))).toBe(true);
+    const withKeys = (v: string, threshold = CONN_CONFIG.fields.threshold!) => withAccount(CONN_CONFIG.id, (p) => ({ ...p, fields: { ...p.fields, validators: v, threshold } }));
+    const stranger = `0x04${'ab'.repeat(64)}`;
+    expect(recordNetworkProblems(withKeys(`${keys[0]} ${stranger}`))).toContain(
+      `reviewed-programs ${CONN_CONFIG.id}: the validator key ${stranger.slice(0, 12)}… is the address ${addressOf(stranger)}, which isn't one of the hub's validators for relay id 1 recorded on Sonic (0xdcade7fa0ab482a7e6de2eb2d8f7b1ed9174b7c1, 0x711572af5a92bdafc97c65ea3f6b2619703038a2, 0xbd487bb6e3628e6ebc4f3526de20b3091f87a69a)`,
+    );
+    expect(recordNetworkProblems(withKeys(`${keys[0]} 0x02${'ab'.repeat(32)}`))).toContain(`reviewed-programs ${CONN_CONFIG.id}: the validator key 0x02${'ab'.repeat(32)} isn't an uncompressed secp256k1 key (65 bytes, 0x04 first)`);
+    expect(recordNetworkProblems(withKeys(`${keys[0]} ${keys[0]}`))).toContain(`reviewed-programs ${CONN_CONFIG.id}: the validator ${addressOf(keys[0]!)} is recorded twice`);
+    expect(recordNetworkProblems(withKeys(keys.join(' '), '3'))).toContain(`reviewed-programs ${CONN_CONFIG.id}: threshold 3 isn't between 1 and its 2 validators`);
+    expect(recordNetworkProblems(withKeys('none'))).toContain(`reviewed-programs ${CONN_CONFIG.id}: no validator is recorded`);
+    // The hub side changed alone: Solana's second key no longer names a hub validator for relay id 1.
+    const hubMoved: ReviewedProgramRecord = {
+      ...REVIEWED_PROGRAM_RECORD,
+      programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[1]' ? { ...w, value: `0x${'00'.repeat(12)}${'44'.repeat(20)}` } : w)) } : p)),
+    };
+    expect(recordNetworkProblems(hubMoved).some((p) => p.startsWith(`reviewed-programs ${CONN_CONFIG.id}: the validator key ${keys[1]!.slice(0, 12)}… is the address ${addressOf(keys[1]!)}, which isn't one of the hub's validators`))).toBe(true);
+  });
 });
 
 describe('the reader', () => {
@@ -637,6 +737,10 @@ describe('the reader', () => {
     const badTag = Uint8Array.from(acc.data);
     badTag[12] = 2;
     expect(() => programDataOf({ ...acc, data: badTag }, 'x')).toThrow('upgrade authority out of shape');
+    // Frozen: the None tag, the old authority's bytes left after it (as Squads v4's are), read as no authority.
+    const frozen = Uint8Array.from(acc.data);
+    frozen[12] = 0;
+    expect(programDataOf({ ...acc, data: frozen }, 'x')).toMatchObject({ lastDeploySlot: AM.lastDeploySlot, upgradeAuthority: null, size: 100 });
   });
 
   it('decodes each layout from the recorded bytes, as the record holds them, and the multisig', () => {

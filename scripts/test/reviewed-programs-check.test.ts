@@ -1677,6 +1677,7 @@ describe('the record', () => {
       ['sodax-solana-asset-manager', 'Sodax Asset Manager'],
       ['sodax-solana-connection', null],
       ['sodax-solana-rate-limit', null],
+      ['sodax-solana-squads-program', null],
     ]);
     // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
     // the recorded wallet factory.

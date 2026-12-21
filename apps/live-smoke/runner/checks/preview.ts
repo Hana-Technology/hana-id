@@ -9,7 +9,7 @@ import type { CheckContext, SmokeCheck } from '../checks.ts';
 import { hostOf } from '../ledger.ts';
 import type { Verdict } from '../verdicts.ts';
 import { approveWindow, callResult, openCallWindow } from './window.ts';
-import { expectPlainSend, expectUnknownCall, loginPolicyVerdict, previewVerdict, refuseOnCors, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
+import { expectPlainSend, expectSelfSend, expectUnknownCall, loginPolicyVerdict, previewVerdict, refuseOnCors, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
 
 export const PREVIEW_CHAINS = [84532, 11155111] as const;
 
@@ -18,7 +18,7 @@ export const PREVIEW_CHAINS = [84532, 11155111] as const;
  * MAX_CALLS_PER_ENDPOINT), plus, for the approved one, Approve's re-check. The budget's cap per provider covers both
  * windows of its chain.
  */
-export const PLANNED_CALLS = Object.freeze({ 'unknown-call': 6, 'plain-send': 4 });
+export const PLANNED_CALLS = Object.freeze({ 'unknown-call': 6, 'plain-send': 4, 'self-send': 4 });
 
 /** How long the window's test run may take before the check judges what it shows (the window's own limit is 8 s). */
 const RUN_WAIT_MS = 15_000;
@@ -144,7 +144,7 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
 
 // ---- the checks ----
 
-type Kind = 'unknown-call' | 'plain-send';
+type Kind = 'unknown-call' | 'plain-send' | 'self-send';
 
 /**
  * Waits until the window's test run has said what it says, or RUN_WAIT_MS: the slot past loading; or, for the silent
@@ -170,7 +170,12 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
   const providersOf = (ctx: Pick<CheckContext, 'origins'>) => ctx.origins.previewHosts[String(chainId)] ?? [];
   return {
     id,
-    title: kind === 'unknown-call' ? `the preview's "Test run" card for 1 wei into WETH9 on ${chainId}, approved, comes back signed` : `a plain send on ${chainId}: no preview line or card, both providers asked`,
+    title:
+      kind === 'unknown-call'
+        ? `the preview's "Test run" card for 1 wei into WETH9 on ${chainId}, approved, comes back signed`
+        : kind === 'plain-send'
+          ? `a plain send on ${chainId}: no preview line or card, both providers asked`
+          : `0 to yourself on ${chainId}: the "nothing moved" card, no red or amber line, both providers asked`,
     uses: (origins) => Object.fromEntries((origins.previewHosts[String(chainId)] ?? []).map((h) => [h, PLANNED_CALLS[kind]])),
     async run(ctx): Promise<Verdict> {
       const { page, origins, ledger } = ctx;
@@ -192,7 +197,7 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
           const got = await snapshot(popup);
           blocked = got.blocked;
           ctx.log(`${ctx.engine} ${id}: slot ${got.snap.states.join(' → ') || 'never shown'}; card rows ${got.snap.rows.map((r) => r.label).join(' | ') || 'none'}; lines ${got.snap.alerts.map((a) => a.code).join(', ') || 'none'}`);
-          expectation = kind === 'unknown-call' ? expectUnknownCall(got.snap) : expectPlainSend(got.snap, w.simulatePosts(), providers);
+          expectation = kind === 'unknown-call' ? expectUnknownCall(got.snap) : kind === 'plain-send' ? expectPlainSend(got.snap, w.simulatePosts(), providers) : expectSelfSend(got.snap, w.simulatePosts(), providers);
           // Only the unknown call is signed (one signature per chain proves it comes back); the plain send is rejected.
           await approveWindow(popup, kind === 'unknown-call' ? 'Approve' : 'Reject');
           const { result, code } = await callResult(page, id);
@@ -219,8 +224,8 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
   };
 }
 
-/** The four preview checks, in the order they run: per chain the unknown call, then the plain send. */
-export const previewChecks: readonly SmokeCheck[] = Object.freeze(PREVIEW_CHAINS.flatMap((c) => [previewCheck('unknown-call', c), previewCheck('plain-send', c)]));
+/** The six preview checks, in the order they run: per chain the unknown call, the plain send, then the send to yourself. */
+export const previewChecks: readonly SmokeCheck[] = Object.freeze(PREVIEW_CHAINS.flatMap((c) => [previewCheck('unknown-call', c), previewCheck('plain-send', c), previewCheck('self-send', c)]));
 
 /**
  * Once per run (one engine), no window: `GET {authOrigin}/login`, whose policy must name none of the preview's

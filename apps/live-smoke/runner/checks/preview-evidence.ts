@@ -125,6 +125,25 @@ export function expectPlainSend(s: WindowSnapshot, simulatePosts: Readonly<Recor
   return { met: true, expectation: want };
 }
 
+/** The send to yourself's card text: nothing moved but the fee (render-preview.ts `nothingFound`). */
+export const NOTHING_FOUND_TEXT = 'In the test run none of your coins or tokens moved, apart from the network fee.';
+
+/**
+ * The send to yourself (0, the demo's test send): no red or amber line, ever, and both of the chain's providers got a
+ * POST of `eth_simulateV1`. A send to your own address moves nothing, so it has no exact card and core tries it out as
+ * an estimate: the loading line, then the "Test run" card with no row and its quiet "nothing moved" text.
+ */
+export function expectSelfSend(s: WindowSnapshot, simulatePosts: Readonly<Record<string, number>>, providers: readonly string[]): Expectation {
+  const want = `no red or amber line; the "Test run" card with no row ("${NOTHING_FOUND_TEXT}"); an eth_simulateV1 POST to each of the chain’s providers`;
+  const fail = (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` });
+  if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT) || s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
+  if (s.rows.length) return fail(`the card has rows: ${s.rows.map((r) => `${r.dir} ${r.kind}`).join(', ')}`);
+  if (!s.card || s.states.at(-1) !== 'result' || !s.text.includes(NOTHING_FOUND_TEXT)) return fail('no "nothing moved" card');
+  const missed = providers.filter((h) => !(simulatePosts[h] ?? 0));
+  if (missed.length) return fail(`no eth_simulateV1 POST to ${missed.join(', ')}`);
+  return { met: true, expectation: want };
+}
+
 /** Each provider's answers in the window: count, statuses and the slowest, never a body (the "ours" verdict's note). */
 export interface ProviderAnswers {
   host: string;

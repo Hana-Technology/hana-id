@@ -80,7 +80,7 @@ describe('the test calls page', () => {
   it('has one button per call, in table order, each idle with its own output; disabled until signed in', () => {
     start(fake(false));
     const ids = [...document.querySelectorAll('button[data-call]')].map((b) => b.getAttribute('data-call'));
-    expect(ids).toEqual(['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111', 'personal-sign']);
+    expect(ids).toEqual(['unknown-call-84532', 'plain-send-84532', 'self-send-84532', 'unknown-call-11155111', 'plain-send-11155111', 'self-send-11155111', 'personal-sign']);
     for (const id of ids) {
       expect(button(id!).getAttribute('data-result')).toBe('idle');
       expect(button(id!).disabled).toBe(true);

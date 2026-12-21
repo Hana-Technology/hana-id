@@ -1,7 +1,7 @@
 // The test calls: a fixed table, the only requests this page can make. Nothing here comes from the URL, the page or
 // the runner: each button sends exactly the request its row builds for the signed-in wallet. Every request is signed
 // only (eth_signTransaction, personal_sign), never broadcast, and each would be harmless if someone broadcast it: a
-// 1 wei sent to the burn address, 1 wei wrapped into the chain's own WETH9, or a message.
+// 1 wei sent to the burn address, 0 sent to yourself, 1 wei wrapped into the chain's own WETH9, or a message.
 //
 // The runner (the live smoke test's Playwright project) clicks `[data-call="<id>"]` and reads the outcome from the same
 // button's `data-result` (page.ts). The ids are part of that contract: renaming one breaks the runner.
@@ -22,10 +22,10 @@ export const PLAIN_SEND_TO = '0x000000000000000000000000000000000000dEaD';
 /** The message personal_sign signs: proves nothing, moves nothing. */
 export const TEST_MESSAGE = 'Journear Passport live smoke test (test networks): this signature proves nothing and moves nothing.';
 
-export type CallKind = 'unknown-call' | 'plain-send' | 'personal-sign';
+export type CallKind = 'unknown-call' | 'plain-send' | 'self-send' | 'personal-sign';
 
 export interface TestCall {
-  /** The button's `data-call`: `unknown-call-<chain>`, `plain-send-<chain>` or `personal-sign`. */
+  /** The button's `data-call`: `unknown-call-<chain>`, `plain-send-<chain>`, `self-send-<chain>` or `personal-sign`. */
   id: string;
   kind: CallKind;
   /** The EVM chain the call is on; null for personal_sign (no chain, no provider call). */
@@ -45,7 +45,7 @@ export interface TestEvmTx {
   maxFeePerGas: Hex;
   maxPriorityFeePerGas: Hex;
   to: string;
-  value: '0x1';
+  value: '0x0' | '0x1';
   data: '0x' | typeof WETH9_DEPOSIT_SELECTOR;
 }
 
@@ -78,7 +78,7 @@ export function weth9On(chainId: number): string {
   return a;
 }
 
-/** The table: per chain the unknown call and the plain send, then one personal_sign. */
+/** The table: per chain the unknown call, the plain send and the send to yourself, then one personal_sign. */
 export function testCalls(chainIds: readonly number[] = LIVE_SMOKE_CHAIN_IDS): TestCall[] {
   const calls: TestCall[] = [];
   for (const id of chainIds) {
@@ -86,6 +86,7 @@ export function testCalls(chainIds: readonly number[] = LIVE_SMOKE_CHAIN_IDS): T
     if (!name) throw new Error(`chain ${id} is not a live smoke chain`);
     calls.push({ id: `unknown-call-${id}`, kind: 'unknown-call', chainId: id, label: `Unknown call on ${name} (1 wei into WETH9)` });
     calls.push({ id: `plain-send-${id}`, kind: 'plain-send', chainId: id, label: `Plain send on ${name} (1 wei to the burn address)` });
+    calls.push({ id: `self-send-${id}`, kind: 'self-send', chainId: id, label: `Send to yourself on ${name} (0, as the demo's test send)` });
   }
   calls.push({ id: 'personal-sign', kind: 'personal-sign', chainId: null, label: 'Sign a message' });
   return calls;
@@ -107,8 +108,12 @@ export function callRequests(call: TestCall, self: string): CallRequest[] {
     call.kind === 'unknown-call'
       ? // WETH9 deposit() costs about 45 000 gas; 100 000 leaves room on both chains.
         { ...fees, gas: quantity(100_000), to: weth9On(call.chainId), value: '0x1', data: WETH9_DEPOSIT_SELECTOR }
-      : // 1 wei to another address: a coin send with a value has an exact card, so the preview checks it in silence.
-        { ...fees, gas: quantity(21_000), to: PLAIN_SEND_TO, value: '0x1', data: '0x' };
+      : call.kind === 'plain-send'
+        ? // 1 wei to another address: a coin send with a value has an exact card, so the preview checks it in silence.
+          { ...fees, gas: quantity(21_000), to: PLAIN_SEND_TO, value: '0x1', data: '0x' }
+        : // 0 to yourself, the demo's test send: nothing moves, so there's no exact card and the window shows the
+          // "nothing moved" estimate.
+          { ...fees, gas: quantity(21_000), to: self, value: '0x0', data: '0x' };
   return [
     { method: 'wallet_switchEthereumChain', params: [{ chainId }] },
     { method: 'eth_signTransaction', params: [tx] },

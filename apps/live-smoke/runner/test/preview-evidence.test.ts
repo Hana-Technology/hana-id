@@ -2,7 +2,7 @@
 // and what the window must and must not show for each call.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, expectSelfSend, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
 import { PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
 import { Budget, readBudgetFile } from '../budget.ts';
@@ -181,23 +181,54 @@ describe('/login’s policy, once per run', () => {
   });
 });
 
+describe('the send to yourself’s window', () => {
+  const nothing: WindowSnapshot = { states: ['loading', 'result'], card: true, complete: true, rows: [], alerts: [], text: `Test run Estimate ${NOTHING_FOUND_TEXT} It can’t see every kind of change.` };
+
+  it('the "nothing moved" card with no row, and both providers got eth_simulateV1: met', () => {
+    expect(expectSelfSend(nothing, { [A]: 2, [B]: 2 }, [A, B]).met).toBe(true);
+  });
+
+  it.each<[string, Partial<WindowSnapshot>, Record<string, number>, RegExp]>([
+    ['a provider not asked', {}, { [A]: 2 }, new RegExp(`no eth_simulateV1 POST to ${B.replace('.', '\\.')}`, 'u')],
+    ['an amber line', { alerts: [{ level: 'warning', code: 'not-measured' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a red line', { alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['"couldn’t try this out first"', { states: ['loading', 'unavailable'], card: false, text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a not-tried state with no line', { states: ['loading', 'not-tried', 'result'] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a row', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }] }, { [A]: 1, [B]: 1 }, /has rows: out native/u],
+    ['no card (the window as without the preview)', { states: ['none'], card: false, text: '' }, { [A]: 1, [B]: 1 }, /no "nothing moved" card/u],
+    ['a card without the "nothing moved" text', { text: 'Test run Estimate' }, { [A]: 1, [B]: 1 }, /no "nothing moved" card/u],
+    ['a card while the last state isn’t result', { states: ['loading', 'result', 'rechecking'] }, { [A]: 1, [B]: 1 }, /no "nothing moved" card/u],
+  ])('%s: not met', (_name, over, posts, why) => {
+    const e = expectSelfSend({ ...nothing, ...over }, posts, [A, B]);
+    expect(e.met).toBe(false);
+    expect(e.expectation).toMatch(why);
+  });
+});
+
 describe('the checks', () => {
-  it('four, per chain the unknown call then the plain send, registered last, after the checks that call no provider', () => {
-    expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111']);
+  it('six, per chain the unknown call, the plain send, then the send to yourself, registered last, after the checks that call no provider', () => {
+    expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'self-send-84532', 'unknown-call-11155111', 'plain-send-11155111', 'self-send-11155111']);
     expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again', 'login-policy', ...previewChecks.map((c) => c.id)]);
   });
 
   it('each plans its calls on its own chain’s two providers only, and a chain’s two windows fit the cap per provider', () => {
     const origins = { previewHosts: { '84532': [A, B], '11155111': ['s-a.example', 's-b.example'] } } as never;
     expect(previewChecks[0]?.uses?.(origins)).toEqual({ [A]: PLANNED_CALLS['unknown-call'], [B]: PLANNED_CALLS['unknown-call'] });
-    expect(previewChecks[3]?.uses?.(origins)).toEqual({ 's-a.example': PLANNED_CALLS['plain-send'], 's-b.example': PLANNED_CALLS['plain-send'] });
-    expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send']).toBeLessThanOrEqual(readBudgetFile().caps.evmPreviewProvider);
+    expect(previewChecks[4]?.uses?.(origins)).toEqual({ 's-a.example': PLANNED_CALLS['plain-send'], 's-b.example': PLANNED_CALLS['plain-send'] });
+    expect(previewChecks[5]?.uses?.(origins)).toEqual({ 's-a.example': PLANNED_CALLS['self-send'], 's-b.example': PLANNED_CALLS['self-send'] });
+    const cap = readBudgetFile().caps.evmPreviewProvider;
+    expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send']).toBeLessThanOrEqual(cap);
+    // The send to yourself runs last on its chain: its plan fits once the first two used no more than they do in
+    // practice (3 and 2 POSTs a provider on the local stack); if they used their whole plan, it is "not run: budget".
+    expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send'] + PLANNED_CALLS['self-send']).toBe(14);
+    expect(3 + 2 + PLANNED_CALLS['self-send']).toBeLessThanOrEqual(cap);
   });
 
   it('the window’s words it looks for are the window’s own (render-preview.ts)', () => {
     const src = readFileSync(new URL('../../../../packages/web/src/auth/preview/render-preview.ts', import.meta.url), 'utf8');
     expect(src).toContain(`loading: '${LOADING_TEXT}'`);
     expect(COULDNT_TRY_TEXT).toBe('Journear couldn’t try this out first.');
+    expect(src).toContain(`nothingFound: '${NOTHING_FOUND_TEXT}`);
     expect(src).toContain('couldn’t try this out first.`');
   });
 });

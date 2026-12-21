@@ -69,14 +69,15 @@ import {
   sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
-import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN } from './demo-config.ts';
+import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN } from './demo-config.ts';
 import { sdkAtLeast } from './support-id.ts';
-import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
+import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, MAINNET_DEMO_SONIC_PRICE_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
 
 export {
   MAINNET_DEMO_ASSETS,
   MAINNET_DEMO_PAGE_ASSETS,
   MAINNET_DEMO_PRICE_BOUNDS,
+  MAINNET_DEMO_SONIC_PRICE_ASSETS,
   type MainnetDemoAsset,
   type MainnetDemoPageAsset,
   type MainnetDemoPagePriceBook,
@@ -109,7 +110,10 @@ export function sodaxHubWalletOf(network: SodaxNetworkId | SodaxSpokeChain, addr
 export type UsdMicros = bigint;
 
 export interface DemoAsset {
+  /** What the approval window writes after an amount. Never used to price it: `priceAsset` is. */
   readonly symbol: string;
+  /** The book's asset this is valued at (wS at S's price, Sonic's WETH at ETH's): MAINNET_DEMO_ASSETS. */
+  readonly priceAsset: MainnetDemoAsset;
   readonly decimals: number;
   /** The fixed table's USD price per whole unit, in micros: the band's ceiling (a request is valued with a book). */
   readonly priceUsdMicros: UsdMicros;
@@ -141,9 +145,9 @@ export interface DemoStellar {
 
 /**
  * SUI, SOL and their listed tokens. Deposits and fees count toward the cap. A payout is valued only for
- * the swap floor, at the book's live price by symbol.
+ * the swap floor, at the book's live price for its price asset.
  */
-type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros };
+type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros; readonly priceAsset: MainnetDemoAsset };
 export interface DemoPayoutListing extends SodaxPayoutListing {
   readonly native: PricedListedAsset;
   readonly tokens: Readonly<Record<string, PricedListedAsset>>;
@@ -154,7 +158,8 @@ export interface DemoPayoutListing extends SodaxPayoutListing {
  * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, and not yet
  * checked against Circle's page by a person, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
  * prices re-checked against the market 2026-12-14; SOL and SUI priced 2026-12-17 at their bands' ceilings, looked at
- * against the market 2026-12-16, under the same review date and expiry). The fixed prices are above the market on purpose. The fixed table
+ * against the market 2026-12-16, under the same review date and expiry; S and USDT have bands from 2026-12-21, under the
+ * same review date and expiry, and no listed token yet). The fixed prices are above the market on purpose. The fixed table
  * is what is used when no live price can be. `evm` is every EVM network the demo signs on.
  */
 export const MAINNET_DEMO = Object.freeze({
@@ -185,10 +190,10 @@ export const MAINNET_DEMO = Object.freeze({
     8453: Object.freeze({
       chainId: 8453,
       name: 'Base',
-      native: Object.freeze({ symbol: 'ETH', decimals: 18, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, sodaxHubAsset: '0x70178089842be7f8e4726b33f0d1569db8021faa' }),
+      native: Object.freeze({ symbol: 'ETH', priceAsset: 'ETH', decimals: 18, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, sodaxHubAsset: '0x70178089842be7f8e4726b33f0d1569db8021faa' }),
       tokens: Object.freeze({
-        '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C' }),
-        '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': Object.freeze({ symbol: 'EURC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.EURC.ceilingUsdMicros, sodaxHubAsset: '0x228615a4e0cb4cb1a8931605301661db2782adb8' }),
+        '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': Object.freeze({ symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C' }),
+        '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': Object.freeze({ symbol: 'EURC', priceAsset: 'EURC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.EURC.ceilingUsdMicros, sodaxHubAsset: '0x228615a4e0cb4cb1a8931605301661db2782adb8' }),
       }),
       sodaxAssetManager: SODAX.assetManagers.evm[8453] as string,
       balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[8453] as string,
@@ -199,9 +204,9 @@ export const MAINNET_DEMO = Object.freeze({
     42161: Object.freeze({
       chainId: 42161,
       name: 'Arbitrum',
-      native: Object.freeze({ symbol: 'ETH', decimals: 18, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, sodaxHubAsset: '0xDcd9578b51EF55239B6e68629D822A8D97C95b86' }),
+      native: Object.freeze({ symbol: 'ETH', priceAsset: 'ETH', decimals: 18, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, sodaxHubAsset: '0xDcd9578b51EF55239B6e68629D822A8D97C95b86' }),
       tokens: Object.freeze({
-        '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' }),
+        '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': Object.freeze({ symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' }),
       }),
       sodaxAssetManager: SODAX.assetManagers.evm[42161] as string,
       balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[42161] as string,
@@ -209,10 +214,11 @@ export const MAINNET_DEMO = Object.freeze({
   }) as Readonly<Record<number, DemoEvmChain>>,
   stellar: Object.freeze({
     networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
-    native: Object.freeze({ symbol: 'XLM', decimals: 7, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.XLM.ceilingUsdMicros, assetContract: 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA', sodaxHubAsset: '0x8ac68af223907fb1b893086601a3d99e00f2fa9d' }),
+    native: Object.freeze({ symbol: 'XLM', priceAsset: 'XLM', decimals: 7, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.XLM.ceilingUsdMicros, assetContract: 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA', sodaxHubAsset: '0x8ac68af223907fb1b893086601a3d99e00f2fa9d' }),
     assets: Object.freeze({
       'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN': Object.freeze({
         symbol: 'USDC',
+        priceAsset: 'USDC',
         decimals: 7,
         priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros,
         assetContract: 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75',
@@ -220,6 +226,7 @@ export const MAINNET_DEMO = Object.freeze({
       }),
       'EURC:GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2': Object.freeze({
         symbol: 'EURC',
+        priceAsset: 'EURC',
         decimals: 7,
         priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.EURC.ceilingUsdMicros,
         assetContract: 'CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV',
@@ -231,15 +238,15 @@ export const MAINNET_DEMO = Object.freeze({
   }) as DemoStellar,
   // SOL and USDC by mint on Solana, SUI and USDC by coin type on Sui.
   solana: Object.freeze({
-    native: Object.freeze({ symbol: 'SOL', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SOL.ceilingUsdMicros, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
+    native: Object.freeze({ symbol: 'SOL', priceAsset: 'SOL', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SOL.ceilingUsdMicros, sodaxHubAsset: '0x0c09e69a4528945de6d16c7e469dea6996fdf636' }),
     tokens: Object.freeze({
-      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: Object.freeze({ symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e' }),
     }),
   }) as DemoPayoutListing,
   sui: Object.freeze({
-    native: Object.freeze({ symbol: 'SUI', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SUI.ceilingUsdMicros, sodaxHubAsset: '0x4676b2a551b25c04e235553c1c81019337384673' }),
+    native: Object.freeze({ symbol: 'SUI', priceAsset: 'SUI', decimals: 9, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.SUI.ceilingUsdMicros, sodaxHubAsset: '0x4676b2a551b25c04e235553c1c81019337384673' }),
     tokens: Object.freeze({
-      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ symbol: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' }),
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb' }),
     }),
   }) as SodaxSuiListing<DemoAsset>,
 });
@@ -338,12 +345,12 @@ export type DemoAssessment =
  * What the vault tells the SDK about an app with the mainnet demo on (the `mainnetDemo` port event), so the page can
  * show it and its EVM provider lets exactly these chains through its early check. The vault stays the authority.
  * `sdk` is the version the SDK's `hana:hello` named: Arbitrum is named only to an SDK at MAINNET_DEMO_ARBITRUM_SDK_MIN or
- * later (an older one's check drops an event naming it); anything else (none, malformed, a pre-release) gets Base alone.
+ * later, and Sonic only at MAINNET_DEMO_SONIC_SDK_MIN or later (an older one's check drops an event naming either);
+ * none or malformed gets Base alone, and a pre-release counts as below its own version (mainnetDemoEvmChainsForSdk).
  */
 export function mainnetDemoState(sdk: string | null | undefined): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
-  const all = Object.keys(MAINNET_DEMO.evm).map(Number);
   return {
-    evmChains: sdkAtLeast(sdk, MAINNET_DEMO_ARBITRUM_SDK_MIN) ? all : all.filter((c) => c !== 42161),
+    evmChains: mainnetDemoEvmChainsForSdk(Object.keys(MAINNET_DEMO.evm).map(Number), sdk),
     stellarNetworkPassphrase: MAINNET_DEMO.stellar.networkPassphrase,
     txCapUsdMicros: MAINNET_DEMO.txCapUsdMicros.toString(),
     pricesReviewedAt: MAINNET_DEMO.reviewedAt,
@@ -352,12 +359,32 @@ export function mainnetDemoState(sdk: string | null | undefined): { evmChains: n
 }
 
 /**
- * The prices the vault sends an SDK (the `mainnetDemoPrices` port event): the whole book to an SDK whose `hana:hello`
- * names MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN or later, else the four-asset view (an older SDK's check drops any other
- * book; none, malformed or a pre-release gets the view too).
+ * The first SDK version whose `mainnetDemo` check takes each EVM mainnet: Base every SDK's (null), Arbitrum from
+ * MAINNET_DEMO_ARBITRUM_SDK_MIN, Sonic (146) from MAINNET_DEMO_SONIC_SDK_MIN. A chain not listed is named to no SDK.
+ */
+const EVM_CHAIN_SDK_MIN: Readonly<Record<number, string | null>> = Object.freeze({ 8453: null, 42161: MAINNET_DEMO_ARBITRUM_SDK_MIN, 146: MAINNET_DEMO_SONIC_SDK_MIN });
+
+/**
+ * `chains` less each one the SDK's check would drop the whole event for (EVM_CHAIN_SDK_MIN), in the caller's order;
+ * which chains may be listed at all is the caller's (MAINNET_DEMO.evm). None or malformed is below every minimum; a
+ * pre-release is below its own version's minimum and those above (`0.10.0-rc.1` is below 0.10.0, not 0.9.0).
+ */
+export function mainnetDemoEvmChainsForSdk(chains: readonly number[], sdk: string | null | undefined): number[] {
+  return chains.filter((c) => {
+    if (!Object.hasOwn(EVM_CHAIN_SDK_MIN, c)) return false;
+    const min = EVM_CHAIN_SDK_MIN[c];
+    return min === null || sdkAtLeast(sdk, min as string);
+  });
+}
+
+/**
+ * The prices the vault sends an SDK (the `mainnetDemoPrices` port event): the whole book (eight assets) to an SDK whose
+ * `hana:hello` names both MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN or later, else the
+ * four-asset view (an older SDK's check drops any other book; none, malformed or a pre-release of 0.10.0 or lower
+ * gets the view too).
  */
 export function mainnetDemoPricesForSdk(book: MainnetDemoPriceBook, sdk: string | null | undefined): MainnetDemoPricesEvent {
-  return sdkAtLeast(sdk, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN) ? book : mainnetDemoPagePrices(book);
+  return sdkAtLeast(sdk, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN) && sdkAtLeast(sdk, MAINNET_DEMO_SONIC_SDK_MIN) ? book : mainnetDemoPagePrices(book);
 }
 
 /** The demo network a request is for. */
@@ -393,8 +420,8 @@ export function usdOfDown(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'p
 
 /**
  * The least a swap's minimum output may be worth, as a percentage of what it takes: checked only when both
- * the deposited and the output asset have live prices. On the fixed table a price is up to five times the market, so
- * the ratio means nothing there and there is no floor.
+ * the deposited and the output asset have live prices. On the fixed table a price can be several times the market (S's
+ * ceiling is about 6.1 times its 2026-12-21 market), so the ratio means nothing there and there is no floor.
  */
 export const MAINNET_DEMO_SWAP_FLOOR_PERCENT = 80n;
 
@@ -416,12 +443,31 @@ export function demoSwapFloor(
   };
 }
 
-const isDemoSymbol = (s: string): s is MainnetDemoAsset => (MAINNET_DEMO_ASSETS as readonly string[]).includes(s);
+const isPriceAsset = (a: unknown): a is MainnetDemoAsset => typeof a === 'string' && (MAINNET_DEMO_ASSETS as readonly string[]).includes(a);
 
-/** `asset` at the price the book gives it. An asset the book doesn't price is refused, not valued at the table's. */
+/**
+ * `asset` at the price the book gives its price asset (never its symbol). An asset that names no price asset the book
+ * has is refused, not valued at the table's.
+ */
 export function pricedDemoAsset<A extends DemoAsset>(asset: A, prices: MainnetDemoPriceBook): A {
-  if (!isDemoSymbol(asset.symbol)) return unpriced(`the asset ${asset.symbol}`);
-  return { ...asset, priceUsdMicros: BigInt(prices.assets[asset.symbol].usdMicros) };
+  if (!isPriceAsset(asset.priceAsset)) return unpriced(`the asset ${asset.symbol}`);
+  return { ...asset, priceUsdMicros: BigInt(prices.assets[asset.priceAsset].usdMicros) };
+}
+
+/**
+ * A request's valuer over `prices` (pricedDemoAsset, then usdOf), and whether anything it valued leaned on a fixed
+ * price: every price asset it was asked about, whatever the token, so wS counts as S and Sonic's WETH as ETH.
+ */
+export function demoValuation(prices: MainnetDemoPriceBook): { readonly value: DemoValuer; readonly usedFixed: () => boolean } {
+  const used = new Set<MainnetDemoAsset>();
+  return {
+    value: (amount, asset) => {
+      const priced = pricedDemoAsset(asset, prices);
+      used.add(asset.priceAsset);
+      return usdOf(amount, priced);
+    },
+    usedFixed: () => [...used].some((a) => prices.assets[a].source === 'fixed'),
+  };
 }
 
 /** What a request's movements are valued with. */
@@ -507,7 +553,8 @@ function demoRoute(route: SodaxRoute): DemoRoute {
 export type DemoSpokeDeposit = SodaxSpokeDeposit;
 
 /** A read swap's terms, for the minimum's floor: the deposit (its listed asset and amount) and the intent's output. */
-interface SwapTerms {
+/** A read swap's terms, as the floor needs them. */
+export interface SwapTerms {
   readonly input: DemoAsset;
   readonly amount: bigint;
   readonly outputHubAsset: string;
@@ -584,6 +631,16 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   out.push({ what: erc20 === ERC20_APPROVE ? 'approval' : 'token', symbol: asset.symbol, amount, usdMicros: value(amount, asset) });
   if (tx.value > 0n) out.push({ what: 'send', symbol: native.symbol, amount: tx.value, usdMicros: value(tx.value, native) });
   return out;
+}
+
+/**
+ * The price asset of a Sonic token by address (MAINNET_DEMO_SONIC_PRICE_ASSETS), compared without letter case, own
+ * keys only; an address it doesn't map is refused (`mainnet_demo_unpriced`), never given a price.
+ */
+export function sonicPriceAssetOf(address: string): MainnetDemoAsset {
+  const tokens = MAINNET_DEMO_SONIC_PRICE_ASSETS.tokens;
+  const hit = typeof address === 'string' ? Object.keys(tokens).find((a) => eq(a, address)) : undefined;
+  return hit === undefined ? unpriced(`the token ${String(address)}`) : (tokens[hit] as MainnetDemoAsset);
 }
 
 function tokenOf(chain: DemoEvmChain, address: string): DemoAsset {
@@ -833,7 +890,7 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
   };
   // With the whole table in use nothing is asked of the request first, as before live prices.
   if (expired && MAINNET_DEMO_ASSETS.every((a) => prices.assets[a].source === 'fixed')) return stale;
-  const value: Valuer = (amount, asset) => usdOf(amount, pricedDemoAsset(asset, prices));
+  const { value, usedFixed } = demoValuation(prices);
   const ctx: BridgeContext = { recipients, signer, nowMs, found: null, swap: null, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
   let movements: DemoMovement[];
   try {
@@ -855,8 +912,9 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
   } catch (e) {
     return failedReading(e, network);
   }
-  // A mixed book after the table's expiry: refused only if this request leans on a fixed price.
-  if (expired && movements.some((m) => isDemoSymbol(m.symbol) && prices.assets[m.symbol].source === 'fixed')) return stale;
+  // A mixed book after the table's expiry: refused only if this request leans on a fixed price (each movement's value
+  // came through `value`, so `usedFixed` covers every one, by price asset).
+  if (expired && usedFixed()) return stale;
   const usdMicros = movements.reduce((sum, m) => sum + m.usdMicros, 0n);
   const cap = MAINNET_DEMO.txCapUsdMicros;
   if (usdMicros > cap) {
@@ -892,13 +950,14 @@ function listedDemoAssets(): DemoAsset[] {
 }
 
 /**
- * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price on the fixed
- * table. The output asset is the listed one the intent's hub asset names; `unlisted` (unreachable: the reader returns
- * only a listed output, from the same listing) is refused, as nothing could value it.
+ * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price asset on the
+ * fixed table. The output asset is the one in `listed` (default: every asset the demo lists) the intent's hub asset
+ * names; `unlisted` (unreachable from the demo: the reader returns only a listed output, from the same listing) is
+ * refused, as nothing could value it. Both sides are priced by price asset, never by symbol.
  */
-function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook): DemoSwapFloor | null | 'unlisted' {
-  const output = listedDemoAssets().find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
-  if (!output || !isDemoSymbol(output.symbol) || !isDemoSymbol(terms.input.symbol)) return 'unlisted';
-  if (prices.assets[terms.input.symbol].source !== 'live' || prices.assets[output.symbol].source !== 'live') return null;
+export function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook, listed: readonly DemoAsset[] = listedDemoAssets()): DemoSwapFloor | null | 'unlisted' {
+  const output = listed.find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
+  if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
+  if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }

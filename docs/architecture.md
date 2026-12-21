@@ -2536,18 +2536,28 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Pro key → Demo key → no key → fixed table; cached 5 minutes, used up to 15). The vault re-checks every book against
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
-   port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
-   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries the whole book to an SDK whose hello
-   names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to
-   an older one (`mainnetDemoPricesForSdk`): the set a 0.9.0 SDK's check takes, with the book's time (the oldest live
-   price's, possibly SOL's or SUI's) when one of the four is live; for that SDK a change to SOL or SUI alone sends
-   nothing unless it moves that time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`); its
-   `prices.assets` has `SOL` and `SUI` when the vault sent them.
+   port event, then `hana.mainnetDemo.prices`). The book has eight assets (ETH, XLM, USDC, EURC, SOL, SUI, S, USDT;
+   SOL and SUI since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them; S, Sonic's coin, at $0.008 to
+   $0.15 and USDT at $0.95 to $1.05 for Sonic mainnet, CoinGecko `sonic-3` and `tether`, which no request reaches
+   until the demo signs on Sonic). A price belongs to a **price asset**, not a symbol: each listed token names the
+   asset it is valued at (`DemoAsset.priceAsset`; for Sonic `MAINNET_DEMO_SONIC_PRICE_ASSETS`: wS as S, WETH as ETH),
+   and the valuation, the stale-prices rule after the table's expiry (`demoValuation`'s `usedFixed`: any price asset
+   the request was valued with on the fixed table) and the swap floor all key on it. The port event carries the whole
+   book to an SDK whose hello names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and `MAINNET_DEMO_SONIC_SDK_MIN` (both
+   0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to an older one (`mainnetDemoPricesForSdk`):
+   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly one of the other four's)
+   when one of the four is live; for that SDK a change to SOL, SUI, S or USDT alone sends nothing unless it moves that
+   time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`; a six-asset book is refused); its
+   `prices.assets` has `SOL`, `SUI`, `S` and `USDT` when the vault sent them. An API and a vault on either side of
+   the asset list's change refuse each other's book whole and use the fixed table.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
    `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
-   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
-   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`,
+   `mainnetDemoEvmChainsForSdk`: an older SDK's check drops an event naming Arbitrum, which would turn the demo off for
+   it on Base too). Sonic (146) is gated the same way at `MAINNET_DEMO_SONIC_SDK_MIN` (0.10.0): the SDK's check takes
+   `MAINNET_DEMO_SDK_EVM_CHAINS` (8453, 42161, 146) from 0.10.0, but the vault names 146 to no SDK until 146 joins
+   `MAINNET_DEMO_EVM_CHAINS` (it signs nothing there yet).
 2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into

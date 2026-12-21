@@ -264,20 +264,25 @@ describe('chains', () => {
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...book.assets, ETH: { usdMicros: '99000000000', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toHaveLength(2);
-    // The whole book (a vault telling an SDK from 0.10.0): SOL and SUI too, in the book's order.
-    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    // The whole book (a vault telling an SDK from 0.10.0): SOL, SUI, S and USDT too, in the book's order.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
     await vi.waitFor(() => expect(seen).toHaveLength(3));
-    expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+    expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
     expect(s.client.mainnetDemo?.prices?.assets.SOL).toEqual({ usd: '56.112', usdMicros: '56112000', source: 'live' });
     expect(s.client.mainnetDemo?.prices?.assets.SUI).toEqual({ usd: '1.617', usdMicros: '1617000', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.S).toEqual({ usd: '0.025935', usdMicros: '25935', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.USDT).toEqual({ usd: '1.04979', usdMicros: '1049790', source: 'live' });
     expect(s.client.mainnetDemo?.prices?.source).toBe('live');
-    // `live` only when all six are: SUI on the fixed table makes it `fixed`.
-    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '3000000', source: 'fixed' } } });
+    // `live` only when all eight are: SUI on the fixed table makes it `fixed`.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '3000000', source: 'fixed' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
     await vi.waitFor(() => expect(seen).toHaveLength(4));
     expect(s.client.mainnetDemo?.prices?.source).toBe('fixed');
-    // A book of five, or a SOL price outside its band, is dropped whole: the last good one stays.
-    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' } } });
-    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '400000000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    // A book of seven, a six-asset book (an SDK side that never shipped), or a SOL or S price outside its band, is
+    // dropped whole: the last good one stays.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '400000000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '150001', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toHaveLength(4);
     expect(s.client.mainnetDemo?.prices?.assets.SUI?.source).toBe('fixed');

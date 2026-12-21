@@ -4695,6 +4695,8 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 | Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 | Sonic testnet (14601), a candidate: **re-derived by the Tech Lead on 2026-12-21** (below) | `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` | read on 2026-12-21, after its deploy ("Sonic testnet (14601)" below), from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network`, `sonic-testnet.gateway.tenderly.co` | none: Sourcify had no verified copy for 14601 on 2026-12-21, so the check is the byte comparison with Base Sepolia's pinned code (only the two immutables differ) and the deploy transaction's input being Sepolia's |
+| Base mainnet (8453), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Sonic mainnet (146), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -4785,6 +4787,29 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 6977` and `6984` to `7015`; the chain id word read `14601`; and the last three lines each printed
 `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. 14601 then left
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change.
+
+**Base and Sonic mainnet's pins (the staff mainnet demo's) await the Tech Lead's re-derive.** Committed so the probe can
+check the providers' code (Base mainnet; Sonic mainnet once its engine profile lands); neither chain is in
+`PREVIEW_CHAINS` or the manifest's list, so no build, deploy or window takes them, and both are on
+`PERMIT2_PINS_AWAITING_TECH_LEAD`. A test checks that their committed code (`permit2-code.json`) is the test networks'
+Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
+above (read-only mainnet calls, no key), every Base line must print `8453` and its pin, every Sonic line `146` and its:
+
+```
+for u in https://mainnet.base.org https://base-rpc.publicnode.com https://rpc.soniclabs.com https://sonic-rpc.publicnode.com; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The verified source (Sourcify), per chain: match, name, compiler, and its on-chain code's hash.
+for id in 8453 146; do
+  curl -s "https://sourcify.dev/server/v2/contract/$id/$P?fields=runtimeBytecode,compilation" \
+    | jq -r '"\(.match) \(.compilation.fullyQualifiedName) \(.compilation.compilerVersion)", .runtimeBytecode.onchainBytecode' \
+    | { read -r l; echo "sourcify $id $l $(codehash "$(cat)")"; }; done
+```
+
+Each Sourcify line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and its chain's pin (an agent's
+run on 2026-12-21 printed exactly that; it is a check, not the re-derive). A third provider, if wanted, is the
+Tech Lead's choice (dRPC refused keyless calls on Base). Then check by eye that
+`basescan.org` and `sonicscan.org` show the address verified as `Permit2`. When all agree, the Tech Lead says so in a
+PR that takes the chain off the list and marks the table "re-derived by <who> on <date>" (the switch-on piece).
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
@@ -4934,6 +4959,33 @@ and third; Permit2's code at the address 9,152 bytes and byte for byte equal on 
 `PERMIT2_PINS_AWAITING_TECH_LEAD` (and the code in `scripts/test/fixtures/permit2-code.json`); an agent's read is a check,
 never the re-derive. The Tech Lead re-derived it the same day ("Permit2 code hash pins") and it left the list. Next: the
 probe (steps 2 and 4).
+
+#### Base mainnet (8453), the staff mainnet demo's
+
+Not a candidate and not a preview chain: core's `PREVIEW_MAINNET_DEMO_CHAINS` (`limits.ts`), a table of its own, so
+`PREVIEW_CHAINS`, `isPreviewChain` and the manifest's list stay test networks only. The engine runs on it only when asked
+with `mainnetDemo: true` (the probe today; the demo's window in a later piece). Profile: Ethereum's family,
+`maxTxGas` 16,777,216, as Base Sepolia (measured 2026-12-21: the `time` override honoured, a plain call 21,000 gas,
+40,000,000 block gas limit refusing a larger simulated call with an error rather than capping it). Blocks come about
+0.2 s apart (4,000 in 800 s on both providers; whole-second timestamps, 3 to 5 blocks to one), so the simulated block
+is the base block's + 1 s and the providers' latest blocks may be 25 apart (`MAX_BLOCK_GAPS`, about 5 s). Base Sepolia
+is as fast but keeps + 2 s and 8 blocks for now (live on sandbox-dev; a later change looks at both). Providers:
+`https://mainnet.base.org` (Coinbase) and `https://base-rpc.publicnode.com` (PublicNode), both keyless with CORS; the
+same node build, and dRPC refused keyless calls (no spare). Sonic mainnet (146) joins the table in its own piece; its
+Permit2 pin is committed now. The probe, run by a person with the env's real auth origin (read-only: nothing is signed
+or sent; it says `chain 8453 is a mainnet, for the staff mainnet demo only …`):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --origin <the env's authOrigin> \
+  --rpc https://mainnet.base.org --rpc https://base-rpc.publicnode.com --record /tmp/evm-preview-8453
+```
+
+For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
+awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
+burn address holds ETH on Base, so they run. Any other mainnet, Sonic's included for now, is refused before any call.
+Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 

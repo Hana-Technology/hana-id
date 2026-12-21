@@ -4877,6 +4877,33 @@ Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the recor
 answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
 and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
 
+### A swap that starts on Sonic: the `createIntent` reader (Sonic swaps piece B1; built, nothing calls it, nothing signs on 146)
+
+`packages/core/src/sodax-sonic-intent.ts` `readSodaxSonicIntent(tx, signer, { listing, receivers, nowMs })`: pure, no
+network, never throws. A swap that starts on Sonic is one plain transaction from the user's own address,
+`createIntent(intent)` on Sodax's intents contract (`SODAX_SONIC.intents`), as `@sodax/sdk` 2.4.0 builds it
+(`SonicSpokeService.createSwapIntent`); for a token, an exact `approve` to the intents contract goes before it (not
+this reader's). The reader gives `not_sodax` unless the chain is 146 and `to` is exactly the intents contract; then
+the deposit readers' `unread` (reason and words) or a `swap`: the listing's entry for the input (`asset`), `native`,
+`amount` (the intent's input amount: what leaves the user), `creator`, `maxFee`, and the same `SodaxSwap` the deposit
+readers give (its `approved` is the input amount: what the contract takes from the sender). Checks, in order (the first
+that fails gives the refusal): exactly `createIntent`, canonical, nothing trailing; the caller's listing has its own
+`hub` member (`SODAX_SONIC_TOKENS` is what a caller passes); the input S (`0x0`) or one of its tokens
+(`unlisted_asset` otherwise), above 0; the value exactly the input for S, exactly 0 for a token; the receivers; the
+source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAddress` the signer's 20 bytes; then
+`sodax-deposit.ts` `checkSwapDestination` and `checkSwapTerms`, shared with the deposit readers (exported from that
+module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
+refused. A destination of Sonic itself is still "a swap to a chain the demo doesn't list" (the Sonic payout piece adds
+it). `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
+and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
+now also names "the Sonic-start swap reading". Nothing calls the reader: the demo's EVM path doesn't reach it, and
+the demo still refuses every Sonic request.
+
+Fixtures: `packages/core/test/fixtures/sodax-sonic-sdk-built.json`, five swaps built offline by the installed SDK in
+raw mode (`capture-sodax-sonic-sdk.mjs`; rebuilt byte for byte by `packages/sodax/test/sonic-sodax-intent.test.ts`
+when the SDK is installed). Tests: `packages/core/test/sodax-sonic-intent.test.ts` (each fixture read with its amounts,
+one refusal per rule, every one-byte change to each signed transaction, the pin against the watch record).
+
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
 Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and

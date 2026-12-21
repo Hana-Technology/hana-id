@@ -61,11 +61,12 @@ describe('the mainnet demo’s table', () => {
     // As Base Sepolia's profile, the chain id apart.
     // As Base Sepolia's profile but for the simulated block's time (Base Sepolia's +2 s is unchanged, being live).
     expect({ ...PREVIEW_MAINNET_DEMO_CHAINS[BASE], blockSeconds: 2 }).toEqual(PREVIEW_CHAINS[84532]);
-    // The gap: 25 blocks on Base mainnet (about 5 s at 0.2 s a block), the shared 8 everywhere else.
-    expect(MAX_BLOCK_GAPS).toEqual({ [BASE]: 25n });
+    // The gap: 25 blocks on Base mainnet (about 5 s at 0.2 s a block), 3 on Sonic mainnet (about 5 s at about 1.7 s a
+    // block), the shared 8 everywhere else.
+    expect(MAX_BLOCK_GAPS).toEqual({ [BASE]: 25n, 146: 3n });
     expect(Object.isFrozen(MAX_BLOCK_GAPS)).toBe(true);
     expect(maxBlockGap(BASE)).toBe(25n);
-    for (const id of [84532, 11155111, 11155420, 421614, 14601, 146]) expect(maxBlockGap(id), String(id)).toBe(MAX_BLOCK_GAP);
+    for (const id of [84532, 11155111, 11155420, 421614, 14601, 42161, 1]) expect(maxBlockGap(id), String(id)).toBe(MAX_BLOCK_GAP);
     // A bad entry can never switch the stale check off: only a positive bigint counts.
     for (const bad of [undefined, null, 0n, -1n, 25, '25', Number.NaN]) expect(blockGapFrom({ 7: bad }, 7), String(bad)).toBe(MAX_BLOCK_GAP);
     expect(blockGapFrom({ 7: 3n }, 7)).toBe(3n);

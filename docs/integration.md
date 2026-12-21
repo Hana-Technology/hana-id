@@ -367,8 +367,9 @@ in Journear's own demo only. For your app a mainnet request is still refused.
   (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
   lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
 - New, Journear's own demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, and each Sonic token
-  once Journear has checked it), a swap that pays out on Sonic, and the USDC bridge between Base or Arbitrum and Sonic
-  go through the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
+  once Journear has checked it), a swap that pays out on Sonic (Stellar ↔ Sonic both ways, as Base and Arbitrum), and the
+  USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, once Journear has checked Sonic's USDC, go through
+  the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
   USDT joins the bridge once Journear has checked its three tokens (Sonic, Base, Arbitrum). Swaps and bridges between
   Sonic and Solana or Sui are not signed. While S's price is on the fixed table (no live price), a swap valued at S's
   price is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an

@@ -438,8 +438,9 @@ function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge', options: Sodax
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
   // Every member's USDC hub asset, Solana's too whether or not it takes payouts: the vault holds them all.
   const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
-  // The rate-limit contract the vault calls on every deposit and withdrawal (its `rateLimits()`).
-  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', 'sodax-vault-rate-limits', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
+  // The rate-limit contract the vault calls on every deposit and withdrawal (its `rateLimits()`), and the vault's word
+  // that names it.
+  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', 'sodax-usdc-vault-settings', 'sodax-vault-rate-limits', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** The sources of one network's entry: the shared ones, then Sui's or Solana's own. */
 const sourcesOf = (network: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] => {
@@ -895,11 +896,13 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     'sodax-hub-admin-key',
     'sodax-hub-signers-key',
     'sodax-usdc-vault',
+    'sodax-usdc-vault-settings',
     ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
     ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
     // The USDT bridge piece: a route of Sonic's USDT runs through the sodaUSDT vault and its members (their networks are already
     // above), and both vaults through the one rate-limit contract (SODAX_USDT_BRIDGE_READING).
     'sodax-usdt-vault',
+    'sodax-usdt-vault-settings',
     ...USDT_MEMBER_RECORDS,
     'sodax-vault-rate-limits',
   ]) as readonly string[],
@@ -927,6 +930,7 @@ export const SODAX_USDT_BRIDGE_READING = Object.freeze({
   rateLimits: Object.freeze({ code: 'sodax-vault-rate-limits', proxy: '0xa1986e8b7fe5657822e593297cfa1a85354911cc', implementation: '0xda891dcefab4c8faa85be7e66d952e01d9d6e41a', implementationCodeHash: '0xd278361e9db9c7e29eff6bdc1c78a9286298cf4a0dce3d1cab265d1a995e9265' }),
   records: Object.freeze([
     'sodax-usdt-vault',
+    'sodax-usdt-vault-settings',
     ...USDT_MEMBER_RECORDS,
     'sodax-vault-rate-limits',
     // The hub's records but the hub manager's (its slot 0 and the two plain keys): it sets only the Solana and Sui

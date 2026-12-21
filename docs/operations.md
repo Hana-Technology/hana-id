@@ -947,7 +947,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe (Sodax's wallet router on Sonic among them), the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the Sonic router wallet's code the same way (the router's slot 0) and the router's pending owner, the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); a Sodax record that differs prints a "Note (trusted partner)" and a warning, never a failure (D1215); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe (Sodax's wallet router on Sonic among them), the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the Sonic router wallet's code the same way (the router's slot 0) and the router's pending owner, the sodaUSDC vault and its `rateLimits()` word, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); a Sodax record that differs prints a "Note (trusted partner)" and a warning, never a failure (D1215); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -4535,9 +4535,10 @@ https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (
 Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no
+Since phase 5, also a small plain coin send to another address on each chain: the window must look as without the preview (no line, no
 card) and the browser's network panel must show the calls to both providers (a POST of `eth_simulateV1` to each);
-a red line or an amber one on an honest send is **not** a pass. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+a red line or an amber one on an honest send is **not** a pass. A send to yourself, of any value, shows the "nothing
+moved" card instead. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
 that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
 
 ### Switching it off again
@@ -4748,8 +4749,9 @@ Each step that removes a row is its own reviewed PR into `next`; the switch-on P
     `pnpm deploy:all sandbox-dev`. The vault and the auth pages go out from the same commit (never one alone).
 11. Hand tests on the sandbox-dev demo, each under $9.99, before anything is tagged or published (a publish can't be
     undone): S → USDC on Base; USDC on Base → S; S → USDC on Sonic; one swap with USDT and one with WETH (if their rows
-    were kept); a plain send on Base (to see the preview there); the USDC bridge Base → Sonic and Sonic → Base. Note
-    whether an unfilled swap comes back. Before the S swaps, check that S's price is live (the demo's price book); if
+    were kept); a plain send on Base (to see the preview there); the USDC bridge Base → Sonic and Sonic → Base, and Stellar →
+    Sonic, once Sonic's USDC is checked; a swap from Sonic paying out on Stellar (S → XLM), with S live. Note whether an
+    unfilled swap comes back. Before the S swaps, check that S's price is live (the demo's price book); if
     it isn't, the expected result is a refusal with the "can't tell how much this moves" line, not a signature.
 12. If a hand test goes wrong, switch Sonic off: remove `"146"` from `evm.mainnet.preview.chains` in
     `envs/sandbox-dev.json` in a PR (Base's entry stays), merge it, and deploy again with `pnpm deploy:all sandbox-dev`,
@@ -5076,7 +5078,9 @@ In the same table as Base mainnet, with the same refusals (not a candidate, not 
 only with `mainnetDemo: true`). Profile: Sonic's family, as Sonic testnet (measured 2026-12-21 on both providers: the
 `time` override ignored, the simulated block always the base block's + 12 s; a plain call with a 30,000 limit charged
 21,900, a tenth of the unused gas; the zero-address miner), `maxTxGas` 16,777,216, the engine's own (the chain's blocks
-allow 5,000,000,000), the shared 8-block gap. Sonic Labs gives a simulated call at most 40,000,000 there, silently
+allow 5,000,000,000), a 3-block gap (`MAX_BLOCK_GAPS`: about 5 s at the about 1.7 s a block recorded before the probe's
+run on the real pair; if the probe's cadence line shows under about 0.6 s a block, raise it to about 5 s of blocks in a
+reviewed change). Sonic Labs gives a simulated call at most 40,000,000 there, silently
 (`PROVIDER_GAS_CAPS`; PublicNode 50,000,000): a round asks for at most 30,177,216. Providers:
 `https://rpc.soniclabs.com` (Sonic Labs, `Sonic/v2.2.9-rc.1`) and `https://sonic-rpc.publicnode.com` (PublicNode,
 `Sonic/v2.2.8`), keyless; dRPC is a spare, not a third opinion (its cap varied between 40,000,000 and 50,000,000 from
@@ -5094,8 +5098,18 @@ at least one real transfer charged for its unused gas; `Permit2: the pinned code
 re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
-block gap against 8. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
+block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
 a run on the real providers counts.
+
+Before Sonic's switch-on, two readings settle the watch and the gap:
+- The probe's `block cadence` and `block gap, for information: at most <n> block(s) … in 5 reads (the engine allows
+  3)` lines on the real pair. Raise `MAX_BLOCK_GAPS[146]` (`packages/core/src/evm-preview/limits.ts`) to about 5 s of
+  blocks, in a reviewed change, when the cadence is under about 0.6 s a block **or** the gap line shows 2 or more in
+  its 5 reads: a mean cadence alone hides busy bursts, and a pair already 2 apart leaves 3 almost no room.
+- The first real `check-reviewed-programs` run ("Sodax upgrade watch"): `sodax-usdc-vault-settings` and
+  `sodax-usdt-vault-settings` must show no note. Their `rateLimits` word's slot (6) is from `VaultToken`'s source, not
+  yet read from the chain; no note confirms it there. A note naming `rateLimits` means the slot or the contract
+  differs: read the vault's `rateLimits()` again before switch-on.
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 
@@ -6520,7 +6534,8 @@ only. The popup reads Sonic's pair only on a 146 request in the demo, so only un
 **Sonic mainnet (146): built, on in no env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
 block AND the page's SDK at 0.10.0 or later, on top of the demo's own rules. With it, the vault signs on 146 through
 the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers of a listed Sonic token; a swap from
-Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and Stellar), tells the SDK 146 in
+Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; payouts on Sonic from Base, Arbitrum
+and Stellar: Stellar ↔ Sonic both ways, under the same rules as the other chains), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
 chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens off
@@ -6533,7 +6548,7 @@ S fixed there is no 80% floor. It signs again once the API reads S live; plain S
 on neither side carry on as before.
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
-Base or Arbitrum to the user's own EVM address on Sonic (a deposit on Base or Arbitrum, as every bridge today) and a
+Base, Arbitrum or Stellar to the user's own EVM address on Sonic (a deposit on that network, as every bridge today) and a
 USDC bridge from Sonic to Base, Arbitrum or Stellar: one `route` on Sodax's wallet router, valued as the USDC amount plus
 the fee at its most, under the same $9.99 cap. Before it, the user approves the exact USDC amount to their own Sodax
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
@@ -11403,7 +11418,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
 - **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
   wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
   has one button per call: per preview chain (84532, 11155111) the unknown call (`deposit()` with 1 wei to the chain's
-  pinned WETH9) and the plain send (0 to yourself), and one `personal_sign`. Every call is signed only, never
+  pinned WETH9) and the plain send (1 wei to the burn address `0x…dEaD`), and one `personal_sign`. Every call is signed only, never
   broadcast. It takes no URL parameter and refuses to serve or build for an env that is not testnet `local*`/`sandbox*`,
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
@@ -11447,8 +11462,12 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
     wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
     didn't build or port 5176 is taken).
-  - Checks are registered in `runner/checks/index.ts`, and run in this order. All use the page's `personal_sign`
-    button, which makes no provider call:
+  - Request ledger, continued: a request the browser reports failed after a non-2xx answer came (the preview cancels
+    the body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a
+    provider's 429 or 403 is seen as one. A 2xx that then fails (reset mid-body, or the window's own time limit) stays
+    a failure.
+  - Checks are registered in `runner/checks/index.ts`, and run in this order (`--check <id>` picks some). The first
+    four use the page's `personal_sign` button, which makes no provider call:
     - `personal-sign` (the example): Approve, expect `signed`.
     - `window-reload`: with the request on show, reload the window. The same request must show again within 2 s of the
       reload starting, still pending 3 s later. Approve: exactly one result reaches the page, `signed`, with one signature.
@@ -11462,9 +11481,34 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     These are timing checks and are never retried. Each first closes any window left open by an earlier one and waits
     for its 4001, and leaves none open itself. A window that doesn't reload or a Try again that can't be pressed is "ours". A failure is
     "ours" unless the ledger names a provider (the vault's NEAR reads) or one of our hosts; the files the check
-    blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`. Tests: `corepack pnpm --filter @hana-id/live-smoke test`
-    (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
-    with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
+    blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`.
+    - `login-policy` (once per run, no window): `GET {authOrigin}/login`; its policy must name none of the preview's
+      providers.
+    - The EVM preview, per chain (84532, then 11155111), each in the real approval window (`runner/checks/preview.ts`):
+      - `unknown-call-<chain>` (1 wei into the chain's pinned WETH9): "Checking what this would do…" first, then the
+        "Test run" card, complete, with two rows: "You send less than 0.000001 ETH" and "You get 1 unit of an
+        unlisted token" (WETH9 is on no token list). No line in the card, never "Journear couldn't try this out
+        first.". Approved; must come back `signed`.
+      - `plain-send-<chain>` (1 wei to the burn address `0x000000000000000000000000000000000000dEaD`): the window as without the preview, no line
+        and no card, never red or amber ("Check after the deploy" above). Each of the chain's two providers must get a
+        POST of `eth_simulateV1` (the silent check). Rejected; must come back `rejected`.
+      - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
+        A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
+        "ours" verdict naming the host.
+      - CORS is the provider's ("provider: cors", host named): a console line saying CORS for that host, or an answer
+        without `access-control-allow-origin` for the window's origin (the failed request itself only says
+        `net::ERR_FAILED`). It stops that host for the rest of the run, as a 429 does: a refusal without that header
+        hides its status.
+      - Planned calls per provider: 6 for the unknown call (a block read, the `eth_simulateV1` rounds, Approve's
+        re-check), 4 for the plain send. A chain's two windows fit the cap of 12. No retry. On the local stack one
+        window made 3 and 2 POSTs per provider.
+      - An "ours" verdict where both providers answered also lists each provider's answers: count, statuses, bytes
+        and slowest time, never a body.
+  - Tests: `corepack pnpm --filter @hana-id/live-smoke test` (unit) and
+    `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e`. The second runs the runner against the local e2e
+    stack, with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`. Its preview runs route the e2e auth origin to
+    the preview build (port base + 49, `LIVE_SMOKE_PREVIEW_UPSTREAM`) and answer the providers with core's scripted
+    node: a pass on both chains, a provider's 429, a policy missing a provider, and a wrong card.
 - **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
   (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
   into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
@@ -11568,8 +11612,9 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
 6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
-   the 1 wei WETH9 `deposit()` and a send to self don't read "would fail" (nothing is spent: every call is signed
-   and thrown away). Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
+   the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address don't read "would fail". Nothing is spent:
+   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 100 000 gas at 1 gwei
+   (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
    creates no account):
    - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
    - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or

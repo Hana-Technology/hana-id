@@ -189,10 +189,12 @@ minified, 31 kB gzipped, loaded only when on. Tested: bundling Sodax's kit with 
 for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a partner already using Sodax's kit has
 its bundler set up for that.
 
-**npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answer "not found" on the public npm
-registry (checked 2026-11-24). Partners get tarballs (D706). An SDK that depends on us needs a registry: the choice of
-public npm (or a private registry), the licence of `@hana-id/core` (BUSL today, D747), provenance, a publish token in
-a protected environment, and removing `"private": true` (`operations.md`, "Publishing: what is left to enable it").
+**npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answered "not found" on the public npm
+registry (checked 2026-11-24). Sodax gets SDK 0.9.0 as a GitHub pre-release of the public repository (four tarballs and
+`SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
+2026-12-21 (D1195). Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
+The Tech Lead claims the npm scope meanwhile, to stop a look-alike package (`operations.md`, "Publishing: what is left
+to enable it").
 
 ## 3. The portal switch: what our side lacks
 
@@ -580,7 +582,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK (registry, licence of `@hana-id/core`), needed before Sodax can depend on it: parked (D913).
+- Publishing the SDK, needed before Sodax can depend on it: decided 2026-12-21 (D1195): a GitHub pre-release now (SDK 0.9.0, after its tag), public npm later; `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

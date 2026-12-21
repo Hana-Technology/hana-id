@@ -62,7 +62,12 @@ Your own Google client is an option for later (guide section 6).
 - **Your app's page** (console, **Apps**): the **App ID** and the **Publishable key** (`pk_test_…`), each with **Copy**,
   and a **Getting started** checklist on its Overview.
 - **The SDK**: four files, `hana-id-core-<version>.tgz`, `hana-id-web-…`, `hana-id-react-…` and `hana-id-sodax-…`, and
-  `SHA256SUMS`. Before installing, run `shasum -a 256 -c SHA256SUMS` in their folder: every line must end in `OK`.
+  `SHA256SUMS`. They are a GitHub release (marked pre-release) on `https://github.com/Hana-Technology/hana-id/releases`
+  (tag `sdk-v<version>`); Journear may also send the files directly. The packages are not on npm yet, so never install
+  them by name (`npm install @hana-id/core`): use the files or the release addresses below. Check the
+  files before installing: download them with `SHA256SUMS`, run `shasum -a 256 -c SHA256SUMS` in their folder (every
+  line must end in `OK`), and compare the sums with the copy Journear sends you by email or chat. The release page
+  alone is not enough: the second copy is what catches a swapped file.
 - **The sample app** (Vite, React, TypeScript), on `http://localhost:5173`: ask for that origin. Its Connect, Wallet,
   Sign and Identity token pages work with your test key. Its mainnet steps (the USDC trustline, the Sodax swap) use a
   demo exception only Journear's own app has, so with your key they stop at "Mainnet signing is off for this app".
@@ -73,6 +78,14 @@ Your own Google client is an option for later (guide section 6).
 
 1. **Install** the files together: `npm install ./hana-id-core-<version>.tgz ./hana-id-web-<version>.tgz`, plus react
    and sodax if you use them. Commit them and depend on them by path (guide section 2).
+   Or install from the release without downloading, all four (or the ones you use) in one command, each address being
+   `https://github.com/Hana-Technology/hana-id/releases/download/sdk-v<version>/hana-id-<package>-<version>.tgz`:
+   `npm install <core address> <web address>`, plus react and sodax if you use them. Check the files first, as above.
+   **With pnpm**, also add `overrides` for `@hana-id/core` and `@hana-id/web` in your `package.json`, set to the same
+   two addresses: `"pnpm": { "overrides": { "@hana-id/core": "<core address>", "@hana-id/web": "<web address>" } }`
+   (in `pnpm-workspace.yaml`, a top-level `overrides:` with the same two lines). Without them, pnpm fetches those two
+   from public npm, where nothing of ours is published yet: it fails, or worse, installs a package that isn't ours. npm
+   uses the addresses you listed, so it needs no overrides.
 2. **Create the client** once per page: `createHana({ publishableKey: 'pk_test_…', environment: 'sandbox-dev' })`
    (guide section 3).
 3. **Call `hana.login()` in a click handler**, before any `await`, so the browser lets Journear Passport open its window

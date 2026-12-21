@@ -490,12 +490,20 @@ function tooFewAnswers(out: CheckState, line: string): void {
 /**
  * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
  * name it, the partner fee row (piece D) and the reading of a swap that starts on Sonic when it is the intents contract
- * both were read from, and the Sonic router wallet's derivation when it is the router that derivation was read from.
+ * both were read from, and the Sonic router wallet's derivation when it is the router that derivation was read from or
+ * one of the router's own records (the code its wallets run, its pending owner).
  */
 export function readingsOn(id: string): string[] {
   const calls = REVIEWED_PROGRAMS.filter((e) => e.code.includes(id)).map((e) => e.id);
-  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(id === SODAX_SONIC_INTENT_READING.code ? ['the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)'] : []), ...(id === SODAX_SONIC_ROUTER_READING.code ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : [])];
+  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(id === SODAX_SONIC_INTENT_READING.code ? ['the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)'] : []), ...(SONIC_ROUTER_RECORDS.includes(id) ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : [])];
 }
+
+/**
+ * The records the Sonic router wallet rests on: the router, the code every wallet it makes delegates to (the router's
+ * slot 0, which its owner re-points in one transaction for the wallets already made too), and the router's pending
+ * owner. A change in any of them names the reading.
+ */
+export const SONIC_ROUTER_RECORDS: readonly string[] = [SODAX_SONIC_ROUTER_READING.code, 'sodax-sonic-router-wallet', 'sodax-sonic-wallet-router-settings'];
 
 const show = (v: unknown): string =>
   v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))).join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
@@ -659,6 +667,12 @@ function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status:
 const UNDONE_HINT = 'any change to a Sodax program, even one changed back in the same or a later transaction';
 const RECORD_FILE = 'scripts/lib/reviewed-programs-record.ts';
 
+/**
+ * What the Sonic Safe can do to a user's router wallet that changes no recorded value (a sweep, a block), or that every
+ * wallet follows at once: the counter is the only trace, so the notice names the calls to look for.
+ */
+export const SONIC_ROUTER_HINT = ', a call to the Sonic router: `sweepTokens`, `repayAndWithdraw`, `setBlocked`, `updateWalletImplementation`';
+
 /** How the record file writes a Safe's entry, up to its nonce: what a notice tells a person to edit. */
 export const safeCall = (p: SafeRecord): string => `safe('${p.network}', { nonce: ${p.nonce}${p.singleton === SAFE_L2_141 ? ' })' : ','}`;
 
@@ -671,7 +685,7 @@ const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): Watch
   never: "A Safe's counter never goes down",
   at: `block ${block}`,
   moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
-  look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
+  look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set${p.network === 'sonic' ? SONIC_ROUTER_HINT : ''})`,
   // The record file's own text: `safe('base', { nonce: 22 })`, or with another singleton after the nonce
   // `safe('ethereum', { nonce: 20, singleton: … })`, quoted up to the comma.
   accept: (to) => `in ${RECORD_FILE}, change \`${safeCall(p)}\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,

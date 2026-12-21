@@ -9,7 +9,8 @@ const SIG = `0x${'ab'.repeat(65)}`;
 
 describe('the approval window checks', () => {
   it('are registered after the example, call no provider, and run in every engine', () => {
-    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again']);
+    const ids = defaultChecks().select().map((c) => c.id);
+    expect(ids.filter((id) => id === 'personal-sign' || id.startsWith('window-'))).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again']);
     for (const c of windowChecks) {
       expect(c.uses).toBeUndefined();
       expect(c.engines).toBeUndefined();

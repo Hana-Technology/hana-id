@@ -21,6 +21,7 @@ import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
 import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, isPreviewChain, isPreviewMainnetDemoChain, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
+import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
 import { type PreviewSlot, isUnavailableView, previewSlot } from './render-preview.ts';
@@ -91,18 +92,23 @@ export const mainnetPreviewChains = (env: Pick<HanaEnv, 'evmMainnetPreview'>): n
  *   (b) the request is an EVM transaction on a chain the block names and the engine's mainnet-demo table has;
  *   (c) the request is the demo's: the vault opened it under the mainnet demo (`mainnetDemo` with `testApp`, the
  *       message the red "Real money" banner is shown for), its chain is one of the demo's networks, and the window's own
- *       assessment of the bytes (`assessMainnetDemo`) is ok.
+ *       assessment of the bytes (`assessMainnetDemo`) is ok;
+ *   (d) on Sonic (146), the request's target is one the demo has pinned (`pinnedTarget`: core sonicPreviewTarget, the
+ *       intents contract or a listed token; never a send with no data, which runs any code at its address). Sonic's test run is always 12 s after its base block while
+ *       its real blocks come far faster, so a contract that records the time could tell a run from the real send: the
+ *       window builds no Sonic source for any other target.
  * Otherwise nothing of the mainnet preview runs and nothing is fetched for it. It decides only whether the preview
  * runs: never Approve, never the demo's decision.
  */
 export function mainnetDemoPreviewWanted(
   env: Pick<HanaEnv, 'evmMainnetPreview' | 'devEnv' | 'network'>,
-  req: { readonly chainId: number | null; readonly testApp: boolean; readonly mainnetDemo: boolean; readonly demoNetwork: boolean; readonly assessedOk: () => boolean },
+  req: { readonly chainId: number | null; readonly testApp: boolean; readonly mainnetDemo: boolean; readonly demoNetwork: boolean; readonly assessedOk: () => boolean; readonly pinnedTarget?: () => boolean },
 ): boolean {
   if (env.devEnv !== true || env.network !== 'testnet' || env.evmMainnetPreview === undefined) return false;
   if (req.chainId === null || !mainnetPreviewChains(env).includes(req.chainId)) return false;
   if (req.testApp !== true || req.mainnetDemo !== true || req.demoNetwork !== true) return false;
   try {
+    if (req.chainId === MAINNET_DEMO_SONIC_CHAIN_ID && req.pinnedTarget?.() !== true) return false;
     return req.assessedOk() === true;
   } catch {
     return false;
@@ -275,19 +281,42 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     else s.show(view);
   };
   const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
-  const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run, undefined, table);
+  /**
+   * The staff mainnet demo (the Tech Lead's answer: amber, never held): a run that couldn't be done (a provider down,
+   * refusing or late, one provider only) shows the amber "couldn't try this out first" line rather than the quiet one or
+   * nothing, on an estimate and a double-check alike; it never holds Approve (demoNeverHolds). The test networks keep
+   * the quiet line.
+   */
+  const demo = deps.mainnetDemo === true;
+  const viewOf = (run: PreviewRun): PreviewView => (demo && run.kind === 'unavailable' ? notTriedView() : previewView(summary as ApprovalSummary, decoded, run, undefined, table));
+  /** In the demo, a press is never held because a run couldn't be done: only a run that found something holds it. */
+  const demoNeverHolds = (run: PreviewRun | null): boolean => demo && (run === null || run.kind === 'unavailable');
+  /** The landed first run, for the press that waited on it (demoNeverHolds). */
+  let firstRun: PreviewRun | null = null;
 
-  async function runOnce(ms: number): Promise<{ run: PreviewRun; view: PreviewView }> {
+  /** A run's result. `viewFailed`: the run landed with a result but its view couldn't be built (a fault of ours). */
+  type Landed = { run: PreviewRun; view: PreviewView; viewFailed?: true };
+  async function runOnce(ms: number): Promise<Landed> {
     const source = evm ? deps.source(evm.chainId) : null;
     const run: PreviewRun = source ? await runWithin(source, request(), ms, ctrl.signal) : { kind: 'unavailable', why: 'unsupported' };
-    return { run, view: viewOf(run) };
+    try {
+      return { run, view: viewOf(run) };
+    } catch (e) {
+      // A result we couldn't show is never "no result": it may have found something worse. The amber line, and the
+      // press asks once (every caller), in the demo too.
+      if (run.kind === 'unavailable') throw e;
+      return { run, view: notTriedView(), viewFailed: true };
+    }
   }
   /**
-   * runOnce, null when it threw (a fault of ours: a source or a view that throws). Every caller fails closed on null:
-   * the amber "couldn't try" line, the press held once, and `busy` cleared, so a rejected run can never leave a
-   * press waiting for ever nor let one through silently.
+   * runOnce, null when it threw before any result (a fault of ours: a source that throws, or no view for a run that
+   * couldn't be done). Every caller fails closed on null: the amber "couldn't try" line, the press held once (never in
+   * the staff mainnet demo), and `busy` cleared, so a rejected run can never leave a press waiting for ever nor let one
+   * through silently.
    */
-  const runSafely = (ms: number): Promise<{ run: PreviewRun; view: PreviewView } | null> => runOnce(ms).catch(() => null);
+  const runSafely = (ms: number): Promise<Landed | null> => runOnce(ms).catch(() => null);
+  /** A first run whose view couldn't be built: the next press asks once. */
+  let askOnce = false;
 
   return {
     get busy() {
@@ -321,6 +350,13 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return;
         }
         const { run, view } = r;
+        firstRun = run;
+        if (r.viewFailed) {
+          askOnce = true;
+          showView(s, view);
+          deps.onAdded();
+          return;
+        }
         showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
         if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
@@ -349,13 +385,44 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
             return 'go';
           }
           const v = onShow;
+          // A first run whose view couldn't be built: asked once, here.
+          if (askOnce) {
+            askOnce = false;
+            return 'ask';
+          }
+          // The first run failed closed (null) or couldn't be done: in the demo the amber line is on show, the press goes.
+          if (demo && (firstRun === null || demoNeverHolds(firstRun))) return 'go';
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
-        }).catch((): 'ask' => {
-          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours.
+        }).catch((): 'go' | 'ask' => {
+          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours. In the demo the
+          // answer comes from the first run when it landed (a fault in showing it never turns it: something to read
+          // still asks once more); a fault before any result is a check that couldn't be done: the amber line, and
+          // the press goes (demoNeverHolds).
           clearTimeout(timer);
           busy = false;
+          if (demo && !stopped) {
+            const landed = firstRun;
+            if (landed !== null && !demoNeverHolds(landed)) {
+              try {
+                const v = viewOf(landed);
+                return v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
+              } catch {
+                return 'ask';
+              }
+            }
+            try {
+              showView(s, notTriedView());
+            } catch {
+              // The slot is the page's; the press still goes.
+            }
+            return 'go';
+          }
           return 'ask';
         });
+      }
+      if (askOnce && !stopped) {
+        askOnce = false;
+        return Promise.resolve('ask');
       }
       if (stopped || !slot || !shown) return null;
       if (deps.now() - shown.at <= RECHECK_AFTER_MS) return null;
@@ -363,19 +430,35 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       const was = shown;
       busy = true;
       s.rechecking();
+      // The press's answer, decided from the run before any side effect (showing, onAdded), so that a fault in one of
+      // those can never turn it: the demo's `.catch` below returns it as decided, and only a fault before any result
+      // (nothing decided) lets the press through there.
+      let decided: 'go' | 'ask' | null = null;
       return runSafely(RECHECK_TIMEOUT_MS).then((r): 'go' | 'ask' => {
         busy = false;
         if (stopped) return 'go';
         if (r === null) {
+          decided = demoNeverHolds(null) ? 'go' : 'ask';
           // Failed closed (runSafely): the amber line, this press held; the next one within 10 s goes through.
           // Nothing changed that we know of, so no "This changed…" lead.
           shown = { ...was, at: deps.now() };
           showView(s, notTriedView());
           deps.onAdded();
-          return 'ask';
+          return decided;
         }
         const { run, view } = r;
+        // Decided before anything else can throw (recheckVerdict included): only a run that couldn't be done goes.
+        decided = demoNeverHolds(run) ? 'go' : 'ask';
+        if (r.viewFailed) {
+          // A fresh result we couldn't show: the amber line, the press asked once; the next within 10 s goes through.
+          shown = { ...was, at: deps.now() };
+          showView(s, view);
+          deps.onAdded();
+          return decided;
+        }
         const verdict = recheckVerdict(was, { run, view });
+        const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
+        decided = verdict === 'cannot' || verdict === 'same' || demoNeverHolds(run) ? 'go' : 'ask';
         if (verdict === 'cannot') {
           // No fresh result: the one on show stays, and the press goes through.
           showView(s, was.view);
@@ -391,13 +474,29 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return 'go';
         }
         // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
-        // with the amber line but without "This changed since you opened it": nothing is known to have changed.
-        const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
+        // with the amber line but without "This changed since you opened it": nothing is known to have changed
+        // (`slowOnly`, above). The demo: a re-check that couldn't be done shows the amber line and lets the press through.
+        if (demoNeverHolds(run)) {
+          showView(s, fresh);
+          deps.onAdded();
+          return 'go';
+        }
         showView(s, fresh, !slowOnly);
         deps.onAdded();
         return 'ask';
-      }).catch((): 'ask' => {
+      }).catch((): 'go' | 'ask' => {
         busy = false;
+        // In the demo a fault of ours never holds the press by itself: the answer decided from the run stands (a worse
+        // result still asks once more), and with nothing decided yet the amber line is shown and the press goes.
+        if (demo && !stopped) {
+          if (decided !== null) return decided;
+          try {
+            showView(s, notTriedView());
+          } catch {
+            // The slot is the page's; the press still goes.
+          }
+          return 'go';
+        }
         return 'ask';
       });
     },

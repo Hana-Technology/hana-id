@@ -98,11 +98,13 @@ function stroops(amount: unknown): bigint | null {
 
 async function evmBalance(fetchFn: BalanceFetch, chainId: number, address: string, prices: MainnetDemoPriceBook, signal: AbortSignal): Promise<UsdMicros> {
   const chain = MAINNET_DEMO.evm[chainId];
-  if (!chain) throw new Error('chain');
+  // One endpoint only here (Base, Arbitrum); Sonic's pair is read by sonicBalance.
+  if (!chain || typeof chain.balanceRpc !== 'string') throw new Error('chain');
+  const url = chain.balanceRpc;
   const word = address.slice(2).toLowerCase().padStart(64, '0');
   const [native, ...tokens] = await Promise.all([
-    rpc(fetchFn, chain.balanceRpc, 'eth_getBalance', [address, 'latest'], signal),
-    ...Object.keys(chain.tokens).map((token) => rpc(fetchFn, chain.balanceRpc, 'eth_call', [{ to: token, data: `${BALANCE_OF}${word}` }, 'latest'], signal)),
+    rpc(fetchFn, url, 'eth_getBalance', [address, 'latest'], signal),
+    ...Object.keys(chain.tokens).map((token) => rpc(fetchFn, url, 'eth_call', [{ to: token, data: `${BALANCE_OF}${word}` }, 'latest'], signal)),
   ]);
   return Object.values(chain.tokens).reduce((sum, t, i) => sum + usdOf(tokens[i]!, pricedDemoAsset(t, prices)), usdOf(native!, pricedDemoAsset(chain.native, prices)));
 }

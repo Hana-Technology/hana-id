@@ -189,7 +189,9 @@ accept (`4100`, `data.reason: 'mainnet_not_allowed'`), so no Sodax transaction c
 Build the transaction before the click (`createIntent({ raw: true })` when the user enters the amount), then call
 `evmProvider.sendTransaction(tx)` in the click: `sodax.swaps.swap()` awaits allowance and simulation first, which costs
 the click its popup. Real Sodax swaps through Journear Passport wait for its mainnet launch (live keys). Journear's own
-sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps.
+sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps. Swaps that start on
+Sonic (`createIntent` straight on Sodax's Intents contract) are built into it but off; with SDK 0.10.0 or later they
+will show up in `hana.mainnetDemo.evmChains` as 146 once Journear switches them on.
 
 Page requirements and error codes: the `@hana-id/web` README. The Journear Passport partner guide (ask Journear for the
 current copy) has the rest.

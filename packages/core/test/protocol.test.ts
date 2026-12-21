@@ -756,6 +756,16 @@ describe('window messages', () => {
     }
   });
 
+  it('approve-request and consent-request take an optional mainnetDemoSonic flag: only true, and only with mainnetDemo', () => {
+    for (const [t, base] of [['hana:approve-request', APPROVE_REQUEST], ['hana:consent-request', VALID_WINDOW['hana:consent-request']]] as const) {
+      const demo = { ...base, testApp: true, mainnetDemo: true };
+      expect(parseWindowMessage({ ...demo, mainnetDemoSonic: true }, [t])).not.toBeNull();
+      expect(parseWindowMessage({ ...base, testApp: true, mainnetDemoSonic: true }, [t])).toBeNull();
+      expect(parseWindowMessage({ ...base, mainnetDemoSonic: true }, [t])).toBeNull();
+      for (const bad of [false, 'on', 1, null]) expect(parseWindowMessage({ ...demo, mainnetDemoSonic: bad }, [t]), String(bad)).toBeNull();
+    }
+  });
+
   it.each([
     ['a short policyId', { policyId: 'a'.repeat(63) }],
     ['an uppercase policyId', { policyId: 'A'.repeat(64) }],

@@ -179,12 +179,7 @@ async function shot(popup: Page, name: string): Promise<void> {
  */
 async function firstScreen(popup: Page): Promise<void> {
   await fontsLoaded(popup);
-  // The narrower check is for a classic scrollbar's 17 px. Chromium on Linux (GitHub's runner) already draws one
-  // (15 px) inside the viewport, where macOS overlays it: narrow only by what the browser's own bar doesn't take, so
-  // the content is 17 px narrower than the popup on both, not 32 px on Linux (2026-12-21: 8 px under the fee there).
-  await popup.setViewportSize(POPUP);
-  const bar = await popup.evaluate(() => window.innerWidth - document.documentElement.clientWidth);
-  for (const width of [POPUP.width, POPUP.width - Math.max(0, 17 - bar)]) {
+  for (const width of [POPUP.width, POPUP.width - 17]) {
     await popup.setViewportSize({ width, height: POPUP.height });
     await popup.evaluate(() => window.scrollTo(0, 0));
     await animationsDone(popup);

@@ -15159,10 +15159,10 @@ What follows is the original checklist; where it disagrees with the state above,
     (`packages/console-core/test/cpu-cost.ts`).
     The next runs (2026-12-21, fixed in `fix/ci-on-github-2`): `apps/admin`'s "no 'free network fees'" check, one
     test looping over all 23 status preview scenarios, ran past vitest's 5 s on the 2-core runner; it is now one test
-    per scenario. And the e2e "the other states" check of `approval-preview.spec.ts` found 8 px under the fee where it
-    asks for 20 at the narrower width: Chromium on Linux draws a classic 15 px scrollbar inside the viewport (macOS
-    overlays it), so taking 17 px off the window as well made the content 32 px narrower there. The check now takes
-    off only what the browser's own scrollbar doesn't already take.
+    per scenario. Still open: the e2e "the other states" check of `approval-preview.spec.ts` (`firstScreen`) finds,
+    on Linux Chromium only, the window's "Network fee" too low at 403 px wide in the 18-allowances scene: 8 px under
+    it where 20 are asked for, or partly off the first screen. Playwright hides scrollbars in headless Chromium on
+    both systems, so it is the text itself laying out taller there.
     Six admin e2e tests (owner confirmation, partner labels, platform keys) failed there with `internal`: CI runs Node
     22, the laptop and the Mac mini Node 24, and Node 22's `node:sqlite` won't bind an ArrayBuffer (a label notice's
     cancel hash, a platform key's bytes), which D1 stores as a BLOB. The local stack's D1 (`apps/e2e/src/server/d1.ts`)

@@ -4518,8 +4518,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 (D1100).
 
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
-grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://arb1.arbitrum.io
-https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
+grep -i content-security-policy` shows `connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com
+https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (by hand in Chrome only until mainnet preparation; Firefox and
 Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
@@ -6397,6 +6397,16 @@ coin, CoinGecko id `sonic-3`; `sonic` is an older, unrelated token) and USDT (`t
 asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3` since the book has eight assets), so an
 older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
 ETH (nothing signs on Sonic yet).
+
+**The balance line's endpoints.** The popup reads the wallet's balance from public endpoints Hana pins
+(`packages/core/src/demo-config.ts` `MAINNET_DEMO_BALANCE_ENDPOINTS`), never the partner's RPC: one each for Base
+(`mainnet.base.org`), Arbitrum (`arb1.arbitrum.io/rpc`) and Stellar (`horizon.stellar.org`), and a pair for Sonic
+mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publicnode.com`); dRPC is not used. Sonic's
+two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
+20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
+"Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
+only. Nothing reads Sonic's pair yet: the popup reads a balance only on a network the demo signs on, and Sonic isn't
+one until the Sonic demo piece adds it.
 
 - **Setting the key** (the user does this, never Claude; the key is the same for every Hana project using it, so don't
   paste it anywhere else). From the repo root of the main checkout, after `gen` for the env (the generated

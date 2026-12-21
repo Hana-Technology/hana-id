@@ -150,7 +150,7 @@ describe('the reviewed config', () => {
     expect(MAINNET_DEMO.txCapUsdMicros).toBe(9_990_000n);
     expect(MAINNET_DEMO.balanceWarnUsdMicros).toBe(10_000_000n);
     expect(MAINNET_DEMO.validUntilMs - Date.parse(`${MAINNET_DEMO.reviewedAt}T00:00:00Z`)).toBe(45 * 86_400_000);
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
+    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {

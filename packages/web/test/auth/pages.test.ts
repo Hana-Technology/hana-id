@@ -66,7 +66,7 @@ describe('auth page policies', () => {
     expect(authPageCsp(sandbox, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev${tokeninfo}; frame-ancestors 'none'`);
     // sandbox-dev is a dev env on testnet: the approval popup may read a mainnet demo wallet's balance (D429) from
     // Hana's pinned endpoints (Base, Arbitrum and Stellar), and nothing else.
-    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org; frame-ancestors 'none'`);
+    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org; frame-ancestors 'none'`);
     const { rpcFallback: _fallback, ...oneRpc } = sandbox;
     expect(authPageCsp(oneRpc, 'export')).toBe(
       `${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://www.googleapis.com; frame-ancestors 'none'`,
@@ -80,6 +80,20 @@ describe('auth page policies', () => {
       expect(authPageCsp(sandbox, p.name)).not.toContain('arb1.arbitrum.io');
       expect(authPageCsp(sandbox, p.name)).not.toContain('horizon.stellar.org');
     }
+  });
+
+  it('Sonic’s two balance providers are in /approve’s policy in a dev testnet build, and in no other build or page', () => {
+    const sonic = ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'];
+    for (const origin of sonic) expect(connectSources(sandbox, 'approve')).toContain(origin);
+    const others = [
+      { ...sandbox, devEnv: false },
+      { ...sandbox, network: 'mainnet' } as unknown as typeof sandbox,
+      { ...sandbox, devEnv: false, network: 'mainnet' } as unknown as typeof sandbox,
+    ];
+    for (const env of others) for (const origin of sonic) expect(authPageCsp(env, 'approve')).not.toContain(origin);
+    for (const p of AUTH_PAGES.filter((x) => x.name !== 'approve')) for (const origin of sonic) expect(authPageCsp(sandbox, p.name), p.name).not.toContain(origin);
+    // Sonic's dRPC endpoint is the spare, never in a policy.
+    for (const p of AUTH_PAGES) expect(authPageCsp(sandbox, p.name)).not.toContain('sonic.drpc.org');
   });
 
   it('the export window may reach both NEAR providers (D263): its meta policy lists rpcFallback, as the header does', () => {
@@ -497,7 +511,7 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       for (const o of providers) expect(html.includes(o), `${page.name} ${o}`).toBe(page.name === 'approve');
     }
-    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${providers.join(' ')}`);
+    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${providers.join(' ')}`);
   });
 
   it('loads no third-party script: bundles import only their own chunks', () => {

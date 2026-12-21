@@ -95,6 +95,7 @@ export {
 export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
 export { REVIEWED_SODAX_LISTING } from './sodax-hub-assets.ts';
+export { SODAX_SONIC_TOKENS } from './sodax-sonic.ts';
 
 /**
  * The hub wallet of `address` on a Sodax network (sodax-deposit.ts sodaxHubWalletOf, by the network's id), or by the

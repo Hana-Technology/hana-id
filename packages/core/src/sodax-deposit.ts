@@ -336,7 +336,10 @@ export interface SodaxSwap {
    * symbol alone may name more than one token.
    */
   readonly outputHubAsset: string;
-  /** The hub approval to the intents contract (at most the deposit), in the deposited asset's smallest unit. */
+  /**
+   * The hub approval to the intents contract (at most the deposit), in the deposited asset's smallest unit. For a swap
+   * that starts on Sonic (sodax-sonic-intent.ts), what the intent takes from the sender: exactly its input amount.
+   */
   readonly approved: bigint;
   /** The intent's input amount (at most `approved`), in the deposited asset's smallest unit. */
   readonly inputAmount: bigint;
@@ -1381,3 +1384,9 @@ export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApp
   }
   return { kind: 'not_sodax' };
 }
+
+// ---- shared with the reader of a swap that starts on Sonic (sodax-sonic-intent.ts) ----
+
+// Core-internal: no package entry exports these (test/sodax-sonic-intent.test.ts checks), so nothing outside core can
+// run the destination or terms check without a reader's own contract, network and source checks before it.
+export { SODAX_CREATE_INTENT, addressOf, bytesOf, checkSwapDestination, checkSwapTerms, decodeOr, reading, tokenOf, uintOf, unknownCall, wrongDestination };

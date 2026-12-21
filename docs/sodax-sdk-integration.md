@@ -347,8 +347,9 @@ read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts`
 router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
 6, USDT 6, WETH 18; S 18). The four tokens' rows on Journear's token list await the Tech Lead: USDC's address against
 Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
-a token with none found is dropped). Nothing signs on Sonic mainnet yet; the reader, the payout on Sonic and the
-switch-on are later pieces.
+a token with none found is dropped). The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
+read against the five swaps the SDK builds in raw mode), and nothing calls it. Nothing signs on Sonic mainnet yet; the
+payout on Sonic and the switch-on are later pieces.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is

@@ -11,6 +11,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FROM_SONIC from '../../../core/test/fixtures/sodax-sonic-bridge-sdk-built.json' with { type: 'json' };
 import TO_SONIC from '../../../core/test/fixtures/sodax-sonic-bridges.json' with { type: 'json' };
+import USDT_BRIDGES from '../../../core/test/fixtures/sodax-usdt-bridges.json' with { type: 'json' };
 import { sodaxSonicRouterWallet } from '../../../core/src/sodax-sonic.ts';
 import { OWN_ROUTER_WALLET_NAME, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -199,6 +200,25 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
       expect(bridgeLine(), to).toBeNull();
       await vi.advanceTimersByTimeAsync(0);
       expect(asked, to).toEqual([]);
+      page.stop();
+    }
+  });
+});
+
+describe('USDT, its three rows still awaiting the Tech Lead (today’s lists), under the Sonic switch', () => {
+  it('every USDT bridge, and the approval of Sonic’s USDT to the router wallet: no bridge line, no USDT line', async () => {
+    const ids: Record<string, number> = { sonic: 146, base: 8453, arbitrum: 42161 };
+    const usdtApproval = { ...approval(sodaxSonicRouterWallet(ME)), to: '0x6047828dc181963ba44974801FF68e538dA5eaF9' };
+    const cases: [number, TxFields][] = [...USDT_BRIDGES.evm, ...USDT_BRIDGES.sonic].map((b) => [ids[b.chain]!, { to: b.tx.to, value: '0x0', data: b.tx.data }]);
+    for (const [chainId, tx] of [...cases, [146, usdtApproval] as [number, TxFields]]) {
+      resetDom();
+      start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
+      send(request(chainId, SONIC_ON, tx));
+      expect(bridgeLine()).toBeNull();
+      // A bridge names no router wallet (the approval's spender keeps its true name, as for any token on Sonic).
+      if (tx !== usdtApproval) expect(named()).toBeNull();
+      expect(pageText()).not.toMatch(/Moves [0-9.]+ USDT/u);
+      await vi.advanceTimersByTimeAsync(0);
       page.stop();
     }
   });

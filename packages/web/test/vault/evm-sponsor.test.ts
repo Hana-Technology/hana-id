@@ -226,6 +226,12 @@ describe('the build’s sponsored chains (status and ready, D855)', () => {
     expect(sponsorChains({ name: 'local-x', evmSponsor: { '31337': { ...entry, relayer: DELEGATE } } })).toEqual([]);
     // Chain 1 (a mainnet) and 84532 (no pinned delegate yet) never; nor a non-canonical key.
     expect(sponsorChains({ name: 'local-x', evmSponsor: { '1': entry, '84532': entry, '031337': entry, '0': entry } })).toEqual([]);
+    // Sonic testnet (14601) is a test chain but core pins no delegate there: even a build that names it sponsors nothing
+    // (the vault's own check, after the generators'); Sonic mainnet (146) never.
+    expect(SPONSOR_DELEGATES[14601]).toBeUndefined();
+    const sonic = { delegate: DELEGATE, relayer: RELAYER, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' };
+    expect(sponsorChains({ name: 'sandbox-dev', evmSponsor: { '14601': sonic, '146': sonic } })).toEqual([]);
+    expect(sponsorChains({ name: 'local-x', evmSponsor: { '14601': sonic } })).toEqual([]);
   });
 });
 

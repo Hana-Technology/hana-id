@@ -48,3 +48,33 @@ export function sponsorFixture(): EvmSponsor {
 export const FIXTURE_PINNED_DELEGATES: PinnedSponsorDelegates = Object.freeze({
   84532: Object.freeze({ address: FIXTURE_DELEGATE, runtimeCodeHash: `0x${'00'.repeat(32)}`, domain: { name: 'HanaDelegateExecutor', version: '1' }, abiVersion: 1 }),
 });
+
+/**
+ * The same block on Sonic testnet (14601) instead: not OP Stack, Sonic's two public RPCs, its agreed caps in test S
+ * (1 S a day, 0.5 per app, the top-up line at 2 S, a 5 gwei fee cap). A fresh copy each call. Fixture only: no manifest
+ * has it, and core pins no delegate for 14601, so the generators refuse it with the real table.
+ */
+export function sonicSponsorFixture(): EvmSponsor {
+  const base = sponsorFixture();
+  return {
+    ...base,
+    chains: {
+      '14601': {
+        ...base.chains['84532']!,
+        rpc: 'https://rpc.testnet.soniclabs.com',
+        rpcFallback: 'https://sonic-testnet-v2.drpc.org',
+        opStack: false,
+        maxFeePerGasGwei: 5,
+        dailyBudgetEth: 1,
+        appDailyBudgetEth: 0.5,
+        lowBalanceEth: 2,
+      },
+    },
+    apps: { [FIXTURE_APP]: { '14601': base.apps[FIXTURE_APP]!['84532']! } },
+  };
+}
+
+/** A pinned delegate table naming the fixture's delegate for 14601 only (core's real table has none there). */
+export const FIXTURE_PINNED_DELEGATES_SONIC: PinnedSponsorDelegates = Object.freeze({
+  14601: Object.freeze({ address: FIXTURE_DELEGATE, runtimeCodeHash: `0x${'00'.repeat(32)}`, domain: { name: 'HanaDelegateExecutor', version: '1' }, abiVersion: 1 }),
+});

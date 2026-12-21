@@ -5,17 +5,19 @@
 // the test runner maps it to a temporary keystore of anvil's published dev account, so no key is in the code.
 // deploy-check's `evm` group runs against the deployed contracts too. Skips when Foundry is not installed.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import { deployCheck } from '../lib/deploy-check.ts';
+import { checkEvmSponsor, formatCoin } from '../lib/deploy-check-evm.ts';
 import { DETERMINISTIC_DEPLOYER, create2Address, deployCalldata, keccakHex, loadDelegateArtifacts } from '../lib/evm-delegate-artifacts.ts';
-import { type EvmDeployDeps, type EvmDeployPlan, type RunTool, checkChain, checkInEntry, delegatesEntry, evmDeployMain as deployMain, foundryEnv, manifestTemplate } from '../lib/evm-delegate-deploy.ts';
+import { DEPLOY_EVM_DELEGATE_USAGE, EVM_DRY_RUN_LINE, EXPLORERS, type EvmDeployDeps, type EvmDeployPlan, type RunTool, TEMPLATE_RPCS, checkChain, checkInEntry, delegatesEntry, evmDeployMain as deployMain, foundryEnv, manifestTemplate, verifyArgvs } from '../lib/evm-delegate-deploy.ts';
 import { rpcLabel, rpcUrlProblem } from '../lib/evm-rpc.ts';
 import { FIXTURE_APP, sponsorFixture } from '../../packages/env/src/evm-sponsor.fixture.ts';
+import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { ANVIL_DEV_ADDRESS, type Anvil, FOUNDRY_MISSING, devKeystore, startAnvil } from './anvil.ts';
 
 // Everything this file puts on disk (the keystore, the deploy's tool directories) goes in one private directory,
@@ -27,6 +29,14 @@ const evmDeployMain = (argv: readonly string[], deps: EvmDeployDeps) => deployMa
 const sandbox = loadEnv('sandbox-dev');
 const [DELEGATE, CHECK_IN] = loadDelegateArtifacts();
 const PROXY_CODE = '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
+/** What a deploy leaves at an artifact's address: its runtime code with each immutable (the address itself) filled in. */
+function runtimeOf(name: string): string {
+  const a = JSON.parse(readFileSync(join(repoRoot, `contracts/evm-delegate/artifacts/${name}.json`), 'utf8')) as { deployedBytecode: string; immutableReferences: { start: number; length: number }[]; create2: { address: string } };
+  let code = a.deployedBytecode.slice(2);
+  const word = a.create2.address.slice(2).toLowerCase().padStart(64, '0');
+  for (const r of a.immutableReferences) code = code.slice(0, 2 * r.start) + word + code.slice(2 * (r.start + r.length));
+  return `0x${code}`;
+}
 
 describe('the artifacts and the pure parts (no chain)', () => {
   it('re-derives each artifact: salt from its label, init code hash, CREATE2 address through the proxy', () => {
@@ -71,6 +81,154 @@ describe('the artifacts and the pure parts (no chain)', () => {
 });
 
 /** The deploy's tools for the tests: cast with the keystore's directory and password in place of `--account`. */
+describe('Sonic testnet (14601): the plan against a fake RPC (no chain, nothing sent)', () => {
+  const SONIC_RPC = 'https://rpc.testnet.soniclabs.com';
+  /** A JSON-RPC endpoint answering as Sonic testnet: chain 0x3909, the proxy's code, `codes` at other addresses. */
+  const sonicFetch = (o: { chainId?: string; codes?: Record<string, string> } = {}) => {
+    const seen: { url: string; method: string; params: unknown[] }[] = [];
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      const { id, method, params } = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
+      seen.push({ url: String(input), method, params });
+      const addr = String(params[0] ?? '').toLowerCase();
+      const result = method === 'eth_chainId' ? (o.chainId ?? '0x3909') : method === 'eth_getCode' ? (addr === DETERMINISTIC_DEPLOYER.toLowerCase() ? PROXY_CODE : (o.codes?.[addr] ?? '0x')) : null;
+      return new Response(JSON.stringify(result === null ? { jsonrpc: '2.0', id, error: { code: -32601 } } : { jsonrpc: '2.0', id, result }), { status: 200 });
+    }) as typeof fetch;
+    return { f, seen };
+  };
+  const plan = async (argv: string[], f: typeof fetch) => {
+    const lines: string[] = [];
+    const calls: string[][] = [];
+    const code = await evmDeployMain(['sandbox-dev', '--chain', '14601', '--rpc', SONIC_RPC, ...argv], { log: (l) => lines.push(l), runTool: (_t, a) => (calls.push(a), { status: 0 }), fetch: f, env: {} });
+    return { code, out: lines.join('\n'), calls };
+  };
+
+  it('plans: chain 14601, the proxy present, both contracts not deployed, nothing sent', async () => {
+    const { f, seen } = sonicFetch();
+    const r = await plan([], f);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Environment sandbox-dev: Sonic testnet (chain 14601), RPC ${SONIC_RPC} (--rpc)`);
+    expect(r.out).toContain('eth_chainId 14601: the right chain');
+    expect(r.out).toContain(`deterministic deployment proxy ${DETERMINISTIC_DEPLOYER}: present, with its known code`);
+    expect(r.out).toMatch(new RegExp(`HanaDelegateExecutor\\s+${DELEGATE!.address}  not deployed`, 'u'));
+    expect(r.out).toMatch(new RegExp(`CheckIn\\s+${CHECK_IN!.address}  not deployed`, 'u'));
+    expect(r.out).toContain(EVM_DRY_RUN_LINE);
+    expect(r.calls).toEqual([]);
+    // Reads only, the chain first, every one to the RPC given.
+    expect(seen.map((x) => x.method)).toEqual(['eth_chainId', 'eth_getCode', 'eth_getCode', 'eth_getCode']);
+    expect(new Set(seen.map((x) => x.url))).toEqual(new Set([SONIC_RPC]));
+  });
+
+  it('--json: the same plan, machine-readable, with what --yes would deploy', async () => {
+    const r = await plan(['--json'], sonicFetch().f);
+    const p = JSON.parse(r.out) as EvmDeployPlan;
+    expect(p).toMatchObject({ env: 'sandbox-dev', chainId: 14601, chainName: 'Sonic testnet', rpcChainId: 14601, deployer: { state: 'ok' }, deploy: ['HanaDelegateExecutor', 'CheckIn'], blockers: [] });
+  });
+
+  it('the same addresses as every chain: an already-deployed delegate there matches the artifact; other code is a MISMATCH', async () => {
+    const runtime = runtimeOf('HanaDelegateExecutor');
+    expect(keccakHex(runtime)).toBe(DELEGATE!.runtimeCodeHash);
+    const ok = JSON.parse((await plan(['--json'], sonicFetch({ codes: { [DELEGATE!.address.toLowerCase()]: runtime } }).f)).out) as EvmDeployPlan;
+    expect(ok.contracts.map((c) => c.state)).toEqual(['matches', 'absent']);
+    expect(ok.deploy).toEqual(['CheckIn']);
+    const bad = await plan([], sonicFetch({ codes: { [DELEGATE!.address.toLowerCase()]: '0x6000' } }).f);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain(`MISMATCH: HanaDelegateExecutor at ${DELEGATE!.address}`);
+  });
+
+  it('an RPC that answers Sonic mainnet (146) is refused before anything else is read; --chain 146 before any RPC', async () => {
+    const { f, seen } = sonicFetch({ chainId: '0x92' });
+    const r = await plan([], f);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('is on chain 146, a mainnet (Sonic), not 14601: point it at Sonic testnet');
+    expect(seen.map((x) => x.method)).toEqual(['eth_chainId']);
+    expect(() => checkChain('146', sandbox)).toThrow(/Chain 146 is a mainnet \(Sonic\): this script deploys to test chains only/u);
+    let fetched = 0;
+    await expect(evmDeployMain(['sandbox-dev', '--chain', '146', '--rpc', SONIC_RPC], { log: () => undefined, runTool: () => ({ status: 0 }), fetch: (() => (fetched++, Promise.reject(new Error('no')))) as typeof fetch, env: {} })).rejects.toThrow(/mainnet \(Sonic\)/u);
+    expect(fetched).toBe(0);
+  });
+
+  it('verifies on SonicScan through the Etherscan-family verifier only (no Blockscout), and the usage names the chain and its faucet', () => {
+    expect(EXPLORERS[14601]).toEqual({ etherscan: true, addressUrls: ['https://testnet.sonicscan.org/address/'] });
+    const v = verifyArgvs(DELEGATE!, 14601);
+    expect(v.map((x) => x.argv.slice(x.argv.indexOf('--verifier'), x.argv.indexOf('--verifier') + 2))).toEqual([['--verifier', 'etherscan']]);
+    expect(v[0]!.argv).toEqual(expect.arrayContaining(['--chain', '14601']));
+    expect(DEPLOY_EVM_DELEGATE_USAGE).toContain('14601 is Sonic testnet, test S from its faucet');
+    expect(DEPLOY_EVM_DELEGATE_USAGE).toContain('https://testnet.soniclabs.com/account');
+  });
+
+  it('the block template: Sonic\'s two public RPCs, opStack false, and its agreed caps in test S; an unlisted chain gets <…>', () => {
+    expect(TEMPLATE_RPCS[14601]).toEqual({ rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' });
+    const block = manifestTemplate(14601, DELEGATE!.address, CHECK_IN!.address, TEMPLATE_RPCS[14601]);
+    expect(block).toContain('"rpc": "https://rpc.testnet.soniclabs.com", "rpcFallback": "https://sonic-testnet-v2.drpc.org"');
+    expect(block).toContain(`"delegate": "${DELEGATE!.address}", "opStack": false`);
+    expect(block).toContain('"maxGasPerTx": 300000, "maxFeePerGasGwei": 5, "maxPriorityFeePerGasGwei": 0.01,');
+    expect(block).toContain('"maxCallsPerBatch": 4, "deadlineMaxS": 300, "minGas": 100000,');
+    expect(block).toContain('"dailyBudgetEth": 1, "appDailyBudgetEth": 0.5, "lowBalanceEth": 2,');
+    expect(block).toContain('"perUserPerDay": 30, "perAppPerDay": 2000, "sendsPerDay": 5000, "sendsPerMinute": 60,');
+    // Base Sepolia's own numbers stay in its template; a chain with no agreed caps leaves every number to fill in.
+    expect(manifestTemplate(84532, DELEGATE!.address, CHECK_IN!.address, TEMPLATE_RPCS[84532])).toContain('"dailyBudgetEth": 0.02, "appDailyBudgetEth": 0.01, "lowBalanceEth": 0.05');
+    const other = manifestTemplate(11155111, DELEGATE!.address, CHECK_IN!.address, undefined);
+    expect(other).toContain('"dailyBudgetEth": <coin>, "appDailyBudgetEth": <coin>, "lowBalanceEth": <coin>');
+    expect(other).not.toMatch(/"(?:maxGasPerTx|maxFeePerGasGwei|dailyBudgetEth|perUserPerDay)": \d/u);
+  });
+
+  it('after a run, the follow-up prints the 14601 pin and the manifest block for Sonic (nothing pinned in the code itself)', async () => {
+    const codes = { [DELEGATE!.address.toLowerCase()]: runtimeOf('HanaDelegateExecutor'), [CHECK_IN!.address.toLowerCase()]: runtimeOf('CheckIn') };
+    const r = await plan([], sonicFetch({ codes }).f);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Nothing to deploy: both contracts are already deployed and match their artifacts.');
+    expect(r.out).toContain(`  14601: Object.freeze({\n    address: '${DELEGATE!.address}',`);
+    expect(r.out).toContain('"opStack": false');
+    expect(r.out).toContain(`HanaDelegateExecutor: https://testnet.sonicscan.org/address/${DELEGATE!.address}`);
+  });
+});
+
+describe("deploy-check's evm group on Sonic testnet (14601, not OP Stack), against a fake RPC", () => {
+  const RELAYER = '0x00000000000000000000000000000000000Ae1a7';
+  const sonic = (balanceWei: bigint) => {
+    const methods: string[] = [];
+    const f = (async (_i: string | URL | Request, init?: RequestInit) => {
+      const { id, method, params } = JSON.parse(String(init?.body)) as { id: number; method: string; params: string[] };
+      methods.push(method);
+      const a = String(params[0] ?? '').toLowerCase();
+      const result =
+        method === 'eth_chainId' ? '0x3909' : method === 'eth_getBalance' ? `0x${balanceWei.toString(16)}` : a === DELEGATE!.address.toLowerCase() ? runtimeOf('HanaDelegateExecutor') : a === CHECK_IN!.address.toLowerCase() ? runtimeOf('CheckIn') : '0x';
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { status: 200 });
+    }) as typeof fetch;
+    return { f, methods };
+  };
+  const fixture = sponsorFixture();
+  const chain = { ...fixture.chains['84532']!, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org', delegate: DELEGATE!.address, opStack: false };
+  const block = { ...fixture, relayerAddress: RELAYER, chains: { '14601': chain }, apps: { [FIXTURE_APP]: { '14601': [{ ...fixture.apps[FIXTURE_APP]!['84532']![0]!, address: CHECK_IN!.address }] } } };
+  const pinned = { 14601: { address: DELEGATE!.address, runtimeCodeHash: DELEGATE!.runtimeCodeHash, placeholder: false } };
+
+  it('checks the chain, the delegate, the relayer in S and the targets; the floor is one transaction (no L1 margin)', async () => {
+    const ok = sonic(10n ** 17n);
+    const r = await checkEvmSponsor(block, { fetch: ok.f, pinned });
+    expect(r.failures).toEqual([]);
+    expect(r.lines).toContain('  evm 14601  RPC https://rpc.testnet.soniclabs.com answers chain 14601');
+    expect(r.lines).toContain('  evm 14601  fallback RPC https://sonic-testnet-v2.drpc.org answers chain 14601');
+    expect(r.lines).toContain(`  evm 14601  delegate ${DELEGATE!.address} runs the artifact's code (${DELEGATE!.runtimeCodeHash})`);
+    expect(r.lines).toContain(`  evm 14601  relayer ${RELAYER} holds 0.1 S (low-balance line 0.05 S)`);
+    expect(ok.methods).not.toContain('eth_call');
+    // Exactly one transaction's worst case (0.0003 S) passes on a non-OP chain; a wei less fails, in S.
+    expect((await checkEvmSponsor(block, { fetch: sonic(3n * 10n ** 14n).f, pinned })).failures).toEqual([]);
+    const short = await checkEvmSponsor(block, { fetch: sonic(3n * 10n ** 14n - 1n).f, pinned });
+    expect(short.failures).toEqual([`evm 14601: the relayer ${RELAYER} holds 0.000299999999999999 S, less than 0.0003 S, one transaction's worst case (maxGasPerTx × maxFeePerGasGwei): sends would fail. Fund it`]);
+    expect(short.warnings).toEqual([]);
+  });
+
+  it("refuses with core's real table: no delegate is pinned for 14601, so sponsorship there stays off", async () => {
+    expect(SPONSOR_DELEGATES[14601]).toBeUndefined();
+    const r = await checkEvmSponsor(block, { fetch: sonic(10n ** 17n).f, pinned: SPONSOR_DELEGATES });
+    expect(r.failures).toContain('evm 14601: core pins no delegate for chain 14601 (packages/core/src/evm-sponsor/delegates.ts): add the entry deploy-evm-delegate printed');
+  });
+
+  it('formats amounts in the coin it is given', () => {
+    expect([formatCoin(0n, 'S'), formatCoin(10n ** 18n, 'S'), formatCoin(5n * 10n ** 16n, 'ETH')]).toEqual(['0 S', '1 S', '0.05 ETH']);
+  });
+});
+
 function testTools(ks: { dir: string; name: string; password: string }) {
   const calls: { tool: string; argv: string[]; env: Record<string, string>; cwd: string }[] = [];
   const runTool: RunTool = (tool, argv, opts) => {

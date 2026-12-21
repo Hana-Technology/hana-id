@@ -251,6 +251,8 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     vars: {
       NEAR_RPC: m.rpc,
       ...(m.rpcFallback ? { NEAR_RPC_FALLBACK: m.rpcFallback } : {}),
+      // The vault's later second providers (rpcFallbackSpares), for the vault page's connect-src only.
+      ...(m.rpcFallbackSpares ? { NEAR_RPC_FALLBACK_SPARES: JSON.stringify(m.rpcFallbackSpares) } : {}),
       // The API's own failover list after NEAR_RPC (D435): apiRpcFallbacks, else rpcFallback; none, no var.
       ...(apiRpcFallbacksOf(m).length ? { NEAR_RPC_FALLBACKS: JSON.stringify(apiRpcFallbacksOf(m)) } : {}),
       // D1040: the shared Google clients, for the wallet lookup's "known good audience" rule only; none, no var.

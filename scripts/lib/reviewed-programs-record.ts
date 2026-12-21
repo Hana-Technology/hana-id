@@ -676,9 +676,9 @@ const NETWORKS = {
       { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
       { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
       // A third, so Sonic stays checked when Sonic Labs' own RPC can't be reached from here: at least two of the three
-      // must answer and every answer agree. dRPC aggregates (it may route to PublicNode), so it is a spare, not a
-      // replacement for Sonic Labs. Read 2026-12-18: chain 146, the same block hash and intents code as PublicNode.
-      { url: 'https://sonic.drpc.org', operator: 'dRPC' },
+      // must answer and every answer agree. Tenderly's public gateway since 2026-12-21 (dRPC before, off dRPC once its
+      // free tier rate-limited the office IP): read that day, chain 146 and the same block hash as PublicNode.
+      { url: 'https://sonic.gateway.tenderly.co', operator: 'Tenderly' },
     ],
   },
   base: {
@@ -733,10 +733,12 @@ const NETWORKS = {
     kind: 'evm',
     name: 'Polygon',
     chainId: 137,
-    // Polygon: about 1.5 s a block (10,913 blocks in about 4.6 hours). dRPC is the second operator (D1131 point 5).
+    // Polygon: about 1.5 s a block (10,913 blocks in about 4.6 hours). Tenderly is the second operator since 2026-12-21
+    // (dRPC before, D1131 point 5): read that day, the same block hash, Asset Manager code and implementation slot as
+    // PublicNode. polygon-rpc.com refused (its backing key disabled).
     maxHeightGap: 80,
     providers: [
-      { url: 'https://polygon.drpc.org', operator: 'dRPC' },
+      { url: 'https://polygon.gateway.tenderly.co', operator: 'Tenderly' },
       { url: 'https://polygon-bor-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
     ],
   },
@@ -769,11 +771,12 @@ const NETWORKS = {
     kind: 'evm',
     name: 'Ethereum',
     chainId: 1,
-    // Ethereum: 12 s a block. dRPC is the second operator (D1131 point 5).
+    // Ethereum: 12 s a block. Tenderly is the second operator since 2026-12-21 (dRPC before, D1131 point 5): read that
+    // day, the same block hash, Asset Manager code and implementation slot as PublicNode.
     maxHeightGap: 10,
     providers: [
       { url: 'https://ethereum-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
-      { url: 'https://eth.drpc.org', operator: 'dRPC' },
+      { url: 'https://mainnet.gateway.tenderly.co', operator: 'Tenderly' },
     ],
   },
   // Piece M5c: Sui mainnet, read over gRPC-web (M2's pair: Mysten and Suiscan, docs/operations.md "Switch-on step for

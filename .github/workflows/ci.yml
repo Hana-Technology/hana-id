@@ -40,6 +40,7 @@ jobs:
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
       web: ${{ steps.changes.outputs.web }}
+      e2e: ${{ steps.changes.outputs.e2e }}
       evm: ${{ steps.changes.outputs.evm }}
       playwright_browsers: ${{ steps.changes.outputs.playwright_browsers }}
     steps:
@@ -294,7 +295,7 @@ jobs:
   playwright:
     name: Playwright (${{ matrix.browser }})
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     strategy:

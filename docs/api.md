@@ -412,18 +412,22 @@ with:
     "USDC": { "usdMicros": "1048950", "source": "live" },
     "EURC": { "usdMicros": "1165500", "source": "live" },
     "SOL": { "usdMicros": "56112000", "source": "live" },
-    "SUI": { "usdMicros": "1617000", "source": "live" } } }
+    "SUI": { "usdMicros": "1617000", "source": "live" },
+    "S": { "usdMicros": "25935", "source": "live" },
+    "USDT": { "usdMicros": "1049790", "source": "live" } } }
 ```
 
-Exactly these six assets (SOL and SUI since M3a, D1167; the vault refuses a book with any other set, so a four-asset
-answer from an older API is the fixed table). CoinGecko is asked for all six in one call; each asset falls back to the
-fixed table on its own. The vault tells an SDK from 0.10.0 the whole book, and an older one only the four-asset view (ETH, XLM, USDC, EURC): a
+Exactly these eight assets (SOL and SUI since M3a, D1167; S, Sonic's coin, and USDT for Sonic mainnet, CoinGecko ids
+`sonic-3` and `tether`; the vault refuses a book with any other set, so a four- or six-asset answer from an older API
+is the fixed table, as an eight-asset answer is to an older vault). CoinGecko is asked for all eight in one call; each
+asset falls back to the fixed table on its own. A token is valued at its price asset's entry (wS at `S`, WETH on Sonic
+at `ETH`); there is no entry per token. The vault tells an SDK from 0.10.0 the whole book, and an older one only the four-asset view (ETH, XLM, USDC, EURC): a
 0.9.0 SDK drops any other book.
 
 `usdMicros` is USD × 10⁶ in decimal. `source` is `live` (`src/mainnet-demo-prices.ts`: CoinGecko's price × 1.05, rounded
 up, clamped per asset to its floor and ceiling) or `fixed` (`@hana-id/core`'s table, per asset, when no live price is
 usable); `atMs` is the oldest live price's own time, or `null` when every asset is fixed. Prices are fetched at most
-once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v2` since the six-asset
+once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v3` since the eight-asset
 book, so an entry cached by an older build is never read) and a price older than 15 minutes
 isn't used; a request with nothing cached waits at most 1.2 s for a refresh, then answers the table with the refresh
 continuing in the background. CoinGecko isn't called for any other request, or outside a dev env on testnet. The
@@ -1071,13 +1075,13 @@ page is one (packages/web `vault/frame.ts`).
 
 Headers: `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
 font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors <origins | 'none'>; connect-src <API_URL origin>
-<NEAR_RPC origin> [<NEAR_RPC_FALLBACK origin>] https://www.googleapis.com [<EMAIL_ISSUER_URL origin>]` (the issuer only when it isn't the API's own origin: the vault calls google-match, batch 8b; a malformed `EMAIL_ISSUER_URL` is a `503 misconfigured` page), `cross-origin-resource-policy: cross-origin`, `cache-control: no-store`,
+<NEAR_RPC origin> [<NEAR_RPC_FALLBACK origin> [<each NEAR_RPC_FALLBACK_SPARES origin>]] https://www.googleapis.com [<EMAIL_ISSUER_URL origin>]` (the issuer only when it isn't the API's own origin: the vault calls google-match, batch 8b; a malformed `EMAIL_ISSUER_URL` is a `503 misconfigured` page), `cross-origin-resource-policy: cross-origin`, `cache-control: no-store`,
 `referrer-policy: no-referrer`, `x-content-type-options: nosniff`, `permissions-policy: publickey-credentials-get=(),
 publickey-credentials-create=()` (the vault's frame never asks for a passkey; passkey piece 6-1).
 
 Errors are an empty HTML page with `frame-ancestors 'none'` and no config: `403` (`unknown_app`, `app_suspended`,
 `scope_conflict`, `too_many_origins` > 20), `503` (`config_unavailable`, `misconfigured` when `API_URL` or `NEAR_RPC`
-is missing or not a URL, or `NEAR_RPC_FALLBACK` is set but not a URL). The code is in the log line, not the body.
+is missing or not a URL, `NEAR_RPC_FALLBACK` is set but not a URL, or `NEAR_RPC_FALLBACK_SPARES` is set but not a JSON array of 1 or 2 URLs). The code is in the log line, not the body.
 
 ### Page Workers (`src/pages/`) · B
 
@@ -1094,11 +1098,11 @@ One thin Worker per Hana origin in every env (D66; `workers.dev` in dev envs, a 
 | auth | `/login/callback` | `login/callback.html` with `frame-ancestors 'none'; connect-src <API_URL> [https://oauth2.googleapis.com]` (Google's tokeninfo only when `EMAIL_ISSUER_URL` is set and valid: under `'token_first'` the callback reads the access token's `sub` there, D270; the built page's `<meta>` policy lists the same, `packages/web/src/auth/pages.ts`) |
 | auth | `/login`, `/approve` | `<path>.html` with `frame-ancestors 'none'` (neither fetches anything; the login popup makes no API call, D77) |
 | auth | `/share-email` | `share-email.html` with `frame-ancestors 'none'; connect-src <API_URL>` (D411, D442: the email sharing sheet reads the sealed address from `/v1/identity/email-consent/preview`, nothing else) |
-| auth | `/home` | `home.html` with `Cross-Origin-Opener-Policy: same-origin-allow-popups` (D558; no other auth page sends COOP) and `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com [<EMAIL_ISSUER_URL>]` (Hana Home, H7, H8 and H10, D551, D583, D622: `/v1/home/*`, the login relay's read, Google's JWKS for its own token check, the NEAR RPC origins, read only when the user opens a wallet, and in an env with an email issuer the issuer's Home route, `resend` and `verify` for its email sign-in: `/export`'s list plus the issuer; a malformed `EMAIL_ISSUER_URL` is left out, so only the email sign-in fails, D669) |
+| auth | `/home` | `home.html` with `Cross-Origin-Opener-Policy: same-origin-allow-popups` (D558; no other auth page sends COOP) and `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK> [<NEAR_RPC_FALLBACK_SPARES origins>]] https://www.googleapis.com [<EMAIL_ISSUER_URL>]` (Hana Home, H7, H8 and H10, D551, D583, D622: `/v1/home/*`, the login relay's read, Google's JWKS for its own token check, the NEAR RPC origins, read only when the user opens a wallet, and in an env with an email issuer the issuer's Home route, `resend` and `verify` for its email sign-in: `/export`'s list plus the issuer; a malformed `EMAIL_ISSUER_URL` is left out, so only the email sign-in fails, D669) |
 | auth | `/home/callback` | `home/callback.html` with `frame-ancestors 'none'; connect-src <API_URL>` (H10, D491, D619: Hana Home's exit Google client's only redirect URI; it relays an ID token of that client with the nonce its sign-in child stored, to the login relay, and closes; no COOP, no logo) |
 | auth | logo pages: `/login`, `/login/email`, `/approve`, `/export`, `/share-email`, `/home` | with `FILES_ORIGIN` set (the manifest's `files.origin`, C11, D306), the base policy's `img-src 'self' data:` becomes `img-src 'self' data: <FILES_ORIGIN origin>` (in place, one `img-src`); the build's `<meta>` policy does the same from `HanaEnv.filesOrigin`. `/login/callback` never. A `FILES_ORIGIN` that isn't an origin is left out and logged (`files_origin_misconfigured`), the page still served |
 | auth | `/login/email` | `login/email.html` with `frame-ancestors 'none'; connect-src [<EMAIL_ISSUER_URL origin>] <API_URL>` (the email step, batch 8a: the issuer's `start`, `resend`, `verify` and the relay write; the auth Worker's `EMAIL_ISSUER_URL` is set by `gen` from `emailIssuer`, and a malformed one is a `503` page) |
-| auth | `/export` | `export.html` with `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` |
+| auth | `/export` | `export.html` with `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK> [<NEAR_RPC_FALLBACK_SPARES origins>]] https://www.googleapis.com` |
 | auth | `/email/unlock`, `/email/confirm` | `email/unlock.html`, `email/confirm.html` with `frame-ancestors 'none'; connect-src <EMAIL_ISSUER_URL origin>` (D866: the staff unlock and unsuppress mails' pages; each makes one `POST` to the issuer when its button is pressed, nothing else; no issuer configured or a malformed URL: no `connect-src`, and the page says something went wrong). No logo |
 | both | `/.well-known/hana-build` | `{"build": "<id>" \| null}` (D384): the build id this Worker was deployed with (`HANA_BUILD`, set only by `deploy:pages`; `null` when unset or not an id), `application/json`, `no-store`, the 404's headers (`frame-ancestors 'none'`, `nosniff`); never reaches the assets or the API |
 | both | any other path | a static asset, never HTML (`*.html` and `text/html` → `404`) |
@@ -4192,6 +4196,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 |---|---|---|---|
 | `NEAR_RPC` | var | `rpc` | |
 | `NEAR_RPC_FALLBACK` | var, optional | `rpcFallback` | only written when set; the vault page's and the export page's `connect-src` (the API's own fallbacks are `NEAR_RPC_FALLBACKS`) |
+| `NEAR_RPC_FALLBACK_SPARES` | var, optional | `rpcFallbackSpares` (JSON array) | only written when set; the second providers the pages ask after `rpcFallback` fails a two-provider read, in the vault page's and the export and home pages' `connect-src` beside it (D1209); the API never calls them |
 | `SHARED_GOOGLE_CLIENTS` | var, optional | `sharedGoogleClientIds` | a JSON array of client ids, written only when non-empty (D1040). Read by the wallet lookup only, to decide whether the identity budget may be asked beside the audience's chain reads; it admits no token (the chain decides which clients are shared and which scopes allow them); anything but a JSON array of non-empty strings counts as none |
 | `NEAR_RPC_FALLBACKS` | var, optional | `apiRpcFallbacks`, else `[rpcFallback]` | a JSON array of URLs, written only when non-empty: the endpoints the API asks after `NEAR_RPC`, in order ("RPC view timeout and failover", D435); entries that aren't http(s) URLs or repeat one are dropped, at most 3 kept |
 | `SIGNER_ACCOUNT` | var | `signer` | only receiver ever called |
@@ -4249,8 +4254,8 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
 Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
-`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's two
-balance endpoints, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's
+balance endpoints, `https://rpc.soniclabs.com`, `https://sonic-rpc.publicnode.com`, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and

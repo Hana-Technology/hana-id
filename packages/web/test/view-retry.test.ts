@@ -237,6 +237,9 @@ describe('what a view read alone counts as failed (retried) or malformed (not)',
 
   it('independentViewValue: an error answer fails; no result bytes, or bytes that are not JSON, are malformed', () => {
     expect(independentViewValue({ result: { result: bytes({ a: 1 }) } }, 'm')).toEqual({ a: 1 });
+    // `"error": null` is no error: the result is the answer.
+    expect(independentViewValue({ error: null, result: { result: bytes({ a: 1 }) } }, 'm')).toEqual({ a: 1 });
+    expect(() => independentViewValue({ error: null, result: {} }, 'm')).toThrow(NearMalformedAnswer);
     expect(() => independentViewValue({ error: { name: 'INTERNAL_ERROR' } }, 'm')).toThrow(Error);
     expect(() => independentViewValue({ error: { name: 'INTERNAL_ERROR' } }, 'm')).not.toThrow(NearMalformedAnswer);
     expect(() => independentViewValue({ result: {} }, 'm')).toThrow(NearMalformedAnswer);

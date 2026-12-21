@@ -26,7 +26,7 @@ import { repoRoot } from '@hana-id/env';
 import { type GitRun, type GitWrite, deployTagRe, gitWriteIn, remoteTags, tagPushArgv } from '@hana-id/scripts/lib/deploy-env.ts';
 import { type OnEvent, runEvents } from '@hana-id/scripts/lib/run-record.ts';
 import { SDK_PACKAGES } from '@hana-id/scripts/lib/pack-check.ts';
-import { readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
+import { heldSdkVersionProblem, readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 import { deployTags } from './git.ts';
 import { latestFullDeploy } from './runs.ts';
@@ -124,6 +124,8 @@ export interface SdkDeps {
   write?: GitWrite;
   /** The folder holding .secrets/ (default: the repository root). */
   secretsRoot?: string;
+  /** Tests only: the held versions instead of HELD_SDK_VERSIONS. */
+  heldVersions?: Readonly<Record<string, string>>;
   now?: () => number;
   /** Tests only: the exact push URLs allowed instead of the GitHub repository's. */
   pushUrls?: readonly string[];
@@ -171,6 +173,9 @@ export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan 
   const v = readSdkVersion(showAt(git, tag0.commit));
   if ('problem' in v) return { refusals: [...refusals, `${v.problem}.`.replace(/\.\.$/u, '.')] };
   const tag = `sdk-v${v.version}`;
+  // A held version is never tagged (HELD_SDK_VERSIONS).
+  const held = heldSdkVersionProblem(v.version, deps.heldVersions);
+  if (held) refusals.push(`${held}.`);
   if (one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]) !== null) refusals.push(`\`${tag}\` exists already.`);
   else if ('url' in push) {
     const remote = remoteTags(write, push.url);
@@ -459,6 +464,9 @@ export async function runSdkTarballs(env: string, ctx: SdkRunContext, deps: Tarb
   if (!develop || !HEX.test(develop)) return fail('no origin/develop', 'No origin/develop here. Run git fetch origin.');
   const v = readSdkVersion(showAt(git, develop));
   if ('problem' in v) return fail(v.problem, `${v.problem}.`);
+  // A held version is never packed, even if its tag was made by hand (HELD_SDK_VERSIONS).
+  const held = heldSdkVersionProblem(v.version, deps.heldVersions);
+  if (held) return fail('held version', `${held}.`);
   const tag = `sdk-v${v.version}`;
   const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
   const tagObject = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);

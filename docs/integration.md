@@ -357,9 +357,11 @@ a mainnet request is still refused.
 - New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
   (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
   lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
-- Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL` and `SUI` once Journear Passport's
-  side of your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices
-  are live (before, it covered the four EVM and Stellar ones). A demo swap whose minimum output is worth under 80% of
+- Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL`, `SUI`, `S` (Sonic's coin) and
+  `USDT` once Journear Passport's side of your environment is current, and `hana.mainnetDemo.prices.source` is then
+  `'live'` only when all eight prices are live (before, it covered the four EVM and Stellar ones). A token has no
+  price of its own: wS is valued at `S`, WETH on Sonic at `ETH`. `hana.mainnetDemo.evmChains` may also name Sonic
+  (`146`) once the demo signs there (it doesn't yet); an SDK older than 0.10.0 is never told about Sonic. A demo swap whose minimum output is worth under 80% of
   its deposit is refused with `mainnet_demo_low_minimum` ([section 12](#12-test-and-live-keys)).
 - Changed: a `4001` with no `data.reason` has `userMessage` "Not signed. Try again." (it had "You rejected this in
   Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`
@@ -3332,9 +3334,9 @@ the wallet's balance. Partner apps can't get it, and in production it doesn't ex
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`
   returns `{ demo, known }`.
-- **Prices:** `hana.mainnetDemo.prices` is `{ source, atMs, assets: { ETH, XLM, USDC, EURC, SOL, SUI } }`, each asset
-  `{ usd: '2251.7985', usdMicros: '2251798500', source }` (`SOL` and `SUI` from 0.10.0, and only
-  once Journear Passport's side is current; an older SDK gets the first four). `source` (`live` or `fixed`) is per
+- **Prices:** `hana.mainnetDemo.prices` is `{ source, atMs, assets: { ETH, XLM, USDC, EURC, SOL, SUI, S, USDT } }`,
+  each asset `{ usd: '2251.7985', usdMicros: '2251798500', source }` (`SOL`, `SUI`, `S` and `USDT` from 0.10.0, and
+  only once Journear Passport's side is current; an older SDK gets the first four). `source` (`live` or `fixed`) is per
   asset, and the top-level one is `live` only when every asset listed is. Live prices are CoinGecko's market price plus 5%, rounded up, within a floor and a
   ceiling per asset; `fixed` is Journear's reviewed table, used per asset when no live price is available. `atMs` is the
   oldest live price's time, or null when none is live. `prices` is null with a vault older than this SDK. Value what

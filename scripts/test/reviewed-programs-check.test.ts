@@ -97,7 +97,7 @@ const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
 // The hub wallet's code in the stub: PUSH1 0x80 PUSH1 0x40 MSTORE, a PUSH2 whose data is DELEGATECALL and SELFDESTRUCT
 // bytes (data, not opcodes), CALL, STOP. No upgrade opcode.
 const WALLET_CODE = '0x608060405261f4fff100';
-// The record's Sonic has three providers (the third, dRPC, a spare): the two-provider rule is tested on Sonic's first
+// The record's Sonic has three providers (the third, Tenderly, a spare): the two-provider rule is tested on Sonic's first
 // two, the three-provider rule on all three ("three providers on a network" below).
 const SONIC_PROVIDERS = REVIEWED_PROGRAM_RECORD.networks.sonic.providers;
 // Solana's programs run stand-in code of their recorded sizes (solana-programs-fixture.ts): the copy names its hash.
@@ -796,7 +796,7 @@ describe('each EVM spoke asset manager’s own settings and its rate limit (PR 5
 describe('what a failing program carries (piece D: the partner fee row rests on the intents contract)', () => {
   it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
     const ALL = ALL_IDS;
-    expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)']);
+    expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)', 'the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)']);
     // The Sonic router (piece A1 of the Sonic swaps plan): no reviewed call names it yet, only the router wallet's derivation.
     expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
     // Each asset manager carries the entries that go to it and the ones it delivers for.
@@ -833,10 +833,10 @@ describe('the two providers must agree', () => {
   it('fails when they disagree, naming both answers, even when one matches the record', async () => {
     const r = await check(world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')));
     // Piece D: the intents contract carries both swap entries and the partner fee row: the check names them.
-    expect(r.affects).toEqual([`sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
+    expect(r.affects).toEqual([`sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`]);
     const lines: string[] = [];
     await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, pause: instant, lastPass: passStore(), record: RECORD });
-    expect(lines).toContain(`  affected: sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`);
+    expect(lines).toContain(`  affected: sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`);
     expect(r.failures.some((f) => new RegExp(`sodax-intents: the two providers disagree \\(implementationCodeHash: 0x[0-9a-f]{64} on ${SONIC_A}, 0x[0-9a-f]{64} on ${SONIC_B}\\)`, 'u').test(f))).toBe(true);
     expect(r.failures.some((f) => f.includes(`implementationCodeHash is`) && f.includes(`on ${SONIC_B}`))).toBe(true);
     expect(r.failures.every((f) => !f.includes(`on ${SONIC_A}, the record`))).toBe(true);
@@ -909,7 +909,7 @@ describe('the two providers must agree', () => {
     expect(r.failures).toEqual([`reviewed-programs sodax-intents: ${SONIC_A} eth_getCode: timed out`, 'reviewed-programs sodax-intents: only 1 of the 2 providers answered: the check needs both']);
     expect(r.verdict).toBe('unavailable');
     expect(r.down).toEqual([`${SONIC_A} (Sonic)`]);
-    expect(r.affects).toEqual([`sodax-intents wasn’t checked: a provider didn’t answer: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`]);
+    expect(r.affects).toEqual([`sodax-intents wasn’t checked: a provider didn’t answer: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`]);
   });
 
   it('a provider down, refusing, on another chain or network: the check needs both', async () => {
@@ -1299,7 +1299,7 @@ describe('a provider stuck on old state, or behind the other, fails', () => {
   });
 
   // Piece D: a network-level failure on Sonic leaves the intents contract unchecked, so the fee row is named too.
-  const FEE_AFFECTED = `sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING)`;
+  const FEE_AFFECTED = `sodax-intents differs or wasn’t read: it carries ${SWAP_IDS.join(', ')}, the partner fee row (SODAX_FEE_READING), the Sonic-start swap reading (SODAX_SONIC_INTENT_READING)`;
   it('a Sonic block mismatch names every Sonic program as affected, the partner fee row with the intents contract', async () => {
     const r = await check(world((h) => (h[SONIC_A]!.evm!.fork = 'other')));
     // No failure names a program: the network's alone.
@@ -1682,7 +1682,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
 describe('the record', () => {
   const R = REVIEWED_PROGRAM_RECORD;
 
-  it('names two https providers per network (Sonic three: dRPC the spare), on different hosts and run by different operators, with no key in the URL', () => {
+  it('names two https providers per network (Sonic three: Tenderly the spare), on different hosts and run by different operators, with no key in the URL', () => {
     for (const n of Object.values(R.networks)) {
       const count = n === R.networks.sonic ? 3 : 2;
       expect(n.providers, n.name).toHaveLength(count);
@@ -2201,7 +2201,7 @@ describe('a provider that doesn’t answer: the check couldn’t run (exit 2), s
 // A network with three providers: at least two must answer, and every one that answers must agree with the others and
 // with the record. One that doesn't answer is left out (a NOTE); two providers keep the old rule (both).
 describe('three providers on a network: at least two answering, all agreeing', () => {
-  // The record's own third Sonic provider (dRPC).
+  // The record's own third Sonic provider (Tenderly).
   const THIRD = host(SONIC_PROVIDERS[2]!.url);
   const SONIC_PROGRAMS = RECORD.programs.filter((p) => p.network === 'sonic');
   const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: SONIC_PROVIDERS } } };
@@ -2312,7 +2312,7 @@ describe('three providers on a network: at least two answering, all agreeing', (
       h[THIRD]!.down = true;
     }));
     expect(code).toBe(2);
-    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic\.drpc\.org \(Sonic\)\./u);
+    expect(lines.at(-1)).toMatch(/^UNAVAILABLE: the check couldn’t run: no answer from rpc\.soniclabs\.com \(Sonic\), sonic\.gateway\.tenderly\.co \(Sonic\)\./u);
     // One down at the head, another down at one program read: that program has one answer: unavailable.
     const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation;
     const split = await run3(world3((h) => {

@@ -14647,13 +14647,20 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    bump PR that reaches it, not after tagging. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
+   - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that
+     releases it, before the deploy the tag is cut on (the READMEs ship in the tarballs), removes the "isn't released
+     yet" note above the install block in the four `packages/*/README.md`, and sets `RELEASED_SDK_VERSION`
+     (`scripts/lib/docs-records.mjs`), the install lines and the "coming" line under "Current release" in
+     `docs/integration.md` to that version; the docs tests fail until all of it agrees.
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
 3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Then the GitHub pre-release (D1195, "The
    GitHub pre-release" above): the Tech Lead approves, `gh release create sdk-v<x> … --prerelease`, and the sums
-   go to the partner by a second channel. npm publishing is not enabled yet: when it is (below), Actions → "Publish
+   go to the partner by a second channel.
+   - When the **first** pre-release is cut, remove the "The GitHub release isn't out yet" sentence from
+     `docs/partner-start-here.md` ("What you get back", the SDK bullet) and make "They will be" read "They are". npm publishing is not enabled yet: when it is (below), Actions → "Publish
    SDK packages" → run with the version, a dist-tag (`next` until a release should be the default install) and **dry
    run** first; check the listing, then run again without dry run. (Today the workflow still runs only on `main`,
    which doesn't exist; the release point it moves to is not decided.)

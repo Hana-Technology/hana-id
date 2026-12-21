@@ -24,6 +24,12 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // 7,000,000 / 32,000,000 / 32,000,000; every Nitro endpoint tried applies it in a simulation as on the chain). A
   // candidate (probe only).
   421614: 32_000_000n,
+  // Sonic testnet (a candidate): the chain has no 2^24 rule (its blocks' gas limit is 5,000,000,000, and a mainnet
+  // transaction with a 500,000,000 limit was seen), but Sonic Labs' own testnet endpoint gives simulated calls a pool
+  // of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (measured
+  // 2026-12-21): the engine's own limit, Sepolia's 2^24, keeps a whole round's gas limits under that (PROVIDER_GAS_CAPS;
+  // no call is charged more than its limit).
+  14601: 16_777_216n,
 });
 
 /**
@@ -34,9 +40,39 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
  *   - `arbitrum`: Arbitrum's Nitro. `NUMBER` is the L1 block number (the base block's `l1BlockNumber`), and the L2
  *     block's number and hashes come from the ArbSys precompile (`arbBlockNumber()`, `arbBlockHash(n)`); `PREVRANDAO`
  *     is the constant 1, on the chain and in a simulation (an override is ignored); `BLOBBASEFEE` fails the call; the
- *     L1 data fee is charged as extra gas, taken from each call's gas limit before it runs.
+ *     L1 data fee is charged as extra gas, taken from each call's gas limit before it runs;
+ *   - `sonic`: Sonic. Inside the EVM as `ethereum` (the same reader, byte for byte, and the same checks), with three
+ *     differences, measured on Sonic testnet on 2026-12-21 from both keyless providers (Sonic Labs' and dRPC's), node
+ *     `Sonic/v2.2.8`: a simulation ignores the `time` override and its block is always the base block's time plus
+ *     SONIC_SIMULATED_BLOCK_SECONDS, so the engine sends no `time` and requires exactly that (a provider that honours
+ *     the override, or any other time, fails closed); the gas a call is charged is its real use plus a tenth of the gas
+ *     it left unused (`chargedGas`), the chain's own rule, so the fee from a run's gas used is what a real send pays;
+ *     and the blocks' `miner` is the zero address. Real blocks come 0 to 13 s apart (600 testnet blocks on
+ *     2026-12-21: 87% under 12 s), so the clock a contract sees in a run can differ from the real send's by seconds,
+ *     either way: a time-gated call can run clean in the run and revert in a sooner real block (or the reverse), and a
+ *     price that falls with time can read lower in the run than the one paid.
  */
-export type ChainFamily = 'ethereum' | 'arbitrum';
+export type ChainFamily = 'ethereum' | 'arbitrum' | 'sonic';
+
+/**
+ * On a `sonic` chain, the simulated block's time is always the base block's plus this many seconds, whatever `time`
+ * override is sent (measured: +1 and +77 asked, +12 given, and +12 with none sent).
+ */
+export const SONIC_SIMULATED_BLOCK_SECONDS = 12;
+
+/** On a `sonic` chain, a call is charged one gas in this many of the gas it left unused (rounded down). */
+export const SONIC_UNUSED_GAS_DIVISOR = 10n;
+
+/**
+ * The gas a call is charged on a chain of `family` when it really used `used` of its `gasLimit`: `used`, and on Sonic
+ * `used` plus a tenth of the rest, rounded down (measured 2026-12-21 on both testnet providers: 24,070 of 1,000,000
+ * charged 121,663; 21,017 of 30,005 charged 21,915, of 30,009 charged 21,916). A call that used all its gas is charged
+ * all of it on every chain.
+ */
+export function chargedGas(family: ChainFamily, used: bigint, gasLimit: bigint): bigint {
+  if (used < 0n || used > gasLimit) throw new RangeError('evm-preview: gas used out of range');
+  return family === 'sonic' ? used + (gasLimit - used) / SONIC_UNUSED_GAS_DIVISOR : used;
+}
 
 /** A chain the engine may run on: its block time, the most gas one transaction may ask for there, its family. */
 export interface PreviewChain {
@@ -48,9 +84,12 @@ export interface PreviewChain {
   readonly family: ChainFamily;
 }
 
-const chain = (blockSeconds: number, id: number, family: ChainFamily = 'ethereum'): PreviewChain => {
+/** A chain's frozen profile; throws when the chain has no MAX_TX_GAS, or is a Sonic chain with another block time. */
+export const previewChain = (blockSeconds: number, id: number, family: ChainFamily = 'ethereum'): PreviewChain => {
   const maxTxGas = Object.hasOwn(MAX_TX_GAS, id) ? MAX_TX_GAS[id] : undefined;
   if (maxTxGas === undefined) throw new TypeError(`evm-preview: chain ${id} has no MAX_TX_GAS`);
+  // A Sonic chain's block time is the simulation's fixed step, not the chain's real pace: anything else would never pass.
+  if (family === 'sonic' && blockSeconds !== SONIC_SIMULATED_BLOCK_SECONDS) throw new TypeError(`evm-preview: chain ${id} is a Sonic chain: its block time is ${SONIC_SIMULATED_BLOCK_SECONDS}`);
   return Object.freeze({ blockSeconds, maxTxGas, family });
 };
 
@@ -59,8 +98,8 @@ const chain = (blockSeconds: number, id: number, family: ChainFamily = 'ethereum
  * any mainnet), each with its block time and its MAX_TX_GAS.
  */
 export const PREVIEW_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
-  11155111: chain(12, 11155111), // Ethereum Sepolia
-  84532: chain(2, 84532), // Base Sepolia
+  11155111: previewChain(12, 11155111), // Ethereum Sepolia
+  84532: previewChain(2, 84532), // Base Sepolia
 });
 
 /** Whether the engine runs on this chain. */
@@ -76,10 +115,14 @@ export const isPreviewChain = (chainId: number): boolean => Object.hasOwn(PREVIE
  * chain without Permit2 is left out altogether.
  */
 export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
-  11155420: chain(2, 11155420), // OP Sepolia
+  11155420: previewChain(2, 11155420), // OP Sepolia
   // Arbitrum Sepolia: about 0.33 s a block, timestamps in whole seconds (the next block's is the base block's or one
   // more), so 1 s; Nitro's family.
-  421614: chain(1, 421614, 'arbitrum'),
+  421614: previewChain(1, 421614, 'arbitrum'),
+  // Sonic testnet: blocks come 0 to 13 s apart (87% under 12 s, 2026-12-21), but a simulated block is always 12 s
+  // after its base block (SONIC_SIMULATED_BLOCK_SECONDS); Sonic's family. The standard Permit2 is deployed there
+  // (2026-12-21) and pinned, re-derived by the Tech Lead; it stays a candidate until a person's probe run passes.
+  14601: previewChain(12, 14601, 'sonic'),
 });
 
 /** Whether the probe may try this chain before the preview runs there. */
@@ -153,6 +196,31 @@ export const ARBITRUM_SEQUENCER = '0xa4b000000000000000000073657175656e636572';
  * round (the user's call and both reads) must fit in it.
  */
 export const LOWEST_PROVIDER_GAS_CAP = 50_000_000n;
+
+/**
+ * Chains where a provider was measured to give a simulated call less than LOWEST_PROVIDER_GAS_CAP, with that cap.
+ * Sonic testnet: Sonic Labs' own endpoint, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (2026-12-21).
+ */
+export const PROVIDER_GAS_CAPS: Readonly<Record<number, bigint>> = Object.freeze({
+  14601: 31_000_000n,
+});
+
+/** The lowest provider gas cap known on `chainId`: PROVIDER_GAS_CAPS's, or LOWEST_PROVIDER_GAS_CAP. */
+export const providerGasCap = (chainId: number): bigint => {
+  const own = Object.hasOwn(PROVIDER_GAS_CAPS, chainId) ? PROVIDER_GAS_CAPS[chainId] : undefined;
+  return own !== undefined && own < LOWEST_PROVIDER_GAS_CAP ? own : LOWEST_PROVIDER_GAS_CAP;
+};
+
+/**
+ * Whether a round fits on `chainId` with the chain's profile `p`: each read at its largest no more than the chain's
+ * limit, and the whole round (the user's call at that limit, both reads at their largest) within the chain's lowest
+ * provider gas cap, so a capping provider and a non-capping one give every call the same gas. The source refuses a
+ * chain where it doesn't (checked when it is made, so a new chain can't break it).
+ */
+export function roundFitsProviders(chainId: number, p: PreviewChain): boolean {
+  const maxRead = maxReaderGas(p.family);
+  return maxRead <= p.maxTxGas && p.maxTxGas + 2n * maxRead <= providerGasCap(chainId);
+}
 /**
  * Each reader call's sender is funded (a state override) with its own call's gas at the base fee plus this much, in
  * wei: room for a charge the engine doesn't model (an OP Stack chain's L1 data fee, if a provider charges it in a

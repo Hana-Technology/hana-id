@@ -3203,7 +3203,7 @@ function evmToolsPanel(d) {
               note('error', 'Only after the engineer says so', 'The box above says the relayer’s key may be used by someone else. Resume only once an engineer has made the key safe or replaced it. Your confirmation is kept in the audit log.'),
               evmToolForm(d, 'resume', 'Resume', [{ name: 'keyConfirmed', type: 'checkbox', label: 'An engineer has confirmed the key is safe or replaced' }, noteField('Ana (engineer) replaced the key at 14:20 UTC and moved the money out')], 'Resume gas sponsorship on the engineer’s word that the key is safe or replaced? The relayer checks the network first, but it can’t tell whether its key is safe.', { danger: true, keyConfirmation: true }),
             ]
-          : evmToolForm(d, 'resume', 'Resume', [noteField('Sent 0.1 test ETH from the faucet; balance now 0.12')], 'Resume gas sponsorship? The relayer checks the network first, and says no if the problem is still there.', { primary: true }),
+          : evmToolForm(d, 'resume', 'Resume', [noteField(`Sent 0.1 ${d.coin || 'test ETH'} from the faucet; balance now 0.12`)], 'Resume gas sponsorship? The relayer checks the network first, and says no if the problem is still there.', { primary: true }),
     ),
     h('div', { class: 'tool' }, h('h3', {}, 'Cancel a slot'), h('p', {}, 'Sends a harmless empty transfer in a slot’s place, so a stuck transaction stops holding up the ones behind it. The user’s action in that slot then doesn’t happen. It is offered only once a slot’s time limit has passed (or while the relayer is paused for a slot stuck past it). Press “Cancel…” on its row above.')),
   );
@@ -3217,9 +3217,9 @@ function evmToolsPanel(d) {
       'div',
       { class: 'tool' },
       h('h3', {}, 'Fill a gap'),
-      h('p', {}, 'Puts a harmless empty transfer into an empty slot so the slots after it can go through. It costs a little ETH for gas, from the relayer wallet. Use it only when the relayer is paused because a slot is empty.'),
+      h('p', {}, `Puts a harmless empty transfer into an empty slot so the slots after it can go through. It costs a little ${d.coinShort || 'ETH'} for gas, from the relayer wallet. Use it only when the relayer is paused because a slot is empty.`),
       t.fill
-        ? evmToolForm(d, 'fill', 'Fill the gap', [slotField({ max: t.fill.max, value: t.fill.suggested ?? '', help: t.fill.suggested !== null ? `The empty slot the relayer found: ${t.fill.suggested}.` : 'The empty slot, from the box above.' }), noteField('Slot 41 is empty after a transaction we did not send')], (n) => `Fill slot ${n} with a harmless empty transfer? It costs a little ETH for gas, from the relayer wallet.`, { danger: true })
+        ? evmToolForm(d, 'fill', 'Fill the gap', [slotField({ max: t.fill.max, value: t.fill.suggested ?? '', help: t.fill.suggested !== null ? `The empty slot the relayer found: ${t.fill.suggested}.` : 'The empty slot, from the box above.' }), noteField('Slot 41 is empty after a transaction we did not send')], (n) => `Fill slot ${n} with a harmless empty transfer? It costs a little ${d.coinShort || 'ETH'} for gas, from the relayer wallet.`, { danger: true })
         : h('p', { class: 'hint' }, 'Not possible now: the relayer has no earlier slot, or its key isn’t loaded.'),
     ),
     h(

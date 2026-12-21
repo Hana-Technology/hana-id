@@ -90,6 +90,19 @@ describe('evm.preview: the switch, off when absent (D976 phase 2)', () => {
     expect(problems({ chains: {} })).toEqual(['evm.preview.chains has 1 to 2 chains']);
   });
 
+  it('Sonic testnet (14601), a candidate the probe may try, is refused with its two keyless providers; no checked-in manifest names it', () => {
+    expect(PREVIEW_TEST_EVM_CHAIN_IDS).not.toContain(14601);
+    expect(problems(chain('https://rpc.testnet.soniclabs.com', 'https://sonic-testnet-v2.drpc.org', '14601'))).toEqual(['evm.preview.chains: 14601 is not a chain the preview covers (11155111, 84532)']);
+    expect(problems({ chains: { ...BLOCK.chains, '14601': { rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } } })).toContain('evm.preview.chains has 1 to 2 chains');
+    const dir = join(repoRoot, 'envs');
+    const names = readdirSync(dir).filter((f) => f.endsWith('.json'));
+    expect(names.length).toBeGreaterThan(0);
+    for (const f of names) {
+      const m = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { evm?: { preview?: { chains?: Record<string, unknown> } } };
+      expect(Object.keys(m.evm?.preview?.chains ?? {}), f).not.toContain('14601');
+    }
+  });
+
   it('testnet only', () => {
     expect(problems(BLOCK, 'sandbox-dev', 'mainnet')).toEqual(['evm.preview is testnet only (network mainnet)']);
   });

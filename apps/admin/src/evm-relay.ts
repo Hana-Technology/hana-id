@@ -22,16 +22,38 @@ import { staffCtx } from './rpc.ts';
 interface ChainInfo {
   /** For a sentence: "Base Sepolia". */
   name: string;
-  /** Where test ETH comes from, for a step. */
+  /** The chain's test coin as an amount's unit: "test ETH". */
+  coin: string;
+  /** The coin alone, for "a little ETH": "ETH". */
+  coinShort: string;
+  /** Where the test coin comes from, for a step. */
   faucet: string;
   explorer: { name: string; tx: string; address: string } | null;
 }
-/** The chains sponsorship may run on (core's TEST_EVM_CHAINS and EVM_EXPLORERS, for the two the manifest allows). */
+
+// Sonic testnet's staff words, each only here.
+/** The coin, where Base Sepolia says "test ETH". */
+export const SONIC_TEST_COIN = 'test S';
+/** The coin alone, where Base Sepolia says "ETH". */
+export const SONIC_COIN = 'S';
+/** The block explorer's name. */
+export const SONIC_TESTNET_EXPLORER = 'SonicScan (testnet)';
+
+/** The chains sponsorship may run on (core's TEST_EVM_CHAINS and EVM_EXPLORERS, for the ones the manifest allows). */
 export const EVM_RELAY_CHAINS: Readonly<Record<number, ChainInfo>> = Object.freeze({
-  84532: { name: 'Base Sepolia', faucet: 'a Base Sepolia faucet (docs.base.org, “Network faucets”)', explorer: { name: 'Basescan', tx: 'https://sepolia.basescan.org/tx/', address: 'https://sepolia.basescan.org/address/' } },
-  31337: { name: 'the local test network', faucet: 'the local node’s funded test account', explorer: null },
+  84532: { name: 'Base Sepolia', coin: 'test ETH', coinShort: 'ETH', faucet: 'a Base Sepolia faucet (docs.base.org, “Network faucets”)', explorer: { name: 'Basescan', tx: 'https://sepolia.basescan.org/tx/', address: 'https://sepolia.basescan.org/address/' } },
+  14601: {
+    // Its tile and page: "Gas sponsorship (Sonic testnet)".
+    name: 'Sonic testnet',
+    coin: SONIC_TEST_COIN,
+    coinShort: SONIC_COIN,
+    faucet: 'the Sonic testnet faucet (testnet.soniclabs.com/account)',
+    explorer: { name: SONIC_TESTNET_EXPLORER, tx: 'https://testnet.sonicscan.org/tx/', address: 'https://testnet.sonicscan.org/address/' },
+  },
+  31337: { name: 'the local test network', coin: 'test ETH', coinShort: 'ETH', faucet: 'the local node’s funded test account', explorer: null },
 });
-export const chainInfo = (id: number): ChainInfo => (Object.hasOwn(EVM_RELAY_CHAINS, id) ? EVM_RELAY_CHAINS[id]! : { name: `test network ${id}`, faucet: 'a faucet for that test network', explorer: null });
+export const chainInfo = (id: number): ChainInfo =>
+  Object.hasOwn(EVM_RELAY_CHAINS, id) ? EVM_RELAY_CHAINS[id]! : { name: `test network ${id}`, coin: 'test ETH', coinShort: 'ETH', faucet: 'a faucet for that test network', explorer: null };
 /** The tile's and the page's title: "Gas sponsorship (Base Sepolia)" (D879: staff say "gas sponsorship"; users keep "free network fees"). */
 export const evmRelayTitle = (id: number): string => `Gas sponsorship (${chainInfo(id).name.replace(/^the /u, '')})`;
 export const evmRelayPath = (id: number): string => `/gas-sponsorship/${id}`;
@@ -42,18 +64,18 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/u;
 const ETH = 10n ** 18n;
 export const wei = (v: unknown): bigint | null => (typeof v === 'string' && WEI.test(v) ? BigInt(v) : null);
 
-/** "0.0812 test ETH": 4 decimals, rounded down; a non-zero amount below 0.0001 shows up to 8. */
-export function testEth(w: bigint): string {
+/** "0.0812 test ETH" (`coin` the chain's, chainInfo): 4 decimals, rounded down; a non-zero amount below 0.0001 shows up to 8. */
+export function testCoin(w: bigint, coin: string): string {
   const whole = w / ETH;
   const frac = (w % ETH).toString().padStart(18, '0');
   let shown = frac.slice(0, 4).replace(/0+$/u, '');
   if (whole === 0n && !shown && w > 0n) shown = frac.slice(0, 8).replace(/0+$/u, '') || '00000001';
-  return `${whole}${shown ? `.${shown}` : ''} test ETH`;
+  return `${whole}${shown ? `.${shown}` : ''} ${coin}`;
 }
-/** "0.0103 test ETH": as testEth but rounded UP to 4 decimals, for an amount someone must send at least (D890). */
-export function testEthUp(w: bigint): string {
+/** "0.0103 test ETH": as testCoin but rounded UP to 4 decimals, for an amount someone must send at least. */
+export function testCoinUp(w: bigint, coin: string): string {
   const step = ETH / 10_000n;
-  return testEth(w <= 0n ? 0n : ((w + step - 1n) / step) * step);
+  return testCoin(w <= 0n ? 0n : ((w + step - 1n) / step) * step, coin);
 }
 /** "0x12ab…cd34": the short form for a sentence (D859); the whole address stays in its own row. */
 export const shortAddress = (a: string): string => (ADDRESS.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : plainString(a, 64));
@@ -72,8 +94,10 @@ export interface Explained {
   steps: string[];
 }
 
-interface Words {
+export interface Words {
   chain: string;
+  /** The chain's test coin as an amount's unit ("test ETH", chainInfo). */
+  coin: string;
   faucet: string;
   /** The chain's block explorer by name ("Basescan"), or null when it has none (the local chain): no step names one then. */
   explorer: string | null;
@@ -145,7 +169,7 @@ function haltReasonExplained(h: HaltWords, w: Words): Explained {
       return {
         why: `${cap(n)} still isn’t on the network 30 minutes after the user’s time limit, although its cancel keeps being sent.`,
         steps: [
-          'Check the wallet’s balance below. If it is low, send test ETH to the relayer wallet.',
+          `Check the wallet’s balance below. If it is low, send ${w.coin} to the relayer wallet.`,
           `If the balance is fine, press Cancel on ${n} to send a cancel with a higher fee.`,
           'If Cancel is refused because gas prices are above the relayer’s gas price limit, ask an engineer to raise that limit.',
           `If ${n} has no Cancel button, it already has 8 copies and the relayer can’t send another: ask an engineer.`,
@@ -221,16 +245,16 @@ export function moneyExplained(o: { balance: bigint | null; auto: EvmRelayAutoRe
   const enough = (balance !== null && balance >= need) || (relayerBalance !== null && relayerBalance >= need);
   const reason = autoBlockedWords(auto.blocked, o.limit);
   const line: PlainLine = canAuto
-    ? { label: 'Restarts by itself', state: 'ok', detail: `Yes, once the wallet has ${testEthUp(need)} · ${o.today} of ${o.limit} automatic restarts used today` }
+    ? { label: 'Restarts by itself', state: 'ok', detail: `Yes, once the wallet has ${testCoinUp(need, w.coin)} · ${o.today} of ${o.limit} automatic restarts used today` }
     : { label: 'Restarts by itself', state: 'warning', detail: `No: ${reason}` };
   const sendStep = (): string => {
     const where = `the relayer wallet (${shortAddress(o.address)}; its whole address is below)`;
-    const send = shown === null ? `Bring ${where} to at least ${testEthUp(need)} from ${w.faucet}.` : `Send at least ${testEthUp(need - shown)} to ${where} from ${w.faucet}.`;
+    const send = shown === null ? `Bring ${where} to at least ${testCoinUp(need, w.coin)} from ${w.faucet}.` : `Send at least ${testCoinUp(need - shown, w.coin)} to ${where} from ${w.faucet}.`;
     const least = canAuto ? 'That is the least it needs to restart by itself, with room for the next action.' : 'That is the least Resume needs: what is waiting, plus room for the next action.';
-    return `${send} ${least} A day of gas sponsorship can use up to ${testEth(o.budget)}.`;
+    return `${send} ${least} A day of gas sponsorship can use up to ${testCoin(o.budget, w.coin)}.`;
   };
   const once = 'Send it once. The balance on this page can be up to 30 s old: press Check again to see the new amount before you send more.';
-  const has = shown === null ? '' : ` (${testEth(shown)})`;
+  const has = shown === null ? '' : ` (${testCoin(shown, w.coin)})`;
   const look = `${w.explorer ? `Open the relayer wallet on ${w.explorer} (its address is below).` : 'Check the relayer wallet’s recent transactions (ask an engineer if you can’t).'} If money went out in transfers nobody at Journear made, stop: tell an engineer now.`;
   if (canAuto && !enough)
     return {
@@ -376,7 +400,7 @@ export function explainChain(v: EvmRelayChainView, now: number, chainCount?: Evm
   const low = wei(v.lowBalanceWei) ?? 0n;
   const budget = wei(v.dailyBudgetWei) ?? 0n;
   const oneSend = wei(v.oneSendWorstWei) ?? 0n;
-  const w: Words = { chain: info.name, faucet: info.faucet, explorer: info.explorer?.name ?? null, refill: testEth(low + budget) };
+  const w: Words = { chain: info.name, coin: info.coin, faucet: info.faucet, explorer: info.explorer?.name ?? null, refill: testCoin(low + budget, info.coin) };
   const address = ADDRESS.test(v.relayerAddress) ? v.relayerAddress : plainString(v.relayerAddress, 64);
   const walletUrl = info.explorer && ADDRESS.test(v.relayerAddress) ? `${info.explorer.address}${v.relayerAddress}` : null;
   const lines: PlainLine[] = [];
@@ -401,7 +425,7 @@ export function explainChain(v: EvmRelayChainView, now: number, chainCount?: Evm
   const balance = v.balance.ok ? wei(v.balance.wei) : null;
   const balanceState: Severity = balance === null ? 'unknown' : balance < oneSend ? 'critical' : balance < low ? 'warning' : 'ok';
   lines.push({ label: 'Relayer wallet', state: 'ok', detail: address });
-  lines.push({ label: 'Money in the wallet', state: balanceState, detail: balance === null ? `Can’t check right now (${v.balance.ok ? 'unreadable' : code(v.balance.code)})` : `${testEth(balance)} · low below ${testEth(low)}` });
+  lines.push({ label: 'Money in the wallet', state: balanceState, detail: balance === null ? `Can’t check right now (${v.balance.ok ? 'unreadable' : code(v.balance.code)})` : `${testCoin(balance, w.coin)} · low below ${testCoin(low, w.coin)}` });
 
   // Today's spend: the handlers' own count on the env's day budget (the one the budget alert and the refusals use).
   const spent = v.budget?.ok ? wei(v.budget.spentWei) : null;
@@ -409,12 +433,12 @@ export function explainChain(v: EvmRelayChainView, now: number, chainCount?: Evm
   else {
     const share = pct(spent, budget);
     const spentState: Severity = spent >= budget ? 'critical' : share >= BUDGET_WARN_PCT ? 'warning' : 'ok';
-    lines.push({ label: 'Spent today', state: spentState, detail: `${testEth(spent)} of the ${testEth(budget)} daily budget (${share}%), counting the most each waiting one can cost` });
+    lines.push({ label: 'Spent today', state: spentState, detail: `${testCoin(spent, w.coin)} of the ${testCoin(budget, w.coin)} daily budget (${share}%), counting the most each waiting one can cost` });
     if (spentState !== 'ok')
       extra.push({
         key: 'budget',
         severity: spentState === 'critical' ? 'critical' : 'warning',
-        title: spentState === 'critical' ? `Gas sponsorship has used up today’s budget (${testEth(spent)}): new requests are turned away until 00:00 UTC` : `Gas sponsorship has used ${share}% of today’s budget (${testEth(spent)} of ${testEth(budget)})`,
+        title: spentState === 'critical' ? `Gas sponsorship has used up today’s budget (${testCoin(spent, w.coin)}): new requests are turned away until 00:00 UTC` : `Gas sponsorship has used ${share}% of today’s budget (${testCoin(spent, w.coin)} of ${testCoin(budget, w.coin)})`,
         steps: ['If this is real use (a demo, a busy day), it is fine: the budget starts again at 00:00 UTC.', 'If you can’t explain it, follow the playbook to find which app is using it.'],
         playbook: 'evm-relay-budget-high',
       });
@@ -502,7 +526,7 @@ export function explainChain(v: EvmRelayChainView, now: number, chainCount?: Evm
     );
   if (balanceState === 'critical' || balanceState === 'warning') {
     const p = lowProblem(balance!, low, w, balanceState);
-    return out('low', balanceState, `${testEth(balance!)} left in the relayer wallet.`, { why: p.title, steps: p.steps }, null, 'evm-relay-balance-low');
+    return out('low', balanceState, `${testCoin(balance!, w.coin)} left in the relayer wallet.`, { why: p.title, steps: p.steps }, null, 'evm-relay-balance-low');
   }
   if (!r || balanceState === 'unknown' || helperState === 'unknown') {
     const what = !r ? 'the relayer' : balanceState === 'unknown' ? 'the wallet’s balance' : 'the account helper program';
@@ -515,8 +539,8 @@ function lowProblem(balance: bigint, low: bigint, w: Words, s: Severity): ExtraP
   return {
     key: 'low',
     severity: s === 'critical' ? 'critical' : 'warning',
-    title: s === 'critical' ? `The relayer’s wallet has almost no money left (${testEth(balance)}): it can’t pay for another transaction.` : `The relayer’s wallet is running low (${testEth(balance)}). When it runs out, gas sponsorship pauses.`,
-    steps: [`Send at least ${w.refill} to the relayer wallet (its address is below) from ${w.faucet}.`, `Aim to keep it above ${testEth(low)}.`],
+    title: s === 'critical' ? `The relayer’s wallet has almost no money left (${testCoin(balance, w.coin)}): it can’t pay for another transaction.` : `The relayer’s wallet is running low (${testCoin(balance, w.coin)}). When it runs out, gas sponsorship pauses.`,
+    steps: [`Send at least ${w.refill} to the relayer wallet (its address is below) from ${w.faucet}.`, `Aim to keep it above ${testCoin(low, w.coin)}.`],
     playbook: 'evm-relay-balance-low',
   };
 }
@@ -610,7 +634,7 @@ function resumeNeedsOf(v: EvmRelayChainView): ToolsOffered['resumeNeeds'] {
   if (!r?.halted || r.halted.reason !== 'relayer_cannot_send' || r.halted.code !== 'insufficient_funds' || !r.autoRestart?.pause) return null;
   const need = (wei(r.autoRestart.pause.resumeWei) ?? 0n) + (wei(v.oneSendWorstWei) ?? 0n);
   const balance = v.balance.ok ? wei(v.balance.wei) : null;
-  return { wei: need.toString(), amount: testEthUp(need), met: balance !== null && balance >= need };
+  return { wei: need.toString(), amount: testCoinUp(need, chainInfo(v.chainId).coin), met: balance !== null && balance >= need };
 }
 
 /** Which tools may apply now (never one the relayer would certainly refuse: it still checks every one). */
@@ -710,7 +734,7 @@ export interface ActWords {
 /** A tool's answer in words. After a refusal, the relayer's latest condition (`halt`, from its answer) says why and what to do. */
 export function actWords(tool: EvmRelayTool, slot: number | null, result: { done: boolean; refused: string | null }, chainId: number, halt: HaltWords | null = null, refill = 'the amount the box above names'): ActWords {
   const info = chainInfo(chainId);
-  const w: Words = { chain: info.name, faucet: info.faucet, explorer: info.explorer?.name ?? null, refill };
+  const w: Words = { chain: info.name, coin: info.coin, faucet: info.faucet, explorer: info.explorer?.name ?? null, refill };
   if (result.done) return { tone: 'ok', title: `${TOOL_NAMES[tool]}: done`, text: doneWords(tool, slot), steps: [], code: null };
   if (result.refused === 'unknown')
     return { tone: 'error', title: `${TOOL_NAMES[tool]}: no clear answer`, text: 'The relayer didn’t answer clearly, so we can’t tell whether it did it. Look at “Recent staff actions” below before you try again.', steps: [], code: 'unknown' };
@@ -762,6 +786,8 @@ export async function evmRelayDetailRoute(c: RouteCtx): Promise<Response> {
     chainId,
     title: evmRelayTitle(chainId),
     chainName: chainInfo(chainId).name,
+    coin: chainInfo(chainId).coin,
+    coinShort: chainInfo(chainId).coinShort,
     plain: explainChain(d.chain, now, d.chainCount),
     readAt: d.chain.readAt,
     relayerAddress: d.chain.relayerAddress,

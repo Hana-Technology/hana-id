@@ -4906,7 +4906,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   and the router's pending owner (`sodax-sonic-wallet-router-settings`); each names the same reading when it
   differs (`SONIC_ROUTER_RECORDS`). The reading itself is `packages/core/test/fixtures/sodax-sonic-router-read.json`
   (`packages/core/test/sodax-sonic-router-read.test.ts`).
-- **The bridge from Sonic, read (piece D3; no caller).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
+- **The bridge from Sonic, read (piece D3; its caller the staff demo's `assessEvm`, piece D4, behind the Sonic switch).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
   { listing, receivers })`: `not_sodax` unless the chain is 146 and `tx.to` the wallet router; then exactly `route`
   with value 0 and five calls with no value, or `unread` (the deposit reader's reasons): call 1 `transferFrom(signer,
   the signer's router wallet, amount)` on Sonic's USDC (`SODAX_SONIC_USDC`, 6 decimals, which the listing's `hub`
@@ -4917,7 +4917,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   records by `packages/core/test/sodax-sonic-bridge.test.ts`, which also reads the five bridges @sodax/sdk 2.4.0
   builds (`fixtures/sodax-sonic-bridge-sdk-built.json`, rebuilt byte for byte by
   `packages/sodax/test/sonic-sodax-bridge.test.ts`), refuses each field one at a time, flips every byte, and holds
-  that nothing outside tests calls it.
+  that only the staff mainnet demo calls it (`mainnet-demo.ts`; its cases in `mainnet-demo-sonic-bridge.test.ts`).
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,
@@ -5137,7 +5137,9 @@ The shared reader and the reader of a bridge that starts on Sonic also read a US
 Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault
 `0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: neither the demo's
 listing nor the partner cards' has a `hub` member, and neither lists Base's or Arbitrum's USDT, so every caller reads
-every request exactly as before. Piece D5b adds USDT to the demo (its tokens, approvals and window lines).
+every request exactly as before. The demo's branch for Sodax's wallet router on Sonic (`mainnet-demo.ts`) reads a
+route with Sonic's USDT left out of its `hub` member (`withoutUsdtBridge`) and refuses any bridge whose symbol isn't
+USDC, so even a demo listing USDT moves none. Piece D5b adds USDT to the demo (its tokens, approvals and window lines).
 - **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
   hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
   `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with

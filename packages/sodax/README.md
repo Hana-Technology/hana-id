@@ -191,7 +191,9 @@ Build the transaction before the click (`createIntent({ raw: true })` when the u
 the click its popup. Real Sodax swaps through Journear Passport wait for its mainnet launch (live keys). Journear's own
 sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps. Swaps that start on
 Sonic (`createIntent` straight on Sodax's Intents contract) are built into it but off; with SDK 0.10.0 or later they
-will show up in `hana.mainnetDemo.evmChains` as 146 once Journear switches them on.
+will show up in `hana.mainnetDemo.evmChains` as 146 once Journear switches them on. So is the USDC bridge to and from
+Sonic (`bridge.approve` to the user's own Sodax wallet on Sonic for the exact amount, then `bridge.createBridgeIntent`;
+USDC only, one move per request), behind the same switch.
 
 Page requirements and error codes: the `@hana-id/web` README. The Journear Passport partner guide (ask Journear for the
 current copy) has the rest.

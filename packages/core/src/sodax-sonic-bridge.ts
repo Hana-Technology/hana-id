@@ -2,7 +2,8 @@
 // own address on Sodax's wallet router, as @sodax/sdk builds it (BridgeService `createBridgeIntent`, SonicSpokeService
 // `deposit`). The router runs the calls from the sender's own Sodax wallet on Sonic (its router wallet), all or nothing.
 // Pure: it reads only the signed bytes, the signing address and the caller's listing, and derives the user's router
-// wallet offline. Nothing calls it yet, and no build signs anything on 146 because of it.
+// wallet offline. Its one caller is the staff mainnet demo (mainnet-demo.ts assessEvm), with the Sonic config only (its
+// one Sonic switch).
 //
 // A bridge is read completely or not read: `not_sodax` (not a call to the wallet router on Sonic), `unread` with the
 // reason and the words (the deposit reader's reasons), or `bridge`, the same bridge reading a deposit's hub calls give

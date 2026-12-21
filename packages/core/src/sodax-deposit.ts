@@ -779,8 +779,8 @@ function swapFeeEntry(data: Uint8Array): SodaxSwapFee {
 
 /**
  * Whether a bridge's withdrawal names the source vault's member on Sonic itself (its row's `hubMember`: Sonic's USDC
- * or Sonic's USDT) and the caller takes it there: its listing has a `hub` member (an own property) that lists that
- * token, and the source isn't that member (a bridge from Sonic back to Sonic is not read, as a bridge back to any
+ * or Sonic's USDT) and the caller takes it there: its listing has a `hub` member (an own property, its `tokens` one too) that
+ * lists that token, and the source isn't that member (a bridge from Sonic back to Sonic is not read, as a bridge back to any
  * source's own network isn't).
  */
 function deliversOnSonic(listing: SodaxAssetListing, src: BridgeSource, withdrawAsset: string): boolean {

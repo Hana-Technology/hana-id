@@ -1311,6 +1311,9 @@ class IdBook {
   private readonly mentioned = new Set<string>();
   private readonly numbers = new Map<string, string>();
 
+  /** The page's one named spender (ApprovalRenderContext.namedSpender): its row leads with the name. */
+  namedSpender: ApprovalRenderContext['namedSpender'];
+
   constructor(texts: readonly SummaryText[], me: string) {
     const order: string[] = [];
     const role = new Map<string, IdRole>();
@@ -1391,7 +1394,10 @@ class IdBook {
       d,
       fresh.map((r) => {
         const n = this.number(r.full);
-        return row(d, n ? `${ID_LABELS[r.role]} (${n})` : ID_LABELS[r.role], fullId(d, r.full, COUNTERPARTY_GROUPS));
+        const label = n ? `${ID_LABELS[r.role]} (${n})` : ID_LABELS[r.role];
+        const named = this.namedSpender;
+        if (r.role === 'spender' && named !== undefined && idKey(r.full) === idKey(named.id)) return row(d, label, d.h('span', { class: 'program-named spender-named' }, d.h('strong', {}, named.name), fullId(d, r.full, COUNTERPARTY_GROUPS)));
+        return row(d, label, fullId(d, r.full, COUNTERPARTY_GROUPS));
       }),
       'jp-kv id-rows',
     );
@@ -1795,6 +1801,13 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * as before.
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[]; readonly notes: Readonly<Record<string, string>> };
+  /**
+   * A spender the page names in its "Who gets the permission" row (the staff mainnet demo on Sonic: the user's own Sodax
+   * wallet there, derived from the user's address by the page itself, never taken from the request). A request on
+   * Sonic gets no "What changes" card, so the card never names it.
+   * Display only: the summary, its warnings and the preview read the request as before.
+   */
+  readonly namedSpender?: { readonly id: string; readonly name: string };
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -2101,6 +2114,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D1011: the program of "Use an unknown program" is one of them, though no sentence names it (its row is the title's).
   const unnamed: SummaryText[] = summary.programRow === undefined ? [] : [[idp(summary.programRow, 'program')]];
   const book = new IdBook([title, ...unnamed, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  book.namedSpender = ctx.namedSpender;
   // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
   const moves = summary.movements ?? [];
   for (const m of moves) book.reserve(m.counterparty);

@@ -1204,7 +1204,7 @@ const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_D
  * at ETH's), never at its own `priceUsdMicros` or by its symbol. `unlisted` (nothing to value it with) is refused.
  */
 export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
-  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, terms.outputToken))?.[1];
+  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}).find(([a]) => eq(a, terms.outputToken))?.[1];
   if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
   if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });

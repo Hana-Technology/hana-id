@@ -99,7 +99,8 @@ export function readSodaxSonicIntent<H extends SodaxListedAsset>(tx: DecodedEvmT
     // What it spends: S (the value) or a listed Sonic token (pulled from the sender), never both.
     const inputToken = addressOf(items[2]);
     const native = eq(inputToken, ZERO_ADDRESS);
-    const asset = native ? hub.native : tokenOf(hub.tokens, inputToken);
+    // `tokens` only as hub's own member: inherited, hub lists no tokens.
+    const asset = native ? hub.native : tokenOf(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}, inputToken);
     const inputAmount = uintOf(items[4]);
     if (inputAmount === 0n) unknownCall('a swap of nothing');
     if (native ? tx.value !== inputAmount : tx.value !== 0n) unknownCall('a swap sent with the wrong amount of S');

@@ -328,8 +328,17 @@ other code written for 0.9.0 builds and works as it is, unless it lists every ne
 `hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Replace all
 the tarballs you use together (they depend on each other at `^0.10.0`).
 
-In short: the SDK can ask for Solana and Sui mainnet signatures, but only Journear's own demo gets them. For your app
-a mainnet request is still refused.
+In short: Sonic swaps and bridges, the approval preview on Sonic and Base, and Solana and Sui mainnet signatures, all
+in Journear's own demo only. For your app a mainnet request is still refused.
+
+**May affect you** (the six removed names below are the one real break):
+
+- `SOLANA_NETWORKS` and `SUI_NETWORKS` now include `'mainnet'`: an exhaustive `switch` over them needs a case for it.
+- A `4001` with no `data.reason` has a new `userMessage` ("Not signed. Try again."); its `code`, `message` and `data`
+  don't change.
+- A Sodax swap whose deadline has already passed is refused (so is one with no deadline, or one more than an hour
+  away).
+- `hana.mainnetDemo.prices.source` is `'live'` only when all eight prices are live.
 
 - Removed from `@hana-id/core/decode`: `SODAX_PAYOUT_NETWORKS`, `SODAX_USDC_VAULT_PAYOUT_MEMBERS` and the types
   `SodaxPayoutNetwork`, `SodaxPayoutNetworkId`, `SodaxPayoutNetworkName`, `SodaxUsdcVaultPayoutMember`. Use
@@ -357,11 +366,23 @@ a mainnet request is still refused.
 - New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
   (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
   lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
+- New, Journear's own demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, and each Sonic token
+  once Journear has checked it), a swap that pays out on Sonic, and the USDC bridge between Base or Arbitrum and Sonic
+  go through the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
+  USDT joins the bridge once Journear has checked its three tokens (Sonic, Base, Arbitrum). Swaps and bridges between
+  Sonic and Solana or Sui are not signed. While S's price is on the fixed table (no live price), a swap valued at S's
+  price is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an
+  SDK older than 0.10.0 is never told about it. For your app a Sonic request is refused like any other mainnet
+  (`4100`, `mainnet_not_allowed`).
+- New, Journear's own demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
+  request on Base, or a Sonic swap or bridge, the approval window tries it out on two public providers and shows what
+  would move, as it already does on the test networks. A plain S send on Sonic is not tried out. If the preview can't
+  run, the window says "Journear couldn’t try this out first." and Approve still works.
 - Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL`, `SUI`, `S` (Sonic's coin) and
   `USDT` once Journear Passport's side of your environment is current, and `hana.mainnetDemo.prices.source` is then
   `'live'` only when all eight prices are live (before, it covered the four EVM and Stellar ones). A token has no
   price of its own: wS is valued at `S`, WETH on Sonic at `ETH`. `hana.mainnetDemo.evmChains` may also name Sonic
-  (`146`) once the demo signs there (it doesn't yet); an SDK older than 0.10.0 is never told about Sonic. A demo swap whose minimum output is worth under 80% of
+  (`146`) once Journear switches Sonic on; an SDK older than 0.10.0 is never told about Sonic. A demo swap whose minimum output is worth under 80% of
   its deposit is refused with `mainnet_demo_low_minimum` ([section 12](#12-test-and-live-keys)).
 - Changed: a `4001` with no `data.reason` has `userMessage` "Not signed. Try again." (it had "You rejected this in
   Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`

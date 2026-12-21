@@ -116,4 +116,11 @@ describe('the user’s own router wallet with today’s token list', () => {
       page.stop();
     }
   });
+
+  it('without the Sonic switch (the vault’s flag off): no named row for the user’s own wallet', () => {
+    const text = show(146, approval(DERIVED), DEMO);
+    expect(named()).toBeNull();
+    expect(text).not.toContain(OWN_ROUTER_WALLET_NAME);
+    page.stop();
+  });
 });

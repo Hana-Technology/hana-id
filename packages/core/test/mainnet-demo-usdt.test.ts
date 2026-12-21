@@ -554,7 +554,7 @@ describe('without the Sonic switch, all of it is refused, the rows cleared or no
 
 describe('cleared means listed: off the awaiting list AND on KNOWN_TOKENS as USDT, 6 decimals, at the exact address', () => {
   /** Sets `id`'s USDT row on KNOWN_TOKENS, at `address` (undefined: not listed, as a deletion leaves it); none of the three awaits. */
-  const listUsdt = (id: number, row: Record<string, unknown> | undefined, address = USDT_ROWS[id]!): void => {
+  const listUsdt = (id: number, row: object | undefined, address = USDT_ROWS[id]!): void => {
     const { [USDT_ROWS[id]!]: _was, ...others } = state.listed.evm[id] ?? {};
     state.listed.evm = { ...state.listed.evm, [id]: row === undefined ? others : { ...others, [address]: row } };
   };

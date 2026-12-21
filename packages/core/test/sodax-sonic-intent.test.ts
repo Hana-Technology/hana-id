@@ -477,7 +477,8 @@ describe('nothing switches on', () => {
     const paths = Object.values(pkg.exports).filter((p) => p.endsWith('.ts'));
     expect(paths.length).toBe(Object.keys(pkg.exports).length);
     expect(paths).toContain('./src/decode/index.ts');
-    const entries = await Promise.all(paths.map(async (p) => [p, (await import(new URL(`../${p.slice(2)}`, import.meta.url).href)) as object] as const));
+    const entries: (readonly [string, object])[] = [];
+    for (const p of paths) entries.push([p, (await import(new URL(`../${p.slice(2)}`, import.meta.url).href)) as object] as const);
     for (const [p, e] of entries) for (const name of ['readSodaxSonicIntent', 'SODAX_CREATE_INTENT', 'addressOf', 'bytesOf', 'checkSwapDestination', 'checkSwapTerms', 'decodeOr', 'reading', 'tokenOf', 'uintOf', 'unknownCall', 'wrongDestination']) expect(Object.hasOwn(e, name), `${p} ${name}`).toBe(false);
   });
 

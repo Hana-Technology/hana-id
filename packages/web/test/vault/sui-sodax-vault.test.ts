@@ -131,7 +131,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('H the swap’s deadline comes while the popup is up: refused after Approve, nothing signed', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     // 5 seconds before the fixture's deadline.
     const s = await session({ nowMs: (Number(BUILT.deadline) - 5) * 1000 });
     const bytes = depositFor(s, SWAP);
@@ -149,7 +149,7 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
   });
 
   it('the signer reads the deposit at the vault’s fresh time after the popup, not the time before it', async () => {
-    live('sodax-sui-swap', 'sodax-sui-bridge');
+    live('sodax-sui-swap', 'sodax-sui-bridge', 'sodax-base-swap', 'sodax-base-bridge');
     const s = await session();
     const bytes = depositFor(s, SWAP);
     holds(s, bytes);

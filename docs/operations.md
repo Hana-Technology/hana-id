@@ -15376,9 +15376,12 @@ What follows is the original checklist; where it disagrees with the state above,
     `apps/api` `test:sandbox` had no `packages/web/src/envs.generated.ts` (it now writes it first when missing, as
     `apps/smoke` does); two `packages/web` tests waited a fixed number of event-loop turns for a request, then
     released nothing and ran into 5 s on the slower runner (they now wait for the request itself, at most 3 s); one
-    vault check read a sign-out's mark a step before it was cleared (it now waits for it). And WebKit can serve the
+    vault check read a sign-out's mark a step before it was cleared (it now waits for it). WebKit could also serve the
     Safari hand check's Try again load the script failures it kept (`network-change.spec.ts`; seen on Linux CI and
-    now and then on macOS): the steps after it are skipped on Linux CI's WebKit only, until mainnet prep.
+    about 1 run in 11 on macOS under load); `fix/ci-round-3` skipped the steps after Try again on Linux CI's WebKit.
+    That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
+    more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
+    browsers on every runner.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

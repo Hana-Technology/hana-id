@@ -165,11 +165,11 @@ describe('without the Sonic switch, the rows cleared', () => {
         ['sonic', 'base'],
         ['base', 'sonic'],
         ['base', 'arbitrum'],
-      ]) {
+      ] as const) {
         resetDom();
         asked = [];
         start(env, scripted({ kind: 'unavailable', why: 'network' }));
-        send(request(IDS[from]!, extra, bridge(from!, to!)));
+        send(request(IDS[from]!, extra, bridge(from, to)));
         expect(bridgeLine(), `${from} → ${to}`).toBeNull();
         await vi.advanceTimersByTimeAsync(0);
         expect(asked).not.toContain(146);

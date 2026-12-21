@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import type { DecodedEvmTx } from '../src/decode/evm.ts';
 import { type DecodedApproval, decodeApprovalRequest } from '../src/decode/request.ts';
-import { MAINNET_DEMO, assessMainnetDemo } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, MAINNET_DEMO_WITH_SONIC, assessMainnetDemo, mainnetDemoSonicListing, mainnetDemoWithSonic } from '../src/mainnet-demo.ts';
 import { SODAX_USDT_BRIDGE_READING } from '../src/reviewed-programs.ts';
 import { SODAX, type SodaxAssetListing, type SodaxHubListing, type SodaxReceivers, checkSodaxBridgeVaults, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
@@ -623,6 +623,15 @@ describe('nothing switches on: without Sonic’s USDT in the listing’s `hub` m
         expect(readSodaxSonicBridge(d, EVM_USER, o), b.name).toStrictEqual(readSonicBefore(d, EVM_USER, o));
       }
     }
+  });
+
+  it('the demo with Sonic, today’s and with all four Sonic tokens: no USDT bridge reads (it lists no USDT on Base or Arbitrum)', () => {
+    for (const listing of [MAINNET_DEMO_WITH_SONIC, mainnetDemoWithSonic(mainnetDemoSonicListing({}))]) {
+      for (const b of [...ALL_SPOKE, ...F.crossings.filter((c) => c.chain === 'base')]) expect(readSubject(subjectOf(asCaptured(b)), { listing }), b.name).toMatchObject({ kind: 'unread' });
+      for (const b of [...F.sonic, ...F.crossings.filter((c) => c.chain === 'sonic')]) expect(readRouteData(b.tx!.data, { listing }), b.name).toMatchObject({ kind: 'unread' });
+    }
+    // With all four, Sonic's USDT is listed, so only the missing USDT on Base and Arbitrum stops a route.
+    expect(readRoute(SONIC_TO_BASE, { listing: mainnetDemoWithSonic(mainnetDemoSonicListing({})) })).toEqual(OTHER_WITHDRAWAL);
   });
 
   it('a `hub` member that lists neither Sonic token is refused first, whatever the call, as before', () => {

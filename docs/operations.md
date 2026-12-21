@@ -10941,7 +10941,7 @@ record up to date with the values the note names, in a PR of its own, with the n
 Only that comparison is a note. Everything else still fails on a Sodax record, as for any other:
 - a value that can't be read, an empty answer or a reader error (exit 1);
 - the providers disagreeing on a value (exit 1; one provider showing an upgrade prints its `NOTE` and the
-  disagreement's `FAIL`);
+  disagreement's `FAIL`), a Sui object's version included (`the providers disagree on its object version`);
 - a provider that doesn't answer (exit 2; when the other provider shows a Sodax change, the last line says "Nothing
   read differs but the trusted partner's notes above");
 - a network's own problem: a provider behind, stuck, on another chain or naming another block (exit 1);

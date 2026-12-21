@@ -185,6 +185,23 @@ describe('the UpgradeCap or an admin cap changed fails', () => {
     expect(used.failures).toHaveLength(2);
     for (const f of used.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${ADMIN.id}: object version ${ADMIN.objectVersion + 3} on .*, the record says ${ADMIN.objectVersion}: it was used since the record`, 'u'));
     expect(used.notices).toEqual([]);
+    for (const f of used.failures) expect(f).toMatch(/so any use counts as a difference; read its transactions/u);
+  });
+
+  it("on Sodax's trusted record a use on both providers is a note; a use seen on one provider only fails (they disagree)", async () => {
+    const both = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n })), REVIEWED_PROGRAM_RECORD);
+    expect(both.verdict).toBe('ok');
+    expect(both.failures).toEqual([]);
+    expect(both.trustedNotes).toHaveLength(2);
+    expect(both.passed).toContain('sui');
+    const one = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n }), [SUISCAN]), REVIEWED_PROGRAM_RECORD);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures).toEqual([`reviewed-programs ${ADMIN.id}: the providers disagree on its object version (${ADMIN.objectVersion} on ${HOST(MYSTEN)}, ${ADMIN.objectVersion + 3} on ${HOST(SUISCAN)}; the record says ${ADMIN.objectVersion})`]);
+    expect(one.trustedNotes).toEqual([expect.stringMatching(new RegExp(`^reviewed-programs ${ADMIN.id}: object version ${ADMIN.objectVersion + 3} on ${HOST(SUISCAN)}, `, 'u'))]);
+    expect(one.passed).not.toContain('sui');
+    // Untrusted, the same one-provider use fails twice: the use and the disagreement.
+    const untrustedOne = await run(objectTweak(ADMIN.object, (o) => ({ ...o, version: o.version + 3n }), [SUISCAN]));
+    expect(untrustedOne.failures).toHaveLength(2);
   });
 });
 

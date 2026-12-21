@@ -1153,7 +1153,7 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         const v = await readSuiProgram(l.t, p);
         if (v.version < floor) throw new ProgramReadError(`object version ${v.version} on ${l.label} is below the record's ${floor}: a stale or replayed answer`);
         if (moveFails && v.version > floor) {
-          compared(out, `${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable, so any use fails; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
+          compared(out, `${TAG} ${p.id}: object version ${v.version} on ${l.label}, the record says ${floor}: it was used since the record, and what it can change isn't all readable, so any use counts as a difference; read its transactions, ${SUISCAN_OBJECT(p.kind === 'sui-object' ? p.object : '')}`);
         }
         out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${l.label}: version ${v.version}, digest ${v.read.digest}, last transaction ${v.read.previousTransaction}, ${JSON.stringify(v.view)}`);
         reads.push({ label: l.label, read: v.view });
@@ -1164,6 +1164,12 @@ async function checkSui(out: CheckState, key: ProgramNetwork, net: SuiNetworkRec
         counters.push({ label: l.label, value: null, why: (e as Error).message });
         allRead = false;
       }
+    }
+    // A use seen on one provider only: the providers disagree, which fails even on a trusted partner's record (only the
+    // use itself, the same on every provider that answered, is a comparison).
+    const versions = counters.filter((c) => c.value !== null);
+    if (moveFails && versions.length >= MIN_ANSWERS && versions.some((c) => c.value! > Number(floor)) && new Set(versions.map((c) => c.value)).size > 1) {
+      out.failures.push(`${TAG} ${p.id}: the providers disagree on its object version (${versions.map((c) => `${c.value} on ${c.label}`).join(', ')}; the record says ${floor})`);
     }
     judge(out, p.id, suiRecordView(p), reads);
     if (p.kind === 'sui-object' && p.dynamicFields !== undefined && !(await checkSuiDynamicFields(out, net, p, live))) allRead = false;

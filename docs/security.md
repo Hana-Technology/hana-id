@@ -3876,14 +3876,16 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   pages and the static assets keep `script-src 'self'`. The build refuses a watcher whose text hashes to anything else
   or could end its own tag, and tests hash the built pages' inline script against their meta policy and the Worker's
   header (`packages/web/test/auth/pages.test.ts`, `apps/api/test/pages-host.test.ts`). The watcher reads no fragment,
-  holds nothing, posts, fetches and opens nothing (a source check); before each of its reloads (never on a first load)
-  it requests the page's own files once more as images (`img-src 'self'`, already in every policy; own origin only,
-  results unused) so WebKit drops failures it kept, and the reloaded page still loads each file under its `integrity`
-  value (`docs/architecture.md` "When a window's files fail to load"); it acts only on errors of the build's own tags
+  holds nothing, posts nothing, opens nothing, and makes no `fetch`/XHR (a source check); its only requests are the
+  retry's own-origin images: before each of its reloads (never on a first load) it requests the page's own files once
+  more as images (`img-src 'self'`, already in every policy; own origin only, results unused) so WebKit drops failures
+  it kept, and the reloaded page still loads each file under its `integrity` value (`docs/architecture.md` "When a
+  window's files fail to load"); it acts only on errors of the build's own tags
   (`data-hana`: a script or stylesheet an extension adds can't make a page reload or show the line), and does nothing
-  if `window.__hanaLoad` already exists; its only effects are one `location.reload()` of a
+  if `window.__hanaLoad` already exists; its only effects are those image requests, the one `location.reload()` (after them) of a
   page whose module never ran (a mark per path in `sessionStorage`, set before the reload and cleared only by a page
-  that started), and writing the "Couldn’t load." line and its button (which reloads on a click) into the page's empty, hidden
+  that started), and writing the "Couldn’t load." line and its button (which, on a click, makes the same image requests and
+  reloads) into the page's empty, hidden
   `#load-failed` and showing it (text only, no markup). A reloaded
   `/login/callback` can't relay twice: the failed document never ran, the login entry is single use, the relay slot is
   write-once (`docs/architecture.md` "When a window's files fail to load"). While the line shows on `/login/callback`

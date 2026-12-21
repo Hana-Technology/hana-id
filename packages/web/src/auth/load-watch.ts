@@ -18,7 +18,7 @@
 // Fresh files on every retry (its one reload and each Try again; never on a page's first load): WebKit keeps a failed
 // script or modulepreload in its memory cache and can hand that failure, without asking the network, to the reloaded
 // page's load of the same URL, so the window said "Couldn’t load." again with the network back. Before it reloads, the
-// watcher asks once more for each of the page's own files (the `data-hana` tags' URLs, its own origin only) as an
+// watcher asks once more for each of the page's own files (the `data-hana` tags' URLs: string ones on its own origin only) as an
 // image: a request of another kind for the same URL makes WebKit drop what it kept, and the reloaded page then asks the
 // network. An image, because `img-src 'self'` is the one same-origin request the policy already allows (a `fetch`
 // would need `connect-src`, which most of these pages don't have or don't give their own origin); a JavaScript file is
@@ -83,7 +83,7 @@ export const LOAD_WATCH_JS =
   `function fresh(then){var I=w.Image,o=w.location.origin,l=[],n,done=false,t;try{l=d.querySelectorAll('script[${LOAD_WATCH_ATTR}],link[${LOAD_WATCH_ATTR}]')}catch(x){l=[]}` +
   `function end(){if(!done){done=true;clearTimeout(t);then()}}function one(){n-=1;if(n===0)end()}` +
   `if(typeof I!=='function'||typeof o!=='string'||!l.length){then();return}n=l.length+1;t=setTimeout(end,${LOAD_FRESH_WAIT_MS});` +
-  `for(var i=0;i<l.length;i++){var u=l[i].src||l[i].href||'';if(u.indexOf(o+'/')!==0){one();continue}var m=new I();m.onload=one;m.onerror=one;m.src=u}one()}` +
+  `for(var i=0;i<l.length;i++){var u=l[i].src||l[i].href;if(typeof u!=='string'||u.indexOf(o+'/')!==0){one();continue}var m=new I();m.onload=one;m.onerror=one;m.src=u}one()}` +
   `function line(){var e=d.getElementById('${LOAD_FAILED_ID}');if(!e){d.addEventListener('DOMContentLoaded',line);return}` +
   `if(!e.firstChild){var p=d.createElement('p');p.textContent=${jsText(LOAD_FAILED_TEXT.line)};var b=d.createElement('button');` +
   `b.type='button';b.className='jp-btn jp-btn-primary';b.textContent=${jsText(LOAD_FAILED_TEXT.button)};b.addEventListener('click',reload);` +
@@ -104,7 +104,7 @@ export const LOAD_WATCH_JS =
  * and the build (build-auth-pages.ts) refuses to write a page whose inline script hashes to anything else. apps/api
  * src/pages/host.ts AUTH_SCRIPT_HASH carries the same value for the header policy (its test pins the two equal).
  */
-export const LOAD_WATCH_HASH = "'sha256-dFKtFPS/q/8IlN5E19Nicf229Ybe4HbQbiGhReqYRws='";
+export const LOAD_WATCH_HASH = "'sha256-1UjRiGuQzNiuJjJAUxU42bdFV95VoNCzVUcOtN8XZRM='";
 
 /**
  * How long `startPage` waits for the stylesheet's `load` or `error` when the module runs before the stylesheet has its

@@ -244,9 +244,13 @@ test('Try again asks for the page’s own files once more, and a changed copy of
   const own = await popup.evaluate(() => [...document.querySelectorAll('script[data-hana], link[data-hana]')].map((t) => ({ url: new URL((t as HTMLScriptElement).src || (t as HTMLLinkElement).href).pathname, integrity: t.getAttribute('integrity') })));
   expect(own.length).toBeGreaterThan(1);
   expect(own.every((t) => /^sha384-/u.test(t.integrity ?? ''))).toBe(true);
-  // The network back, but every script the page loads comes changed (one byte added): its integrity value refuses it.
+  // The network back, but every script the page loads comes changed, and so do the retry's own image requests for the
+  // same files (so whatever a browser keeps from them is changed too): the integrity values refuse each copy. The changed
+  // bytes, if they ever ran, would mark the window.
   fail.stop();
   let changed = 0;
+  let changedImages = 0;
+  const changedBody = (text: string): string => `${text}\n;window.__e2eChangedRan = true;`;
   await context.route(`${AUTH_ORIGIN}/assets/**`, async (route) => {
     const req = route.request();
     let path = '';
@@ -255,15 +259,19 @@ test('Try again asks for the page’s own files once more, and a changed copy of
     } catch {
       // No frame: not a page's request.
     }
-    if (path !== '/approve' || req.resourceType() !== 'script') return route.fallback();
+    if (path !== '/approve' || (req.resourceType() !== 'script' && req.resourceType() !== 'image')) return route.fallback();
     const res = await route.fetch();
-    changed += 1;
-    await route.fulfill({ response: res, body: `${await res.text()}\n;` });
+    if (req.resourceType() === 'image') changedImages += 1;
+    else changed += 1;
+    await route.fulfill({ response: res, body: changedBody(await res.text()) });
   });
   await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
   await expect.poll(() => fail.loads()).toBe(3);
   await expect.poll(() => changed).toBeGreaterThan(0);
+  expect(changedImages).toBeGreaterThan(0);
+  // Never the changed code: the page either loads genuine bytes (it can't here: every copy is changed) or shows the line.
   await expectLine(popup);
+  expect(await popup.evaluate(() => (window as unknown as { __e2eChangedRan?: boolean }).__e2eChangedRan === true)).toBe(false);
   await popup.waitForTimeout(2_000);
   expect(fail.loads()).toBe(3);
   expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
@@ -271,6 +279,7 @@ test('Try again asks for the page’s own files once more, and a changed copy of
   expect([...new Set(fresh)].sort()).toEqual([...new Set(own.map((t) => t.url))].sort());
   const after = await popup.evaluate(() => [...document.querySelectorAll('script[data-hana], link[data-hana]')].map((t) => ({ url: new URL((t as HTMLScriptElement).src || (t as HTMLLinkElement).href).pathname, integrity: t.getAttribute('integrity') })));
   expect(after).toEqual(own);
+  expect(await popup.evaluate(() => (window as unknown as { __e2eChangedRan?: boolean }).__e2eChangedRan === true)).toBe(false);
 });
 
 test('the stylesheet fails on /login’s first load: one reload, then a styled page', async ({ page, context }) => {

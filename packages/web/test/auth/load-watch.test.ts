@@ -678,6 +678,18 @@ describe('the retry asks for the page’s own files once more before it reloads'
     expect(p.reload).toHaveBeenCalledTimes(1);
   });
 
+  it('a tag whose URL is not a string (an SVG `<script data-hana>`, whose `href` is an object) is skipped, not thrown on', () => {
+    const svg = { nodeName: 'script', href: { baseVal: `${ORIGIN}/x.js`, animVal: `${ORIGIN}/x.js` }, integrity: '', setAttribute: vi.fn(), removeAttribute: vi.fn() } as unknown as OwnTag;
+    const own = [svg, ...ownTags()];
+    const p = load({ own });
+    p.fail(SCRIPT);
+    expect(() => vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS)).not.toThrow();
+    expect(p.images.map((m) => m.src)).toEqual(ownTags().map((t) => t.src ?? t.href));
+    // Not held to the 3 s bound: the reload comes once the real files answer.
+    settle(p.images);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('without Image, or with no own tags: the reload at once, as before', () => {
     const noImage = load({ own: ownTags(), images: false });
     noImage.fail(SCRIPT);

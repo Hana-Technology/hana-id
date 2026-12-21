@@ -139,6 +139,22 @@ describe('the user’s own router wallet as a checked spender (Sonic’s USDC li
     page.stop();
   });
 
+  it('an approval the demo refuses never gets the checked name: unlimited, an increaseAllowance, S sent beside it, over the cap', () => {
+    const INCREASE = parseAbi(['function increaseAllowance(address spender, uint256 amount)']);
+    const refused: [string, TxFields][] = [
+      ['unlimited', approval(DERIVED, 2n ** 256n - 1n)],
+      ['over the cap', approval(DERIVED, 50_000_000n)],
+      ['increaseAllowance', { to: USDC, value: '0x0', data: encodeFunctionData({ abi: INCREASE, functionName: 'increaseAllowance', args: [DERIVED as Hex, 5_000_000n] }) }],
+      ['S beside it', { ...approval(DERIVED), value: '0x1' }],
+    ];
+    for (const [what, tx] of refused) {
+      const text = show(146, tx);
+      expect(text, what).toContain('(not checked by Journear)');
+      expect(text, what).not.toContain(', checked by Journear) can');
+      page.stop();
+    }
+  });
+
   it('a stranger’s router wallet, a lookalike, the user’s hub wallet, a stranger: the tag as today', () => {
     for (const spender of [sodaxSonicRouterWallet(OTHER), LOOKALIKE, HUB_WALLET, OTHER]) {
       const text = show(146, approval(spender));

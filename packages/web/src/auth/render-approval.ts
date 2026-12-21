@@ -1813,7 +1813,8 @@ export interface ApprovalRenderContext extends NearRenderContext {
   /**
    * The same wallet as a spender the summary names as checked (core's OwnSpender, from mainnet-demo.ts
    * sonicOwnRouterWalletSpender: derived by the page from the user's address, never from the request, and only while
-   * the code every router wallet runs is pinned): an approval of a token the demo allows to it reads "{name} ({address},
+   * the code every router wallet runs is pinned, and only for a request the window's own demo assessment accepts): an
+   * approval of a token the demo allows to it reads "{name} ({address},
    * checked by Journear)", as a verified contract's does. Absent: as before.
    */
   readonly ownSpender?: OwnSpender;

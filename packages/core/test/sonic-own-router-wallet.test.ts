@@ -98,6 +98,8 @@ describe('without the pin', () => {
     ['no router-wallet pin', (r: typeof SODAX_SONIC_BRIDGE_READING) => ({ ...r, routerWallet: undefined })],
     ['its record not among the reading’s records', (r: typeof SODAX_SONIC_BRIDGE_READING) => ({ ...r, records: r.records.filter((x) => x !== 'sodax-sonic-router-wallet') })],
     ['another record named', (r: typeof SODAX_SONIC_BRIDGE_READING) => ({ ...r, routerWallet: { ...r.routerWallet, code: 'sodax-hub-wallet' } })],
+    // A record the reading does list (the router's own): still not the router-wallet code.
+    ['another of the reading’s own records named', (r: typeof SODAX_SONIC_BRIDGE_READING) => ({ ...r, routerWallet: { ...r.routerWallet, code: 'sodax-sonic-wallet-router' } })],
     ['a pin held by another contract', (r: typeof SODAX_SONIC_BRIDGE_READING) => ({ ...r, routerWallet: { ...r.routerWallet, holder: OTHER } })],
   ] as const) {
     it(`${what}: no checked spender`, async () => {
@@ -178,6 +180,17 @@ describe('the summary with the signer’s own spender', () => {
     expect(spendText(subject(8453, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', call('approve', OWN)), own)).toContain(`${OWN} (not checked by Journear)`);
     // A spender worked out for another signer never names this signer's wallet.
     expect(spendText(subject(146, USDC, call('approve', OWN)), sonicOwnRouterWalletSpender(OTHER, FULL))).toContain(`${OWN} (not checked by Journear)`);
+  });
+
+  it('on another chain, even for the same token address and spender: as before (the chain check alone decides)', () => {
+    // Sonic's USDC address as the token on Base, the own spender (146, that token) passed: never named there.
+    expect(spendText(subject(8453, USDC, call('approve', OWN)), own)).toContain(`${OWN} (not checked by Journear)`);
+    expect(spendText(subject(8453, USDC, call('increaseAllowance', OWN)), own)).toContain(`${OWN} (not checked by Journear)`);
+  });
+
+  it('holds nothing between summaries: the next one without it reads as before', () => {
+    expect(spendText(subject(146, USDC, call('approve', OWN)), own)).toContain('checked by Journear) can take');
+    expect(spendText(subject(146, USDC, call('approve', OWN)))).toContain(`${OWN} (not checked by Journear)`);
   });
 
   it('only approvals name it: a transfer to it says nothing of a checked spender', () => {

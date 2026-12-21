@@ -25,9 +25,12 @@ vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
   const row = sonic[address]!;
   delete sonic[address];
   const usdc = { ...original.KNOWN_TOKENS.evm[8453]!['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913']!, symbol: row.symbol, decimals: row.decimals };
+  const listed = { ...original.KNOWN_TOKENS, evm: { ...original.KNOWN_TOKENS.evm, 146: { [address]: usdc } } };
   return {
     ...original,
-    KNOWN_TOKENS: { ...original.KNOWN_TOKENS, evm: { ...original.KNOWN_TOKENS.evm, 146: { [address]: usdc } } },
+    // knownToken's own default list is the module's: it reads the moved list too, so every reader sees it listed.
+    knownToken: (net: Parameters<typeof original.knownToken>[0], id: string, list: Parameters<typeof original.knownToken>[2] = listed) => original.knownToken(net, id, list),
+    KNOWN_TOKENS: listed,
     KNOWN_TOKENS_AWAITING_TECH_LEAD: { evm: { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm, 146: sonic } },
   };
 });
@@ -147,16 +150,19 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
     expect(mainnet.calls).toBe(1);
   });
 
-  it('the approval to the user’s own router wallet: named “your Sodax wallet on Sonic”, its address whole, and previewed', async () => {
+  it('the approval to the user’s own router wallet: named “your Sodax wallet on Sonic” as checked, its address whole, and previewed', async () => {
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
     start(WITH_SONIC, mainnet);
     const wallet = sodaxSonicRouterWallet(ME);
     send(request(146, SONIC_ON, approval(wallet)));
     expect(OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
-    expect(named()).toContain(OWN_ROUTER_WALLET_NAME);
-    expect(named()).toContain(wallet);
-    // A request on Sonic gets no "What changes" card: the name is the permission row's alone.
-    expect(document.querySelector('.moves')).toBeNull();
+    // The sentence names it as a checked spender; Sonic's USDC listed, the "What changes" card shows the permission
+    // ("You allow"), its "Who can spend it" row the address whole (as for a verified contract).
+    expect(pageText()).toContain(`Your Sodax wallet on Sonic (${wallet.slice(0, 6)}…${wallet.slice(-4)} (written out below), checked by Journear) can take up to 5 USDC`);
+    expect(pageText()).not.toContain('not checked by Journear');
+    const card = document.querySelector('.moves');
+    expect(card?.textContent).toContain('You allow');
+    expect(card?.textContent).toContain(`Who can spend it${wallet}`);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
   });

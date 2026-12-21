@@ -30,7 +30,7 @@
 import { base58 } from '@scure/base';
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
-import { SODAX_SOLANA, SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
+import { SODAX_SOLANA, SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, paysOutOnSonic, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, REVIEWED_SODAX_SOLANA_PAYOUTS, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
@@ -720,7 +720,9 @@ function coveredDestination(entry: ReviewedProgramCall, d: SodaxDepositFacts<Rev
  */
 function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, s: SodaxSwap, live: readonly ReviewedProgramCall[], solanaPayouts: boolean): SodaxReviewedCard | null {
   const to = coveredDestination(entry, d, s.toChain, live, solanaPayouts);
-  if (!to || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
+  // A payout on Sonic itself is no network an entry covers (the reviewed listing has no `hub` member, so it isn't read
+  // at all): no card, today's red.
+  if (!to || paysOutOnSonic(s) || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
   // A fee is shown only under a review of the code that pays it; otherwise the swap is today's red.
   if (s.fee && !reviewCoversFees(entry)) return null;
   const fee = s.fee?.amount ?? 0n;

@@ -48,6 +48,7 @@ import {
   SODAX,
   SODAX_SOLANA,
   SODAX_SUI,
+  paysOutOnSonic,
   readSodaxSolanaDeposit,
   readSodaxSuiDeposit,
   type SodaxBridge,
@@ -55,6 +56,7 @@ import {
   type SodaxDepositFacts,
   type SodaxDepositReading,
   type SodaxDestinationName,
+  type SodaxHubListing,
   type SodaxPayoutListing,
   type SodaxSuiListing,
   type SodaxSuiWholeCoinAmount,
@@ -522,8 +524,8 @@ interface BridgeContext {
   /** The server-corrected time. */
   readonly nowMs: number;
   found: DemoRoute | null;
-  /** The swap `found` is, if it is one. */
-  swap: SwapTerms | null;
+  /** The swap `found` is, if it is one: paid out on a spoke network (by hub asset) or on Sonic itself (by token). */
+  swap: SwapTerms | SonicSwapTerms | null;
   /** A Sui deposit of whole coins: their amount as the caller read it, bound to exactly those coins (M5g). */
   readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
 }
@@ -535,7 +537,12 @@ function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepo
   if (reading.kind !== 'deposit') {
     if (ctx.found) unknownCall('more than one bridge or swap in a request');
     ctx.found = demoRoute(reading.kind === 'bridge' ? { bridge: reading.bridge } : { swap: reading.swap });
-    if (reading.kind === 'swap') ctx.swap = { input: reading.asset, amount: reading.amount, outputHubAsset: reading.swap.outputHubAsset, minOutputAmount: reading.swap.minOutputAmount };
+    if (reading.kind === 'swap') {
+      const { swap } = reading;
+      ctx.swap = paysOutOnSonic(swap)
+        ? { input: reading.asset, amount: reading.amount, outputToken: swap.outputToken, minOutputAmount: swap.minOutputAmount }
+        : { input: reading.asset, amount: reading.amount, outputHubAsset: swap.outputHubAsset, minOutputAmount: swap.minOutputAmount };
+    }
   }
   return reading;
 }
@@ -868,7 +875,7 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       message: `Journear’s mainnet demo signs at most ${formatUsd(cap)} per transaction; this one can move about ${formatUsd(usdMicros)}`,
     };
   }
-  const swapFloor = ctx.swap ? liveSwapFloor(ctx.swap, prices) : null;
+  const swapFloor = ctx.swap ? ('outputToken' in ctx.swap ? sonicSwapFloor(ctx.swap, prices) : liveSwapFloor(ctx.swap, prices)) : null;
   if (swapFloor === 'unlisted') return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell what this swap returns, so the mainnet demo won’t sign it' };
   if (swapFloor?.below) {
     // `below` means minimum × 100 < input × 80, so the input is worth more than 0.
@@ -898,6 +905,33 @@ function listedDemoAssets(): DemoAsset[] {
  */
 function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook): DemoSwapFloor | null | 'unlisted' {
   const output = listedDemoAssets().find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
+  if (!output || !isDemoSymbol(output.symbol) || !isDemoSymbol(terms.input.symbol)) return 'unlisted';
+  if (prices.assets[terms.input.symbol].source !== 'live' || prices.assets[output.symbol].source !== 'live') return null;
+  return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
+}
+
+/** A read swap that pays out on Sonic itself, for the floor: the deposit and the intent's output, named by its token there. */
+export interface SonicSwapTerms {
+  readonly input: DemoAsset;
+  readonly amount: bigint;
+  /** EIP-55 on Sonic; the zero address for S (sodax-deposit.ts SodaxSonicSwap). */
+  readonly outputToken: string;
+  readonly minOutputAmount: bigint;
+}
+
+/**
+ * What the demo lists on Sonic itself (its listing's `hub` member): nothing yet. So the reader, given MAINNET_DEMO,
+ * reads no payout on Sonic, and sonicSwapFloor values none.
+ */
+const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_DEMO, 'hub') ? (MAINNET_DEMO as { readonly hub?: SodaxHubListing<DemoAsset> }).hub : undefined;
+
+/**
+ * A Sonic payout's floor, as liveSwapFloor's (null when either side's price is the fixed table's): the output is the
+ * entry of `hub` (default: the demo's own, none yet) that the intent's token names on Sonic, by its address there (S
+ * for the zero address), never by hub asset. `unlisted` (nothing to value it with) is refused.
+ */
+export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
+  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, terms.outputToken))?.[1];
   if (!output || !isDemoSymbol(output.symbol) || !isDemoSymbol(terms.input.symbol)) return 'unlisted';
   if (prices.assets[terms.input.symbol].source !== 'live' || prices.assets[output.symbol].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });

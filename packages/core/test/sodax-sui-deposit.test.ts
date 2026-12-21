@@ -375,7 +375,7 @@ describe('one-byte changes of every byte of any built deposit (a seeded sample o
   // then the split's own, the coins named, a minimum, a deadline, the gas). What may never change: the asset, the hub
   // wallet, where the swap or bridge delivers and to whom.
   const bound = (r: ReturnType<typeof read>) =>
-    'asset' in r ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient, r.bridge.fromChain] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, r.swap.outputHubAsset] : null } : r;
+    'asset' in r ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient, r.bridge.fromChain] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, 'outputHubAsset' in r.swap ? r.swap.outputHubAsset : r.swap.outputToken] : null } : r;
   const splitAmount = (tx: SuiTransactionData): bigint | null => {
     const split = tx.commands.find((c) => c.kind === 'SplitCoins');
     if (!split || split.kind !== 'SplitCoins') return null;

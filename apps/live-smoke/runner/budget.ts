@@ -2,9 +2,11 @@
 // of that host for the rest of the run. Hosts not capped (ours, the page's own) are only counted.
 import { readFileSync } from 'node:fs';
 import type { SmokeOrigins } from './origins.ts';
+import { AGENTMAIL_HOST } from './signin/agentmail.ts';
 
 export interface BudgetFile {
-  caps: { evmPreviewProvider: number; nearRpc: number };
+  /** `inbox`: the sign-in helper's reads of the test inbox (`AGENTMAIL_HOST`). */
+  caps: { evmPreviewProvider: number; nearRpc: number; inbox: number };
   cooldownMinutes: number;
 }
 
@@ -14,15 +16,16 @@ export function readBudgetFile(url: URL = BUDGET_FILE): BudgetFile {
   const raw = JSON.parse(readFileSync(url, 'utf8')) as Partial<BudgetFile>;
   const caps = raw.caps;
   const positive = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
-  if (!caps || !positive(caps.evmPreviewProvider) || !positive(caps.nearRpc) || !positive(raw.cooldownMinutes)) throw new Error('runner/budget.json: caps.evmPreviewProvider, caps.nearRpc and cooldownMinutes must be positive integers');
-  return { caps: { evmPreviewProvider: caps.evmPreviewProvider, nearRpc: caps.nearRpc }, cooldownMinutes: raw.cooldownMinutes };
+  if (!caps || !positive(caps.evmPreviewProvider) || !positive(caps.nearRpc) || !positive(caps.inbox) || !positive(raw.cooldownMinutes)) throw new Error('runner/budget.json: caps.evmPreviewProvider, caps.nearRpc, caps.inbox and cooldownMinutes must be positive integers');
+  return { caps: { evmPreviewProvider: caps.evmPreviewProvider, nearRpc: caps.nearRpc, inbox: caps.inbox }, cooldownMinutes: raw.cooldownMinutes };
 }
 
-/** The caps by host for this env: each preview provider and each NEAR RPC host of the manifest. */
+/** The caps by host for this env: each preview provider and each NEAR RPC host of the manifest, and the test inbox. */
 export function capsFor(origins: SmokeOrigins, file: BudgetFile): Map<string, number> {
   const caps = new Map<string, number>();
   for (const hosts of Object.values(origins.previewHosts)) for (const h of hosts) caps.set(h, file.caps.evmPreviewProvider);
   for (const h of origins.nearHosts) caps.set(h, Math.min(caps.get(h) ?? Infinity, file.caps.nearRpc));
+  caps.set(AGENTMAIL_HOST, file.caps.inbox);
   return caps;
 }
 

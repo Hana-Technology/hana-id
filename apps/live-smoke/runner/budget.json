@@ -1,8 +1,9 @@
 {
-  "about": "Calls per host per run (docs/operations.md \"Live smoke test\"). Provisional until the spike counts one window's POSTs: per preview provider 2 windows per chain in Chromium, about 4 POSTs each (a block read, the eth_simulateV1 rounds, Approve's re-check), plus one retry window. NEAR: one sign-in and the unlocks of a run.",
+  "about": "Calls per host per run (docs/operations.md \"Live smoke test\"). Provisional until the spike counts one window's POSTs: per preview provider 2 windows per chain in Chromium, about 4 POSTs each (a block read, the eth_simulateV1 rounds, Approve's re-check), plus one retry window. NEAR: one sign-in and the unlocks of a run. Inbox: the sign-in helper's reads of the test inbox (api.agentmail.to), at most 31 a sign-in, plus one.",
   "caps": {
     "evmPreviewProvider": 12,
-    "nearRpc": 20
+    "nearRpc": 20,
+    "inbox": 32
   },
   "cooldownMinutes": 20
 }

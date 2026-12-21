@@ -11374,7 +11374,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
     error, then dropped.
   - Budget (`runner/budget.json`, provisional until the spike counts one window's calls): per run 12 calls per preview
-    provider host and 20 per NEAR RPC host. A check names the calls it plans; one that would pass a cap, or needs a
+    provider host, 20 per NEAR RPC host and 32 reads of the test inbox (`api.agentmail.to`; the sign-in helper makes at
+    most 31 a sign-in). A check names the calls it plans; one that would pass a cap, or needs a
     host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
     run, never retried. Cool-down: 20 minutes between starts per env (`apps/live-smoke/reports/.last-run-<env>.json`);
     `--force` overrides and the report says so.

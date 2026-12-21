@@ -35,15 +35,17 @@
     5. **The bridge also moves USDT**, through Sodax's USDT vault, with its own reading and review. **Against the
        recommendation** (USDC only, as on every demo network). S, wS and WETH are not bridged. If no issuer page is
        found for USDT, USDT drops out of both swaps and the bridge.
-- **Priority (restated by the Tech Lead the same day).** Solana and Sui are not a near-term priority. Their Sonic legs
-  (a swap from Solana or Sui that pays out on Sonic, and the bridge to and from them) are built last. **Open with the
-  Tech Lead:** whether they leave the first switch-on. Until it is answered, "everything switches on together"
-  (bridge answer 1) does not say whether Solana and Sui are inside "everything". The one rule of round 2 answer 4
-  stays one rule either way.
-- **Open, found while recording.** Bridge answer 2 names the USDC approval only. A bridge from Sonic that moves USDT
-  needs an exact USDT approval to the same router wallet, which no answer covers yet. It is asked of the Tech Lead
-  before that part is built. D1201 decision 4 (approvals only to Sodax's Intents contract) and this decision's
-  router-wallet approval are the only two approvals Sonic allows.
+- **Priority (restated by the Tech Lead the same day).** Solana and Sui are not a near-term priority. **The first
+  Sonic switch-on covers Base, Arbitrum, Stellar and Sonic itself; the Solana and Sui legs** (a swap from Solana or Sui
+  that pays out on Sonic, and the bridge to and from them) **are a later piece** (answered the same day). So
+  "everything switches on together" (bridge answer 1) means everything for those four networks. The one rule of round
+  2 answer 4 stays one rule; Solana and Sui are simply not switched on through it at first.
+- **The USDT approval from Sonic (answered the same day).** A bridge from Sonic that moves USDT needs an exact USDT
+  approval to the same router wallet: **allowed on the same terms as USDC** (the exact amount, counted in full toward
+  the $9.99 cap, unlimited refused). D1201 decision 4 (approvals only to Sodax's Intents contract) and this decision's
+  router-wallet approvals (USDC and USDT) are the only approvals Sonic allows.
+- **SDK publishing (answered the same day).** No 0.9.0 pre-release; 0.10.0 stays held until the Sonic pieces are in
+  (D1202 stands), and the Sodax invite stays parked until the SDK is published.
 - **Context (a fact, not a decision).** The Tech Lead claimed the `hana-id` organisation on npmjs.com on 2026-12-21.
   The registry shows the `@hana-id` scope with no packages. It is protection only (against a look-alike or dependency
   confusion); npm publishing stays deferred (D1195, D1202). The docs that called the scope free or still to claim now
@@ -59,8 +61,8 @@
   - The recommended narrower choices the Tech Lead overrode: no bridge (round 2 answer 3), the bridge joining after
     the first switch-on (bridge answer 1) and a USDC-only bridge (bridge answer 5).
   - WETH as its own asset with its own feed; other USDT ranges.
-  - Holding Solana and Sui back from the rule for Sonic payouts (the rule is one; whether they leave the first
-    switch-on is the open point).
+  - Solana and Sui in the first Sonic switch-on (they come in a later piece); a second rule for them.
+  - Publishing 0.9.0 now, or 0.10.0 without Sonic.
   - Two providers for Base's balance; hiding or counting the data fee on Base mainnet; two separate switches for Sonic.
   - Waiting for a USDT or WETH issuer page; the bridge from Sonic without the router-wallet approval.
 - **Costs of the wider choices, for the reviews.** The bridge adds four pieces to the plan (D1 to D4), each with an

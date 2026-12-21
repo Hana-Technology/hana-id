@@ -93,7 +93,7 @@ export interface AuthHostEnv {
  * page whose header lacked it would run no watcher. test/pages-host.test.ts hashes the watcher's text and pins the two.
  * The page and this header deploy together (one Worker serves both), so a change to the watcher changes both at once.
  */
-export const AUTH_SCRIPT_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
+export const AUTH_SCRIPT_HASH = "'sha256-dFKtFPS/q/8IlN5E19Nicf229Ybe4HbQbiGhReqYRws='";
 
 /** Google's tokeninfo, which the callback page calls under token_first (packages/web auth/google.ts). */
 export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';

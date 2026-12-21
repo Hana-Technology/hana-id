@@ -17,7 +17,7 @@ import type { BrowserContext, Page, Request } from '@playwright/test';
 import { DROP_STYLESHEET_COOKIE } from '../src/server/drop-stylesheet.ts';
 import { GOOGLE_AUTH_URL } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN } from '../src/stack.ts';
-import { LINUX_CI, RELAY_FIXED_ROUTE, chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
+import { RELAY_FIXED_ROUTE, chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -89,15 +89,11 @@ function expectEachSlotOnce(writes: { id: string; status: number }[]): void {
 
 const line = (popup: Page) => popup.locator('#load-failed');
 
-/**
- * Whether a reload brings back a page whose preloaded chunks failed, as this harness fails them. Not in WebKit with
- * `route.abort` or a 503 (seen building D1118, 2026-12-16): WebKit then reuses a failed `<link rel="modulepreload">`
- * from its memory cache while the page that preloaded it is alive, and the reloaded page takes the failure again
- * without asking. With real dropped sockets the button's reload (a third load) did recover in WebKit (PR 481's
- * review); a hand check in Safari is pending, a follow-up of D1118. Here WebKit's case checks what the harness shows:
- * the one reload, the line, nothing looping and the app's call pending. Chromium and Firefox recover.
- */
-const reloadRecoversChunks = (browserName: string): boolean => browserName !== 'webkit';
+// WebKit keeps a failed script or `modulepreload` in its memory cache and can hand it, without asking, to the next
+// load of the same URL: the reloaded page then fails again. The watcher's reloads (its one reload and each Try again)
+// first ask for each of the page's own files once more, which replaces what WebKit kept (load-watch.ts `fresh`), so a
+// reload recovers in all three browsers. The first load of a window is unchanged: a new window may still take a closed
+// one's kept failures in WebKit, and then its one reload recovers.
 
 /** The line, with its words and button. */
 async function expectLine(popup: Page): Promise<void> {
@@ -106,7 +102,7 @@ async function expectLine(popup: Page): Promise<void> {
   await expect(line(popup).getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
 }
 
-test('the incident: the callback’s scripts fail on its first load; it reloads once and the sign-in completes', async ({ page, context, browserName }) => {
+test('the incident: the callback’s scripts fail on its first load; it reloads once and the sign-in completes', async ({ page, context }) => {
   const app = await newApp();
   expect(await openPartner(page, app)).toBe('ok');
   const fail = await failLoads(context, { path: '/login/callback', kind: 'script', loads: 'first' });
@@ -114,16 +110,6 @@ test('the incident: the callback’s scripts fail on its first load; it reloads 
   const popupP = page.waitForEvent('popup');
   await clickAction(page, 'login', 'login');
   const popup = await popupP;
-  if (!reloadRecoversChunks(browserName)) {
-    await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
-    await popup.locator('#account-0').click();
-    await expectLine(popup);
-    await popup.waitForTimeout(3_000);
-    expect(fail.loads()).toBe(2);
-    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
-    expect(writes).toEqual([]);
-    return;
-  }
   await chooseAccount(popup);
   const addresses = await okValue<{ stellar: string; evm: string }>(page, 'login');
   expect(addresses.evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
@@ -134,7 +120,7 @@ test('the incident: the callback’s scripts fail on its first load; it reloads 
   expect(popup.isClosed()).toBe(true);
 });
 
-test('the callback’s scripts fail on every load: one reload, then the line; the sign-in waits, and Try again completes it', async ({ page, context, browserName }) => {
+test('the callback’s scripts fail on every load: one reload, then the line; the sign-in waits, and Try again completes it', async ({ page, context }) => {
   const app = await newApp();
   expect(await openPartner(page, app)).toBe('ok');
   const fail = await failLoads(context, { path: '/login/callback', kind: 'script', loads: 'all' });
@@ -151,23 +137,13 @@ test('the callback’s scripts fail on every load: one reload, then the line; th
   expect(await peek(page, 'login')).toEqual({ state: 'pending' });
   expect(writes).toEqual([]);
   fail.stop();
-  if (!reloadRecoversChunks(browserName)) {
-    // Under route.abort the button's reload takes WebKit's kept failures again: the line, one more load, nothing
-    // written (with real dropped sockets it may recover: reloadRecoversChunks).
-    await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
-    await expect.poll(() => fail.loads()).toBe(3);
-    await expectLine(popup);
-    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
-    expect(writes).toEqual([]);
-    return;
-  }
   // The network is back; the person presses Try again: the page starts, and the sign-in completes.
   await clickClosing(popup, '#load-failed button', 30_000);
   expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
   expectEachSlotOnce(writes);
 });
 
-test('/login’s scripts fail on its first load: it reloads and the chooser comes inside the 15 s connect limit', async ({ page, context, browserName }) => {
+test('/login’s scripts fail on its first load: it reloads and the chooser comes inside the 15 s connect limit', async ({ page, context }) => {
   const app = await newApp();
   expect(await openPartner(page, app)).toBe('ok');
   const fail = await failLoads(context, { path: '/login', kind: 'script', loads: 'first' });
@@ -175,13 +151,6 @@ test('/login’s scripts fail on its first load: it reloads and the chooser come
   const popupP = page.waitForEvent('popup');
   await clickAction(page, 'login', 'login');
   const popup = await popupP;
-  if (!reloadRecoversChunks(browserName)) {
-    await expectLine(popup);
-    expect(fail.loads()).toBe(2);
-    // The SDK ends it at its 15 s connect limit, as before: the window never said hello.
-    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
-    return;
-  }
   await chooseAccount(popup);
   expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
   expect(fail.aborted()).toBeGreaterThan(0);
@@ -189,18 +158,12 @@ test('/login’s scripts fail on its first load: it reloads and the chooser come
   expect(Date.now() - started).toBeLessThan(15_000);
 });
 
-test('/approve’s scripts fail on its first load: it reloads, the request shows, and Approve signs it once', async ({ page, context, browserName }) => {
+test('/approve’s scripts fail on its first load: it reloads, the request shows, and Approve signs it once', async ({ page, context }) => {
   await openPartner(page, await newApp());
   await login(page);
   const fail = await failLoads(context, { path: '/approve', kind: 'script', loads: 'first' });
   await runAction(page, 'sig', 'personalSign', 'hello');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  if (!reloadRecoversChunks(browserName)) {
-    await expectLine(popup);
-    expect(fail.loads()).toBe(2);
-    expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
-    return;
-  }
   await approve(popup);
   expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
   expect(fail.aborted()).toBeGreaterThan(0);
@@ -227,15 +190,15 @@ test('/approve’s scripts fail every time: the line; the request waits; closed,
   fail.stop();
   await expect(launcher(page).getByRole('button', { name: 'Review in Journear Passport' })).toBeVisible();
   expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
-  // Under route.abort WebKit may still hold the closed window's failures for a new one (reloadRecoversChunks).
-  if (!reloadRecoversChunks(browserName)) return;
   const again = await clickLauncher(page, 'Review in Journear Passport');
   await approve(again);
   expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
-  expect(fail.loads()).toBe(3);
+  // The new window's first load. WebKit may hand it the closed window's kept failures; its one reload then recovers.
+  if (browserName === 'webkit') expect([3, 4]).toContain(fail.loads());
+  else expect(fail.loads()).toBe(3);
 });
 
-test('the Safari hand check (D1128, D1155): a request on show, a reload whose scripts fail, the line; the network back, Try again shows the same request, still pending, and it signs once', async ({ page, context, browserName }) => {
+test('the Safari hand check (D1128, D1155): a request on show, a reload whose scripts fail, the line; the network back, Try again shows the same request, still pending, and it signs once', async ({ page, context }) => {
   await openPartner(page, await newApp());
   await login(page);
   // As the demo's sign button does: the window opened in the click, with the request on show.
@@ -255,20 +218,59 @@ test('the Safari hand check (D1128, D1155): a request on show, a reload whose sc
   fail.stop();
   await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
   await expect.poll(() => fail.loads()).toBe(3);
-  // WebKit can take the third load's scripts from the failures it kept: the window still says "Couldn't load." after
-  // Try again. Seen on Linux WebKit on GitHub CI (2026-12-21, run 50799974984) and, under load, about 1 run in 11 in
-  // macOS WebKit here. Skipped on Linux CI's WebKit only; Safari checks are paused until mainnet prep.
-  if (LINUX_CI && browserName === 'webkit') {
-    test.info().annotations.push({ type: 'skip', description: 'WebKit can keep the failed scripts for the Try again load (seen on Linux CI, now and then on macOS): revisit at mainnet prep' });
-    return;
-  }
-  // WebKit too: here the files that failed are the page's own module and chunks after a healthy first load, not a
-  // failed `modulepreload` it keeps (reloadRecoversChunks), so Try again brings the page back in all three.
+  // In all three browsers, WebKit too. Before Try again asked for the page's files once more, WebKit could hand the
+  // third load the failures it kept, and the window still said "Couldn't load." (Linux WebKit on GitHub CI, and about 1
+  // run in 11 in macOS WebKit under load): see the note above the line helpers.
   // The same request, again in the same window: the only call the page made, so Approve signs that one.
   await expect(popup.getByText('hand check').first()).toBeVisible();
   await approve(popup);
   expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
   await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+});
+
+test('Try again asks for the page’s own files once more, and a changed copy of its scripts is still refused: the line again, the request pending', async ({ page, context }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  const fail = await failLoads(context, { path: '/approve', kind: 'script', loads: 'all' });
+  await runAction(page, 'sig', 'personalSign', 'tampered');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  await expectLine(popup);
+  expect(fail.loads()).toBe(2);
+  // The watcher's own requests for the files: images of the build's tags' URLs, never anything else.
+  const fresh: string[] = [];
+  context.on('request', (r) => {
+    if (r.resourceType() === 'image' && r.url().startsWith(`${AUTH_ORIGIN}/assets/`)) fresh.push(new URL(r.url()).pathname);
+  });
+  const own = await popup.evaluate(() => [...document.querySelectorAll('script[data-hana], link[data-hana]')].map((t) => ({ url: new URL((t as HTMLScriptElement).src || (t as HTMLLinkElement).href).pathname, integrity: t.getAttribute('integrity') })));
+  expect(own.length).toBeGreaterThan(1);
+  expect(own.every((t) => /^sha384-/u.test(t.integrity ?? ''))).toBe(true);
+  // The network back, but every script the page loads comes changed (one byte added): its integrity value refuses it.
+  fail.stop();
+  let changed = 0;
+  await context.route(`${AUTH_ORIGIN}/assets/**`, async (route) => {
+    const req = route.request();
+    let path = '';
+    try {
+      path = new URL(req.frame().url()).pathname;
+    } catch {
+      // No frame: not a page's request.
+    }
+    if (path !== '/approve' || req.resourceType() !== 'script') return route.fallback();
+    const res = await route.fetch();
+    changed += 1;
+    await route.fulfill({ response: res, body: `${await res.text()}\n;` });
+  });
+  await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => fail.loads()).toBe(3);
+  await expect.poll(() => changed).toBeGreaterThan(0);
+  await expectLine(popup);
+  await popup.waitForTimeout(2_000);
+  expect(fail.loads()).toBe(3);
+  expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
+  // One request per own file, at the tag's own URL; the reloaded page's tags carry the same integrity values.
+  expect([...new Set(fresh)].sort()).toEqual([...new Set(own.map((t) => t.url))].sort());
+  const after = await popup.evaluate(() => [...document.querySelectorAll('script[data-hana], link[data-hana]')].map((t) => ({ url: new URL((t as HTMLScriptElement).src || (t as HTMLLinkElement).href).pathname, integrity: t.getAttribute('integrity') })));
+  expect(after).toEqual(own);
 });
 
 test('the stylesheet fails on /login’s first load: one reload, then a styled page', async ({ page, context }) => {

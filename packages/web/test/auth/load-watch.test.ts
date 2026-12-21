@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOAD_FAILED_ID, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_WATCH_ATTR, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, LOAD_STYLE_WAIT_MS, startPage } from '../../src/auth/load-watch.ts';
+import { LOAD_FAILED_ID, LOAD_FRESH_WAIT_MS, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_WATCH_ATTR, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, LOAD_STYLE_WAIT_MS, startPage } from '../../src/auth/load-watch.ts';
 
 type Listener = (e: unknown) => void;
 
@@ -36,11 +36,11 @@ function storage(fail: 'none' | 'read' | 'write' = 'none'): Storage & { map: Map
 }
 
 /** One page load: the watcher's text run against fake globals, and the page's elements. */
-function load(opts: { path?: string; store?: Storage & { map: Map<string, string> }; online?: boolean; lineInDom?: boolean; style?: StyleState } = {}) {
+function load(opts: { path?: string; store?: Storage & { map: Map<string, string> }; online?: boolean; lineInDom?: boolean; style?: StyleState; own?: OwnTag[]; images?: boolean } = {}) {
   const store = opts.store ?? storage();
   const win: Record<string, unknown> & { listeners: { type: string; fn: Listener; capture: unknown }[] } = {
     listeners: [],
-    location: { pathname: opts.path ?? '/login/callback', reload: vi.fn() },
+    location: { pathname: opts.path ?? '/login/callback', origin: ORIGIN, href: `${ORIGIN}${opts.path ?? '/login/callback'}`, reload: vi.fn() },
     sessionStorage: store,
     addEventListener(type: string, fn: Listener, capture?: unknown) {
       win.listeners.push({ type, fn, capture });
@@ -115,6 +115,17 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
       b.click();
     },
   };
+  // The page's own tags (the build's `data-hana` ones), as `querySelectorAll` gives them; and the images the watcher makes.
+  const selectAll: string[] = [];
+  if (opts.own) (doc as Record<string, unknown>).querySelectorAll = (sel: string) => (selectAll.push(sel), opts.own);
+  const images: FakeImage[] = [];
+  if (opts.images ?? opts.own !== undefined)
+    win.Image = function FakeImageCtor(this: FakeImage) {
+      this.src = '';
+      this.onload = null;
+      this.onerror = null;
+      images.push(this);
+    };
   win.document = doc;
   const nav = { onLine: opts.online ?? true };
   // The page's globals, as the browser gives them to an inline classic script.
@@ -145,7 +156,7 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
     startPage(win as never, fn);
     return fn;
   };
-  return { win, store, reload, line, button, nav, fail, goOnline, domReady, styleLoads, styleFails, setStyle, start, link, linkListeners, queries, state: () => win.__hanaLoad as { failed: boolean; started: boolean } };
+  return { win, store, reload, line, button, nav, images, selectAll, fail, goOnline, domReady, styleLoads, styleFails, setStyle, start, link, linkListeners, queries, state: () => win.__hanaLoad as { failed: boolean; started: boolean } };
 }
 
 /**
@@ -156,6 +167,43 @@ type StyleState = 'loaded' | 'none' | 'empty' | 'unreadable' | 'missing';
 
 /** An element as the browser has it: its node name, properties and attributes (the build's carry `data-hana`). */
 const el = (props: Record<string, unknown>, attrs: readonly string[] = [LOAD_WATCH_ATTR]) => ({ ...props, hasAttribute: (a: string) => attrs.includes(a) });
+/** A fake `Image`: the watcher sets its handlers, then its `src`. */
+interface FakeImage {
+  src: string;
+  onload: (() => void) | null;
+  onerror: (() => void) | null;
+}
+
+/** The test page's origin. */
+const ORIGIN = 'https://auth.example';
+
+/** One of the build's own tags as the browser has it (absolute `src`/`href`), with spies on any attribute write. */
+interface OwnTag {
+  nodeName: string;
+  src?: string;
+  href?: string;
+  rel?: string;
+  integrity: string;
+  setAttribute: ReturnType<typeof vi.fn>;
+  removeAttribute: ReturnType<typeof vi.fn>;
+}
+
+const ownTag = (nodeName: string, url: string, rel?: string): OwnTag => ({
+  nodeName,
+  ...(nodeName === 'SCRIPT' ? { src: url } : { href: url, rel }),
+  integrity: `sha384-${'A'.repeat(64)}`,
+  setAttribute: vi.fn(),
+  removeAttribute: vi.fn(),
+});
+
+/** The page's own tags as pageHtml writes them: stylesheet, modulepreload chunks, module. */
+const ownTags = (): OwnTag[] => [
+  ownTag('LINK', `${ORIGIN}/assets/auth-AAAAAAAA.css`, 'stylesheet'),
+  ownTag('LINK', `${ORIGIN}/assets/chunks/chunk-BBBBBBBB.js`, 'modulepreload'),
+  ownTag('LINK', `${ORIGIN}/assets/chunks/chunk-CCCCCCCC.js`, 'modulepreload'),
+  ownTag('SCRIPT', `${ORIGIN}/assets/approve-DDDDDDDD.js`),
+];
+
 const SCRIPT = el({ nodeName: 'SCRIPT', type: 'module', src: '/assets/callback-AAAAAAAA.js' });
 const STYLESHEET = el({ nodeName: 'LINK', rel: 'stylesheet', href: '/assets/auth-AAAAAAAA.css' });
 
@@ -493,8 +541,13 @@ describe('D1118: the load watcher', () => {
   });
 
   it('its source never names the fragment, postMessage, fetch, the opener, a timer-free reload loop or anything to evaluate', () => {
-    for (const word of ['hash', 'postMessage', 'fetch', 'opener', 'XMLHttpRequest', 'sendBeacon', 'eval', 'Function', 'import(', 'innerHTML', 'write(', 'localStorage', 'cookie', 'href', 'replace(', 'assign(', 'open('])
+    for (const word of ['hash', 'postMessage', 'fetch', 'opener', 'XMLHttpRequest', 'sendBeacon', 'eval', 'Function', 'import(', 'innerHTML', 'write(', 'localStorage', 'cookie', 'replace(', 'assign(', 'open('])
       expect(LOAD_WATCH_JS, word).not.toContain(word);
+    // It reads its own tags' `href` (the retry's requests) but never navigates by one: no `location.href`, no `href` set.
+    expect(LOAD_WATCH_JS).not.toMatch(/location\.href|\.href\s*=(?!=)/u);
+    // Its only requests: images of its own tags' URLs (an `Image` whose `src` it sets), once a retry is under way.
+    expect(LOAD_WATCH_JS.match(/new I\(\)/gu)).toHaveLength(1);
+    expect(LOAD_WATCH_JS.match(/\.src=/gu)).toHaveLength(1);
     // Plain ES5 in one line of printable ASCII (its bytes are what the hash covers).
     expect(LOAD_WATCH_JS).toMatch(/^[\x20-\x7e]+$/u);
     expect(LOAD_WATCH_JS).not.toMatch(/=>|\blet\b|\bconst\b|`|\bclass\b/u);
@@ -529,5 +582,122 @@ describe('D1118: every entry calls startPage before anything else', () => {
       expect(body.split('\n').every((l) => l === '' || l.startsWith('  ')), file).toBe(true);
       expect(src.match(/startPage\(/gu), file).toHaveLength(1);
     }
+  });
+});
+
+describe('the retry asks for the page’s own files once more before it reloads', () => {
+  const settle = (imgs: FakeImage[], how: 'onload' | 'onerror' = 'onerror') => imgs.forEach((m) => m[how]?.());
+
+  it('the first load is unchanged: a healthy page, and a failure before the retry’s wait, ask for nothing', () => {
+    const own = ownTags();
+    const healthy = load({ own });
+    healthy.start();
+    expect(healthy.images).toEqual([]);
+    expect(healthy.selectAll).toEqual([]);
+    const failing = load({ own });
+    failing.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS - 1);
+    expect(failing.images).toEqual([]);
+    expect(failing.reload).not.toHaveBeenCalled();
+  });
+
+  it('the one reload: one image request per own tag, at its own URL; the reload once all have answered', () => {
+    const own = ownTags();
+    const p = load({ own });
+    p.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    expect(p.selectAll).toEqual([`script[${LOAD_WATCH_ATTR}],link[${LOAD_WATCH_ATTR}]`]);
+    expect(p.images.map((m) => m.src)).toEqual(own.map((t) => t.src ?? t.href));
+    expect(p.reload).not.toHaveBeenCalled();
+    settle(p.images.slice(0, 3));
+    expect(p.reload).not.toHaveBeenCalled();
+    // A JavaScript file is no image: an `error` is the usual answer, a `load` counts the same.
+    p.images[3]!.onload!();
+    expect(p.reload).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(LOAD_FRESH_WAIT_MS * 2);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Try again: the same requests, then the reload; each click its own round', () => {
+    const store = storage();
+    const own = ownTags();
+    load({ store, own }).fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    const again = load({ store, own });
+    again.fail(SCRIPT);
+    expect(again.line.hidden).toBe(false);
+    expect(again.images).toEqual([]);
+    again.button.click();
+    expect(again.images.map((m) => m.src)).toEqual(own.map((t) => t.src ?? t.href));
+    expect(again.reload).not.toHaveBeenCalled();
+    settle(again.images);
+    expect(again.reload).toHaveBeenCalledTimes(1);
+    again.button.click();
+    expect(again.images).toHaveLength(own.length * 2);
+    settle(again.images.slice(own.length), 'onload');
+    expect(again.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('requests that never answer: the reload at LOAD_FRESH_WAIT_MS, once; a late answer reloads nothing more', () => {
+    const p = load({ own: ownTags() });
+    p.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS + LOAD_FRESH_WAIT_MS - 1);
+    expect(p.reload).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+    settle(p.images);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('integrity still applies: the tags are left as built, and the reload loads the same page (no new URL)', () => {
+    const own = ownTags();
+    const before = own.map((t) => ({ src: t.src, href: t.href, integrity: t.integrity }));
+    const p = load({ own });
+    p.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    settle(p.images);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+    expect(p.reload).toHaveBeenCalledWith();
+    expect(own.map((t) => ({ src: t.src, href: t.href, integrity: t.integrity }))).toEqual(before);
+    for (const t of own) {
+      expect(t.setAttribute).not.toHaveBeenCalled();
+      expect(t.removeAttribute).not.toHaveBeenCalled();
+    }
+    expect((p.win.location as { href: string }).href).toBe(`${ORIGIN}/login/callback`);
+    // The requests carry the tags' URLs exactly: no query, nothing added.
+    expect(p.images.every((m) => !m.src.includes('?') && !m.src.includes('#'))).toBe(true);
+  });
+
+  it('only the page’s own origin: a tag naming another origin is not asked for', () => {
+    const own = [...ownTags(), ownTag('SCRIPT', 'https://elsewhere.example/assets/x.js'), ownTag('SCRIPT', `${ORIGIN}.evil.example/assets/y.js`)];
+    const p = load({ own });
+    p.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    expect(p.images.map((m) => m.src)).toEqual(ownTags().map((t) => t.src ?? t.href));
+    settle(p.images);
+    expect(p.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('without Image, or with no own tags: the reload at once, as before', () => {
+    const noImage = load({ own: ownTags(), images: false });
+    noImage.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    expect(noImage.reload).toHaveBeenCalledTimes(1);
+    const noTags = load({ own: [] });
+    noTags.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    expect(noTags.images).toEqual([]);
+    expect(noTags.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offline, then `online`: the requests, then the reload', () => {
+    const p = load({ own: ownTags(), online: false });
+    p.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS + 1_000);
+    expect(p.images).toEqual([]);
+    p.goOnline();
+    expect(p.images).toHaveLength(4);
+    settle(p.images);
+    expect(p.reload).toHaveBeenCalledTimes(1);
   });
 });

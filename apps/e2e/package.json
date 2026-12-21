@@ -8,7 +8,7 @@
   "scripts": {
     "build": "tsx src/build.ts",
     "serve": "tsx src/server/main.ts",
-    "e2e": "playwright test",
+    "e2e": "tsx ../../packages/web/scripts/gen-envs.ts && playwright test",
     "e2e:install": "playwright install --with-deps chromium webkit firefox",
     "test": "vitest run",
     "typecheck": "tsx ../../packages/web/scripts/gen-envs.ts && tsc --noEmit",

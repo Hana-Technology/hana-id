@@ -8,26 +8,65 @@
 // as long as one on the short, so it was likelier to be cut by the scheduler in every round, while the short text's
 // best round still fitted in a quiet moment; and wall-clock time counts the time the thread waits for a core.
 
-/** This thread's CPU time in ms (user and system): time spent waiting for a core isn't counted. */
-const cpuNow: () => number =
-  typeof process.threadCpuUsage === 'function'
-    ? () => {
-        const u = process.threadCpuUsage();
-        return (u.user + u.system) / 1_000;
-      }
-    : () => performance.now(); // Node 22 before 22.19 has no per-thread figure: wall clock, as before
+// 2026-12-21: on GitHub's Linux runners both tests ran past their 30 s (about 140 and 115 s for the two tests' files,
+// 1.5 s each on the dev Mac). Linux's per-thread figure (getrusage RUSAGE_THREAD, behind process.threadCpuUsage) moves
+// only at the scheduler's tick, every 1 to 4 ms, where macOS's moves by the microsecond. Sizing a sample, a call well
+// under a tick read as 0 ms, so it was repeated 2,000 times instead of the few that fill 2 ms, a long text's thousand
+// times longer than meant; and a 2 ms sample on a 4 ms clock reads 0 or 4. The clock is now the first of the three
+// below whose readings move in steps of at most FINE_MS, measured where it runs: Linux's whole-process figure
+// (RUSAGE_SELF) brings the running thread's time up to date when read, so it is fine there.
+
+/** A clock in ms. */
+export type Clock = { readonly name: string; readonly now: () => number };
+
+/** The steps a clock's readings move in, in ms: the median of five, or Infinity if it doesn't move within `budgetMs`. */
+export function resolutionMs(now: () => number, budgetMs = 50): number {
+  const steps: number[] = [];
+  let last = now();
+  const end = performance.now() + budgetMs;
+  while (steps.length < 5 && performance.now() < end) {
+    const t = now();
+    if (t !== last) {
+      steps.push(t - last);
+      last = t;
+    }
+  }
+  if (steps.length < 5) return Number.POSITIVE_INFINITY;
+  return steps.sort((a, b) => a - b)[2]!;
+}
+
+/** A clock whose steps are at most this, in ms, times a 2 ms sample to within a few per cent. */
+export const FINE_MS = 0.05;
+
+/** The first of `clocks` whose steps are at most FINE_MS; the last one otherwise. */
+export function pickClock(clocks: readonly Clock[], resolution: (now: () => number) => number = resolutionMs): Clock {
+  return clocks.find((c) => resolution(c.now) <= FINE_MS) ?? clocks[clocks.length - 1]!;
+}
+
+const cpuMs = (u: NodeJS.CpuUsage): number => (u.user + u.system) / 1_000;
+
+/**
+ * This thread's CPU time (time spent waiting for a core isn't counted; macOS), else this process's (Linux: its other
+ * threads, the garbage collector's helpers, weigh on every function alike), else the wall clock (Node 22 before 22.19
+ * has no per-thread figure).
+ */
+export const CLOCK: Clock = pickClock([
+  ...(typeof process.threadCpuUsage === 'function' ? [{ name: 'thread CPU', now: () => cpuMs(process.threadCpuUsage()) }] : []),
+  { name: 'process CPU', now: () => cpuMs(process.cpuUsage()) },
+  { name: 'wall', now: () => performance.now() },
+]);
 
 /** About how long one timed sample runs, in ms of CPU time: long enough for the timer, short enough to be cut rarely. */
 const SAMPLE_MS = 2;
 const ROUNDS = 9;
 
 /**
- * The cost of one call of each of `fs`, in ms of this thread's CPU time: the best of nine samples each. Every function
- * is first called twice (its first, unoptimised calls), then sized: a sample repeats it as many times as fill about
+ * The cost of one call of each of `fs`, in ms of CPU time (`cpuNow`, CLOCK's by default): the best of nine samples
+ * each. Every function is first called twice (its first, unoptimised calls), then sized: a sample repeats it as many times as fill about
  * 2 ms, so a sample on a long text and one on a short text run about as long and are as likely to be disturbed. The
  * functions are sampled in turn within each round, the order swapped every round.
  */
-export function perCallCosts(fs: readonly (() => unknown)[]): number[] {
+export function perCallCosts(fs: readonly (() => unknown)[], cpuNow: () => number = CLOCK.now): number[] {
   const repeats = fs.map((f) => {
     f();
     f();

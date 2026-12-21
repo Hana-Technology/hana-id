@@ -17,7 +17,7 @@
 // The layouts (the account discriminators and field orders) are the ones the programs' own published interfaces name,
 // each held to the bytes read on 2026-12-18: an interface is not evidence of what the code does (docs/program-review.md),
 // only of how to name the bytes, and a layout that stops fitting the bytes fails the check.
-import { sha256 } from '@noble/hashes/sha256';
+import { createHash } from 'node:crypto';
 import { bytesToHex } from '@noble/hashes/utils';
 import { solanaProgramAddress } from '@hana-id/core';
 import { ProgramReadError, type ProgramIo, providerLabel, rpc } from './program-rpc.ts';
@@ -193,7 +193,8 @@ export function programDataOf(a: SolanaAccountRead | null, address: string): Sol
   else if (tag === 0) upgradeAuthority = null;
   else return bad(`${address}: an upgrade authority out of shape`);
   const code = a.data.subarray(SOLANA_PROGRAM_DATA_HEAD_BYTES);
-  return { lastDeploySlot: Number(slot), upgradeAuthority, size: a.data.length, codeSha256: bytesToHex(sha256(code)), head: bytesToHex(a.data.subarray(0, SOLANA_PROGRAM_DATA_HEAD_BYTES)), code };
+  // Node's own SHA-256: the three programs' code is 2.7 MB a provider, about ten times slower to hash in JavaScript.
+  return { lastDeploySlot: Number(slot), upgradeAuthority, size: a.data.length, codeSha256: createHash('sha256').update(code).digest('hex'), head: bytesToHex(a.data.subarray(0, SOLANA_PROGRAM_DATA_HEAD_BYTES)), code };
 }
 
 /** The gate's 45-byte head (hex) for a recorded program: kind 3, the slot, the authority. What SODAX_SOLANA_UPGRADE_PINS holds. */

@@ -169,6 +169,12 @@ const SOLANA_REPLAY = solanaReplay(NOW_S);
 // Every full check now reads Solana's three programs whole (about 1.6 MB as base64 per provider): the tests that run
 // dozens of checks take a second or two alone, more beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
+/**
+ * For a test that runs one full check per hub asset token (over a dozen, each reading every network, Solana's 3.2 MB
+ * of answers included): a few seconds alone, and on a small machine running every package's tests at once about ten
+ * times that, past the file's 30 s.
+ */
+const PER_TOKEN_TIMEOUT_MS = 120_000;
 /** The Solana slot the check is recorded at: the lower of the two recorded providers' answers. */
 const SOLANA_SLOT = Math.min(...Object.values(SOLANA_FIXTURE.providers).map((p) => p.slot));
 /** The Sui checkpoint the check reads at: the lower of the two recorded providers'. */
@@ -735,7 +741,7 @@ describe('a difference from the record fails, on every provider that shows it', 
     await failsWith((h) => {
       for (const x of SONIC) h[x]!.evm!.storage.get(a.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
     }, new RegExp(`${a.id}: owner is ${OTHER} on ${SONIC_A}, the record says ${a.owner}`, 'u'));
-  });
+  }, PER_TOKEN_TIMEOUT_MS);
 
   it('the delivering asset manager: a change on Stellar names every other network’s entries too, a change on Base or Arbitrum every other network’s', async () => {
     const xlm = await check(world((h) => {
@@ -883,7 +889,7 @@ describe('a difference from the record fails, on every provider that shows it', 
       const r = await failsWith((h) => setWord(h, SONIC, a.proxy, OZ_OWNABLE_SLOT, word(OTHER)), new RegExp(`${a.id}: owner is ${OTHER} on ${SONIC_A}, the record says ${a.owner}`, 'u'));
       expect(r.failures.every((f) => f.startsWith(`reviewed-programs ${a.id}:`)), a.id).toBe(true);
     }
-  });
+  }, PER_TOKEN_TIMEOUT_MS);
 
   it('the hub wallet’s code: the two providers disagree, or one errs: fails, the check needs both', async () => {
     const NEW = '0x6666666666666666666666666666666666666666';

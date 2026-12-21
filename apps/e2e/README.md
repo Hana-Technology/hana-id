@@ -942,7 +942,10 @@ the sponsorship's events with their playbooks on Feed and notices and Security &
 status; the
 staff unlock and unsuppress (the issuer's routes, no admin page) in the audit log. Every page is watched: a console
 error, an uncaught error, a CSP violation or a cookie set by the Worker fails it, except WebKit's own `<select>` CSP
-report (D873 item 8). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
+report (D873 item 8) and, in Firefox, the line it logs when it cancels a font download itself because the partner
+console page was left for the next one while the font was arriving (`downloadable font: download failed`, with
+`status=2152398850`, `NS_BINDING_ABORTED`, for the console lane's own IBM Plex files only: any other status still
+fails; `tests/admin-fixtures.ts`). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
 
 ## Live mode: `pk_live_` apps
 

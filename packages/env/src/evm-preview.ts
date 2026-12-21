@@ -18,6 +18,13 @@ import { urlString, z } from './zod.ts';
  */
 export const PREVIEW_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 84532]);
 
+/**
+ * The staff mainnet demo's chains the window's preview may name (`evm.mainnet.preview`), by chain ID: exactly
+ * @hana-id/core's `PREVIEW_MAINNET_DEMO_CHAINS` (Base mainnet; Sonic mainnet joins it with the engine's Sonic support).
+ * Mainnets, never in PREVIEW_TEST_EVM_CHAIN_IDS. packages/web's gen-envs checks the two lists agree.
+ */
+export const PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS: readonly number[] = Object.freeze([8453]);
+
 /** One chain's two providers. */
 export const evmPreviewChainSchema = z
   .object({
@@ -45,10 +52,27 @@ export const evmPreviewSchema = z.preprocess((v, ctx) => {
   return v;
 }, evmPreviewShape);
 
-/** EVM wallet settings: gas sponsorship (D834, evm-sponsor.ts) and the transaction preview (D976). Each optional. */
-export const evmSchema = z.object({ sponsor: evmSponsorSchema.optional(), preview: evmPreviewSchema.optional() }).strict();
+/**
+ * `evm.mainnet`: the staff mainnet demo's mainnet settings. Today only `preview`, the window's preview on the demo's
+ * mainnets (evmMainnetPreviewProblems): the twin of `solana.mainnet.preview`, in the same shape as `evm.preview`.
+ * Absent (every manifest today): the window previews no mainnet request, fetches nothing for one, and its CSP names no
+ * mainnet provider.
+ */
+const evmMainnetShape = z.object({ preview: evmPreviewSchema.optional() }).strict();
+export const evmMainnetSchema = z.preprocess((v, ctx) => {
+  const path = forbiddenKeyPath(v);
+  if (path) ctx.addIssue({ code: 'custom', path, message: `evm.mainnet has a forbidden key ${String(path[path.length - 1])} at ${path.join('.')}` });
+  return v;
+}, evmMainnetShape);
+
+/**
+ * EVM wallet settings: gas sponsorship (D834, evm-sponsor.ts), the transaction preview on test networks (D976) and on
+ * the staff mainnet demo's mainnets (`mainnet.preview`). Each optional.
+ */
+export const evmSchema = z.object({ sponsor: evmSponsorSchema.optional(), preview: evmPreviewSchema.optional(), mainnet: evmMainnetSchema.optional() }).strict();
 
 export type EvmPreview = z.output<typeof evmPreviewShape>;
+export type EvmMainnet = z.output<typeof evmMainnetShape>;
 
 export interface EvmPreviewProblem {
   path: (string | number)[];
@@ -148,9 +172,73 @@ export function evmPreviewPinProblems(m: { name: string; network: string; evm?: 
     });
 }
 
-/** evmPreviewProblems as zod issues (the manifest schema's superRefine). */
-export function evmPreviewRules(m: Parameters<typeof evmPreviewProblems>[0], ctx: z.RefinementCtx): void {
-  for (const { path, message } of evmPreviewProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+type MainnetPreviewManifest = { name: string; network: string; evm?: { preview?: EvmPreview | undefined; mainnet?: EvmMainnet | undefined } | undefined };
+
+/**
+ * The rules of `evm.mainnet.preview` beyond its shape, as a list (empty = fine): the staff mainnet demo's, so only in a
+ * testnet dev env (`local*`, `sandbox*`: the vault and the window run the demo only in such a build); 1 to N chains,
+ * each one of the demo's (PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS, never a test network); each endpoint public and keyless
+ * (sponsorRpcUrlProblem: https, a DNS name, no credentials, path, query or fragment; a loopback host only in `local*`
+ * envs); the two endpoints of a chain different origins, and outside `local*` envs different registrable domains (two
+ * companies must agree); and outside `local*` envs no mainnet endpoint at an origin `evm.preview` names for a test
+ * network (one origin can't vouch for two networks). The Permit2 pins are checked at build and deploy
+ * (evmMainnetPreviewPinProblems): this package doesn't depend on core.
+ */
+export function evmMainnetPreviewProblems(m: MainnetPreviewManifest): EvmPreviewProblem[] {
+  const p = m.evm?.mainnet?.preview;
+  if (!p) return [];
+  const out: EvmPreviewProblem[] = [];
+  const at = (path: (string | number)[], message: string) => out.push({ path: ['evm', 'mainnet', 'preview', ...path], message });
+  if (m.network !== 'testnet') at([], `evm.mainnet.preview is the staff mainnet demo's, for a testnet env only (network ${m.network})`);
+  else if (!isDevEnv(m.name)) at([], `evm.mainnet.preview is the staff mainnet demo's, for a testnet dev env (local*, sandbox*) only: ${m.name} is not one`);
+  const ids = Object.keys(p.chains);
+  const most = PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS.length;
+  if (ids.length < 1 || ids.length > most) at(['chains'], `evm.mainnet.preview.chains has 1 to ${most} chain${most === 1 ? '' : 's'}`);
+  const local = isLocalEnv(m.name);
+  const testOrigins = new Set(Object.values(m.evm?.preview?.chains ?? {}).flatMap((c) => [safeOrigin(c.rpc), safeOrigin(c.rpcFallback)]));
+  for (const [id, c] of Object.entries(p.chains)) {
+    const f = (field: string, message: string) => at(['chains', id, field], `evm.mainnet.preview.chains.${id}.${field} ${message}`);
+    if (!PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS.includes(Number(id)) || PREVIEW_TEST_EVM_CHAIN_IDS.includes(Number(id))) at(['chains', id], `evm.mainnet.preview.chains: ${id} is not one of the staff mainnet demo's chains the preview covers (${PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS.join(', ')})`);
+    const rpcProblem = sponsorRpcUrlProblem(c.rpc, local);
+    if (rpcProblem) f('rpc', rpcProblem);
+    const fbProblem = sponsorRpcUrlProblem(c.rpcFallback, local);
+    if (fbProblem) f('rpcFallback', fbProblem);
+    if (rpcProblem || fbProblem) continue;
+    if (safeOrigin(c.rpc) === safeOrigin(c.rpcFallback)) f('rpcFallback', 'must be another endpoint (origin) than rpc: the window asks both and compares their answers');
+    else if (!local && safeSite(c.rpc) === safeSite(c.rpcFallback)) f('rpcFallback', `must be another provider (registrable domain) than rpc outside local* envs (both are ${safeSite(c.rpc)}): two companies must agree`);
+    if (!local) for (const field of ['rpc', 'rpcFallback'] as const) if (testOrigins.has(safeOrigin(c[field]))) f(field, 'is also a test network provider in evm.preview: a mainnet endpoint must be an origin of its own');
+  }
+  return out;
+}
+
+/**
+ * Why an env's `evm.mainnet.preview` can't be built or deployed, one message per problem (empty = fine, or no block):
+ * first, whatever the pins say, a block outside a testnet `local*`/`sandbox*` env (a caller handed a manifest that
+ * skipped the schema still can't build or deploy it); then every chain it names needs its Permit2 code hash in `pinned`
+ * (core's PERMIT2_CODE_HASHES, passed in), a keccak-256 in lowercase hex, and not in `awaiting` (core's
+ * PERMIT2_PINS_AWAITING_TECH_LEAD: a pin the Tech Lead hasn't re-derived), as evmPreviewPinProblems says for
+ * `evm.preview`. Run by the pages' build (packages/web gen-envs), the auth Worker's config (apps/api pages-wrangler)
+ * and deploy:env's pre-flight.
+ */
+export function evmMainnetPreviewPinProblems(m: MainnetPreviewManifest, pinned: Readonly<Record<number, string>>, awaiting: readonly number[]): string[] {
+  const p = m.evm?.mainnet?.preview;
+  if (!p) return [];
+  if (m.network !== 'testnet') return [`envs/${m.name}.json: evm.mainnet.preview is for a testnet env only (network ${m.network}): nothing is checked against the Permit2 pins until that is fixed`];
+  if (!isDevEnv(m.name)) return [`envs/${m.name}.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: ${m.name} is not one`];
+  return Object.keys(p.chains)
+    .sort((a, b) => Number(a) - Number(b))
+    .flatMap((id) => {
+      const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
+      if (pin === undefined) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
+      return [];
+    });
+}
+
+/** evmPreviewProblems and evmMainnetPreviewProblems as zod issues (the manifest schema's superRefine). */
+export function evmPreviewRules(m: MainnetPreviewManifest, ctx: z.RefinementCtx): void {
+  for (const { path, message } of [...evmPreviewProblems(m), ...evmMainnetPreviewProblems(m)]) ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
 }
 
 /** The pages' table (packages/web HanaEnv.evmPreview): per chain, the two endpoints, exactly as the manifest has them. */

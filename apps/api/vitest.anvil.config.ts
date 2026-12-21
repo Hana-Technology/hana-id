@@ -7,6 +7,7 @@
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
 import unitConfig from './vitest.config.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { NETWORK_TEARDOWN } from '../../scripts/vitest-network.mjs';
 
 export default defineConfig(async (env) => {
   const base = await (unitConfig as unknown as (e: typeof env) => Promise<ViteUserConfig>)(env);
@@ -17,7 +18,9 @@ export default defineConfig(async (env) => {
       ...verifyRetry(),
       ...base.test,
       include: ['test-anvil/**/*.test.ts'],
-      globalSetup: ['./test-anvil/setup/global.ts'],
+      // The unit config's Workers keep its outboundService (refuseOutbound: anvil is on the loopback, so it passes);
+      // NETWORK_TEARDOWN fails the run if a Worker's fetch reached a live host (scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN, './test-anvil/setup/global.ts'],
       fileParallelism: false,
       // A real node: mined-block waits, not sleeps, but a send's receipt wait and the alarms' RPC rounds add up.
       testTimeout: 60_000,

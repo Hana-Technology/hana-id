@@ -8,6 +8,12 @@ import { TEST_MANIFEST as ISSUER_MANIFEST } from '../email-issuer/scripts/gen-wr
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { DIRECTORY_TEST_STAFF } from './test/directory-staff.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { NETWORK_TEARDOWN, answerOutbound } from '../../scripts/vitest-network.mjs';
+
+// The Workers' outside calls: Google's JWKS (the API's governance status reads it, @hana-id/oidc publishedKeys, for
+// the status, monitoring and labels tests) answers 503, Google down, the state these tests were written against; every
+// other host is refused (scripts/vitest-network.mjs).
+const outbound = answerOutbound({ 'https://www.googleapis.com/oauth2/v3/certs': () => new Response('test stand-in: Google JWKS down', { status: 503 }) });
 
 // The admin Worker under test runs from its generated config (bindings, assets, cron), without Hyperdrive: the tests
 // swap in an in-memory ops store (src/ops.ts `opsSource`), and test-ops/ runs the store's SQL on PGlite. Its `API` and
@@ -69,11 +75,14 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: a fetch that leaves the Worker for a live host is refused (not a socket) (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
+          outboundService: outbound,
           bindings: { TEST_API_MIGRATIONS: apiMigrations, TEST_CONSOLE_MIGRATIONS: consoleMigrations, TEST_ISSUER_MIGRATIONS: issuerMigrations, TEST_ACCESS_JWK: JSON.stringify(accessKey.private), ...TEST_KEYS },
           d1Databases: { HOT_DB: HOT_DB_ID, CONSOLE_TEST_DB: CONSOLE_DB_ID, ISSUER_TEST_DB: ISSUER_DB_ID },
           workers: [
             {
               name: TEST_MANIFEST.cloudflare.workerName,
+              outboundService: outbound,
               modules: true,
               scriptPath: apiScript,
               compatibilityDate: COMPATIBILITY_DATE,
@@ -99,6 +108,7 @@ export default defineConfig(async () => {
             },
             {
               name: CONSOLE_MANIFEST.console!.workerName,
+              outboundService: outbound,
               modules: true,
               scriptPath: consoleScript,
               compatibilityDate: COMPATIBILITY_DATE,
@@ -135,6 +145,7 @@ export default defineConfig(async () => {
             },
             {
               name: ACCESS_WORKER,
+              outboundService: outbound,
               modules: true,
               scriptPath: here('./test/fake-access.js'),
               compatibilityDate: COMPATIBILITY_DATE,
@@ -147,6 +158,8 @@ export default defineConfig(async () => {
     test: {
       // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
       ...verifyRetry(),
+      // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN],
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 30_000,

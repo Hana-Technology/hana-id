@@ -38,8 +38,8 @@ const simCalls = (eps: readonly FakeEndpoint[]): SimCall[][] =>
     .map((b) => b.params[0].blockStateCalls.flatMap((blk) => blk.calls));
 
 describe('each chain’s per-transaction gas limit (MAX_TX_GAS)', () => {
-  it('the values and their sources: Sepolia 2^24 (EIP-7825), Base Sepolia and OP Sepolia the same, Arbitrum Sepolia 32,000,000 (Nitro), Sonic testnet the engine’s own 2^24, Base mainnet (the mainnet demo’s) as Base Sepolia', () => {
-    expect(MAX_TX_GAS).toEqual({ [SEPOLIA]: 16_777_216n, [BASE_SEPOLIA]: 16_777_216n, [OP_SEPOLIA]: 16_777_216n, [ARBITRUM_SEPOLIA]: 32_000_000n, [SONIC_TESTNET]: 16_777_216n, 8453: 16_777_216n });
+  it('the values and their sources: Sepolia 2^24 (EIP-7825), Base Sepolia and OP Sepolia the same, Arbitrum Sepolia 32,000,000 (Nitro), Sonic testnet the engine’s own 2^24, Base mainnet (the mainnet demo’s) as Base Sepolia, Sonic mainnet (the mainnet demo’s) as Sonic testnet', () => {
+    expect(MAX_TX_GAS).toEqual({ [SEPOLIA]: 16_777_216n, [BASE_SEPOLIA]: 16_777_216n, [OP_SEPOLIA]: 16_777_216n, [ARBITRUM_SEPOLIA]: 32_000_000n, [SONIC_TESTNET]: 16_777_216n, 8453: 16_777_216n, 146: 16_777_216n });
     expect(16_777_216n).toBe(1n << 24n);
     expect(Object.isFrozen(MAX_TX_GAS)).toBe(true);
   });

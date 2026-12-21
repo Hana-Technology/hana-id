@@ -1,0 +1,100 @@
+// The test calls: a fixed table, the only requests this page can make. Nothing here comes from the URL, the page or
+// the runner: each button sends exactly the request its row builds for the signed-in wallet. Every request is signed
+// only (eth_signTransaction, personal_sign), never broadcast, and each would be harmless if someone broadcast it: a
+// 0-value transfer to yourself, 1 wei wrapped into the chain's own WETH9, or a message.
+//
+// The runner (the live smoke test's Playwright project) clicks `[data-call="<id>"]` and reads the outcome from the same
+// button's `data-result` (page.ts). The ids are part of that contract: renaming one breaks the runner.
+import { HARMLESS_NOTES } from '@hana-id/core/evm-preview';
+import { LIVE_SMOKE_CHAIN_IDS } from './config.ts';
+
+export { LIVE_SMOKE_CHAIN_IDS };
+
+/** `deposit()`'s selector on WETH9 (keccak-256 of `deposit()`, first 4 bytes). */
+export const WETH9_DEPOSIT_SELECTOR = '0xd0e30db0';
+
+/** The message personal_sign signs: proves nothing, moves nothing. */
+export const TEST_MESSAGE = 'Journear Passport live smoke test (test networks): this signature proves nothing and moves nothing.';
+
+export type CallKind = 'unknown-call' | 'plain-send' | 'personal-sign';
+
+export interface TestCall {
+  /** The button's `data-call`: `unknown-call-<chain>`, `plain-send-<chain>` or `personal-sign`. */
+  id: string;
+  kind: CallKind;
+  /** The EVM chain the call is on; null for personal_sign (no chain, no provider call). */
+  chainId: number | null;
+  /** The button's text. */
+  label: string;
+}
+
+type Hex = `0x${string}`;
+
+/** EIP-1559 fields as eth_signTransaction takes them, fully filled, so the SDK makes no RPC call to fill them. */
+export interface TestEvmTx {
+  type: '0x2';
+  chainId: Hex;
+  nonce: '0x0';
+  gas: Hex;
+  maxFeePerGas: Hex;
+  maxPriorityFeePerGas: Hex;
+  to: string;
+  value: '0x0' | '0x1';
+  data: '0x' | typeof WETH9_DEPOSIT_SELECTOR;
+}
+
+export type CallRequest =
+  | { method: 'wallet_switchEthereumChain'; params: [{ chainId: Hex }] }
+  | { method: 'eth_signTransaction'; params: [TestEvmTx] }
+  | { method: 'personal_sign'; params: [Hex, string] };
+
+const CHAIN_NAMES: Readonly<Record<number, string>> = Object.freeze({ 84532: 'Base Sepolia', 11155111: 'Sepolia' });
+
+const quantity = (n: number | bigint): Hex => `0x${n.toString(16)}`;
+
+/** `0x` hex of the UTF-8 bytes (personal_sign's message parameter). */
+export const utf8Hex = (text: string): Hex => `0x${[...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+
+/** The chain's pinned WETH9 (@hana-id/core's harmless notes); throws for a chain without exactly one. */
+export function weth9On(chainId: number): string {
+  const notes = Object.hasOwn(HARMLESS_NOTES, chainId) ? (HARMLESS_NOTES[chainId] ?? []) : [];
+  const weth = notes.filter((n) => n.name === 'WETH9');
+  if (weth.length !== 1 || !weth[0]) throw new Error(`no single pinned WETH9 on chain ${chainId}`);
+  return weth[0].address;
+}
+
+/** The table: per chain the unknown call and the plain send, then one personal_sign. */
+export function testCalls(chainIds: readonly number[] = LIVE_SMOKE_CHAIN_IDS): TestCall[] {
+  const calls: TestCall[] = [];
+  for (const id of chainIds) {
+    const name = CHAIN_NAMES[id];
+    if (!name) throw new Error(`chain ${id} is not a live smoke chain`);
+    calls.push({ id: `unknown-call-${id}`, kind: 'unknown-call', chainId: id, label: `Unknown call on ${name} (1 wei into WETH9)` });
+    calls.push({ id: `plain-send-${id}`, kind: 'plain-send', chainId: id, label: `Plain send on ${name} (0 to yourself)` });
+  }
+  calls.push({ id: 'personal-sign', kind: 'personal-sign', chainId: null, label: 'Sign a message' });
+  return calls;
+}
+
+const isAddress = (a: string): boolean => /^0x[0-9a-fA-F]{40}$/u.test(a);
+
+/**
+ * The requests one click sends, in order, for the wallet `self`: a chain switch then the transaction, or the message.
+ * Fees as the demo's test send: 1 gwei max, 0.1 gwei tip, nonce 0.
+ */
+export function callRequests(call: TestCall, self: string): CallRequest[] {
+  if (!isAddress(self)) throw new Error('self must be a 0x address');
+  if (call.kind === 'personal-sign') return [{ method: 'personal_sign', params: [utf8Hex(TEST_MESSAGE), self] }];
+  if (call.chainId === null) throw new Error(`${call.id} needs a chain`);
+  const chainId = quantity(call.chainId);
+  const fees = { type: '0x2', chainId, nonce: '0x0', maxFeePerGas: quantity(1_000_000_000), maxPriorityFeePerGas: quantity(100_000_000) } as const;
+  const tx: TestEvmTx =
+    call.kind === 'unknown-call'
+      ? // WETH9 deposit() costs about 45 000 gas; 100 000 leaves room on both chains.
+        { ...fees, gas: quantity(100_000), to: weth9On(call.chainId), value: '0x1', data: WETH9_DEPOSIT_SELECTOR }
+      : { ...fees, gas: quantity(21_000), to: self, value: '0x0', data: '0x' };
+  return [
+    { method: 'wallet_switchEthereumChain', params: [{ chainId }] },
+    { method: 'eth_signTransaction', params: [tx] },
+  ];
+}

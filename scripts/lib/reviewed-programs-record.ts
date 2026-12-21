@@ -863,7 +863,7 @@ const NETWORKS = {
 
 /**
  * The Squads v4 program itself, whose code decides what Sodax's Solana multisig lets its members do: new code there
- * could move everything the vault holds with no vote. Squads Protocol's, not Sodax's, so it isn't trusted (D1215): any
+ * could move everything the vault holds with no vote. Squads Protocol's, not Sodax's, so it isn't trusted: any
  * difference fails the check, a note never. Read 2026-12-21 at about slot 484,039,117 from PublicNode and the Solana
  * Foundation, agreeing: frozen (no upgrade authority) since it was last deployed, in slot 302,582,236, so nothing
  * should ever change; any change fails.

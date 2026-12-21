@@ -1213,13 +1213,14 @@ describe('the safety rules over every fixture × every outcome', () => {
   const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])], ['the most rows', MAX_ROWS]];
 
   /** Renders `decoded` with the window's own preview (its slot shown at `outcome`), and without; `notes`: with the page's own notes. */
-  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading', notes = false): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
+  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading', notes = false, plainToo = true): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
     const d = dom(document);
     const base = { envNetwork: 'testnet' as const, testApp: notes, ...(notes ? { testAppNoteHere: true } : {}), address: ME, parentOrigin: PARTNER };
     // Journear's own notes (the out-of-policy line, say), built afresh for each render.
     const ctxOf = () => ({ ...base, ...(notes ? { notes: [d.h('div', { class: 'jp-alert jp-alert-warning own-note' }, 'This request is outside the app’s accepted policy.')] } : {}) });
     const ctx = ctxOf();
-    const plain = renderApproval(d, decoded, 'SwapDemo', ctx);
+    // `plainToo` false: a test that reads only the window with its preview skips the plain one (an empty div).
+    const plain = plainToo ? renderApproval(d, decoded, 'SwapDemo', ctx) : d.h('div', {});
     let summary: ApprovalSummary | null = null;
     const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [84532, 11155111], source: () => null, now: () => T0, onAdded: () => undefined });
     let shown: ReturnType<typeof previewSlot> | null = null;
@@ -1399,24 +1400,30 @@ describe('the safety rules over every fixture × every outcome', () => {
     }
   });
 
-  it.each(FIXTURES)('D1 of D1076: nothing a collection says about itself reaches the window: no picture, link, frame or style in the slot or its fold, only Journear’s words, digits and addresses: %s', (name, make) => {
-    for (const [o, run] of OUTCOMES) {
-      const { withPreview } = both(make(), run);
-      for (const part of withPreview.querySelectorAll('.preview-slot, .preview-fold')) {
-        // Journear's own icons are inline shapes drawn from its own code (svg.ic of paths, no link, no text).
-        const icons = [...part.querySelectorAll('svg')];
-        for (const svg of icons) {
-          expect(svg.getAttribute('class'), `${name} × ${o}`).toBe('ic');
-          for (const el of svg.querySelectorAll('*')) expect(['path', 'circle', 'rect', 'line', 'polyline'], `${name} × ${o}`).toContain(el.tagName.toLowerCase());
-          for (const el of [svg, ...svg.querySelectorAll('*')]) for (const a of el.getAttributeNames()) expect(['class', 'viewBox', 'viewbox', 'aria-hidden', 'focusable', 'd', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'points', 'x1', 'x2', 'y1', 'y2'], `${name} × ${o}: svg ${a}`).toContain(a);
-        }
-        expect([...part.querySelectorAll('img, picture, image, iframe, object, embed, video, audio, source, a, link, use, foreignObject, [src], [srcset], [href], [style], [background]')].map((e) => e.outerHTML.slice(0, 200)), `${name} × ${o}`).toEqual([]);
-        for (const el of part.querySelectorAll('*')) {
-          if (el.closest('svg')) continue;
-          for (const a of el.getAttributeNames()) expect(['class', 'role', 'aria-label', 'aria-hidden', 'aria-expanded', 'aria-controls', 'aria-live', 'tabindex', 'data-basis', 'data-complete', 'type', 'id', 'dir'], `${name} × ${o}: ${el.tagName} ${a}`).toContain(a);
-        }
+  // One test per fixture × outcome, its findings gathered and compared once (2026-12-21): one test per fixture, an
+  // expect per attribute (about 2,000 elements a fixture) and the plain window rendered beside each, took up to 0.3 s
+  // on an idle Mac and outran vitest's 5 s limit on the loaded Mac mini. The same rules over the same windows.
+  const SVG_TAGS = ['path', 'circle', 'rect', 'line', 'polyline'];
+  const SVG_ATTRS = ['class', 'viewBox', 'viewbox', 'aria-hidden', 'focusable', 'd', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'points', 'x1', 'x2', 'y1', 'y2'];
+  const ATTRS = ['class', 'role', 'aria-label', 'aria-hidden', 'aria-expanded', 'aria-controls', 'aria-live', 'tabindex', 'data-basis', 'data-complete', 'type', 'id', 'dir'];
+  const FORBIDDEN = 'img, picture, image, iframe, object, embed, video, audio, source, a, link, use, foreignObject, [src], [srcset], [href], [style], [background]';
+  it.each(FIXTURES.flatMap(([name, make]) => OUTCOMES.map(([o, run]) => [name, o, make, run] as const)))('D1 of D1076: nothing a collection says about itself reaches the window: no picture, link, frame or style in the slot or its fold, only Journear’s words, digits and addresses: %s × %s', (name, o, make, run) => {
+    const { withPreview } = both(make(), run, false, false);
+    const found: string[] = [];
+    for (const part of withPreview.querySelectorAll('.preview-slot, .preview-fold')) {
+      // Journear's own icons are inline shapes drawn from its own code (svg.ic of paths, no link, no text).
+      for (const svg of part.querySelectorAll('svg')) {
+        if (svg.getAttribute('class') !== 'ic') found.push(`svg class ${svg.getAttribute('class')}`);
+        for (const el of svg.querySelectorAll('*')) if (!SVG_TAGS.includes(el.tagName.toLowerCase())) found.push(`svg child ${el.tagName}`);
+        for (const el of [svg, ...svg.querySelectorAll('*')]) for (const a of el.getAttributeNames()) if (!SVG_ATTRS.includes(a)) found.push(`svg ${a}`);
+      }
+      for (const e of part.querySelectorAll(FORBIDDEN)) found.push(e.outerHTML.slice(0, 200));
+      for (const el of part.querySelectorAll('*')) {
+        if (el.closest('svg')) continue;
+        for (const a of el.getAttributeNames()) if (!ATTRS.includes(a)) found.push(`${el.tagName} ${a}`);
       }
     }
+    expect(found, `${name} × ${o}`).toEqual([]);
   });
 
   it('D1 of D1076: `/approve`’s `img-src data:` is never fed collection data: the CSP is unchanged, and a run naming the largest ids draws text only', () => {

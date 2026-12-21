@@ -56,6 +56,7 @@ describe('passkey (P5-a)', () => {
   it('needs a second NEAR provider (piece 6-1: the vault refuses every passkey with one)', () => {
     const one = sandbox();
     delete one.rpcFallback;
+    delete one.rpcFallbackSpares;
     delete one.rpcFallbackOperator;
     expect(messages({ ...one, passkey: { rpId: authHost() } })).toContain('passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one');
     expect(messages({ ...sandbox(), passkey: { rpId: authHost() } })).toEqual([]);

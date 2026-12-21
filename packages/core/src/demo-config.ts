@@ -16,27 +16,54 @@ export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 4
 export const MAINNET_DEMO_ARBITRUM_SDK_MIN = '0.9.0';
 
 /**
- * The first SDK version whose `mainnetDemoPrices` event check takes the whole book, SOL and SUI included (six assets).
- * An older SDK's check takes exactly ETH, XLM, USDC and EURC and drops any other book, so the vault sends it the
- * four-asset view instead (mainnetDemoPricesForSdk).
+ * The first SDK version whose `mainnetDemoPrices` event check takes SOL and SUI in the book. An older SDK's check takes
+ * exactly ETH, XLM, USDC and EURC and drops any other book, so the vault sends it the four-asset view instead
+ * (mainnetDemoPricesForSdk). The whole book also needs MAINNET_DEMO_SONIC_SDK_MIN.
  */
 export const MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN = '0.10.0';
+
+// Sonic mainnet (146): the SDK's side only. The vault signs nothing on 146 until 146 joins MAINNET_DEMO_EVM_CHAINS.
+
+/**
+ * The first SDK version whose checks take Sonic: 146 in the `mainnetDemo` event's `evmChains`
+ * (MAINNET_DEMO_SDK_EVM_CHAINS), and S and USDT in the `mainnetDemoPrices` book (the whole book, eight assets). The
+ * vault names 146 and sends the whole book only to an SDK whose `hana:hello` names this version or later; an older
+ * one's check drops an event naming 146 and a book with assets it doesn't know.
+ */
+export const MAINNET_DEMO_SONIC_SDK_MIN = '0.10.0';
+
+/**
+ * The EVM mainnets this SDK's `mainnetDemo` event check takes: MAINNET_DEMO_EVM_CHAINS and Sonic (146). Wider than
+ * the vault's list on purpose, so an SDK released now keeps the event once the vault names 146; the vault still
+ * decides every request.
+ */
+export const MAINNET_DEMO_SDK_EVM_CHAINS: readonly number[] = Object.freeze([8453, 42161, 146]);
 
 /** The mainnet demo's per-transaction cap in USD micros, fee included: $9.99 (the user: "limit funds to <$10"). */
 export const MAINNET_DEMO_TX_CAP_USD_MICROS = 9_990_000n;
 
 /**
+ * Sonic mainnet's (146) balance providers: Sonic Labs' own endpoint and PublicNode's, which must agree. Both are read
+ * at the same block, or the balance is unknown. Nothing reads them until 146 joins MAINNET_DEMO_EVM_CHAINS: the
+ * popup reads a balance only on a network the demo signs on.
+ */
+export const MAINNET_DEMO_SONIC_BALANCE_PAIR: readonly [string, string] = Object.freeze(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] as const);
+
+/**
  * Where the approval popup reads a mainnet demo wallet's balance: public endpoints Hana pins, never the
- * partner's RPC (which could say anything). Listed in `/approve`'s CSP `connect-src` in dev-env builds only.
+ * partner's RPC (which could say anything). Listed in `/approve`'s CSP `connect-src` in dev testnet builds only.
+ * An EVM network has one endpoint, or a pair that must agree (read at one block, else the balance is unknown).
  */
 export const MAINNET_DEMO_BALANCE_ENDPOINTS = Object.freeze({
-  evm: Object.freeze({ 8453: 'https://mainnet.base.org', 42161: 'https://arb1.arbitrum.io/rpc' }) as Readonly<Record<number, string>>,
+  evm: Object.freeze({ 8453: 'https://mainnet.base.org', 42161: 'https://arb1.arbitrum.io/rpc', 146: MAINNET_DEMO_SONIC_BALANCE_PAIR }) as Readonly<Record<number, string | readonly [string, string]>>,
   stellar: 'https://horizon.stellar.org',
 });
 
-/** The origins of MAINNET_DEMO_BALANCE_ENDPOINTS, in a fixed order. */
+/** The origins of MAINNET_DEMO_BALANCE_ENDPOINTS, in a fixed order (EVM by chain id, then Stellar). */
 export const MAINNET_DEMO_BALANCE_ORIGINS: readonly string[] = Object.freeze([
-  ...Object.values(MAINNET_DEMO_BALANCE_ENDPOINTS.evm).map((u) => new URL(u).origin),
+  ...Object.values(MAINNET_DEMO_BALANCE_ENDPOINTS.evm)
+    .flatMap((e) => (typeof e === 'string' ? [e] : [...e]))
+    .map((u) => new URL(u).origin),
   new URL(MAINNET_DEMO_BALANCE_ENDPOINTS.stellar).origin,
 ]);
 

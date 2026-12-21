@@ -71,7 +71,7 @@ describe('manifestSchema: Durable Object location', () => {
 describe('manifestSchema: rpcFallback', () => {
   it('is optional, https only, and not rpc itself', () => {
     // Without an email issuer: with one, rpcFallback is required outside local* envs (D263, tested below).
-    const { rpcFallback: _, emailIssuer: _issuer, ...base } = raw();
+    const { rpcFallback: _, rpcFallbackSpares: _spares, emailIssuer: _issuer, ...base } = raw();
     expect(manifestSchema.safeParse(base).success).toBe(true);
     expect(manifestSchema.parse({ ...base, rpcFallback: 'https://rpc.testnet.example' }).rpcFallback).toBe('https://rpc.testnet.example');
     const http = manifestSchema.safeParse({ ...base, rpcFallback: 'http://rpc.testnet.example' });
@@ -84,7 +84,7 @@ describe('manifestSchema: rpcFallback', () => {
   });
 
   it('is another provider than rpc (registrable domain) outside local* envs: a member path is confirmed on both (D263)', () => {
-    const { rpcFallback: _, ...base } = raw();
+    const { rpcFallback: _, rpcFallbackSpares: _spares, ...base } = raw();
     const host = new URL(base.rpc as string).hostname.split('.').slice(-2).join('.');
     const sameProvider = manifestSchema.safeParse({ ...base, rpcFallback: `https://other-node.${host}` });
     expect(sameProvider.success).toBe(false);
@@ -99,7 +99,7 @@ describe('manifestSchema: who runs the NEAR providers (D903)', () => {
   const production = (extra: Record<string, unknown> = {}) => ({ ...manifestSchema.parse({ ...raw(), ...extra }), network: 'mainnet' });
   const paths = (m: Parameters<typeof nearOperatorProblems>[0]) => nearOperatorProblems(m).map((p) => p.path.join('.'));
   // apiRpcFallbacks[0] is rpcFallback itself, so it names the same operator (one host, one operator: D904 after PR 133's review).
-  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['Lava', 'dRPC', 'ZAN'] };
+  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'Lava', rpcFallbackSpareOperators: ['dRPC'], apiRpcFallbackOperators: ['Lava', 'dRPC', 'ZAN'] };
 
   it('every committed env validates as it is (sandbox-dev names no operators: one operator, FastNear, behind both is accepted on testnet)', () => {
     const names = readdirSync(manifestPath('sandbox-dev').replace(/[^/]+$/u, '')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
@@ -118,7 +118,7 @@ describe('manifestSchema: who runs the NEAR providers (D903)', () => {
   });
 
   it('everywhere: a name for an endpoint the manifest has, one per API fallback, with a letter or digit, at most 64 characters', () => {
-    const { rpcFallback: _, emailIssuer: _issuer, ...noFallback } = raw();
+    const { rpcFallback: _, rpcFallbackSpares: _spares, emailIssuer: _issuer, ...noFallback } = raw();
     expect(messages({ ...noFallback, rpcFallbackOperator: 'Lava' })).toEqual(['rpcFallbackOperator: rpcFallbackOperator names the operator of rpcFallback, which the manifest doesn’t have']);
     const { apiRpcFallbacks: _a, ...noApi } = raw();
     expect(messages({ ...noApi, apiRpcFallbackOperators: ['dRPC'] })).toEqual(['apiRpcFallbackOperators: apiRpcFallbackOperators names the operators of apiRpcFallbacks, which the manifest doesn’t have']);
@@ -136,7 +136,7 @@ describe('manifestSchema: who runs the NEAR providers (D903)', () => {
   it('on a production network: both operators named, and different; the API fallbacks named too', () => {
     expect(nearOperatorProblems(production(OPERATORS))).toEqual([]);
     // Nothing declared: refused, each field named.
-    expect(paths(production())).toEqual(['rpcOperator', 'rpcFallbackOperator', 'apiRpcFallbackOperators']);
+    expect(paths(production())).toEqual(['rpcOperator', 'rpcFallbackOperator', 'apiRpcFallbackOperators', 'rpcFallbackSpareOperators']);
     // One operator behind both, however it is written (a different domain is no proof: near.org's endpoint is FastNear's).
     for (const same of ['FastNear', 'fastnear', ' FASTNEAR ', 'Fast Near', 'Fast-NEAR', 'ＦａｓｔＮｅａｒ']) {
       const p = nearOperatorProblems(production({ ...OPERATORS, rpcFallbackOperator: same, apiRpcFallbackOperators: [same, 'dRPC', 'ZAN'] }));
@@ -148,9 +148,10 @@ describe('manifestSchema: who runs the NEAR providers (D903)', () => {
     expect(paths(production({ ...OPERATORS, rpcFallbackOperator: undefined }))).toEqual(['rpcFallbackOperator']);
     expect(paths(production({ ...OPERATORS, apiRpcFallbackOperators: undefined }))).toEqual(['apiRpcFallbackOperators']);
     // The API's fallbacks only fail over (never compared), so they may share an operator with rpc.
-    expect(nearOperatorProblems(production({ ...OPERATORS, apiRpcFallbackOperators: ['Lava', 'FastNear', 'FastNear'] }))).toEqual([]);
+    // (Its second entry is rpcFallbackSpares[0]'s host, which keeps that one's operator: one host, one operator.)
+    expect(nearOperatorProblems(production({ ...OPERATORS, apiRpcFallbackOperators: ['Lava', 'dRPC', 'FastNear'] }))).toEqual([]);
     // No second provider at all: refused (the pages' checks need two).
-    const { rpcFallback: _, emailIssuer: _issuer, rpcFallbackOperator: _o, ...one }: Record<string, unknown> = { ...raw(), ...OPERATORS };
+    const { rpcFallback: _, rpcFallbackSpares: _spares, emailIssuer: _issuer, rpcFallbackOperator: _o, rpcFallbackSpareOperators: _so, ...one }: Record<string, unknown> = { ...raw(), ...OPERATORS };
     expect(paths({ ...manifestSchema.parse(one), network: 'mainnet' })).toEqual(['rpcFallback']);
     // The message for a missing operator says why.
     expect(nearOperatorProblems(production()).map((p) => p.message)[0]).toBe('rpcOperator is required on a production network (mainnet): name who runs rpc (a different domain is no proof of a different operator, D903)');

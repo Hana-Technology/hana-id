@@ -627,7 +627,7 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
   const CKD_OPERATORS = { 'test.rpc.fastnear.com': 'FastNear', 'rpc.testnet.near.org': 'Lava', 'near-testnet.drpc.org': 'dRPC' };
   // apiRpcFallbacks[0] is rpcFallback's host (near-testnet.drpc.org since D977): one host, one operator (D904 after PR
   // 133's review); then ZAN and Intear (D1082).
-  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'dRPC', apiRpcFallbackOperators: ['dRPC', 'ZAN', 'Intear'], ckdSourceOperators: CKD_OPERATORS };
+  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'dRPC', rpcFallbackSpareOperators: ['ZAN'], apiRpcFallbackOperators: ['dRPC', 'ZAN', 'Intear'], ckdSourceOperators: CKD_OPERATORS };
   const api = (usageCapture?: boolean) => fullServer(ID).fetchFn && ((async (input: string | URL | Request, init?: RequestInit) => (String(input) === URLS.api ? Response.json({ ok: true, build: ID, ...(usageCapture === undefined ? {} : { usageCapture }) }) : fullServer(ID).fetchFn(input, init))) as typeof fetch);
 
   it('reads usageCapture from the API’s health answer; anything else is "doesn’t say"', async () => {
@@ -670,6 +670,12 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
     const same = await runFull(['prod'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackOperator: 'fast near' }) });
     expect(same.code).toBe(1);
     expect(same.out).toMatch(/FAIL: manifest: rpcFallbackOperator: rpc and rpcFallback must be run by different operators on a production network \(mainnet\) \(both are FastNear\)/u);
+    // A spare (rpcFallbackSpares) stands in for rpcFallback: unnamed, or rpc's operator, fails the same way.
+    const spareNone = await runFull(['prod'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackSpareOperators: undefined }) });
+    expect(spareNone.out).toMatch(/FAIL: manifest: rpcFallbackSpareOperators: rpcFallbackSpareOperators is required on a production network/u);
+    const spareSame = await runFull(['prod'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackSpareOperators: ['Fast-Near'] }) });
+    expect(spareSame.code).toBe(1);
+    expect(spareSame.out).toMatch(/FAIL: manifest: rpcFallbackSpareOperators\.0: rpc and rpcFallbackSpares\[0\] must be run by different operators/u);
     // Read whatever the groups: it is the manifest's.
     const onlyApi = await runFull(['prod', '--only', 'api'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackOperator: 'FastNear' }) });
     expect(onlyApi.out).toMatch(/must be run by different operators/u);

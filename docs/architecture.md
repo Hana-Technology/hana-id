@@ -173,7 +173,7 @@ Who talks to whom:
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
-| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
+| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263, the second of them `rpcFallback` or, only when its read fails, the next `rpcFallbackSpares` entry, D1209; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
 | Vault, export window → Google | `https://www.googleapis.com/oauth2/v3/certs` | JWKS for the defence-in-depth RS256 check |
 | Partner page → API | `fetch` from the partner origin | `GET /v1/app` (any key); `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke` only for test-scope apps in dev envs (`apps/smoke`) |
 | API → NEAR | NEAR RPC: `rpc`, then `apiRpcFallbacks` in order (else `rpcFallback`), moving on only when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer; one request's calls stay on the endpoint that answered last; a failed-over `send_tx` resends the same signed bytes and is then polled by hash, never re-signed (`apps/api/src/near/rpc.ts`, D435); a cron run's shared budget (`CronBudget`, 40 a run: each job's share, the safety checks' reserved first, D1141 phase 2), taken in `callOne` before each fetch (requests pass none), or the platform's subrequest limit (only `fetch()`'s own throw: a provider's answer with the same words is an ordinary failure) stops a call where it is, never a failover and never an endpoint marked down, the limit logged as `subrequest_limit` (`apps/api/src/call-limit.ts`, D1141) | Views (`get_config`, `get_scope`, `scope_for_client`, `get_session`, `session_key_in_use`, `get_issuer`; for the cron and `GET /v1/governance` also `get_key_changes`, `get_governance`, `view_access_key_list`), `send_tx`, `tx` |
@@ -586,13 +586,23 @@ message.
 5. **The path** (batch 7): without a link, `get_identity` of the signed-in identity (the view's key checked against
    the computed one): own → its own path, active member → its account root's, pending → `link_pending` (with
    `effectiveAtMs`, also told to the popup; for an email sign-in the popup gets `link_waiting` instead, step 7). Any path that isn't the identity's own (a member's root, a link's target
-   root, a path a pairing failure moved to) is confirmed on `rpc` and `rpcFallback`, each read alone: the same view
+   root, a path a pairing failure moved to) is confirmed on `rpc` and a second provider, each read alone: the same view
    on both, and the root `own` on both; else `api_unavailable` with `path_unconfirmed` or `path_disputed`, never the
-   own path instead (D263). The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
+   own path instead (D263). The second provider is a short pinned list (D1209): `rpcFallback`, then the manifest's
+   `rpcFallbackSpares` (sandbox-dev: dRPC, then ZAN), each read alone, the next asked only when the one before FAILED
+   (a network error, HTTP 429 or 5xx, an error answer, no answer in time; `firstAnswerInTurn`). An answer ends the
+   list whatever it says, so a disagreeing answer is still `path_disputed` and a malformed one is refused as before,
+   never skipped past (`"error": null` beside a result is an answer, `hasRpcError`; on the list's other reads a
+   no-error body out of shape is final, `usableOrMalformed`); `rpc` is never replaced. An attacker can cause an
+   earlier entry's failure, so the guarantee is `rpc` plus any one listed operator (`docs/security.md`). The list shares one read's limit (8 s): each later entry gets only
+   what is left, none with less than 1 s, so the worst case is what it was with one second provider. The same list
+   serves the passkey check, a partner's contract code (D900) and a test app's block and key reads; the plain
+   fallback (`rpc`, then `rpcFallback`) and the warm-up (`rpcFallback` alone) are unchanged. The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
    the view and the root on both at once, the verdict after every answer), in the vault and in the export window, so a
    slow second provider costs one round, not one per read; a read of that round that fails (a 429, a 5xx, a network
    error; never an answer) is asked once more on the same provider after a pause, within its 8 s (`retryAfterPause`,
-   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"); still, that round is as slow as the slower provider
+   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"; with a list, the list once
+   more from its first entry, in what is left of the same 8 s); still, that round is as slow as the slower provider
    (`rpc.testnet.near.org`, sandbox-dev's until D977: about 3.3 s on every member's sign-in; dRPC since, about
    0.25 s). These reads are inside the vault's `chain` timing stage, before `POST /v1/login`. D980: for a Google
    sign-in where google-match runs, they start beside it, right after the ID token's check, in one round:
@@ -2536,18 +2546,28 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Pro key → Demo key → no key → fixed table; cached 5 minutes, used up to 15). The vault re-checks every book against
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
-   port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
-   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries the whole book to an SDK whose hello
-   names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to
-   an older one (`mainnetDemoPricesForSdk`): the set a 0.9.0 SDK's check takes, with the book's time (the oldest live
-   price's, possibly SOL's or SUI's) when one of the four is live; for that SDK a change to SOL or SUI alone sends
-   nothing unless it moves that time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`); its
-   `prices.assets` has `SOL` and `SUI` when the vault sent them.
+   port event, then `hana.mainnetDemo.prices`). The book has eight assets (ETH, XLM, USDC, EURC, SOL, SUI, S, USDT;
+   SOL and SUI since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them; S, Sonic's coin, at $0.008 to
+   $0.15 and USDT at $0.95 to $1.05 for Sonic mainnet, CoinGecko `sonic-3` and `tether`, which no request reaches
+   until the demo signs on Sonic). A price belongs to a **price asset**, not a symbol: each listed token names the
+   asset it is valued at (`DemoAsset.priceAsset`; for Sonic `MAINNET_DEMO_SONIC_PRICE_ASSETS`: wS as S, WETH as ETH),
+   and the valuation, the stale-prices rule after the table's expiry (`demoValuation`'s `usedFixed`: any price asset
+   the request was valued with on the fixed table) and the swap floor all key on it. The port event carries the whole
+   book to an SDK whose hello names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and `MAINNET_DEMO_SONIC_SDK_MIN` (both
+   0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to an older one (`mainnetDemoPricesForSdk`):
+   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly one of the other four's)
+   when one of the four is live; for that SDK a change to SOL, SUI, S or USDT alone sends nothing unless it moves that
+   time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`; a six-asset book is refused); its
+   `prices.assets` has `SOL`, `SUI`, `S` and `USDT` when the vault sent them. An API and a vault on either side of
+   the asset list's change refuse each other's book whole and use the fixed table.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
    `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
-   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
-   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`,
+   `mainnetDemoEvmChainsForSdk`: an older SDK's check drops an event naming Arbitrum, which would turn the demo off for
+   it on Base too). Sonic (146) is gated the same way at `MAINNET_DEMO_SONIC_SDK_MIN` (0.10.0): the SDK's check takes
+   `MAINNET_DEMO_SDK_EVM_CHAINS` (8453, 42161, 146) from 0.10.0, but the vault names 146 to no SDK until 146 joins
+   `MAINNET_DEMO_EVM_CHAINS` (it signs nothing there yet).
 2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
@@ -3054,7 +3074,7 @@ changes, and, as a catch-all, on any pointer or key input after a guarded button
 (sections 40 px apart, no dividers, their parts 12 px apart; devices, ways to sign in, the name and the move in a card
 each); on an app's page the addresses as one card of rows beside the Support ID from 900 px; and the line a failed copy
 leaves keeps the space of its longest sentence at the foot of the addresses' card. Served like the other auth pages (`home.html`,
-`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} https://www.googleapis.com`
+`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} {rpcFallbackSpares} https://www.googleapis.com`
 (the export window's list, D583) and the files origin in `img-src`. It drops its opener at load, refuses to run framed and acts only on real clicks. Sign-in: a click opens the
 child `/login?mode=home`, which takes `hana:home-params` only from its same-origin opener at `/home` (D552), recomputes
 `homeNonce`, and goes to Google with the shared client (`scope=openid`, the account chooser); `/login/callback` relays
@@ -4861,6 +4881,33 @@ Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the recor
 answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
 and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
 
+### A swap that starts on Sonic: the `createIntent` reader (Sonic swaps piece B1; built, nothing calls it, nothing signs on 146)
+
+`packages/core/src/sodax-sonic-intent.ts` `readSodaxSonicIntent(tx, signer, { listing, receivers, nowMs })`: pure, no
+network, never throws. A swap that starts on Sonic is one plain transaction from the user's own address,
+`createIntent(intent)` on Sodax's intents contract (`SODAX_SONIC.intents`), as `@sodax/sdk` 2.4.0 builds it
+(`SonicSpokeService.createSwapIntent`); for a token, an exact `approve` to the intents contract goes before it (not
+this reader's). The reader gives `not_sodax` unless the chain is 146 and `to` is exactly the intents contract; then
+the deposit readers' `unread` (reason and words) or a `swap`: the listing's entry for the input (`asset`), `native`,
+`amount` (the intent's input amount: what leaves the user), `creator`, `maxFee`, and the same `SodaxSwap` the deposit
+readers give (its `approved` is the input amount: what the contract takes from the sender). Checks, in order (the first
+that fails gives the refusal): exactly `createIntent`, canonical, nothing trailing; the caller's listing has its own
+`hub` member (`SODAX_SONIC_TOKENS` is what a caller passes); the input S (`0x0`) or one of its tokens
+(`unlisted_asset` otherwise), above 0; the value exactly the input for S, exactly 0 for a token; the receivers; the
+source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAddress` the signer's 20 bytes; then
+`sodax-deposit.ts` `checkSwapDestination` and `checkSwapTerms`, shared with the deposit readers (exported from that
+module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
+refused. A destination of Sonic itself is still "a swap to a chain the demo doesn't list" (the Sonic payout piece adds
+it). `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
+and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
+now also names "the Sonic-start swap reading". Nothing calls the reader: the demo's EVM path doesn't reach it, and
+the demo still refuses every Sonic request.
+
+Fixtures: `packages/core/test/fixtures/sodax-sonic-sdk-built.json`, five swaps built offline by the installed SDK in
+raw mode (`capture-sodax-sonic-sdk.mjs`; rebuilt byte for byte by `packages/sodax/test/sonic-sodax-intent.test.ts`
+when the SDK is installed). Tests: `packages/core/test/sodax-sonic-intent.test.ts` (each fixture read with its amounts,
+one refusal per rule, every one-byte change to each signed transaction, the pin against the watch record).
+
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
 Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and
@@ -6203,7 +6250,11 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
   production network, D904), `rpc`, optional
   `rpcFallback` (https, not `rpc`, another registrable domain outside `local*`, required with `emailIssuer` outside
   `local*`; the vault's and the export window's second NEAR RPC, in their CSP, and the Workers'
-  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `apiRpcFallbacks` (the API's own
+  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `rpcFallbackSpares` (1–2 more second
+  providers after `rpcFallback`, asked only when it fails a two-provider read; each not `rpc`'s host or, outside
+  `local*`, its registrable domain, no host twice, https, a plain DNS host with no wildcard or punctuation and no
+  user name or password, the host rule `rpc` and `rpcFallback` now share; in the same CSPs and the Workers' `NEAR_RPC_FALLBACK_SPARES`;
+  `rpcFallbackSpareOperators` on a production network, none `rpcOperator`'s; D1209), optional `apiRpcFallbacks` (the API's own
   failover list after `rpc`, 1–3 https URLs, else `rpcFallback` alone; `NEAR_RPC_FALLBACKS`, D435), `apiUrl`,
   `vaultOrigin`/`authOrigin` (both or neither; bare origins; `https`; loopback only in `local*` envs; otherwise a real
   DNS name, never an IP, a bare public suffix, a single label or a trailing dot; different origins, neither

@@ -29,6 +29,7 @@
   "ckdNetworkKeySource": { "blockHeight": 275289946, "blockHash": "4AxqjyDe8oE7QEapoe8jmjdXHKDS7utPzCJgkfoFvWmk", "rpcs": ["test.rpc.fastnear.com", "rpc.testnet.near.org", "near-testnet.drpc.org"] },
   "rpc": "https://test.rpc.fastnear.com",
   "rpcFallback": "https://near-testnet.drpc.org",
+  "rpcFallbackSpares": ["https://api.zan.top/near-testnet"],
   "apiRpcFallbacks": ["https://near-testnet.drpc.org", "https://api.zan.top/near-testnet", "https://testnet-rpc.intea.rs"],
   "apiUrl": "https://hana-id-api-sandbox-dev.tingtc.workers.dev",
   "emailIssuer": {

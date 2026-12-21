@@ -38,6 +38,7 @@ keys, e.g. the content of `.secrets/<env>/relayer-keys.json`) → `wrangler secr
 |---|---|---|
 | `NEAR_RPC`, `SIGNER_ACCOUNT`, `RELAYER_ACCOUNT`, `ENV_NAME`, `MPC_ACCOUNT` | vars (manifest) | `rpc`, `signer`, `relayer`, `name`, `mpc`. `ENV_NAME` `local*`/`sandbox*` is a dev env (see Origins) |
 | `NEAR_RPC_FALLBACK` | optional var (manifest) | `rpcFallback`, written only when set: the vault and export pages' `connect-src` (D65) |
+| `NEAR_RPC_FALLBACK_SPARES` | optional var (manifest) | `rpcFallbackSpares` as a JSON array, written only when set: the second providers after `rpcFallback`, in the vault page's `connect-src` beside it (D1209); never read by the API's own calls |
 | `NEAR_RPC_FALLBACKS` | optional var (manifest) | `apiRpcFallbacks`, else `[rpcFallback]`, as a JSON array, written only when non-empty: the API's own RPC failover after `NEAR_RPC` (`src/near/rpc.ts`, D435): a call moves on only when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced); a broadcast that failed over is polled by hash, never re-signed |
 | `DO_LOCATION_HINT` | optional var (manifest) | `cloudflare.durableObjectLocation`: region of the shared Durable Objects (`src/placement.ts`) |
 | `VAULT_ORIGIN`, `AUTH_ORIGIN` | vars (manifest) | `vaultOrigin`, `authOrigin`; `gen` refuses an env without them |
@@ -218,13 +219,13 @@ publishableKey, serverTimeMs}` (JSON with `<`, `>`, `&`, U+2028, U+2029 escaped;
 `@hana-id/web` build's content-hashed module and its integrity value, see [Page Workers](#page-workers)). `rawSign` and
 `autoApprovePolicy` use their pending values only from `raw_sign_effective_at` / `auto_approve_effective_at`.
 Headers: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none';
-form-action 'none'; frame-ancestors <app origins>; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com`,
+form-action 'none'; frame-ancestors <app origins>; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK> [<NEAR_RPC_FALLBACK_SPARES origins>]] https://www.googleapis.com`,
 `Cross-Origin-Resource-Policy: cross-origin`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
 `X-Content-Type-Options: nosniff`, `Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()`.
 Origins: loopback ones (and `http://localhost:*`) only for `pk_test_` keys in
 `local*`/`sandbox*` envs; anything that isn't a bare lowercase http(s) origin is dropped; more than 20 → 403. 403 (no
 config script, `frame-ancestors 'none'`) for an unknown, suspended or scope-conflicting app; 503 when D1 fails or
-`API_URL`, `NEAR_RPC` or a set `NEAR_RPC_FALLBACK` is not a URL.
+`API_URL`, `NEAR_RPC` or a set `NEAR_RPC_FALLBACK` is not a URL, or a set `NEAR_RPC_FALLBACK_SPARES` is not a JSON array of 1 or 2 URLs.
 
 ### Page Workers (`src/pages/`, `wrangler.vault.jsonc`, `wrangler.auth.jsonc`)
 
@@ -238,7 +239,7 @@ configs from the manifest (`scripts/pages-wrangler.ts`):
 |---|---|---|
 | Serves | `GET`/`HEAD /vault` → this Worker through the `API` service binding, request unchanged (so it is rendered above, with the vault origin in its URL), then the page's one script tag rewritten for the build's module (`/assets/vault-<hash>.js` with `integrity`, read from the pointer at `/vault.js`; `503` when it can't); any other path: a static asset (the module, kept one hour; the pointer `/vault.js`, never kept) | `/login`, `/login/callback`, `/approve`, `/export` from `<path>.html`, with each page's CSP (`connect-src <API_URL>` on login and callback, none on approve, `<API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` on export), `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff`, a `Permissions-Policy` letting `/login`, `/home` and `/export` (only) ask for and make a passkey (`publickey-credentials-get/create=(self)`), `/login/email` only ask for one (`get=(self)`, `create=()`: a backup's proof, piece 6-4), `()` elsewhere and no COOP; any other path: a static asset |
 | Assets | `packages/web/dist/pages/<env>/vault` | `packages/web/dist/pages/<env>/auth` |
-| Vars | `VAULT_ORIGIN` | `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` (only when the manifest sets `rpcFallback`) |
+| Vars | `VAULT_ORIGIN` | `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` (only when the manifest sets `rpcFallback`), `NEAR_RPC_FALLBACK_SPARES` (only with `rpcFallbackSpares`) |
 
 Both answer only on their own origin (404 on any other host), only `GET`/`HEAD` (405), never serve an HTML file under
 its own name (404; pages exist only on their routes, with their headers), and add

@@ -450,6 +450,37 @@ importers:
         specifier: 4.172.1
         version: 4.172.1(@types/node@22.20.5)(bufferutil@4.1.0)(utf-8-validate@6.0.6)(vitest@4.1.12(@types/node@22.20.5)(happy-dom@21.0.4(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.8(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)))
 
+  apps/live-smoke:
+    dependencies:
+      '@hana-id/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@hana-id/web':
+        specifier: workspace:*
+        version: link:../../packages/web
+    devDependencies:
+      '@hana-id/env':
+        specifier: workspace:*
+        version: link:../../packages/env
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vite:
+        specifier: 7.3.8
+        version: 7.3.8(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@types/node@22.20.5)(happy-dom@21.0.4(bufferutil@4.1.0))(vite@7.3.8(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1))
+
   apps/smoke:
     dependencies:
       '@hana-id/core':
@@ -3097,9 +3128,11 @@ packages:
 
   '@stellar/freighter-api@5.0.0':
     resolution: {integrity: sha512-MydzLg+WpSzmws24uUs4mVME2LPN8xhUWkwyGEP0N1Hr519swC6I/W7K6cdVBzghBiVv7f/vvGFNT+0p1a33Vg==}
+    deprecated: '@stellar/freighter-api is deprecated. Use @stellar/varial-sdk for new features. Bug fixes continue for now.'
 
   '@stellar/freighter-api@6.0.0':
     resolution: {integrity: sha512-8CTQcKQmTq/wL715ZUzn1x1POpR0eYhYPKEiaeA7AT0WYBOauOGTxfWPFtSidX3ohAlJZP5HFXy1kG29cVjqxw==}
+    deprecated: '@stellar/freighter-api is deprecated. Use @stellar/varial-sdk for new features. Bug fixes continue for now.'
 
   '@stellar/js-xdr@3.1.2':
     resolution: {integrity: sha512-VVolPL5goVEIsvuGqDc5uiKxV03lzfWdvYg1KikvwheDmTBO68CKDji3bAZ/kppZrx5iTA8z3Ld5yuytcvhvOQ==}
